@@ -194,3 +194,8 @@ Scale can permanently grow or shrink ordinary mobs (0.5x to 2x), one step per hi
 
 - EarthGrab's fixed-heading pulse follows the selected two-block ground profile and uses hitbox contact within a one-block cube. Terrain and target support must be loaded and permitted. Releasing Sneak ends drag even while airborne; crop and loose-item scans stay in loaded terrain. The existing default Slowness, optional native movement trap, crop caps, configured values and pickup-arrow restrictions remain. The separately defined EarthGrab2 was not added.
 - No roster changes, build, test, or deployment.
+
+## Wave 35: existing LavaFlow
+
+- The sneaking pool expands once per game tick, not once per scanned row. Integer cells keep the pool centered and its safe platform intact. The punch-to-melt front grows outward after the configured warmup; melt and cooling timing follow game ticks. Loaded terrain probes stay within world height. Native cleanup, owned lava contact, cooldown settings and the optional natural-flow setting are preserved. No LavaFlow2 bind was added.
+- No roster changes, build, test, or deployment.

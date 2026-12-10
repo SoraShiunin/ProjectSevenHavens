@@ -3,7 +3,6 @@ package com.projectsevenhavens.earthbending.lava;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Random;
 import java.util.concurrent.ConcurrentHashMap;
 
 import org.bukkit.Location;
@@ -48,6 +47,7 @@ public class LavaFlow extends LavaAbility {
 	private int upwardFlow;
 	private int downwardFlow;
 	private long time;
+	private long ageTicks;
 	private long clickLavaDelay;
 	private long clickLandDelay;
 	@Attribute("Click" + Attribute.COOLDOWN)
@@ -184,10 +184,11 @@ public class LavaFlow extends LavaAbility {
 			return;
 		}
 
-		final Random random = new Random();
+		final var random = java.util.concurrent.ThreadLocalRandom.current();
+		final long age = ++this.ageTicks;
 
 		if (this.type == AbilityType.SHIFT) {
-			if (System.currentTimeMillis() - this.time > this.shiftRemoveDelay) {
+			if (age > ticks(this.shiftRemoveDelay)) {
 				this.removeSlowly();
 				return;
 			}
@@ -207,16 +208,23 @@ public class LavaFlow extends LavaAbility {
 				return;
 			} else if (this.origin == null) {
 				this.origin = this.player.getLocation().clone().add(0, -1, 0);
-				if (!this.isEarthbendable(this.origin.getBlock()) && this.origin.getBlock().getType() != Material.GLOWSTONE) {
+				final Block foundation = loadedBlock(this.origin);
+				if (foundation == null || !this.isEarthbendable(foundation) || TempBlock.isTempBlock(foundation)
+						|| foundation.getState() instanceof org.bukkit.block.TileState
+						|| GeneralMethods.isRegionProtectedFromBuild(this, foundation.getLocation())) {
 					this.removeSlowly();
 					return;
 				}
 			}
 
-			for (double x = -this.currentRadius; x <= this.currentRadius + this.particleOffset; x++) {
-				for (double z = -this.currentRadius; z < this.currentRadius + this.particleOffset; z++) {
+			final double maxRadius = Math.clamp(this.shiftMaxRadius, 0, 20);
+			this.currentRadius = Math.clamp(this.currentRadius + this.shiftFlowSpeed, 0, maxRadius);
+			this.shiftIsFinished = this.currentRadius >= maxRadius;
+			final int extent = (int) Math.ceil(this.currentRadius + Math.clamp(this.particleOffset, 0, 3));
+			for (int x = -extent; x <= extent; x++) {
+				for (int z = -extent; z <= extent; z++) {
 					final Location loc = this.origin.clone().add(x, 0, z);
-					final Block block = GeneralMethods.getTopBlock(loc, this.upwardFlow, this.downwardFlow);
+					final Block block = loadedSurface(loc);
 					if (block == null) {
 						continue;
 					}
@@ -255,17 +263,9 @@ public class LavaFlow extends LavaAbility {
 					}
 				}
 
-				if (!this.shiftIsFinished) {
-					if (random.nextInt(10) == 0) {
-						this.player.getWorld().spawnParticle(Particle.LAVA, this.player.getLocation(), 1, Math.random(), Math.random(), Math.random(), 0, null, true);
-					}
-				}
-
-				this.currentRadius += this.shiftFlowSpeed;
-				if (this.currentRadius > this.shiftMaxRadius) {
-					this.currentRadius = this.shiftMaxRadius;
-					this.shiftIsFinished = true;
-				}
+			}
+			if (!this.shiftIsFinished && random.nextInt(10) == 0) {
+				this.player.getWorld().spawnParticle(Particle.LAVA, this.player.getLocation(), 1, Math.random(), Math.random(), Math.random(), 0, null, true);
 			}
 		} else if (this.type == AbilityType.CLICK) {
 			/*
@@ -277,23 +277,24 @@ public class LavaFlow extends LavaAbility {
 			 * most of the time making lava will have longer delays and longer
 			 * cooldowns.
 			 */
-			final long curTime = System.currentTimeMillis() - this.time;
-			final double delay = this.makeLava ? this.clickLavaDelay : this.clickLandDelay;
+			final long curTime = age;
+			final long delay = ticks(this.makeLava ? this.clickLavaDelay : this.clickLandDelay);
 
-			if (this.makeLava && curTime > this.clickLavaCleanupDelay) {
+			if (this.makeLava && curTime > ticks(this.clickLavaCleanupDelay)) {
 				this.makeLava = false;
 				this.removeSlowly();
 				return;
-			} else if (!this.makeLava && curTime > this.clickLandCleanupDelay) {
+			} else if (!this.makeLava && curTime > ticks(this.clickLandCleanupDelay)) {
 				this.removeSlowly();
 				return;
 			} else if (!this.makeLava && curTime < delay) {
 				return;
 			} else if (this.makeLava && curTime < delay) {
-				for (double x = -this.clickLavaRadius; x <= this.clickLavaRadius; x++) {
-					for (double z = -this.clickLavaRadius; z <= this.clickLavaRadius; z++) {
+				final int extent = (int) Math.ceil(Math.clamp(this.clickLavaRadius, 0, 20));
+				for (int x = -extent; x <= extent; x++) {
+					for (int z = -extent; z <= extent; z++) {
 						final Location loc = this.origin.clone().add(x, 0, z);
-						final Block tempBlock = GeneralMethods.getTopBlock(loc, this.upwardFlow, this.downwardFlow);
+						final Block tempBlock = loadedSurface(loc);
 						if (tempBlock != null && !isWater(tempBlock)) {
 							if (tempBlock != null && !isLava(tempBlock) && Math.random() < this.particleDensity && tempBlock.getLocation().distanceSquared(this.origin) <= Math.pow(this.clickLavaRadius, 2)) {
 								if (random.nextInt(5) == 0) {
@@ -313,14 +314,20 @@ public class LavaFlow extends LavaAbility {
 			 */
 			if (!this.clickIsFinished) {
 				this.clickIsFinished = true;
-				final double radius = this.makeLava ? this.clickLavaRadius : this.clickLandRadius;
-
-				for (double x = -radius; x <= radius; x++) {
-					for (double z = -radius; z <= radius; z++) {
+				final double radius = Math.clamp(this.makeLava ? this.clickLavaRadius : this.clickLandRadius, 0, 20);
+				final int extent = (int) Math.ceil(radius);
+				final double meltFront = .5 + Math.max(0, curTime - delay) * .5;
+				for (int x = -extent; x <= extent; x++) {
+					for (int z = -extent; z <= extent; z++) {
 						final Location loc = this.origin.clone().add(x, 0, z);
-						final Block tempBlock = GeneralMethods.getTopBlock(loc, this.upwardFlow, this.downwardFlow);
+						final Block tempBlock = loadedSurface(loc);
 
-						final double dSquared = distanceSquaredXZ(tempBlock.getLocation(), this.origin);
+						if (tempBlock == null) continue;
+						final double dSquared = x*x + z*z;
+						if (this.makeLava && dSquared < radius * radius && dSquared > meltFront * meltFront) {
+							this.clickIsFinished = false;
+							continue;
+						}
 						if (dSquared < Math.pow(radius, 2) && !GeneralMethods.isRegionProtectedFromBuild(this, loc)) {
 							if (this.makeLava && !isLava(tempBlock)) {
 								this.clickIsFinished = false;
@@ -380,6 +387,34 @@ public class LavaFlow extends LavaAbility {
 	 *
 	 * @param block the block that will be turned to lava
 	 */
+	private static long ticks(long milliseconds) {
+		return Math.max(0, (long) Math.ceil(milliseconds / 50.0));
+	}
+
+	private static Block loadedBlock(Location point) {
+		final World world = point.getWorld();
+		final int y = point.getBlockY();
+		if (world == null || y < world.getMinHeight() || y >= world.getMaxHeight()
+				|| !world.isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4)) return null;
+		return point.getBlock();
+	}
+
+	private Block loadedSurface(Location point) {
+		Block top = loadedBlock(point);
+		if (top == null) return null;
+		final boolean searchDown = top.getType().isAir();
+		final int limit = searchDown ? Math.clamp(this.downwardFlow, 0, 16) : Math.clamp(this.upwardFlow, 0, 8);
+		for (int delta = 1; delta <= limit; delta++) {
+			final Block next = loadedBlock(point.clone().add(0, searchDown ? -delta : delta, 0));
+			if (next == null) return null;
+			if (!searchDown && next.getType().isAir()) break;
+			top = next;
+			if (searchDown && !next.getType().isAir()) break;
+		}
+		return top.getType().isAir() || top.getY() < top.getWorld().getMinHeight() + 2
+				|| top.getY() >= top.getWorld().getMaxHeight() - 3 ? null : top;
+	}
+
 	private boolean commitChange() {
 		if (paid) return true;
 		paid = com.projectsevenhavens.ability.util.Stamina.spend(this, false);
@@ -597,7 +632,7 @@ public class LavaFlow extends LavaAbility {
 		final ArrayList<Block> list = getAdjacentBlocks(loc);
 		for (int i = 0; i < list.size(); i++) {
 			final Block block = list.get(i);
-			if (!isLava(block)) {
+			if (loadedBlock(block.getLocation()) == null || !isLava(block)) {
 				list.remove(i);
 				i--;
 			}
