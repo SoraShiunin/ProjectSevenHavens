@@ -88,3 +88,9 @@ Scale can permanently grow or shrink ordinary mobs (0.5x to 2x), one step per hi
 
 - Tornado follows the selected Tornado2 behavior for the 20-tick ramp, wider funnel at its base, inward spiral and upward carry. Standing close to the base lifts the caster vertically rather than pushing them toward their crosshair. Kept configured dimensions, steering and the Bukkit protection and ceiling checks; kept the native eligible-projectile filter and visuals.
 - No roster changes, build, test, or deployment.
+
+## Wave 15: existing earth abilities
+
+- EarthArmor: selected Wilds timing for armor expiry and wall recovery now follows game ticks while honoring existing millisecond config. The wall rejects footprints outside loaded terrain before charging stamina. Preserved the finite shield, two-block formation, wall lease, and sneak-punch dismissal.
+- Extraction: selected original metal/quartz and golem-nugget behavior is already present; keep the native inventory/terrain journal and permission hooks.
+- No roster changes, build, test, or deployment.

@@ -58,7 +58,7 @@ public class EarthArmor extends EarthAbility {
 	private int maxGoldHearts;
 	private TempArmor armor;
 	private final java.util.Set<TempBlock> walls = new java.util.HashSet<>();
-	private long nextWall;
+	private long nextWallTick;
 	private org.bukkit.block.data.BlockData wallData;
 
 	public EarthArmor(final Player player) {
@@ -240,9 +240,7 @@ public class EarthArmor extends EarthAbility {
 			return;
 		}
 
-		if (System.currentTimeMillis() - this.getStartTime() > this.maxDuration) {
-			this.player.getLocation().getWorld().playSound(this.player.getLocation(), Sound.BLOCK_STONE_BREAK, 2, 1);
-			this.player.getLocation().getWorld().playSound(this.player.getLocation(), Sound.BLOCK_STONE_BREAK, 2, 1);
+		if (getRunningTicks() >= ticksForMillis(this.maxDuration)) {
 			this.player.getLocation().getWorld().playSound(this.player.getLocation(), Sound.BLOCK_STONE_BREAK, 2, 1);
 
 			this.player.getWorld().spawnParticle(Particle.BLOCK, this.player.getEyeLocation(), 8, 0.1, 0.1, 0.1, 0, this.headMaterial.createBlockData(), true);
@@ -603,14 +601,24 @@ public class EarthArmor extends EarthAbility {
 		return 0x7d7d7d; //Stone
 	}
 
+	private static long ticksForMillis(long millis) {
+		return millis <= 0 ? 0 : 1 + (millis - 1) / 50;
+	}
+
 	private void raiseWall() {
-		if (System.currentTimeMillis() < nextWall) return;
+		if (getRunningTicks() < nextWallTick) return;
 		Vector forward = player.getLocation().getDirection();
 		int dx = Math.abs(forward.getX()) > Math.abs(forward.getZ()) ? (forward.getX() < 0 ? -1 : 1) : 0;
 		int dz = dx == 0 ? (forward.getZ() < 0 ? -1 : 1) : 0;
 		var cells = new java.util.ArrayList<Block>();
+		Location feet = player.getLocation();
+		var world = feet.getWorld();
+		if (feet.getBlockY() - 1 < world.getMinHeight() || feet.getBlockY() + 1 >= world.getMaxHeight()) return;
 		for (int side = -1; side <= 1; side++) {
-			Block base = player.getLocation().getBlock().getRelative(dx*2 + dz*side, -1, dz*2 - dx*side);
+			int x = feet.getBlockX() + dx * 2 + dz * side;
+			int z = feet.getBlockZ() + dz * 2 - dx * side;
+			if (!world.isChunkLoaded(x >> 4, z >> 4)) return;
+			Block base = world.getBlockAt(x, feet.getBlockY() - 1, z);
 			if (!isEarthbendable(base) || TempBlock.isTempBlock(base) || GeneralMethods.isRegionProtectedFromBuild(this, base.getLocation())) return;
 			for (int y = 1; y <= 2; y++) {
 				Block cell = base.getRelative(0, y, 0);
@@ -637,7 +645,7 @@ public class EarthArmor extends EarthAbility {
         } finally {
             if (!complete) for (TempBlock wall : installed.reversed()) wall.revertBlock();
         }
-        nextWall = System.currentTimeMillis() + getConfig().getLong("Abilities.Earth.EarthArmor.WallCooldown", 1500);
+        nextWallTick = getRunningTicks() + ticksForMillis(getConfig().getLong("Abilities.Earth.EarthArmor.WallCooldown", 1500));
 		player.getWorld().playSound(player.getLocation(), Sound.BLOCK_STONE_PLACE, .8f, .7f);
 	}
 
