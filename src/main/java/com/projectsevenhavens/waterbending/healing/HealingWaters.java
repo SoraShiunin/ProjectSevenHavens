@@ -226,39 +226,21 @@ public class HealingWaters extends HealingAbility {
 				.min(java.util.Comparator.comparingDouble(b -> b.getLocation().distanceSquared(player.getLocation()))).orElse(null);
 	}
 
-	private void heal(Player player) {
-		if (target == null) giveHP(player);
-		else giveHP(target);
-	}
-
-	private void giveHP(final Player player) {
-		if (!player.isDead() && player.getHealth() < player.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH).getValue()) {
-			this.applyHealing(player);
-		} else {
-			this.healing = false;
+	private void heal(Player caster) {
+		LivingEntity recipient = target == null ? caster : target;
+		if (recipient.isDead() || !recipient.isValid() || RegionProtection.isRegionProtected(this, recipient.getLocation())) {
+			releaseRecipient();
+			healing = false;
+			return;
 		}
 
-		for (final PotionEffect effect : player.getActivePotionEffects()) {
-			if (isNegativeEffect(effect.getType())) {
-				if ((effect.getType() == PotionEffectType.BLINDNESS) && Smokescreen.getBlindedTimes().containsKey(player.getName())) {
-					return;
-				}
-				player.removePotionEffect(effect.getType());
-			}
-		}
-	}
-
-	private void giveHP(final LivingEntity livingEntity) {
-		if (!livingEntity.isDead() && livingEntity.getHealth() < livingEntity.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH).getValue()) {
-			this.applyHealing(livingEntity);
-		} else {
-			this.healing = false;
-		}
-
-		for (final PotionEffect effect : livingEntity.getActivePotionEffects()) {
-			if (ElementalAbility.isNegativeEffect(effect.getType())) {
-				livingEntity.removePotionEffect(effect.getType());
-			}
+		// Maintain the channel even at full health; a healing recipient can take damage between pulses.
+		applyHealing(recipient);
+		for (PotionEffect effect : recipient.getActivePotionEffects()) {
+			if (!ElementalAbility.isNegativeEffect(effect.getType())) continue;
+			if (PotionEffectType.BLINDNESS.equals(effect.getType()) && recipient instanceof Player affected
+					&& Smokescreen.getBlindedTimes().containsKey(affected.getName())) continue;
+			recipient.removePotionEffect(effect.getType());
 		}
 	}
 

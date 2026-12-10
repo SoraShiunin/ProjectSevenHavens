@@ -152,3 +152,8 @@ Scale can permanently grow or shrink ordinary mobs (0.5x to 2x), one step per hi
 
 - The selected LightBeam and DarkBeam now sweep for terrain and shield defenses, require a clear line to each target, and ignore released, offline, or empty opposing beams during clashes. DarkBeam dispels only when damage lands, rather than stripping effects on an immune or cancelled hit. Kept native range, controls, damage settings, and clash presentation.
 - No roster changes, build, test, or deployment.
+
+## Wave 27: existing HealingWaters
+
+- HealingWaters maintains its owned regeneration on the current recipient even at full health, like the selected Wilds session. Its cleanse uses the same permission and protection rules for the caster and someone they target; active Smokescreen blindness is preserved without skipping other harmful effects. Kept natural and portable water rules, cost, existing effect ownership and configurable pulse timing. Did not add a Rainbending reserve producer.
+- No roster changes, build, test, or deployment.
