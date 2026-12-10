@@ -312,7 +312,8 @@ public class BendingPlayer extends OfflineBendingPlayer {
 			return false;
 		} else if (!this.player.hasPermission("bending.ability." + ability.getName())) {
 			return false;
-		} else if (!this.hasElement(ability.getElement()) && !(ability instanceof AvatarAbility avatarAbility && !avatarAbility.requireAvatar())) {
+		} else if (!this.hasElement(ability.getElement()) && !(ability instanceof AvatarAbility avatarAbility && !avatarAbility.requireAvatar())
+                && !com.projectsevenhavens.spirit.ability.spirit.combo.TrueConnections.lendsElement(this.player, ability)) {
 			return false;
 		} else if (ability.getElement() instanceof SubElement subElement) {
             if (subElement instanceof MultiSubElement multiSubElement) {

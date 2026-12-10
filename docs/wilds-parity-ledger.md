@@ -59,3 +59,5 @@ Scale can permanently grow or shrink ordinary mobs (0.5x to 2x), one step per hi
 ## Wave 6: LightForm
 
 - Implemented the selected LightFormSession in the Bukkit candidate: four independently returning fragments and the seven hotbar modes, with saved binds untouched, stamina and recovery controls, bounded native shot collision, and caster effect cleanup. Uses protected particle visuals in place of Wilds display entities, Bukkit potion effects, and native healing/damage events. This source increment was not built or tested at the owner's request.
+
+- TrueConnections: source-ported the automatic two-link condition. Both charged tethers must reach the same live recipient (their owners need not be the same, like the current Wilds registry). Only basic active moves the recipient already has server permission for can pass the temporary element check; no stored element, permission, spectator override, or subelement is granted. Native checks still decide whether the move can run. Primal avatars still need separate merge and precedence work. No build or test run per owner.

@@ -73,6 +73,20 @@ public abstract class TetherAbility extends SpiritAbility {
     protected boolean isAreaTether() { return false; }
     protected boolean sharesEffects() { return true; }
     protected boolean sharesHealth() { return false; }
+    public static boolean hasChargedTether(String name, Player recipient) {
+        if (recipient == null || !recipient.isOnline() || recipient.isDead() || recipient.hasMetadata("NPC")) return false;
+        for (TetherAbility tether : ACTIVE.values()) {
+            if (!name.equals(tether.getName()) || !tether.charged || tether.cleaned
+                    || !tether.player.isOnline() || tether.player.isDead() || tether.player.hasMetadata("NPC")
+                    || !tether.bPlayer.canBendIgnoreBindsCooldowns(tether)
+                    || GeneralMethods.isRegionProtectedFromBuild(tether, tether.player.getLocation())
+                    || !recipient.getWorld().equals(tether.player.getWorld())
+                    || recipient.getLocation().distanceSquared(tether.player.getLocation()) > tether.range * tether.range
+                    || !tether.eligible(recipient)) continue;
+            for (Link link : tether.links) if (link.target.getUniqueId().equals(recipient.getUniqueId())) return true;
+        }
+        return false;
+    }
     public static Set<UUID> connectedPlayers(String name) {
         Set<UUID> result = new HashSet<>();
         for (TetherAbility tether : ACTIVE.values()) {

@@ -621,6 +621,13 @@ public class Config {
         config.addDefault("Abilities.Spirits.LightSpirit.Combo.RadiantCorruption.playerDamage", 0);
         config.addDefault("Abilities.Spirits.LightSpirit.Combo.RadiantCorruption.radiantcorruptionMobDamage", 1);
 
+        config.addDefault("Language.Abilities.Spirit.Combo.TrueConnections.Description", "A companion with both a charged LightTether and DarkTether can use permitted basic air, water, earth and fire abilities while both links remain active.");
+        config.addDefault("Language.Abilities.Spirit.Combo.TrueConnections.Instructions", "Connect LightTether and DarkTether to the same companion. This activates automatically; no extra input is needed.");
+        config.addDefault("Abilities.Spirits.Neutral.Combo.TrueConnections.Enabled", true);
+        config.addDefault("Abilities.Spirits.Neutral.Combo.TrueConnections.Lend.Air", true);
+        config.addDefault("Abilities.Spirits.Neutral.Combo.TrueConnections.Lend.Water", true);
+        config.addDefault("Abilities.Spirits.Neutral.Combo.TrueConnections.Lend.Earth", true);
+        config.addDefault("Abilities.Spirits.Neutral.Combo.TrueConnections.Lend.Fire", true);
         config.addDefault("Abilities.Spirits.Neutral.Combo.Levitation.Enabled", true);
         config.addDefault("Abilities.Spirits.Neutral.Combo.Levitation.Cooldown", 5000);
         config.addDefault("Abilities.Spirits.Neutral.Combo.Levitation.Duration", 4000);

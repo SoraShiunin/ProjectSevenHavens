@@ -337,6 +337,7 @@ permissions:
       bending.ability.Float2: true
       bending.ability.Agility2: true
       bending.ability.SelfScale: true
+      bending.ability.TrueConnections: true
       bending.ability.Scale: true
       bending.ability.float: true
   bending.lightspirit:
