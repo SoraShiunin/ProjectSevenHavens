@@ -224,3 +224,8 @@ Scale can permanently grow or shrink ordinary mobs (0.5x to 2x), one step per hi
 
 - EarthDome and EarthDomeOthers already use the selected two staggered rings, exposed ground and the existing shared cooldown. Their shared ring builder now rejects unloaded candidate columns before block lookup and bounds height and source depth to the world limits. Existing safe-shift validation, permissions, live combo IDs and stamina handling stay in place.
 - SandBlast, SandBlast2, EarthLine and EarthShard were not present in the frozen roster and were not added. No builds, tests, or deployments.
+
+## Wave 41: existing FireShield
+
+- The selected FireShield already has the eye-centered sphere and forward disc, fire-only blocking, visible ignition and drying. Bounded the target scan and aligned terrain drying with the loaded spherical footprint. Shield interception now skips protected or unloaded centers. Preserved native gestures, ignite setting, cooldown and FireShield2 exclusion.
+- No roster changes, build, test, or deployment.
