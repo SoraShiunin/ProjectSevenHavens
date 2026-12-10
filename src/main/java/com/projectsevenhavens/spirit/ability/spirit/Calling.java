@@ -5,7 +5,6 @@ import java.util.List;
 import java.util.Random;
 
 import org.bukkit.Particle;
-import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Sound;
@@ -15,13 +14,9 @@ import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Mob;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
-import org.bukkit.potion.PotionEffect;
-import org.bukkit.potion.PotionEffectType;
 
 import com.projectsevenhavens.GeneralMethods;
-import com.projectsevenhavens.ProjectSevenHavens;
 import com.projectsevenhavens.attribute.Attribute;
-import com.projectsevenhavens.command.Commands;
 
 import com.projectsevenhavens.spirit.utilities.Methods;
 import com.projectsevenhavens.spirit.SpiritModule;
@@ -43,7 +38,8 @@ public class Calling extends SpiritAbility {
 	private long selfDamage;
 	private Entity target;
 	public Entity SpiritSummon;
-	private long time;
+	private int openedAt;
+    private LivingEntity focus;
 	private final List<org.bukkit.entity.BlockDisplay> rim = new ArrayList<>();
 	private int portalTicks;
 	private boolean opened;
@@ -61,8 +57,8 @@ public class Calling extends SpiritAbility {
 	
 	public Calling(Player player) {
 		super(player);
-		time = System.currentTimeMillis();
-		if (!this.bPlayer.canBend(this)) {
+		
+		if (bPlayer == null || !bPlayer.canBend(this) || hasAbility(player, Calling.class)) {
 			return;
 		}
 		this.target = player;
@@ -83,38 +79,62 @@ public class Calling extends SpiritAbility {
 		
         amount = Math.clamp(amount, 0, 16);
         if (amount == 0 || !Double.isFinite(selfDamage) || selfDamage < 0
-                || player.getHealth() < selfDamage + 1 || !player.isSneaking() || !origin.getBlock().isPassable()) return;
+                || player.getHealth() - selfDamage < 2 || !player.isSneaking() || !origin.getBlock().isPassable()) return;
         Location eye = player.getEyeLocation();
         var route = origin.toVector().subtract(eye.toVector());
         if (route.lengthSquared() > .000001 && player.getWorld().rayTraceBlocks(eye, route, route.length(),
                 org.bukkit.FluidCollisionMode.NEVER, true) != null) return;
         start();
         if (!isStarted() || isRemoved()) return;
+        if (player.getHealth() - selfDamage < 2) { remove(); return; }
         player.setHealth(player.getHealth() - selfDamage);
         origin.getWorld().playSound(player.getLocation(), Sound.ENTITY_EVOKER_CAST_SPELL, 1, 1);
         bPlayer.addCooldown(this);
     }
-	@Override
-	public void progress() {
-		if (!bPlayer.canBendIgnoreBindsCooldowns(this)) {
-			bPlayer.addCooldown(this);
-			remove();
-			return;
-		}
-		
-		if (!player.isOnline() || player.isDead() || !player.getWorld().equals(origin.getWorld())) {
-			remove();
-			return;
-		}
-		
-		if (opened && System.currentTimeMillis() - time >= duration) {
-			remove();
-			return;
-		} else {
-			startCallingloop();
-		}
-		
-	}
+    @Override public void progress() {
+        if (origin == null || !player.isOnline() || player.isDead() || player.getWorld() != origin.getWorld()
+                || !bPlayer.canBendIgnoreBindsCooldowns(this) || !allowed(origin)) { remove(); return; }
+        if (opened && portalTicks - openedAt >= Math.clamp(duration / 50, 1, 1200)) { remove(); return; }
+        startCallingloop();
+    }
+
+    private boolean allowed(Location at) {
+        return at.getWorld() == origin.getWorld() && !GeneralMethods.isRegionProtectedFromBuild(this, at);
+    }
+
+    private boolean clear(Location a, Location b) {
+        var direction = b.toVector().subtract(a.toVector());
+        return direction.lengthSquared() < .000001 || a.getWorld().rayTraceBlocks(a, direction, direction.length(),
+                org.bukkit.FluidCollisionMode.NEVER, true) == null;
+    }
+
+    private Location center(LivingEntity target) { return target.getBoundingBox().getCenter().toLocation(origin.getWorld()); }
+
+    private boolean eligible(LivingEntity target) {
+        if (target == null || !target.isValid() || target.isDead() || target.getWorld() != origin.getWorld()
+                || target.getType() == EntityType.VEX || !Methods.canTargetOpponent(player, target, this)) return false;
+        Location eye = player.getEyeLocation(), at = center(target);
+        double radius = Math.clamp(attackRadius, 1, 32);
+        return (attackYRadius == 9 || Math.abs(eye.getY() - at.getY()) <= Math.clamp(attackYRadius, 1, 32))
+                && at.distanceSquared(eye) <= radius * radius && allowed(at) && clear(eye, at);
+    }
+
+    private LivingEntity chooseFocus() {
+        LivingEntity best = null;
+        double score = Double.POSITIVE_INFINITY;
+        Location eye = player.getEyeLocation();
+        var facing = eye.getDirection();
+        int range = Math.clamp(attackRadius, 1, 32);
+        for (Entity candidate : eye.getWorld().getNearbyEntities(eye, range, range, range)) {
+            if (!(candidate instanceof LivingEntity living) || !eligible(living)) continue;
+            var offset = center(living).toVector().subtract(eye.toVector());
+            double distance = offset.length();
+            if (distance <= .001) continue;
+            double current = distance + (1 - facing.dot(offset.multiply(1 / distance))) * 3;
+            if (current < score) { best = living; score = current; }
+        }
+        return best;
+    }
 
 	private void startCallingloop() {
 		if (GeneralMethods.isRegionProtectedFromBuild(player, "Calling", origin)) {
@@ -139,46 +159,50 @@ public class Calling extends SpiritAbility {
 		if (portalTicks < 15) return;
 		if (!opened) {
 			opened = true;
-			time = System.currentTimeMillis();
-			player.addPotionEffect(new PotionEffect(PotionEffectType.GLOWING, 15, 1));
+			
+            openedAt = portalTicks;
 			for (int i = 0; i < amount; i++) {
 				double angle = i * Math.PI * 2 / amount;
 				Location at = origin.clone().add(.6 * Math.cos(angle), 0, .6 * Math.sin(angle));
-				if (!at.getBlock().isPassable() || GeneralMethods.isRegionProtectedFromBuild(this, at)) continue;
-				Mob spirit = (Mob) at.getWorld().spawnEntity(at, EntityType.VEX);
+				if (!at.getBlock().isPassable() || at.getBlock().isLiquid() || !allowed(at) || !clear(origin, at)) continue;
+				Mob spirit = at.getWorld().spawn(at, org.bukkit.entity.Vex.class, vex -> {
+                    vex.setAI(false); vex.setGravity(false); vex.setCollidable(false); vex.setPersistent(false);
+                });
+                if (!spirit.isValid()) continue;
 				SpiritSummon = spirit;
 				entities.add(spirit);
 				spirit.setPersistent(false);
 				spirit.setCustomName(ChatColor.AQUA + "" + ChatColor.BOLD + NeutralSpiritNames[rand.nextInt(NeutralSpiritNames.length)]);
 				spirit.getEquipment().setItemInMainHand(new ItemStack(Material.AIR));
-				spirit.addPotionEffect(new PotionEffect(PotionEffectType.STRENGTH, (int)Math.clamp(duration / 50, 1, Integer.MAX_VALUE), Math.clamp(spiritDamage, 0, 255)));
 				at.getWorld().playSound(at, Sound.ENTITY_ENDERMAN_TELEPORT, 1F, .5F);
 				Methods.spawnParticle(Particle.NAUTILUS, at, 2, .2F, .2F, .2F, .2F);
 			}
 		}
-		entities.removeIf(entity -> !entity.isValid());
+		entities.removeIf(entity -> !entity.isValid() || entity.isDead());
 		if (entities.isEmpty()) { remove(); return; }
 		if (portalTicks % 4 == 0) Methods.spawnParticle(Particle.REVERSE_PORTAL, origin, 5, .5F, .5F, .5F, 0);
-        if ((portalTicks - 15) % 20 != 0) return;
-        double horizontal = Math.clamp(attackRadius, 0, 48);
-        double vertical = Math.clamp(attackYRadius, 0, 32);
-        var candidates = player.getNearbyEntities(horizontal, vertical, horizontal);
+        if (portalTicks % 4 == 0 || !eligible(focus)) focus = chooseFocus();
         for (Entity entity : entities) {
             Mob spirit = (Mob) entity;
-            LivingEntity nearest = null;
-            double distance = Double.POSITIVE_INFINITY;
-            for (Entity candidate : candidates) {
-                if (!(candidate instanceof LivingEntity living) || living.getType() == EntityType.VEX
-                        || !Methods.canTargetOpponent(player, living, this)) continue;
-                double fromSummon = spirit.getLocation().distanceSquared(living.getLocation());
-                if (fromSummon < distance) {
-                    distance = fromSummon;
-                    nearest = living;
-                }
+            Location from = spirit.getLocation();
+            if (!allowed(from)) { spirit.remove(); continue; }
+            Location to = focus == null ? origin : center(focus);
+            var delta = to.toVector().subtract(from.toVector());
+            double distance = delta.length();
+            if (distance > 1.4) {
+                var velocity = delta.multiply(Math.min(.27, distance - 1.4) / distance);
+                Location next = from.clone().add(velocity);
+                if (allowed(next) && clear(from, next) && next.getBlock().isPassable()) spirit.setVelocity(velocity);
+                else spirit.setVelocity(new org.bukkit.util.Vector());
+            } else {
+                spirit.setVelocity(new org.bukkit.util.Vector());
+                if (focus != null && portalTicks % 20 == 0 && clear(from, to)
+                        && !com.projectsevenhavens.airbending.AirShield.blocksAttack(this, from, to))
+                    strike(focus, Math.clamp(3 + 3.0 * spiritDamage, 0, 20));
             }
-            spirit.setTarget(nearest);
         }
     }
+
 	@Override
 	public void remove() {
 		super.remove();
@@ -195,13 +219,16 @@ public class Calling extends SpiritAbility {
 	}
 	
 	@Override
+    public boolean isEnabled() { return SpiritModule.getConfig().getBoolean("Abilities.Spirits.Neutral.Calling.Enabled", true); }
+
+    @Override
 	public String getName() {
 		return "Calling";
 	}
 
 	@Override
 	public Location getLocation() {
-		return this.target != null ? this.target.getLocation() : null;
+		return origin;
 	}
 
 	@Override
@@ -229,7 +256,7 @@ public class Calling extends SpiritAbility {
 
 	public void strike(Entity victim, double damage) {
         if (!(victim instanceof LivingEntity living) || !player.isOnline() || player.isDead()
-                || living.getType() == EntityType.VEX || !Methods.canTargetOpponent(player, living, this)) return;
+                || !eligible(living)) return;
 		com.projectsevenhavens.util.DamageHandler.damageEntity(living, player, damage, this);
 	}
 
