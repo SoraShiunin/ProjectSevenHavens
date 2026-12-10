@@ -1,12 +1,8 @@
 package com.projectsevenhavens.spirit;
 
-import java.io.File;
-import java.io.IOException;
 
 import org.bukkit.Bukkit;
-import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.FileConfiguration;
-import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.plugin.java.JavaPlugin;
 
 import com.projectsevenhavens.ProjectSevenHavens;
@@ -32,8 +28,7 @@ import com.projectsevenhavens.spirit.utilities.versionadapter.ParticleAdapterFac
 public final class SpiritModule {
     public static JavaPlugin plugin;
 
-    private static File configFile;
-    private static FileConfiguration config;
+    private static com.projectsevenhavens.configuration.Config settings;
     private static ParticleAdapter particleAdapter;
     private static Runnable unregisterPlaceholder;
 
@@ -41,40 +36,22 @@ public final class SpiritModule {
 
     public static void initialize(JavaPlugin owner) {
         plugin = owner;
-        configFile = new File(owner.getDataFolder(), "spirits.yml");
+        settings = new com.projectsevenhavens.configuration.Config(com.projectsevenhavens.configuration.ConfigManager.defaultConfig, "Spirits");
         particleAdapter = new ParticleAdapterFactory().getAdapter();
         reloadConfig();
     }
 
     public static void reloadConfig() {
-        File legacy = new File(plugin.getDataFolder().getParentFile(), "Spirits/config.yml");
-        File input = configFile.isFile() ? configFile : legacy;
-        var loaded = new YamlConfiguration();
-        if (input.isFile()) {
-            try {
-                loaded.load(input);
-            } catch (IOException | InvalidConfigurationException ex) {
-                plugin.getLogger().warning("Could not read " + input + ": " + ex.getMessage());
-                if (config != null) return;
-                config = loaded;
-                new Config(false);
-                return;
-            }
-        }
-        config = loaded;
+        settings.reload();
         new Config();
     }
 
     public static FileConfiguration getConfig() {
-        return config;
+        return settings.get();
     }
 
     public static void saveConfig() {
-        try {
-            config.save(configFile);
-        } catch (IOException ex) {
-            plugin.getLogger().warning("Could not save " + configFile + ": " + ex.getMessage());
-        }
+        settings.save();
     }
 
     public static JavaPlugin getInstance() {

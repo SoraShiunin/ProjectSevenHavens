@@ -1,17 +1,12 @@
 package com.projectsevenhavens.configuration;
 
-import java.io.IOException;
-import java.io.InputStreamReader;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
-import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.configuration.file.YamlConfiguration;
 
-import com.projectsevenhavens.ProjectSevenHavens;
 
 final class AbilityDefaultMigration {
 	private static final String VERSION_KEY = "ConfigVersion.AbilityDefaults";
@@ -56,14 +51,6 @@ final class AbilityDefaultMigration {
 	}
 
 	private static YamlConfiguration load(String resource) {
-		var stream = ProjectSevenHavens.plugin.getResource(resource);
-		if (stream == null) throw new IllegalStateException("Missing ability defaults resource " + resource);
-		try (var reader = new InputStreamReader(stream, StandardCharsets.UTF_8)) {
-			var config = new YamlConfiguration();
-			config.load(reader);
-			return config;
-		} catch (IOException | InvalidConfigurationException error) {
-			throw new IllegalStateException("Could not load ability defaults from " + resource, error);
-		}
+		return BundledDefaults.load(resource);
 	}
 }

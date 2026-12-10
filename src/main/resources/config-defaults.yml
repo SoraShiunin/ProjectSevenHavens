@@ -1,0 +1,2112 @@
+# Bundled defaults and historical fixtures, not a generated server config.
+air-avatar-defaults:
+  # Reference defaults for existing Air abilities in config.yml.
+  # Keep Bukkit durations in milliseconds, except the Suffocate pulse intervals.
+  Abilities.Air.Passive.Factor: 0.3
+
+  Abilities.Air.AirBlast.Range: 10.0
+  Abilities.Air.AirBlast.SelectRange: 12.0
+  Abilities.Air.AirBlast.Speed: 14.0
+  Abilities.Air.AirBlast.Radius: 2.0
+  Abilities.Air.AirBlast.Particles: 2
+  Abilities.Air.AirBlast.SelectParticles: 1
+  Abilities.Air.AirBlast.Push.Entities: 1.4
+  Abilities.Air.AirBlast.Push.Self: 1.6
+  Abilities.Air.AirBlast.Damage: 0.0
+  Abilities.Air.AirBlast.WallDamage: true
+  Abilities.Air.AirBlast.WallDamageBarriers: true
+  Abilities.Air.AirBlast.WallDamageMinimumDistance: 5.0
+  Abilities.Air.AirBlast.WallDamageCap: 90.0
+  Abilities.Air.AirBlast.WallDamagePerBlock: 1.0
+  Abilities.Air.AirBlast.WallImpactTicks: 40
+  Abilities.Air.AirBlast.CanCoolLava: true
+  Abilities.Air.AirBlast.CanOpenDoors: true
+  Abilities.Air.AirBlast.CanFlickLevers: true
+  Abilities.Air.AirBlast.CanPressButtons: true
+  Abilities.Air.AirBlast.CoolingTicks: 60
+  Abilities.Air.AirBlast.Cooldown: 500
+
+  Abilities.Air.AirBreath.Range: 6.0
+  Abilities.Air.AirBreath.Duration: 1000
+  Abilities.Air.AirBreath.LaunchPower: 1.4
+  Abilities.Air.AirBreath.BeamParticles: 3
+  Abilities.Air.AirBreath.Knockback: 1.5
+  Abilities.Air.AirBreath.PlayerDamage: 1.0
+  Abilities.Air.AirBreath.MobDamage: 2.0
+  Abilities.Air.AirBreath.TempBlockRevertTime: 2000
+  Abilities.Air.AirBreath.Cooldown: 1000
+
+  Abilities.Air.AirBurst.ExpandingWave: true
+  Abilities.Air.AirBurst.ChargeTime: 2000
+  Abilities.Air.AirBurst.WaveRadius: 8.0
+  Abilities.Air.AirBurst.Damage: 2.0
+  Abilities.Air.AirBurst.PushFactor: 6.5
+  Abilities.Air.AirBurst.ExpansionSpeed: 0.8
+  Abilities.Air.AirBurst.AngleTheta: 5
+  Abilities.Air.AirBurst.AnglePhi: 12
+  Abilities.Air.AirBurst.ParticlePercentage: 0.01
+  Abilities.Air.AirBurst.SneakParticles: 5
+  Abilities.Air.AirBurst.FallThreshold: 10.0
+  Abilities.Air.AirBurst.Cooldown: 0
+
+  Abilities.Air.AirScooter.ShowSitting: false
+  Abilities.Air.AirScooter.Speed: 0.9
+  Abilities.Air.AirScooter.MaxHeightFromGround: 10.0
+  Abilities.Air.AirScooter.Duration: 0
+  Abilities.Air.AirScooter.Interval: 100
+  Abilities.Air.AirScooter.Cooldown: 1000
+
+  Abilities.Air.AirShield.InitialRadius: 4.0
+  Abilities.Air.AirShield.MaxRadius: 7.0
+  Abilities.Air.AirShield.ExpansionSpeed: 0.3
+  Abilities.Air.AirShield.Push: 0.5
+  Abilities.Air.AirShield.Duration: 120000
+  Abilities.Air.AirShield.Streams: 3
+  Abilities.Air.AirShield.Particles: 15
+  Abilities.Air.AirShield.Speed: 8.0
+  Abilities.Air.AirShield.Cooldown: 1300
+
+  Abilities.Air.AirSpout.Height: 8.0
+  Abilities.Air.AirSpout.ControlledHover: true
+  Abilities.Air.AirSpout.Interval: 100
+  Abilities.Air.AirSpout.Cooldown: 0
+
+  Abilities.Air.AirStream.Range: 40.0
+  Abilities.Air.AirStream.Speed: 0.9
+  Abilities.Air.AirStream.EntityCarry.Duration: 6000
+  Abilities.Air.AirStream.EntityCarry.Height: 14.0
+  Abilities.Air.AirStream.CaptureRadius: 2.8
+  Abilities.Air.AirStream.Cooldown: 2500
+  Abilities.Air.AirStream.Combination: ['AirShield:SNEAK_DOWN', 'AirSuction:LEFT_CLICK', 'AirBlast:LEFT_CLICK']
+
+  Abilities.Air.AirSuction.Range: 12.0
+  Abilities.Air.AirSuction.SelectRange: 10.0
+  Abilities.Air.AirSuction.Speed: 16.0
+  Abilities.Air.AirSuction.Radius: 2.0
+  Abilities.Air.AirSuction.Particles: 6
+  Abilities.Air.AirSuction.SelectParticles: 6
+  Abilities.Air.AirSuction.Push.Others: 1.2
+  Abilities.Air.AirSuction.Push.Self: 1.4
+  Abilities.Air.AirSuction.Damage: 0.0
+  Abilities.Air.AirSuction.WallDamage: true
+  Abilities.Air.AirSuction.WallDamageBarriers: true
+  Abilities.Air.AirSuction.WallDamageMinimumDistance: 5.0
+  Abilities.Air.AirSuction.WallDamageCap: 90.0
+  Abilities.Air.AirSuction.WallDamagePerBlock: 1.0
+  Abilities.Air.AirSuction.WallImpactTicks: 40
+  Abilities.Air.AirSuction.CanOpenDoors: true
+  Abilities.Air.AirSuction.Cooldown: 500
+
+  Abilities.Air.AirSweep.Range: 10.0
+  Abilities.Air.AirSweep.Speed: 6.0
+  Abilities.Air.AirSweep.Radius: 2.0
+  Abilities.Air.AirSweep.Damage: 6.0
+  Abilities.Air.AirSweep.Knockback: 1.5
+  Abilities.Air.AirSweep.WallDamage: true
+  Abilities.Air.AirSweep.WallDamageBarriers: false
+  Abilities.Air.AirSweep.WallDamageMinimumDistance: 5.0
+  Abilities.Air.AirSweep.WallDamageCap: 5.0
+  Abilities.Air.AirSweep.WallDamagePerBlock: 1.0
+  Abilities.Air.AirSweep.WallImpactTicks: 600
+  Abilities.Air.AirSweep.Cooldown: 1500
+  Abilities.Air.AirSweep.Combination: ['AirSwipe:LEFT_CLICK', 'AirSwipe:LEFT_CLICK', 'AirBurst:SNEAK_DOWN', 'AirBurst:LEFT_CLICK']
+
+  Abilities.Air.AirSwipe.Range: 10.0
+  Abilities.Air.AirSwipe.Damage: 1.0
+  Abilities.Air.AirSwipe.MaxChargeTime: 3500
+  Abilities.Air.AirSwipe.Push: 0.5
+  Abilities.Air.AirSwipe.ChargeFactor: 7.0
+  Abilities.Air.AirSwipe.Arc: 16
+  Abilities.Air.AirSwipe.StepSize: 4
+  Abilities.Air.AirSwipe.Speed: 25.0
+  Abilities.Air.AirSwipe.Radius: 2.0
+  Abilities.Air.AirSwipe.Particles: 3
+  Abilities.Air.AirSwipe.Cooldown: 1500
+
+  Abilities.Air.Flight.BaseSpeed: 1.1
+  Abilities.Air.Flight.GlideSpeed: 0.55
+  Abilities.Air.Flight.LevitateSpeed: 0.45
+  Abilities.Air.Flight.SpeedStep: 0.35
+  Abilities.Air.Flight.SpeedLevels: 3
+  Abilities.Air.Flight.Duration: 30000
+  Abilities.Air.Flight.ContactDamage: 2.0
+  Abilities.Air.Flight.Cooldown: 200
+
+  Abilities.Air.Suffocate.ChargeTime: 1500
+  Abilities.Air.Suffocate.InterruptedCooldown: 12000
+  Abilities.Air.Suffocate.Range: 7.0
+  Abilities.Air.Suffocate.Damage: 5.0
+  Abilities.Air.Suffocate.DamageInitialDelay: 2.0
+  Abilities.Air.Suffocate.DamageInterval: 0.5
+  Abilities.Air.Suffocate.SlowPotency: 3
+  Abilities.Air.Suffocate.SlowDelay: 0.5
+  Abilities.Air.Suffocate.SlowInterval: 1.25
+  Abilities.Air.Suffocate.BlindPotentcy: 30
+  Abilities.Air.Suffocate.BlindDelay: 3.0
+  Abilities.Air.Suffocate.BlindInterval: 1.5
+  Abilities.Air.Suffocate.CanBeUsedOnUndeadMobs: true
+  Abilities.Air.Suffocate.RequireConstantAim: true
+  Abilities.Air.Suffocate.RequireConstantAimRadius: 4.0
+  Abilities.Air.Suffocate.AnimationRadius: 2.0
+  Abilities.Air.Suffocate.AnimationParticleAmount: 2
+  Abilities.Air.Suffocate.AnimationSpeed: 2.0
+  Abilities.Air.Suffocate.Cooldown: 4000
+
+  Abilities.Air.Tornado.Range: 13.0
+  Abilities.Air.Tornado.Height: 8.0
+  Abilities.Air.Tornado.Radius: 4.0
+  Abilities.Air.Tornado.Speed: 1.0
+  Abilities.Air.Tornado.PlayerPushFactor: 1.5
+  Abilities.Air.Tornado.NpcPushFactor: 1.0
+  Abilities.Air.Tornado.Duration: 0
+  Abilities.Air.Tornado.Cooldown: 0
+
+  Abilities.Air.Twister.Range: 26.0
+  Abilities.Air.Twister.Speed: 1.0
+  Abilities.Air.Twister.Height: 3.0
+  Abilities.Air.Twister.Radius: 4.5
+  Abilities.Air.Twister.DegreesPerParticle: 7.0
+  Abilities.Air.Twister.HeightPerParticle: 1.25
+  Abilities.Air.Twister.RemoveDelay: 1200
+  Abilities.Air.Twister.Cooldown: 4000
+  Abilities.Air.Twister.Combination: ['AirShield:SNEAK_DOWN', 'AirShield:SNEAK_UP', 'Tornado:SNEAK_DOWN', 'Tornado:LEFT_CLICK']
+
+avatar-defaults:
+  # Reference defaults for the existing ability in avatarstate.yml.
+  AvatarState.Cooldown: 7200000
+  AvatarState.Duration: 480000
+  AvatarState.ScaleCooldownByDuration: false
+  AvatarState.ReferenceAttributeScaling: true
+  AvatarState.PlaySound: true
+  AvatarState.ShowParticles: true
+  AvatarState.GlowEnabled: false
+  AvatarState.Sound.Sound: 'block.beacon.activate'
+  AvatarState.Sound.Volume: 1.0
+  AvatarState.Sound.Pitch: 1.5
+
+  # These legacy options remain configurable. The reference AvatarState is a manual toggle.
+  LowHealth.Enabled: false
+  PotionEffects.Regeneration: 0
+  PotionEffects.Speed: 0
+  PotionEffects.Resistance: 0
+  PotionEffects.Fire_Resistance: 0
+
+earth-chi-defaults:
+  # Existing earth and chi abilities from the independent-platform modules.
+  # Runtime paths use ProjectSevenHavens units, with reference ticks converted to milliseconds
+  # for time-based getters. Stamina remains in stamina.yml.
+
+  Abilities.Earth.Catapult.Cooldown: 800
+  Abilities.Earth.Catapult.StageTimeMult: 5
+  Abilities.Earth.Catapult.Angle: 140
+  Abilities.Earth.Catapult.Speed: 1
+  Abilities.Earth.Catapult.CancelWithAngle: false
+  Abilities.Earth.Catapult.TerrainRevert: 300000
+
+  Abilities.Earth.Collapse.SelectRange: 20
+  Abilities.Earth.Collapse.Radius: 3.5
+  Abilities.Earth.Collapse.Speed: 8
+  Abilities.Earth.Collapse.Column.Height: 6
+  Abilities.Earth.Collapse.Column.Cooldown: 500
+  Abilities.Earth.Collapse.Wall.Height: 2
+  Abilities.Earth.Collapse.Wall.Cooldown: 500
+
+  Abilities.Earth.Passive.Duration: 1500
+
+  Abilities.Earth.Metal.Passive.FerroControl.Range: 5
+  Abilities.Earth.Metal.Passive.FerroControl.Cooldown: 200
+
+  Abilities.Earth.EarthArmor.SelectRange: 5
+  Abilities.Earth.EarthArmor.GoldHearts: 4
+  Abilities.Earth.EarthArmor.FormationSpeed: 0.5
+  Abilities.Earth.EarthArmor.MaxDuration: 20500
+  Abilities.Earth.EarthArmor.Cooldown: 7000
+  Abilities.Earth.EarthArmor.EarthReduction: 0.2
+  Abilities.Earth.EarthArmor.MetalReduction: 0.4
+  Abilities.Earth.EarthArmor.WallDuration: 3000
+  Abilities.Earth.EarthArmor.WallCooldown: 1500
+
+  Abilities.Earth.EarthBlast.HoveringSource: true
+  Abilities.Earth.EarthBlast.BlockDisplays: true
+  Abilities.Earth.EarthBlast.SelectRange: 10
+  Abilities.Earth.EarthBlast.Range: 30
+  Abilities.Earth.EarthBlast.Speed: 10
+  Abilities.Earth.EarthBlast.CollisionRadius: 1
+  Abilities.Earth.EarthBlast.Damage: 3.5
+  Abilities.Earth.EarthBlast.MetalDamageMultiplier: 1.25
+  Abilities.Earth.EarthBlast.LavaDamageMultiplier: 1
+  Abilities.Earth.EarthBlast.LavaBurnTicks: 40
+  Abilities.Earth.EarthBlast.Push: 0.2
+  Abilities.Earth.EarthBlast.Cooldown: 500
+
+  Abilities.Earth.EarthDome.Radius: 2
+  Abilities.Earth.EarthDome.Height: 5
+  Abilities.Earth.EarthDome.Range: 14
+  Abilities.Earth.EarthDome.Speed: 10
+  Abilities.Earth.EarthDome.Cooldown: 1500
+  Abilities.Earth.EarthDome.Combination.Self: ["RaiseEarth:RIGHT_CLICK_BLOCK","Shockwave:RIGHT_CLICK_BLOCK"]
+  Abilities.Earth.EarthDome.Combination.Others: ["RaiseEarth:RIGHT_CLICK_BLOCK","Shockwave:LEFT_CLICK"]
+
+  Abilities.Earth.EarthGrab.Range: 14
+  Abilities.Earth.EarthGrab.Cooldown: 2000
+  Abilities.Earth.EarthGrab.TrapHP: 2
+  Abilities.Earth.EarthGrab.TrapHitInterval: 400
+  Abilities.Earth.EarthGrab.DamageThreshold: 4
+  Abilities.Earth.EarthGrab.DragSpeed: 0.8
+  Abilities.Earth.EarthGrab.SlowTicks: 60
+  Abilities.Earth.EarthGrab.UseMovementTrap: false
+
+  Abilities.Earth.EarthPillars.Radius: 9
+  Abilities.Earth.EarthPillars.Damage.Enabled: true
+  Abilities.Earth.EarthPillars.Damage.Value: 4
+  Abilities.Earth.EarthPillars.Knockup: 1
+  Abilities.Earth.EarthPillars.FallThreshold: 6
+  Abilities.Earth.EarthPillars.Cooldown: 1500
+  Abilities.Earth.EarthPillars.Duration: 300000
+  Abilities.Earth.EarthPillars.Combination: ["Shockwave:SNEAK_DOWN","Shockwave:SNEAK_UP","Shockwave:SNEAK_DOWN","Catapult:SNEAK_UP"]
+
+  Abilities.Earth.EarthSmash.SelectRange: 12
+  Abilities.Earth.EarthSmash.ChargeTime: 500
+  Abilities.Earth.EarthSmash.Duration: 300000
+  Abilities.Earth.EarthSmash.Cooldown: 1000
+  Abilities.Earth.EarthSmash.LiftAnimationInterval: 50
+  Abilities.Earth.EarthSmash.Shoot.AnimationInterval: 50
+  Abilities.Earth.EarthSmash.Flight.AnimationInterval: 0
+  Abilities.Earth.EarthSmash.Grab.Enabled: true
+  Abilities.Earth.EarthSmash.Grab.Range: 20
+  Abilities.Earth.EarthSmash.Grab.DetectionRadius: 1.5
+  Abilities.Earth.EarthSmash.Flight.Enabled: true
+  Abilities.Earth.EarthSmash.Flight.Speed: 1
+  Abilities.Earth.EarthSmash.Flight.Duration: 300000
+  Abilities.Earth.EarthSmash.Flight.DetectionRadius: 3.5
+  Abilities.Earth.EarthSmash.Shoot.Range: 32
+  Abilities.Earth.EarthSmash.MinimumDamage: 2
+  Abilities.Earth.EarthSmash.MaximumDamage: 5
+  Abilities.Earth.EarthSmash.Knockback: 1.8
+  Abilities.Earth.EarthSmash.Knockup: 0.15
+  Abilities.Earth.EarthSmash.Lift.Knockup: 1.1
+  Abilities.Earth.EarthSmash.Lift.Range: 3.5
+  Abilities.Earth.EarthSmash.Shoot.CollisionRadius: 2
+  Abilities.Earth.EarthSmash.RequiredBendableBlocks: 8
+  Abilities.Earth.EarthSmash.MaxBlocksToPassThrough: 2
+
+  Abilities.Earth.EarthTunnel.Range: 10
+  Abilities.Earth.EarthTunnel.Radius: 0.25
+  Abilities.Earth.EarthTunnel.MaxRadius: 1
+  Abilities.Earth.EarthTunnel.Interval: 50
+  Abilities.Earth.EarthTunnel.BlocksPerInterval: 1
+  Abilities.Earth.EarthTunnel.Revert: true
+  Abilities.Earth.EarthTunnel.RevertCheckTime: 300000
+  Abilities.Earth.EarthTunnel.Cooldown: 0
+  Abilities.Earth.EarthTunnel.BurstCooldown: 150
+  Abilities.Earth.EarthTunnel.DropLootIfNotRevert: false
+
+  Abilities.Earth.Extraction.SelectRange: 6
+  Abilities.Earth.Extraction.Cooldown: 250
+  Abilities.Earth.Extraction.DoubleLootChance: 100
+  Abilities.Earth.Extraction.TripleLootChance: 80
+  Abilities.Earth.Extraction.IronGolem.Damage: 4
+  Abilities.Earth.Extraction.IronGolem.Drops: 1
+
+  Abilities.Earth.LavaFlow.ClickRange: 10
+  Abilities.Earth.LavaFlow.ShiftRadius: 15
+  Abilities.Earth.LavaFlow.ShiftPlatformRadius: 1
+  Abilities.Earth.LavaFlow.ClickRadius: 3
+  Abilities.Earth.LavaFlow.ShiftFlowSpeed: 0.008
+  Abilities.Earth.LavaFlow.ShiftRemoveSpeed: 0.7
+  Abilities.Earth.LavaFlow.ClickLavaCreateSpeed: 0.3
+  Abilities.Earth.LavaFlow.ClickLandCreateSpeed: 0.8
+  Abilities.Earth.LavaFlow.ClickLavaStartDelay: 1500
+  Abilities.Earth.LavaFlow.ClickLandStartDelay: 0
+  Abilities.Earth.LavaFlow.ClickLavaCleanupDelay: 15500
+  Abilities.Earth.LavaFlow.ClickLandCleanupDelay: 5000
+  Abilities.Earth.LavaFlow.ShiftCleanupDelay: 10000
+  Abilities.Earth.LavaFlow.UpwardFlow: 2
+  Abilities.Earth.LavaFlow.DownwardFlow: 4
+  Abilities.Earth.LavaFlow.ParticleDensity: 0.01
+  Abilities.Earth.LavaFlow.AllowNaturalFlow: false
+  Abilities.Earth.LavaFlow.ShiftCooldown: 10000
+  Abilities.Earth.LavaFlow.ClickLavaCooldown: 2000
+  Abilities.Earth.LavaFlow.ClickLandCooldown: 2000
+  Abilities.Earth.LavaFlow.LavaDamage: 4
+  Abilities.Earth.LavaFlow.RevertMaterial: "COAL_ORE"
+
+  Abilities.Earth.MetalClips.Range: 10
+  Abilities.Earth.MetalClips.Damage: 2
+  Abilities.Earth.MetalClips.Duration: 3000
+  Abilities.Earth.MetalClips.Cooldown: 3500
+  Abilities.Earth.MetalClips.Shoot.Speed: 1.2
+  Abilities.Earth.MetalClips.Shoot.Cooldown: 600
+  Abilities.Earth.MetalClips.ClipsRequired: 4
+  Abilities.Earth.MetalClips.ControlSpeed: 0.6
+  Abilities.Earth.MetalClips.ControlRange: 20
+  Abilities.Earth.MetalClips.Crush.Damage: 1
+  Abilities.Earth.MetalClips.Crush.Cooldown: 2000
+  Abilities.Earth.MetalClips.ThrowEnabled: true
+  Abilities.Earth.MetalClips.ThrowStrength: 1
+  Abilities.Earth.MetalClips.Magnet.Range: 20
+  Abilities.Earth.MetalClips.Magnet.Speed: 0.6
+
+  Abilities.Earth.RaiseEarth.Speed: 10
+  Abilities.Earth.RaiseEarth.Column.SelectRange: 20
+  Abilities.Earth.RaiseEarth.Column.Height: 8
+  Abilities.Earth.RaiseEarth.Column.Cooldown: 1000
+  Abilities.Earth.RaiseEarth.Wall.SelectRange: 20
+  Abilities.Earth.RaiseEarth.Wall.Height: 4
+  Abilities.Earth.RaiseEarth.Wall.Width: 4
+  Abilities.Earth.RaiseEarth.Wall.Cooldown: 1000
+
+  Abilities.Earth.Shockwave.Range: 8
+  Abilities.Earth.Shockwave.Damage: 4
+  Abilities.Earth.Shockwave.Knockback: 0.1
+  Abilities.Earth.Shockwave.ChargeTime: 800
+  Abilities.Earth.Shockwave.FallThreshold: 6
+  Abilities.Earth.Shockwave.Cooldown: 800
+  Abilities.Earth.Shockwave.MoveTerrain: true
+
+  Abilities.Chi.Passive.Acrobatics.FallReductionFactor: 0.55
+
+  Abilities.Chi.AcrobatStance.Cooldown: 0
+  Abilities.Chi.AcrobatStance.Duration: 0
+  Abilities.Chi.AcrobatStance.ChiBlockBoost: 1
+  Abilities.Chi.AcrobatStance.Speed: 2
+  Abilities.Chi.AcrobatStance.Jump: 3
+  Abilities.Chi.AcrobatStance.LegacyPotionLevels: false
+
+  Abilities.Chi.HighJump.Height: 1
+  Abilities.Chi.HighJump.Cooldown: 2800
+  Abilities.Chi.HighJump.SharedCooldown: false
+  Abilities.Chi.HighJump.Particles: true
+  Abilities.Chi.HighJump.Jump.Enabled: true
+  Abilities.Chi.HighJump.Jump.Height: 1
+  Abilities.Chi.HighJump.Jump.Cooldown: 2800
+  Abilities.Chi.HighJump.AirJump.Enabled: true
+  Abilities.Chi.HighJump.AirJump.Height: 1
+  Abilities.Chi.HighJump.AirJump.Cooldown: 1900
+  Abilities.Chi.HighJump.Lunge.Enabled: true
+  Abilities.Chi.HighJump.Lunge.Height: 1
+  Abilities.Chi.HighJump.Lunge.Cooldown: 1900
+  Abilities.Chi.HighJump.Lunge.Distance: 1
+  Abilities.Chi.HighJump.Evade.Enabled: true
+  Abilities.Chi.HighJump.Evade.Height: 1
+  Abilities.Chi.HighJump.Evade.Cooldown: 1900
+  Abilities.Chi.HighJump.Evade.Distance: 1
+
+  Abilities.Chi.Immobilize.ParalyzeDuration: 1500
+  Abilities.Chi.Immobilize.Cooldown: 10000
+  Abilities.Chi.Immobilize.Range: 5
+  Abilities.Chi.Immobilize.Combination: ["QuickStrike:LEFT_CLICK","SwiftKick:LEFT_CLICK","QuickStrike:LEFT_CLICK","QuickStrike:LEFT_CLICK_ENTITY"]
+
+  Abilities.Chi.Paralyze.Cooldown: 5000
+  Abilities.Chi.Paralyze.Duration: 1500
+  Abilities.Chi.Paralyze.Range: 3
+
+  Abilities.Chi.QuickStrike.Cooldown: 500
+  Abilities.Chi.QuickStrike.Damage: 4
+  Abilities.Chi.QuickStrike.ChiBlockChance: 100
+  Abilities.Chi.QuickStrike.ChiDuration: 800
+  Abilities.Chi.QuickStrike.Range: 3
+
+  Abilities.Chi.RapidPunch.Cooldown: 2500
+  Abilities.Chi.RapidPunch.Damage: 2
+  Abilities.Chi.RapidPunch.Punches: 4
+  Abilities.Chi.RapidPunch.Interval: 50
+  Abilities.Chi.RapidPunch.Range: 3
+  Abilities.Chi.RapidPunch.ChiChance: 100
+  Abilities.Chi.RapidPunch.ChiDuration: 800
+
+  Abilities.Chi.SwiftKick.Cooldown: 2000
+  Abilities.Chi.SwiftKick.Damage: 6
+  Abilities.Chi.SwiftKick.ChiBlockChance: 100
+  Abilities.Chi.SwiftKick.ChiDuration: 1500
+  Abilities.Chi.SwiftKick.ExtraKnockback: true
+  Abilities.Chi.SwiftKick.Range: 3
+
+  Abilities.Chi.WarriorStance.Cooldown: 0
+  Abilities.Chi.WarriorStance.Duration: 0
+  Abilities.Chi.WarriorStance.UsePotionEffects: false
+  Abilities.Chi.WarriorStance.ReferenceBuffsEnabled: false
+  Abilities.Chi.WarriorStance.DamageMultipliersEnabled: true
+  Abilities.Chi.WarriorStance.OutgoingDamageMultiplier: 1.5
+  Abilities.Chi.WarriorStance.IncomingDamageMultiplier: 1.2
+
+fire-defaults:
+  # Existing ProjectKorra fire abilities, using their native configuration units.
+  Abilities.Fire.Blaze.Enabled: true
+  Abilities.Fire.Blaze.Arc: 16
+  Abilities.Fire.Blaze.ArcStep: 2.0
+  Abilities.Fire.Blaze.FireDuration: 400
+  Abilities.Fire.Blaze.Range: 11.0
+  Abilities.Fire.Blaze.Speed: 50
+  Abilities.Fire.Blaze.Cooldown: 500
+  Abilities.Fire.Blaze.Ring.Range: 7.0
+  Abilities.Fire.Blaze.Ring.Angle: 10.0
+  Abilities.Fire.Blaze.Ring.Cooldown: 500
+
+  Abilities.Fire.Combustion.Enabled: true
+  Abilities.Fire.Combustion.Cooldown: 2000
+  Abilities.Fire.Combustion.MinimumCharge: 10
+  Abilities.Fire.Combustion.MaximumCharge: 50
+  Abilities.Fire.Combustion.ClassicTargeting: true
+  Abilities.Fire.Combustion.MinimumAimRange: 30.0
+  Abilities.Fire.Combustion.CurveDelay: 1
+  Abilities.Fire.Combustion.SteeringDuration: 18
+  Abilities.Fire.Combustion.MaximumTurn: 0.05
+  Abilities.Fire.Combustion.MisfireDamage: 8.5
+  Abilities.Fire.Combustion.ForfeitCooldown: 15000
+  Abilities.Fire.Combustion.Range: 50.0
+  Abilities.Fire.Combustion.Speed: 50.0
+  Abilities.Fire.Combustion.Radius: 4.0
+  Abilities.Fire.Combustion.Damage: 8.5
+  Abilities.Fire.Combustion.WaterDamage: 3.0
+  Abilities.Fire.Combustion.WaterExtraRadius: 3.5
+  Abilities.Fire.Combustion.FireDuration: 80
+  Abilities.Fire.Combustion.Push: 0.0
+  Abilities.Fire.Combustion.BreakBlocks: true
+  Abilities.Fire.Combustion.ExplosivePower: 1.0
+  Abilities.Fire.Combustion.RingSize: 1.45
+  Abilities.Fire.Combustion.ExplodeOnClick: false
+  Abilities.Fire.Combustion.WaterParticles: true
+  Abilities.Fire.Combustion.Debris: true
+  Abilities.Fire.Combustion.RevertTicks: 400
+
+  Abilities.Fire.FireBlast.Enabled: true
+  Abilities.Fire.FireBlast.Range: 20.0
+  Abilities.Fire.FireBlast.Speed: 20.0
+  Abilities.Fire.FireBlast.CollisionRadius: 0.8
+  Abilities.Fire.FireBlast.Damage: 3.0
+  Abilities.Fire.FireBlast.Knockback: 0.3
+  Abilities.Fire.FireBlast.FireTicks: 1.0
+  Abilities.Fire.FireBlast.FlameParticleRadius: 0.175
+  Abilities.Fire.FireBlast.FurnaceHeatTicks: 800
+  Abilities.Fire.FireBlast.Cooldown: 500
+  Abilities.Fire.FireBlast.Charged.ChargeTime: 1000
+  Abilities.Fire.FireBlast.Charged.Range: 45.0
+  Abilities.Fire.FireBlast.Charged.CollisionRadius: 1.0
+  Abilities.Fire.FireBlast.Charged.Speed: 2.0
+  Abilities.Fire.FireBlast.Charged.Cooldown: 50
+  Abilities.Fire.FireBlast.Charged.FireTicks: 5.0
+  Abilities.Fire.FireBlast.Charged.DamageRadius: 3.0
+  Abilities.Fire.FireBlast.Charged.MinimumDamage: 2.0
+  Abilities.Fire.FireBlast.Charged.MaximumDamage: 4.0
+  Abilities.Fire.FireBlast.Charged.DamageBlocks: false
+
+  Abilities.Fire.FireBurst.Enabled: true
+  Abilities.Fire.FireBurst.ChargeTime: 1100
+  Abilities.Fire.FireBurst.Damage: 7.0
+  Abilities.Fire.FireBurst.Range: 8.0
+  Abilities.Fire.FireBurst.Speed: 20.0
+  Abilities.Fire.FireBurst.CollisionRadius: 0.8
+  Abilities.Fire.FireBurst.Knockback: 0.3
+  Abilities.Fire.FireBurst.FireTicks: 1.0
+  Abilities.Fire.FireBurst.FlameParticleRadius: 0.175
+  Abilities.Fire.FireBurst.AnglePhi: 10.0
+  Abilities.Fire.FireBurst.AngleTheta: 10.0
+  Abilities.Fire.FireBurst.ParticlesPercentage: 5.0
+  Abilities.Fire.FireBurst.Ignite: true
+  Abilities.Fire.FireBurst.FurnaceHeatTicks: 800
+  Abilities.Fire.FireBurst.Cooldown: 5000
+
+  Abilities.Fire.FireJet.Enabled: true
+  Abilities.Fire.FireJet.Speed: 0.5
+  Abilities.Fire.FireJet.Duration: 1200
+  Abilities.Fire.FireJet.ShowGliding: false
+  Abilities.Fire.FireJet.Cooldown: 0
+
+  Abilities.Fire.FireKick.Enabled: true
+  Abilities.Fire.FireKick.Range: 6.0
+  Abilities.Fire.FireKick.Speed: 2.0
+  Abilities.Fire.FireKick.Damage: 4.0
+  Abilities.Fire.FireKick.Cooldown: 1000
+  Abilities.Fire.FireKick.Combination: ["FireBlast:LEFT_CLICK", "FireBlast:LEFT_CLICK", "FireBlast:SNEAK_DOWN", "FireBlast:LEFT_CLICK"]
+
+  Abilities.Fire.FireManipulation.Enabled: true
+  Abilities.Fire.FireManipulation.Stream.Range: 50.0
+  Abilities.Fire.FireManipulation.Stream.Damage: 3.0
+  Abilities.Fire.FireManipulation.Stream.Speed: 0.5
+  Abilities.Fire.FireManipulation.Stream.Particles: 50
+  Abilities.Fire.FireManipulation.Stream.Cooldown: 3000
+  Abilities.Fire.FireManipulation.Shield.Range: 5.0
+  Abilities.Fire.FireManipulation.Shield.Damage: 1.0
+  Abilities.Fire.FireManipulation.Shield.Particles: 3
+  Abilities.Fire.FireManipulation.Shield.MaxDuration: 10000
+  Abilities.Fire.FireManipulation.Shield.Cooldown: 2000
+  Abilities.Fire.FireManipulation.Shield.MinimumDamageTicks: 20
+  Abilities.Fire.FireManipulation.Shield.FormTicks: 30
+
+  Abilities.Fire.FireShield.Enabled: true
+  Abilities.Fire.FireShield.Disc.Radius: 2.0
+  Abilities.Fire.FireShield.Disc.Duration: 1000
+  Abilities.Fire.FireShield.Disc.FireTicks: 2.0
+  Abilities.Fire.FireShield.Disc.Cooldown: 500
+  Abilities.Fire.FireShield.Shield.Radius: 3.0
+  Abilities.Fire.FireShield.Shield.Duration: 1000
+  Abilities.Fire.FireShield.Shield.FireTicks: 2.0
+  Abilities.Fire.FireShield.Shield.Cooldown: 500
+
+  Abilities.Fire.FireSpin.Enabled: true
+  Abilities.Fire.FireSpin.Range: 6.0
+  Abilities.Fire.FireSpin.Speed: 0.6
+  Abilities.Fire.FireSpin.Damage: 4.0
+  Abilities.Fire.FireSpin.Knockback: 1.5
+  Abilities.Fire.FireSpin.Cooldown: 1800
+  Abilities.Fire.FireSpin.Combination: ["FireBlast:LEFT_CLICK", "FireBlast:LEFT_CLICK", "FireShield:LEFT_CLICK", "FireShield:SNEAK_DOWN", "FireShield:SNEAK_UP"]
+
+  Abilities.Fire.FireWheel.Enabled: true
+  Abilities.Fire.FireWheel.Range: 30.0
+  Abilities.Fire.FireWheel.Height: 2
+  Abilities.Fire.FireWheel.Speed: 0.6
+  Abilities.Fire.FireWheel.Damage: 6.0
+  Abilities.Fire.FireWheel.FireTicks: 6.0
+  Abilities.Fire.FireWheel.Cooldown: 1000
+  Abilities.Fire.FireWheel.Combination: ["FireShield:SNEAK_DOWN", "FireShield:RIGHT_CLICK", "FireShield:RIGHT_CLICK", "Blaze:SNEAK_UP"]
+
+  Abilities.Fire.HeatControl.Enabled: true
+  Abilities.Fire.HeatControl.Cook.Interval: 1000
+  Abilities.Fire.HeatControl.Extinguish.Radius: 6.0
+  Abilities.Fire.HeatControl.Extinguish.Cooldown: 500
+  Abilities.Fire.HeatControl.Melt.Range: 2.0
+  Abilities.Fire.HeatControl.Melt.Radius: 2.0
+  Abilities.Fire.HeatControl.Melt.RevertTime: 300000
+  Abilities.Fire.HeatControl.Solidify.Range: 3.0
+  Abilities.Fire.HeatControl.Solidify.MaxRadius: 3.0
+  Abilities.Fire.HeatControl.Solidify.Revert: true
+  Abilities.Fire.HeatControl.Solidify.RevertTime: 12000
+
+  Abilities.Fire.Illumination.Enabled: true
+  Abilities.Fire.Illumination.Passive: false
+  Abilities.Fire.Illumination.Duration: 120000
+  Abilities.Fire.Illumination.Cooldown: 500
+  Abilities.Fire.Illumination.LightThreshold: 12
+  Abilities.Fire.Illumination.LightLevel: 15
+
+  Abilities.Fire.JetBlast.Enabled: true
+  Abilities.Fire.JetBlast.Speed: 1.2
+  Abilities.Fire.JetBlast.Duration: 5000
+  Abilities.Fire.JetBlast.Cooldown: 0
+  Abilities.Fire.JetBlast.Combination: ["FireJet:SNEAK_DOWN", "FireJet:SNEAK_UP", "FireJet:SNEAK_DOWN", "FireJet:SNEAK_UP", "FireShield:SNEAK_DOWN", "FireShield:SNEAK_UP", "FireJet:LEFT_CLICK"]
+
+  Abilities.Fire.JetBlaze.Enabled: true
+  Abilities.Fire.JetBlaze.Speed: 1.1
+  Abilities.Fire.JetBlaze.Duration: 5000
+  Abilities.Fire.JetBlaze.Damage: 3.0
+  Abilities.Fire.JetBlaze.FireTicks: 2.5
+  Abilities.Fire.JetBlaze.Cooldown: 0
+  Abilities.Fire.JetBlaze.Combination: ["FireJet:SNEAK_DOWN", "FireJet:SNEAK_UP", "FireJet:SNEAK_DOWN", "FireJet:SNEAK_UP", "Blaze:SNEAK_DOWN", "Blaze:SNEAK_UP", "FireJet:LEFT_CLICK"]
+
+  Abilities.Fire.Lightning.Enabled: true
+  Abilities.Fire.Lightning.ChargeTime: 1900
+  Abilities.Fire.Lightning.Range: 25.0
+  Abilities.Fire.Lightning.MaxArcAngle: 2.0
+  Abilities.Fire.Lightning.SubArcChance: 0.02
+  Abilities.Fire.Lightning.ChainArcChance: 1.0
+  Abilities.Fire.Lightning.WaterArcs: 7
+  Abilities.Fire.Lightning.WaterArcRange: 7.0
+  Abilities.Fire.Lightning.MaxCopperArcs: 4
+  Abilities.Fire.Lightning.TransformMobs: true
+  Abilities.Fire.Lightning.AllowOnFireJet: true
+  Abilities.Fire.Lightning.Damage: 10.0
+  Abilities.Fire.Lightning.StunDuration: 20.0
+  Abilities.Fire.Lightning.StunChance: 1.0
+  Abilities.Fire.Lightning.SelfHitWater: true
+  Abilities.Fire.Lightning.SelfHitClose: true
+  Abilities.Fire.Lightning.ChargeCreeper: true
+  Abilities.Fire.Lightning.ChainLightningRods: true
+  Abilities.Fire.Lightning.ArcOnIce: true
+  Abilities.Fire.Lightning.ArcOnCopper: true
+  Abilities.Fire.Lightning.ChainArcRange: 4.0
+  Abilities.Fire.Lightning.MaxChainArcs: 5
+  Abilities.Fire.Lightning.ConductivityRange: 12.0
+  Abilities.Fire.Lightning.Cooldown: 7000
+
+  Abilities.Fire.WallOfFire.Enabled: true
+  Abilities.Fire.WallOfFire.Range: 2.0
+  Abilities.Fire.WallOfFire.Width: 3.0
+  Abilities.Fire.WallOfFire.Height: 1.0
+  Abilities.Fire.WallOfFire.Duration: 900
+  Abilities.Fire.WallOfFire.Damage: 1.0
+  Abilities.Fire.WallOfFire.FireTicks: 1.0
+  Abilities.Fire.WallOfFire.Interval: 100
+  Abilities.Fire.WallOfFire.DamageInterval: 0
+  Abilities.Fire.WallOfFire.MaxAngle: 50.0
+  Abilities.Fire.WallOfFire.Cooldown: 2000
+
+historical-ability-defaults:
+  # Exact prior stock defaults from a clean generation by ProjectKorra-modules.jar.
+  # Archive SHA-256: C5B128FDA350729F19EBCF1E6A6AE96E7CD355F099486622B1B9F6F59CD077E0
+  # Baseline applies only to config.yml.
+
+  Abilities:
+    Air:
+      AirBlast:
+        CanCoolLava: true
+        CanFlickLevers: true
+        CanOpenDoors: true
+        CanPressButtons: true
+        Cooldown: 500
+        Particles: 6
+        Push:
+          Entities: 1.6
+          Self: 2.0
+        Radius: 0.5
+        Range: 20
+        SelectParticles: 4
+        SelectRange: 10
+        Speed: 15
+      AirBreath:
+        Cooldown: 8000
+        Duration: 3500
+        Knockback: 2.0
+        Range: 8.0
+        TempBlockRevertTime: 10000
+      AirBurst:
+        AnglePhi: 10
+        AngleTheta: 10
+        ChargeTime: 1750
+        Cooldown: 0
+        Damage: 0
+        FallThreshold: 10
+        ParticlePercentage: 50
+        PushFactor: 2.8
+        SneakParticles: 10
+      AirScooter:
+        Cooldown: 7000
+        Duration: 0
+        Interval: 100
+        MaxHeightFromGround: 7
+        ShowSitting: false
+        Speed: 0.675
+      AirShield:
+        Cooldown: 0
+        Duration: 0
+        InitialRadius: 1
+        MaxRadius: 7
+        Particles: 5
+        Push: 0.5
+        Speed: 10
+        Streams: 5
+      AirSpout:
+        Cooldown: 0
+        Height: 16
+        Interval: 100
+      AirStream:
+        Combination:
+        - AirShield:SNEAK_DOWN
+        - AirSuction:LEFT_CLICK
+        - AirBlast:LEFT_CLICK
+        Cooldown: 7000
+        EntityCarry:
+          Duration: 4000
+          Height: 14
+        Range: 40
+        Speed: 0.5
+      AirSuction:
+        Cooldown: 500
+        Particles: 6
+        Push:
+          Others: 1.3
+          Self: 2.0
+        Radius: 0.5
+        Range: 20
+        SelectParticles: 6
+        SelectRange: 10
+        Speed: 25
+      AirSweep:
+        Combination:
+        - AirSwipe:LEFT_CLICK
+        - AirSwipe:LEFT_CLICK
+        - AirBurst:SNEAK_DOWN
+        - AirBurst:LEFT_CLICK
+        Cooldown: 6000
+        Damage: 3
+        Knockback: 3.5
+        Radius: 1
+        Range: 14
+        Speed: 1.4
+      AirSwipe:
+        Arc: 16
+        ChargeFactor: 3
+        Cooldown: 1500
+        Damage: 2
+        MaxChargeTime: 2500
+        Particles: 3
+        Push: 0.5
+        Radius: 0.5
+        Range: 14
+        Speed: 25
+        StepSize: 4
+      Flight:
+        BaseSpeed: 1.2
+        Cooldown: 0
+        Duration: 0
+      Passive:
+        Factor: 0.3
+      Suffocate:
+        AnimationParticleAmount: 1
+        AnimationRadius: 2.0
+        AnimationSpeed: 1.0
+        BlindDelay: 2
+        BlindInterval: 1.5
+        BlindPotentcy: 30
+        CanBeUsedOnUndeadMobs: true
+        ChargeTime: 500
+        Cooldown: 6500
+        Damage: 2
+        DamageInitialDelay: 2
+        DamageInterval: 1
+        Range: 20
+        RequireConstantAim: true
+        RequireConstantAimRadius: 5
+        SlowDelay: 0.5
+        SlowInterval: 1.25
+        SlowPotency: 1
+      Tornado:
+        Cooldown: 0
+        Duration: 0
+        Height: 20
+        NpcPushFactor: 1
+        PlayerPushFactor: 1
+        Radius: 10
+        Range: 25
+        Speed: 1
+      Twister:
+        Combination:
+        - AirShield:SNEAK_DOWN
+        - AirShield:SNEAK_UP
+        - Tornado:SNEAK_DOWN
+        - AirBlast:LEFT_CLICK
+        Cooldown: 10000
+        DegreesPerParticle: 7
+        Height: 8
+        HeightPerParticle: 1.25
+        Radius: 3.5
+        Range: 16
+        RemoveDelay: 1500
+        Speed: 0.35
+    Chi:
+      AcrobatStance:
+        ChiBlockBoost: 3
+        Cooldown: 0
+        Duration: 0
+        Jump: 3
+        Speed: 3
+      HighJump:
+        AirJump:
+          Cooldown: 1900
+          Enabled: true
+          Height: 1.0
+        Cooldown: 3000
+        Evade:
+          Cooldown: 1900
+          Distance: 1.0
+          Enabled: true
+          Height: 1.0
+        Height: 1.3
+        Jump:
+          Enabled: true
+        Lunge:
+          Cooldown: 1900
+          Distance: 1.0
+          Enabled: true
+          Height: 1.0
+        Particles: true
+      Immobilize:
+        Combination:
+        - QuickStrike:LEFT_CLICK
+        - SwiftKick:LEFT_CLICK
+        - QuickStrike:LEFT_CLICK
+        - QuickStrike:LEFT_CLICK_ENTITY
+        Cooldown: 15000
+        ParalyzeDuration: 3500
+      Paralyze:
+        Cooldown: 10000
+        Duration: 1500
+      Passive:
+        Acrobatics:
+          FallReductionFactor: 0.5
+      QuickStrike:
+        ChiBlockChance: 10
+        Cooldown: 3000
+        Damage: 2
+      RapidPunch:
+        Cooldown: 6000
+        Damage: 1
+        Interval: 500
+        Punches: 3
+      SwiftKick:
+        ChiBlockChance: 15
+        Cooldown: 4000
+        Damage: 2
+      WarriorStance:
+        Cooldown: 0
+        Duration: 0
+    Earth:
+      Catapult:
+        Angle: 45
+        CancelWithAngle: false
+        Cooldown: 7000
+        StageTimeMult: 2.0
+      Collapse:
+        Column:
+          Cooldown: 500
+          Height: 6
+        Radius: 7
+        SelectRange: 20
+        Speed: 8
+        Wall:
+          Cooldown: 500
+          Height: 6
+      EarthArmor:
+        Cooldown: 7500
+        GoldHearts: 4
+        MaxDuration: 17500
+        SelectRange: 10
+      EarthBlast:
+        CollisionRadius: 1.5
+        Cooldown: 500
+        Damage: 3
+        Push: 0.3
+        Range: 30
+        SelectRange: 10
+        Speed: 35
+      EarthDome:
+        Combination:
+          Others:
+          - RaiseEarth:RIGHT_CLICK_BLOCK
+          - Shockwave:LEFT_CLICK
+          Self:
+          - RaiseEarth:RIGHT_CLICK_BLOCK
+          - Shockwave:RIGHT_CLICK_BLOCK
+        Cooldown: 10000
+        Height: 3
+        Radius: 2
+        Range: 14
+      EarthGrab:
+        Cooldown: 5000
+        DamageThreshold: 4
+        DragSpeed: 0.8
+        Range: 14
+        TrapHP: 3
+        TrapHitInterval: 400
+      EarthPillars:
+        Combination:
+        - Shockwave:SNEAK_DOWN
+        - Shockwave:SNEAK_UP
+        - Shockwave:SNEAK_DOWN
+        - Catapult:SNEAK_UP
+        Cooldown: 8000
+        Damage:
+          Enabled: true
+          Value: 2
+        FallThreshold: 12
+        Knockup: 1.2
+        Radius: 9
+      EarthSmash:
+        ChargeTime: 1500
+        Cooldown: 3000
+        Duration: 30000
+        Flight:
+          AnimationInterval: 0
+          DetectionRadius: 3.5
+          Duration: 3000
+          Enabled: true
+          Speed: 0.72
+        Grab:
+          DetectionRadius: 2.5
+          Enabled: true
+          Range: 16
+        Knockback: 3.5
+        Knockup: 0.15
+        Lift:
+          Knockup: 1.1
+          Range: 3.5
+        LiftAnimationInterval: 30
+        MaxBlocksToPassThrough: 3
+        MaximumDamage: 5
+        MinimumDamage: 2
+        RequiredBendableBlocks: 11
+        SelectRange: 12
+        Shoot:
+          AnimationInterval: 25
+          CollisionRadius: 2.5
+          Range: 25
+      EarthTunnel:
+        BlocksPerInterval: 1
+        Cooldown: 0
+        DropLootIfNotRevert: false
+        Interval: 30
+        MaxRadius: 1
+        Radius: 0.25
+        Range: 10
+        Revert: true
+        RevertCheckTime: 300000
+      Extraction:
+        Cooldown: 500
+        DoubleLootChance: 30
+        IronGolem:
+          Damage: 4
+          Drops: 1
+        SelectRange: 5
+        TripleLootChance: 10
+      LavaFlow:
+        AllowNaturalFlow: false
+        ClickLandCleanupDelay: 20000
+        ClickLandCooldown: 500
+        ClickLandCreateSpeed: 0.1
+        ClickLavaCleanupDelay: 7000
+        ClickLavaCooldown: 10000
+        ClickLavaCreateSpeed: 0.045
+        ClickLavaStartDelay: 1500
+        ClickRadius: 5.0
+        ClickRange: 10.0
+        DownwardFlow: 4
+        ParticleDensity: 0.11
+        RevertMaterial: STONE
+        ShiftCleanupDelay: 10000
+        ShiftCooldown: 20000
+        ShiftFlowSpeed: 0.01
+        ShiftPlatformRadius: 1.5
+        ShiftRadius: 7.0
+        ShiftRemoveSpeed: 3.0
+        UpwardFlow: 2
+      MetalClips:
+        Cooldown: 6000
+        Crush:
+          Cooldown: 2000
+          Damage: 1
+        Damage: 2
+        Duration: 10000
+        Magnet:
+          Range: 20
+          Speed: 0.6
+        Range: 10
+        Shoot:
+          Cooldown: 600
+          Speed: 1.2
+        ThrowEnabled: true
+      Passive:
+        Duration: 2500
+      RaiseEarth:
+        Column:
+          Cooldown: 500
+          Height: 6
+          SelectRange: 20
+        Speed: 10
+        Wall:
+          Cooldown: 500
+          Height: 6
+          SelectRange: 20
+          Width: 6
+      Shockwave:
+        ChargeTime: 2500
+        Cooldown: 6000
+        Damage: 4
+        FallThreshold: 12
+        Knockback: 1.1
+        Range: 15
+    Fire:
+      Blaze:
+        Arc: 14
+        Cooldown: 500
+        Enabled: true
+        Range: 7
+        Ring:
+          Angle: 10
+          Cooldown: 1000
+          Range: 7
+        Speed: 15
+      Combustion:
+        BreakBlocks: false
+        Cooldown: 10000
+        Damage: 4
+        Enabled: true
+        ExplosivePower: 2.0
+        Radius: 4
+        Range: 35
+        Speed: 25
+      FireBlast:
+        Charged:
+          ChargeTime: 3000
+          CollisionRadius: 2
+          Cooldown: 2000
+          DamageBlocks: true
+          DamageRadius: 4
+          FireTicks: 0
+          MaximumDamage: 4
+          MinimumDamage: 2
+          Range: 20
+        CollisionRadius: 1.0
+        Cooldown: 1500
+        Damage: 3
+        Enabled: true
+        FireTicks: 0
+        FlameParticleRadius: 0.275
+        FurnaceHeatTicks: 800
+        Knockback: 0.3
+        Range: 20
+        Speed: 20
+      FireBurst:
+        AnglePhi: 10
+        AngleTheta: 10
+        ChargeTime: 3500
+        Cooldown: 0
+        Damage: 2
+        Enabled: true
+        FurnaceHeatTicks: 800
+        Ignite: true
+        ParticlesPercentage: 5
+        Range: 14
+      FireJet:
+        Cooldown: 7000
+        Duration: 2000
+        Enabled: true
+        ShowGliding: false
+        Speed: 0.8
+      FireKick:
+        Combination:
+        - FireBlast:LEFT_CLICK
+        - FireBlast:LEFT_CLICK
+        - FireBlast:SNEAK_DOWN
+        - FireBlast:LEFT_CLICK
+        Cooldown: 6000
+        Damage: 3.0
+        Enabled: true
+        Range: 7.0
+        Speed: 1
+      FireManipulation:
+        Enabled: false
+        Shield:
+          Cooldown: 6000
+          Damage: 1
+          MaxDuration: 5000
+          Particles: 12
+          Range: 4
+        Stream:
+          Cooldown: 12000
+          Damage: 2
+          Particles: 50
+          Range: 50
+          Speed: 0.75
+      FireShield:
+        Disc:
+          Cooldown: 500
+          Duration: 1000
+          FireTicks: 2
+          Radius: 1.5
+        Enabled: true
+        Shield:
+          Cooldown: 0
+          Duration: 0
+          FireTicks: 2
+          Radius: 3
+      FireSpin:
+        Combination:
+        - FireBlast:LEFT_CLICK
+        - FireBlast:LEFT_CLICK
+        - FireShield:LEFT_CLICK
+        - FireShield:SNEAK_DOWN
+        - FireShield:SNEAK_UP
+        Cooldown: 5000
+        Damage: 3.0
+        Enabled: true
+        Knockback: 3.0
+        Range: 7
+        Speed: 0.3
+      FireWheel:
+        Combination:
+        - FireShield:SNEAK_DOWN
+        - FireShield:RIGHT_CLICK_BLOCK
+        - FireShield:RIGHT_CLICK_BLOCK
+        - Blaze:SNEAK_UP
+        Cooldown: 6000
+        Damage: 4.0
+        Enabled: true
+        FireTicks: 2.5
+        Height: 2
+        Range: 20.0
+        Speed: 0.55
+      HeatControl:
+        Cook:
+          Interval: 1000
+        Enabled: true
+        Extinguish:
+          Cooldown: 5000
+          Radius: 6
+        Melt:
+          Radius: 5
+          Range: 15
+        Solidify:
+          MaxRadius: 10
+          Range: 7
+          Revert: true
+          RevertTime: 120000
+      Illumination:
+        Cooldown: 500
+        Enabled: true
+        LightLevel: 13
+        LightThreshold: 7
+        Passive: true
+      JetBlast:
+        Combination:
+        - FireJet:SNEAK_DOWN
+        - FireJet:SNEAK_UP
+        - FireJet:SNEAK_DOWN
+        - FireJet:SNEAK_UP
+        - FireShield:SNEAK_DOWN
+        - FireShield:SNEAK_UP
+        - FireJet:LEFT_CLICK
+        Cooldown: 6000
+        Duration: 5000
+        Enabled: true
+        Speed: 1.2
+      JetBlaze:
+        Combination:
+        - FireJet:SNEAK_DOWN
+        - FireJet:SNEAK_UP
+        - FireJet:SNEAK_DOWN
+        - FireJet:SNEAK_UP
+        - Blaze:SNEAK_DOWN
+        - Blaze:SNEAK_UP
+        - FireJet:LEFT_CLICK
+        Cooldown: 6000
+        Damage: 4
+        Duration: 5000
+        Enabled: true
+        FireTicks: 2.5
+        Speed: 1.1
+      Lightning:
+        AllowOnFireJet: true
+        ArcOnCopper: true
+        ArcOnIce: false
+        ChainArcChance: 0.5
+        ChainArcRange: 6.0
+        ChainLightningRods: true
+        ChargeCreeper: true
+        ChargeTime: 2500
+        ConductivityRange: 5.0
+        Cooldown: 500
+        Damage: 4.0
+        Enabled: true
+        MaxArcAngle: 2.5
+        MaxChainArcs: 2
+        MaxCopperArcs: 8
+        Range: 20.0
+        SelfHitClose: false
+        SelfHitWater: true
+        StunChance: 0.2
+        StunDuration: 30.0
+        SubArcChance: 0.00125
+        TransformMobs: true
+        WaterArcRange: 20.0
+        WaterArcs: 4
+      WallOfFire:
+        Cooldown: 11000
+        Damage: 1
+        DamageInterval: 500
+        Duration: 5000
+        Enabled: true
+        FireTicks: 0
+        Height: 4
+        Interval: 250
+        MaxAngle: 50
+        Range: 3
+        Width: 4
+    Water:
+      Bloodbending:
+        Bloodless:
+        - SKELETON
+        - IRON_GOLEM
+        - BLAZE
+        - MAGMA_CUBE
+        - SHULKER
+        - SKELETON_HORSE
+        - WITHER_SKELETON
+        - STRAY
+        Cooldown: 3000
+        Duration: 0
+        MaxTargets: 8
+        Range: 10
+      FrostBreath:
+        BreathDuration: 4000
+        Cooldown: 14000
+        FrostEffect:
+          Damage: 0.5
+          Enabled: true
+        Ice:
+          BlockDuration: 3000
+          BreathTimeRequiredToFreeze: 1500
+          Damage: false
+          Enabled: true
+        Particle:
+          ParticleCount: 20
+          ParticleExpansion: 1.5
+        Range: 8
+        Snow:
+          Duration: 4000
+          Enabled: true
+      HealingWaters:
+        ChargeTime: 1000
+        Cooldown: 0
+        Duration: 0
+        Interval: 750
+        PotionPotency: 1
+        Range: 5
+      IceBlast:
+        AllowSnow: false
+        CollisionRadius: 1.0
+        Cooldown: 1500
+        Damage: 3
+        Interval: 20
+        Range: 20
+      IceBullet:
+        AnimationSpeed: 1
+        Cooldown: 10000
+        Damage: 2
+        MaxShots: 30
+        Radius: 2.5
+        Range: 12
+        ShootTime: 10000
+        ShotCooldown: 500
+      IceSpike:
+        Blast:
+          CollisionRadius: 1.0
+          Cooldown: 500
+          Damage: 1
+          DeflectRange: 3
+          Interval: 20
+          Range: 20
+          SlowDuration: 70
+          SlowPotency: 2
+        Cooldown: 2000
+        Damage: 2
+        Height: 6
+        Push: 0.7
+        Range: 20
+        SlowDuration: 70
+        Speed: 25
+      IceWave:
+        Cooldown: 6000
+        Damage: 3
+        IceSphereRadius: 2.5
+        RevertSphere: true
+        RevertSphereTime: 30000
+        ThawRadius: 10
+      OctopusForm:
+        AttackRange: 2.5
+        Cooldown: 0
+        Damage: 2
+        Knockback: 1.75
+        Radius: 3
+        Range: 10
+      Passive:
+        FastSwim:
+          AllowWaterArms: false
+          Cooldown: 0
+          Duration: 0
+          Enabled: true
+          SpeedFactor: 0.7
+        Hydrosink:
+          Enabled: true
+      PhaseChange:
+        Freeze:
+          ControlRadius: 25
+          Cooldown: 250
+          Depth: 1
+          Radius: 4
+        Melt:
+          AllowFlow: true
+          Cooldown: 2000
+          Radius: 7
+          Speed: 8.0
+      Surge:
+        Wall:
+          Cooldown: 0
+          Duration: 0
+          Interval: 30
+          Radius: 2
+          Range: 5
+          SelectRange: 5
+          SolidifyLava:
+            Duration: 36000
+        Wave:
+          Cooldown: 500
+          IceRevertTime: 60000
+          Interval: 30
+          Knockback: 1
+          Knockup: 0.2
+          MaxFreezeRadius: 7
+          Radius: 3
+          Range: 20
+          SelectRange: 12
+          SolidifyLava:
+            Duration: 36000
+      Torrent:
+        Angle: 20
+        ChargeTimeout: 0
+        Cooldown: 0
+        DeflectDamage: 1
+        InitialDamage: 3
+        Interval: 30
+        Knockback: 1
+        Knockup: 0.2
+        MaxHits: 2
+        MaxLayer: 3
+        Radius: 3
+        Range: 25
+        Revert: true
+        RevertTime: 60000
+        SelectRange: 16
+        SuccessiveDamage: 1
+        Wave:
+          Cooldown: 0
+          GrowSpeed: 0.5
+          Height: 1
+          Interval: 30
+          Knockback: 1.5
+          Radius: 12
+      WaterArms:
+        Arms:
+          Cooldown: 20000
+          Cooldowns:
+            UsageCooldown:
+              Enabled: false
+              Freeze: 200
+              Grab: 200
+              Grapple: 200
+              Pull: 200
+              Punch: 200
+              Spear: 200
+          InitialLength: 4
+          Lightning:
+            Damage: 10.0
+            Enabled: true
+          MaxAlternateUsage: 50
+          MaxAttacks: 10
+          MaxIceShots: 8
+          SourceGrabRange: 12
+        Freeze:
+          Damage: 2
+          Range: 20
+        Spear:
+          Damage: 3
+          DamageEnabled: true
+          Duration: 4500
+          Range: 30
+          SphereRadius: 2
+        Whip:
+          Grab:
+            Duration: 3500
+          MaxLength: 12
+          MaxLengthWeak: 8
+          Pull:
+            Multiplier: 0.15
+          Punch:
+            Damage: 0.5
+            MaxLength: 8
+      WaterBubble:
+        ClickDuration: 2000
+        Cooldown:
+          Click: 0
+          Shift: 0
+        MustStartAboveWater: false
+        Radius: 4.0
+        Speed: 0.5
+      WaterManipulation:
+        CollisionRadius: 1.0
+        Cooldown: 1000
+        Damage: 3.0
+        DeflectRange: 3
+        Knockback: 0.3
+        Range: 25
+        SelectRange: 16
+        Speed: 35
+      WaterSpout:
+        BlockSpiral: true
+        Cooldown: 0
+        Height: 16
+        Particles: false
+        SpoutHop:
+          Power: 0.85
+        Wave:
+          AnimationSpeed: 1.2
+          ChargeTime: 500
+          FlightDuration: 2500
+          Radius: 3.8
+          SelectRange: 6
+          Speed: 1.3
+          TrailRevertTime: 1000
+          WaveRadius: 1.5
+
+historical-avatar-defaults:
+  # Exact prior stock defaults from a clean generation by ProjectKorra-modules.jar.
+  # Archive SHA-256: C5B128FDA350729F19EBCF1E6A6AE96E7CD355F099486622B1B9F6F59CD077E0
+  # Baseline applies only to avatarstate.yml.
+
+  AvatarState:
+    Cooldown: 7200000
+    Duration: 480000
+    GlowEnabled: false
+    PlaySound: true
+    ShowParticles: true
+    Sound:
+      Pitch: 1.5
+      Sound: block.beacon.activate
+      Volume: 1
+  LowHealth:
+    Enabled: true
+  PotionEffects:
+    Fire_Resistance: 3
+    Regeneration: 4
+    Resistance: 3
+    Speed: 3
+
+water-defaults:
+  # Water module defaults for existing abilities. Timed ProjectKorra keys use milliseconds
+  # unless the existing key represents potion ticks or a rate.
+  Abilities.Water.Passive.FastSwim.Enabled: true
+  Abilities.Water.Passive.FastSwim.Cooldown: 0
+  Abilities.Water.Passive.FastSwim.Duration: 0
+  Abilities.Water.Passive.FastSwim.SpeedFactor: 0.95
+  Abilities.Water.Passive.FastSwim.AllowWaterArms: true
+  Abilities.Water.Passive.Hydrosink.Enabled: true
+
+  Abilities.Water.Bloodbending.MaxTargets: 8
+  Abilities.Water.Bloodbending.Range: 7
+  Abilities.Water.Bloodbending.Duration: 60000
+  Abilities.Water.Bloodbending.Cooldown: 100
+  Abilities.Water.Bloodbending.Bloodless:
+    - SKELETON
+    - IRON_GOLEM
+    - SNOW_GOLEM
+    - BLAZE
+    - MAGMA_CUBE
+    - SHULKER
+    - SKELETON_HORSE
+    - WITHER_SKELETON
+    - STRAY
+    - BOGGED
+    - WITHER
+    - ZOMBIE
+    - ZOMBIE_HORSE
+    - ZOMBIE_VILLAGER
+    - ZOMBIFIED_PIGLIN
+    - HUSK
+    - DROWNED
+    - PHANTOM
+
+  Abilities.Water.FrostBreath.BreathDuration: 2000
+  Abilities.Water.FrostBreath.Cooldown: 2000
+  Abilities.Water.FrostBreath.Range: 3
+  Abilities.Water.FrostBreath.Particle.ParticleCount: 3
+  Abilities.Water.FrostBreath.Particle.ParticleExpansion: 0.5
+  Abilities.Water.FrostBreath.FrostEffect.Enabled: true
+  Abilities.Water.FrostBreath.FrostEffect.Damage: 0
+  Abilities.Water.FrostBreath.Snow.Enabled: true
+  Abilities.Water.FrostBreath.Snow.IntervalTicks: 32
+  Abilities.Water.FrostBreath.Snow.Lasting: true
+  Abilities.Water.FrostBreath.Snow.Duration: 10000
+  Abilities.Water.FrostBreath.SlowTicks: 80
+  Abilities.Water.FrostBreath.Ice.Enabled: true
+  Abilities.Water.FrostBreath.Ice.Damage: false
+  Abilities.Water.FrostBreath.Ice.BlockDuration: 1000
+  Abilities.Water.FrostBreath.Ice.BreathTimeRequiredToFreeze: 0
+
+  Abilities.Water.HealingWaters.Range: 6
+  Abilities.Water.HealingWaters.ChargeTime: 300
+  Abilities.Water.HealingWaters.Interval: 500
+  Abilities.Water.HealingWaters.Cooldown: 1000
+  Abilities.Water.HealingWaters.Duration: 5000
+  Abilities.Water.HealingWaters.PotionPotency: 0
+
+  Abilities.Water.IceBlast.SelectRange: 16
+  Abilities.Water.IceBlast.Range: 40
+  Abilities.Water.IceBlast.Speed: 1.0
+  Abilities.Water.IceBlast.Interval: 50
+  Abilities.Water.IceBlast.CollisionRadius: 1.5
+  Abilities.Water.IceBlast.Damage: 9
+  Abilities.Water.IceBlast.Push: 0.1
+  Abilities.Water.IceBlast.Cooldown: 800
+  Abilities.Water.IceBlast.AllowSnow: true
+
+  Abilities.Water.IceBullet.Damage: 3
+  Abilities.Water.IceBullet.Radius: 2.5
+  Abilities.Water.IceBullet.Range: 25
+  Abilities.Water.IceBullet.Speed: 1.5
+  Abilities.Water.IceBullet.MaxShots: 25
+  Abilities.Water.IceBullet.AnimationSpeed: 2
+  Abilities.Water.IceBullet.ShootTime: 5000
+  Abilities.Water.IceBullet.Cooldown: 5000
+  Abilities.Water.IceBullet.ShotCooldown: 100
+
+  Abilities.Water.IceSpike.Cooldown: 1000
+  Abilities.Water.IceSpike.Damage: 7
+  Abilities.Water.IceSpike.Range: 20
+  Abilities.Water.IceSpike.Push: 2
+  Abilities.Water.IceSpike.Height: 6
+  Abilities.Water.IceSpike.Speed: 20
+  Abilities.Water.IceSpike.SlowPower: 0
+  Abilities.Water.IceSpike.SlowDuration: 30
+  Abilities.Water.IceSpike.Blast.Range: 20
+  Abilities.Water.IceSpike.Blast.Damage: 4
+  Abilities.Water.IceSpike.Blast.CollisionRadius: 1.0
+  Abilities.Water.IceSpike.Blast.DeflectRange: 3
+  Abilities.Water.IceSpike.Blast.Cooldown: 1000
+  Abilities.Water.IceSpike.Blast.SlowPotency: 4
+  Abilities.Water.IceSpike.Blast.SlowDuration: 60
+  Abilities.Water.IceSpike.Blast.Interval: 50
+
+  Abilities.Water.IceWave.Damage: 3
+  Abilities.Water.IceWave.Cooldown: 50
+  Abilities.Water.IceWave.ThawRadius: 10
+  Abilities.Water.IceWave.RevertSphere: true
+  Abilities.Water.IceWave.IceSphereRadius: 2.5
+  Abilities.Water.IceWave.RevertSphereTime: 1500
+
+  Abilities.Water.OctopusForm.Range: 10
+  Abilities.Water.OctopusForm.AttackRange: 3.5
+  Abilities.Water.OctopusForm.Radius: 3
+  Abilities.Water.OctopusForm.Damage: 3.5
+  Abilities.Water.OctopusForm.Knockback: 0.1
+  Abilities.Water.OctopusForm.Cooldown: 0
+
+  Abilities.Water.PhaseChange.Range: 7
+  Abilities.Water.PhaseChange.Freeze.Cooldown: 100
+  Abilities.Water.PhaseChange.Freeze.Radius: 2
+  Abilities.Water.PhaseChange.Freeze.Depth: 2
+  Abilities.Water.PhaseChange.Freeze.ControlRadius: 25
+  Abilities.Water.PhaseChange.Melt.Cooldown: 100
+  Abilities.Water.PhaseChange.Melt.Speed: 16.0
+  Abilities.Water.PhaseChange.Melt.Radius: 7
+  Abilities.Water.PhaseChange.Melt.AllowFlow: true
+
+  Abilities.Water.Surge.Wall.Range: 5
+  Abilities.Water.Surge.Wall.SelectRange: 5
+  Abilities.Water.Surge.Wall.Radius: 4
+  Abilities.Water.Surge.Wall.Cooldown: 0
+  Abilities.Water.Surge.Wall.Duration: 0
+  Abilities.Water.Surge.Wall.Interval: 50
+  Abilities.Water.Surge.Wall.SolidifyLava.Duration: 36000
+  Abilities.Water.Surge.Wave.Radius: 2
+  Abilities.Water.Surge.Wave.Range: 24
+  Abilities.Water.Surge.Wave.SelectRange: 16
+  Abilities.Water.Surge.Wave.Knockback: 0.5
+  Abilities.Water.Surge.Wave.Knockup: 0.5
+  Abilities.Water.Surge.Wave.MaxFreezeRadius: 3
+  Abilities.Water.Surge.Wave.Cooldown: 500
+  Abilities.Water.Surge.Wave.Interval: 50
+  Abilities.Water.Surge.Wave.SolidifyLava.Duration: 36000
+  Abilities.Water.Surge.Wave.IceRevertTime: 1800
+
+  Abilities.Water.Torrent.HitInterval: 1000
+  Abilities.Water.Torrent.Range: 35
+  Abilities.Water.Torrent.SelectRange: 17
+  Abilities.Water.Torrent.InitialDamage: 4
+  Abilities.Water.Torrent.DeflectDamage: 2
+  Abilities.Water.Torrent.SuccessiveDamage: 5
+  Abilities.Water.Torrent.MaxLayer: 2
+  Abilities.Water.Torrent.MaxHits: 30
+  Abilities.Water.Torrent.Knockback: 0.7
+  Abilities.Water.Torrent.Angle: 40
+  Abilities.Water.Torrent.Radius: 3
+  Abilities.Water.Torrent.Knockup: 0.7
+  Abilities.Water.Torrent.Interval: 50
+  Abilities.Water.Torrent.Cooldown: 0
+  Abilities.Water.Torrent.ChargeTimeout: 0
+  Abilities.Water.Torrent.Revert: true
+  Abilities.Water.Torrent.RevertTime: 600000
+  Abilities.Water.Torrent.Wave.Radius: 6
+  Abilities.Water.Torrent.Wave.Knockback: 1.5
+  Abilities.Water.Torrent.Wave.Height: 7
+  Abilities.Water.Torrent.Wave.GrowSpeed: 2.0
+  Abilities.Water.Torrent.Wave.Interval: 50
+  Abilities.Water.Torrent.Wave.Cooldown: 1500
+
+  Abilities.Water.WaterArms.Arms.InitialLength: 4
+  Abilities.Water.WaterArms.Arms.SourceGrabRange: 12
+  Abilities.Water.WaterArms.Arms.MaxAttacks: 10
+  Abilities.Water.WaterArms.Arms.MaxAlternateUsage: 50
+  Abilities.Water.WaterArms.Arms.MaxIceShots: 8
+  Abilities.Water.WaterArms.Arms.Cooldown: 2000
+  Abilities.Water.WaterArms.Arms.Lightning.Enabled: true
+  Abilities.Water.WaterArms.Arms.Lightning.Damage: 15.0
+  Abilities.Water.WaterArms.Arms.Cooldowns.UsageCooldown.Enabled: false
+  Abilities.Water.WaterArms.Arms.Cooldowns.UsageCooldown.Pull: 200
+  Abilities.Water.WaterArms.Arms.Cooldowns.UsageCooldown.Punch: 200
+  Abilities.Water.WaterArms.Arms.Cooldowns.UsageCooldown.Grapple: 200
+  Abilities.Water.WaterArms.Arms.Cooldowns.UsageCooldown.Grab: 200
+  Abilities.Water.WaterArms.Arms.Cooldowns.UsageCooldown.Freeze: 200
+  Abilities.Water.WaterArms.Arms.Cooldowns.UsageCooldown.Spear: 200
+  Abilities.Water.WaterArms.Whip.MaxLength: 12
+  Abilities.Water.WaterArms.Whip.MaxLengthWeak: 8
+  Abilities.Water.WaterArms.Whip.Pull.Multiplier: 0.15
+  Abilities.Water.WaterArms.Whip.Punch.Damage: 2.0
+  Abilities.Water.WaterArms.Whip.Punch.MaxLength: 8
+  Abilities.Water.WaterArms.Whip.Grab.Duration: 5000
+  Abilities.Water.WaterArms.Whip.Cling.Speed: 0.2
+  Abilities.Water.WaterArms.Freeze.Range: 20
+  Abilities.Water.WaterArms.Freeze.Damage: 1.5
+  Abilities.Water.WaterArms.Spear.Range: 22
+  Abilities.Water.WaterArms.Spear.Damage: 2.0
+  Abilities.Water.WaterArms.Spear.DamageEnabled: true
+  Abilities.Water.WaterArms.Spear.SphereRadius: 2
+  Abilities.Water.WaterArms.Spear.Duration: 2000
+
+  Abilities.Water.WaterBubble.Cooldown.Shift: 0
+  Abilities.Water.WaterBubble.Cooldown.Click: 0
+  Abilities.Water.WaterBubble.Radius: 4.0
+  Abilities.Water.WaterBubble.Speed: 0.5
+  Abilities.Water.WaterBubble.ClickDuration: 120000
+  Abilities.Water.WaterBubble.MustStartAboveWater: false
+
+  Abilities.Water.WaterManipulation.Damage: 1.5
+  Abilities.Water.WaterManipulation.Range: 25
+  Abilities.Water.WaterManipulation.SelectRange: 16
+  Abilities.Water.WaterManipulation.CollisionRadius: 1.0
+  Abilities.Water.WaterManipulation.DeflectRange: 3
+  Abilities.Water.WaterManipulation.Speed: 20
+  Abilities.Water.WaterManipulation.Knockback: 0.1
+  Abilities.Water.WaterManipulation.Cooldown: 500
+
+  Abilities.Water.WaterSpout.Cooldown: 0
+  Abilities.Water.WaterSpout.Height: 7
+  Abilities.Water.WaterSpout.BlockSpiral: true
+  Abilities.Water.WaterSpout.Particles: false
+  Abilities.Water.WaterSpout.SpoutHop.Power: 0.85
+  Abilities.Water.WaterSpout.Wave.Radius: 2.0
+  Abilities.Water.WaterSpout.Wave.WaveRadius: 1.0
+  Abilities.Water.WaterSpout.Wave.SelectRange: 8
+  Abilities.Water.WaterSpout.Wave.AnimationSpeed: 1.0
+  Abilities.Water.WaterSpout.Wave.ChargeTime: 0
+  Abilities.Water.WaterSpout.Wave.FlightDuration: 1200
+  Abilities.Water.WaterSpout.Wave.Speed: 2.0
+  Abilities.Water.WaterSpout.Wave.TrailRevertTime: 1000
+
+stamina:
+  # Stamina values use a 1,000-point pool. Regeneration is points per second.
+  # Activation is charged once. PerSecond applies only while a cast is sustained.
+  # Named actions are additional per-action charges; BreathTick and ControlTick are per tick.
+
+  Enabled: true
+  ShowBossBar: true
+  Maximum: 1000.0
+  RegenerationPerSecond: 100.0
+  RegenerationDelayTicks: 40
+  ExhaustionTicks: 80
+  Abilities:
+    Acrobatics:
+      Activation: 0.0
+      PerSecond: 0.0
+    AcrobatStance:
+      Activation: 100.0
+      PerSecond: 0.0
+    Afterglow:
+      Activation: 0.0
+      PerSecond: 0.0
+    Agility:
+      Activation: 20.0
+      PerSecond: 10.0
+    AirBlast:
+      Activation: 16.0
+      PerSecond: 0.0
+    AirBreath:
+      BreathTick: 0.4
+      Activation: 16.0
+      PerSecond: 0.0
+    AirBurst:
+      Activation: 48.0
+      PerSecond: 0.0
+    AirSaturation:
+      Activation: 0.0
+      PerSecond: 0.0
+    AirScooter:
+      Activation: 15.0
+      PerSecond: 5.0
+    AirShield:
+      Activation: 24.0
+      PerSecond: 16.0
+    AirSpout:
+      Activation: 15.0
+      PerSecond: 10.0
+    AirStream:
+      Activation: 60.0
+      PerSecond: 3.0
+    AirSuction:
+      Activation: 16.0
+      PerSecond: 0.0
+    AirSweep:
+      Activation: 60.0
+      PerSecond: 0.0
+    AirSwipe:
+      Activation: 20.0
+      PerSecond: 0.0
+    Alleviate:
+      Activation: 15.0
+      PerSecond: 3.0
+    AvatarState:
+      Activation: 48.0
+      PerSecond: 12.0
+    Awakening:
+      Activation: 36.0
+      PerSecond: 0.0
+    Berserker:
+      Activation: 20.0
+      PerSecond: 0.0
+    Blaze:
+      Activation: 32.0
+      PerSecond: 0.0
+    Bloodbending:
+      AddTarget: 24.0
+      Activation: 0.0
+      PerSecond: 16.0
+    Calling:
+      Activation: 32.0
+      PerSecond: 0.0
+    CallingRift:
+      Activation: 80.0
+      PerSecond: 0.0
+    Catapult:
+      Activation: 30.0
+      PerSecond: 0.0
+    Collapse:
+      Activation: 20.0
+      PerSecond: 0.0
+    Combustion:
+      Activation: 36.0
+      PerSecond: 0.0
+    Corrupt:
+      Activation: 32.0
+      PerSecond: 0.0
+    Corruption:
+      Activation: 80.0
+      PerSecond: 4.0
+    DarkAgility:
+      Activation: 20.0
+      PerSecond: 10.0
+    DarkBeam:
+      Activation: 32.0
+      PerSecond: 16.0
+    DensityShift:
+      Activation: 0.0
+      PerSecond: 0.0
+    EarthArmor:
+      Wall: 64.0
+      Activation: 40.0
+      PerSecond: 0.0
+    EarthBlast:
+      Activation: 24.0
+      PerSecond: 0.0
+    EarthDome:
+      Activation: 24.0
+      PerSecond: 0.0
+    EarthDomeOthers:
+      Activation: 24.0
+      PerSecond: 0.0
+    EarthGrab:
+      Activation: 24.0
+      PerSecond: 4.0
+    EarthPillars:
+      Activation: 24.0
+      PerSecond: 0.0
+    EarthSmash:
+      Throw: 80.0
+      Activation: 50.0
+      PerSecond: 2.0
+    EarthTunnel:
+      Burst: 9.0
+      Activation: 6.0
+      PerSecond: 3.0
+    EnergyVeil:
+      Activation: 0.0
+      PerSecond: 0.0
+    Enlightenment:
+      Activation: 40.0
+      PerSecond: 0.0
+    EphemeralBody:
+      Activation: 0.0
+      PerSecond: 0.0
+    EtherealBody:
+      Activation: 0.0
+      PerSecond: 0.0
+    Exchange:
+      Activation: 12.0
+      PerSecond: 0.0
+    Extraction:
+      Activation: 9.0
+      PerSecond: 0.0
+    FastSwim:
+      Activation: 0.0
+      PerSecond: 0.0
+    FerroControl:
+      Activation: 0.0
+      PerSecond: 0.0
+    FireBlast:
+      Activation: 24.0
+      PerSecond: 0.0
+    FireBurst:
+      Activation: 60.0
+      PerSecond: 0.0
+    FireJet:
+      Activation: 15.0
+      PerSecond: 0.0
+    FireKick:
+      Activation: 24.0
+      PerSecond: 0.0
+    FireManipulation:
+      Activation: 80.0
+      PerSecond: 0.0
+    FireShield:
+      Activation: 16.0
+      PerSecond: 0.0
+    FireSpin:
+      Activation: 30.0
+      PerSecond: 0.0
+    FireWheel:
+      Activation: 30.0
+      PerSecond: 0.0
+    Flight:
+      Activation: 25.0
+      PerSecond: 40.0
+    Float:
+      Activation: 15.0
+      PerSecond: 5.0
+    FrostBreath:
+      Activation: 16.0
+      PerSecond: 0.0
+    GracefulDescent:
+      Activation: 0.0
+      PerSecond: 0.0
+    HealingWaters:
+      Activation: 15.0
+      PerSecond: 9.0
+    HeatControl:
+      Cell: 0.8
+      Activation: 8.0
+      PerSecond: 0.0
+    HighJump:
+      Activation: 20.0
+      FollowUp: 60.0
+      PerSecond: 0.0
+    HydroSink:
+      Activation: 0.0
+      PerSecond: 0.0
+    IceBlast:
+      Activation: 32.0
+      PerSecond: 0.0
+    IceBullet:
+      Shot: 0.75
+      Activation: 24.0
+      PerSecond: 0.0
+    IceSpike:
+      Activation: 24.0
+      PerSecond: 0.0
+    IceWave:
+      Activation: 12.0
+      PerSecond: 0.0
+    Illumination:
+      Activation: 3.0
+      PerSecond: 0.0
+    Immobilize:
+      Activation: 60.0
+      PerSecond: 0.0
+    Infest:
+      Activation: 60.0
+      PerSecond: 0.0
+    Intoxicate:
+      Activation: 32.0
+      PerSecond: 0.0
+    JetBlast:
+      Activation: 21.0
+      PerSecond: 0.0
+    JetBlaze:
+      Activation: 27.0
+      PerSecond: 0.0
+    LavaFlow:
+      Activation: 32.0
+      PerSecond: 0.0
+    Levitation:
+      Activation: 60.0
+      PerSecond: 9.0
+    LightAgility:
+      Activation: 20.0
+      PerSecond: 10.0
+    LightBeam:
+      Activation: 32.0
+      PerSecond: 16.0
+    Lightning:
+      Activation: 48.0
+      PerSecond: 0.0
+    LightShot:
+      Activation: 24.0
+      PerSecond: 0.0
+    MetalClips:
+      Shot: 8.0
+      Crush: 8.0
+      ControlTick: 0.32
+      Activation: 16.0
+      PerSecond: 0.0
+    Nightmare:
+      Activation: 60.0
+      PerSecond: 0.0
+    OctopusForm:
+      Activation: 24.0
+      PerSecond: 8.0
+    Onslaught:
+      Activation: 100.0
+      PerSecond: 0.0
+    Orb:
+      Activation: 32.0
+      PerSecond: 0.0
+    Paint:
+      Activation: 0.0
+      PerSecond: 0.0
+    Pandemonium:
+      Activation: 60.0
+      PerSecond: 0.0
+    Paralyze:
+      Activation: 80.0
+      PerSecond: 0.0
+    Phase:
+      Activation: 60.0
+      PerSecond: 6.0
+    PhaseChange:
+      Activation: 6.0
+      PerSecond: 0.0
+    Possess:
+      Activation: 32.0
+      PerSecond: 4.0
+    Purify:
+      Activation: 24.0
+      PerSecond: 0.0
+    QuickStrike:
+      Activation: 80.0
+      PerSecond: 0.0
+    RadiantCorruption:
+      Activation: 60.0
+      PerSecond: 0.0
+    RaiseEarth:
+      Activation: 20.0
+      PerSecond: 0.0
+    RapidPunch:
+      Activation: 80.0
+      PerSecond: 0.0
+    Rejuvenate:
+      Activation: 60.0
+      PerSecond: 0.0
+    Safeguard:
+      Activation: 80.0
+      PerSecond: 0.0
+    Sanctuary:
+      Activation: 60.0
+      PerSecond: 0.0
+    Shackle:
+      Activation: 80.0
+      PerSecond: 0.0
+    Shadow:
+      Activation: 100.0
+      PerSecond: 0.0
+    Shelter:
+      Activation: 32.0
+      PerSecond: 0.0
+    Shockwave:
+      Activation: 40.0
+      PerSecond: 0.0
+    SinisterAura:
+      Activation: 0.0
+      PerSecond: 0.0
+    Skyrocket:
+      Activation: 24.0
+      PerSecond: 6.0
+    SpiritStruck:
+      Activation: 80.0
+      PerSecond: 0.0
+    SpiritualBody:
+      Activation: 0.0
+      PerSecond: 0.0
+    Strike:
+      Activation: 25.0
+      PerSecond: 0.0
+    Suffocate:
+      Activation: 80.0
+      PerSecond: 12.0
+    Surge:
+      Activation: 28.0
+      PerSecond: 4.0
+    Swap:
+      Activation: 25.0
+      PerSecond: 0.0
+    SwiftKick:
+      Activation: 24.0
+      PerSecond: 0.0
+    Tornado:
+      Activation: 30.0
+      PerSecond: 15.0
+    Torrent:
+      Activation: 36.0
+      PerSecond: 8.0
+    Twister:
+      Activation: 60.0
+      PerSecond: 0.0
+    Vanish:
+      Activation: 30.0
+      PerSecond: 10.0
+    Vortex:
+      Activation: 32.0
+      PerSecond: 4.0
+    WallOfFire:
+      Activation: 20.0
+      PerSecond: 0.0
+    WarriorStance:
+      Activation: 8.0
+      PerSecond: 2.0
+    WaterArms:
+      Activation: 40.0
+      PerSecond: 10.0
+    WaterBubble:
+      Activation: 16.0
+      PerSecond: 4.0
+    WaterManipulation:
+      Activation: 16.0
+      PerSecond: 0.0
+    WaterSpout:
+      Activation: 20.0
+      PerSecond: 20.0
+    Wish:
+      Activation: 60.0
+      PerSecond: 0.0
+    WishfulThinking:
+      Activation: 0.0
+      PerSecond: 0.0
+
+server-owner:
+  # ProjectSevenHavens | Server settings
+  # Edit this file, then run /b reload. These keys take priority over config.yml.
+  # Remove a key to use its value from config.yml. On first startup, existing values are imported.
+  # Ability tuning: config.yml and spirits.yml. Stamina costs and recovery: stamina.yml.
+
+  Properties:
+    # Exact world folder names where bending is disabled. Use [] to allow all worlds.
+    DisabledWorlds: []
+
+    # Maximum number of saved bending presets per player.
+    MaxPresets: 10
+    # Global cooldown in milliseconds. Use 0 for no delay.
+    GlobalCooldown: 500
+    Combo:
+      # Time to complete a combo, in ticks (1–1200; normally 20 ticks per second).
+      WindowTicks: 100
+
+    # Show the bending sidebar, its region line, and the bound-ability preview.
+    BendingBoard: true
+    BendingBoardShowRegion: true
+    BendingPreview: true
+
+    Fire:
+      # Allow bending fire to damage terrain where protection rules permit.
+      FireGriefing: false
+
+  Abilities:
+    Water:
+      DriedBlocks:
+        # Show dried blocks and particles when plants are used as water sources.
+        Enabled: true
+        Particles: true

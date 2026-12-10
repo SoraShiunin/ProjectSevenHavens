@@ -32,21 +32,9 @@ public class ConfigManager {
 
 	public static void reloadOwnerSettings() {
 		var plugin = com.projectsevenhavens.ProjectSevenHavens.plugin;
-		File file = new File(plugin.getDataFolder(), "server-owner.yml");
-		var template = new org.bukkit.configuration.file.YamlConfiguration();
-		try (var reader = new java.io.InputStreamReader(
-				java.util.Objects.requireNonNull(plugin.getResource("server-owner.yml")), java.nio.charset.StandardCharsets.UTF_8)) {
-			template.load(reader);
-			if (!file.exists()) {
-				for (String key : template.getKeys(true)) {
-					if (!template.isConfigurationSection(key) && defaultConfig.get().contains(key)) {
-						template.set(key, defaultConfig.get().get(key));
-					}
-				}
-				template.save(file);
-			}
-			var settings = new org.bukkit.configuration.file.YamlConfiguration();
-			settings.load(file);
+		try {
+			var template = BundledDefaults.load("server-owner");
+			var settings = new Config(defaultConfig, "ServerOverrides").get();
 			for (String key : settings.getKeys(true)) {
 				if (settings.isConfigurationSection(key) && template.isConfigurationSection(key)) continue;
 				Object value = settings.get(key);
@@ -56,13 +44,13 @@ public class ConfigManager {
 							&& settings.getLong(key) >= 0 && settings.getLong(key) <= Integer.MAX_VALUE
 						|| expected instanceof List<?> && value instanceof List<?> list && list.stream().allMatch(String.class::isInstance);
 				if (!valid || key.equals("Properties.Combo.WindowTicks") && (settings.getLong(key) < 1 || settings.getLong(key) > 1200)) {
-					throw new IllegalArgumentException("Invalid setting " + key + " in " + file.getName());
+					throw new IllegalArgumentException("Invalid setting " + key + " in config.yml → ServerOverrides");
 				}
 			}
 			settings.setDefaults(defaultConfig.get());
 			ownerSettings = settings;
-		} catch (java.io.IOException | org.bukkit.configuration.InvalidConfigurationException | IllegalArgumentException error) {
-			plugin.getLogger().warning("Could not apply server-owner.yml. Keeping previous settings: " + error.getMessage());
+		} catch (IllegalArgumentException | IllegalStateException error) {
+			plugin.getLogger().warning("Could not apply config.yml ServerOverrides. Keeping previous settings: " + error.getMessage());
 		}
 	}
 
@@ -70,7 +58,7 @@ public class ConfigManager {
 		presetConfig = new Config(new File("presets.yml"));
 		defaultConfig = new Config(new File("config.yml"));
 		languageConfig = new Config(new File("language.yml"));
-		avatarStateConfig = new Config(new File("avatarstate.yml"));
+		avatarStateConfig = new Config(defaultConfig, "AvatarState");
 		setupStaminaConfig();
 
 		configCheck(ConfigType.DEFAULT);
@@ -81,28 +69,8 @@ public class ConfigManager {
 	}
 
 	private static void setupStaminaConfig() {
-		var owner = com.projectsevenhavens.ProjectSevenHavens.plugin;
-		File destination = new File(owner.getDataFolder(), "stamina.yml");
-		File legacy = new File(owner.getDataFolder().getParentFile(), "ProjectKorra/stamina.yml");
-		if (!destination.exists() && legacy.isFile()) {
-			try {
-				java.nio.file.Files.createDirectories(destination.toPath().getParent());
-				java.nio.file.Files.copy(legacy.toPath(), destination.toPath());
-			} catch (java.io.IOException error) {
-				owner.getLogger().warning("Could not import legacy stamina.yml: " + error.getMessage());
-			}
-		}
-
-		staminaConfig = new Config(new File("stamina.yml"));
-		var defaults = new org.bukkit.configuration.file.YamlConfiguration();
-		var bundled = owner.getResource("stamina.yml");
-		if (bundled == null) throw new IllegalStateException("Missing bundled stamina.yml");
-		try (var reader = new java.io.InputStreamReader(bundled, java.nio.charset.StandardCharsets.UTF_8)) {
-			defaults.load(reader);
-		} catch (java.io.IOException | org.bukkit.configuration.InvalidConfigurationException error) {
-			throw new IllegalStateException("Could not read bundled stamina defaults", error);
-		}
-		staminaConfig.get().setDefaults(defaults);
+		staminaConfig = new Config(defaultConfig, "Stamina");
+		staminaConfig.get().setDefaults(BundledDefaults.load("stamina"));
 		staminaConfig.save();
 	}
 
