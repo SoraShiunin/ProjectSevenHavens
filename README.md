@@ -19,6 +19,7 @@ The first release is targeting Spigot. These are the gameplay goals; release not
 | --- | --- |
 | **Try a build** | [GitHub Releases](https://github.com/SoraShiunin/ProjectSevenHavens/releases). Use the installation steps and tested versions listed for that release. If no build is listed yet, there’s nothing to install. |
 | **Follow development** | [Discord announcements](https://discord.com/channels/1580510587480309822/1580511017731887135) or [GitHub pull requests](https://github.com/SoraShiunin/ProjectSevenHavens/pulls). Discord channel links are for server members. |
+| **Contribute or build from source** | [Contributor guide](CONTRIBUTING.md). See the [maintainer guide](docs/maintainer-guide.md) for tests and configuration. |
 | **Report a bug** | [GitHub Issues](https://github.com/SoraShiunin/ProjectSevenHavens/issues/new) or [Discord #issues](https://discord.com/channels/1580510587480309822/1580511661293572217). Include your Minecraft, server, Java, and plugin versions, plus steps to reproduce and what you expected to happen. Remove secrets from logs before posting. |
 
 ## Roadmap

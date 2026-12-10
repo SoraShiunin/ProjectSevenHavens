@@ -1,0 +1,9 @@
+# ProjectSevenHavens: instructions for coding agents
+
+Start with the [maintainer guide](docs/maintainer-guide.md). It covers build commands, test harnesses, configuration, issues, and PRs.
+
+1. For a PR, confirm the intended base branch, make a focused change, and avoid unrelated rewrites. Keep upstream license notices and attribution intact.
+2. Build with Maven and JDK 25 for the Spigot 26.3 test setup. Report the exact commands and versions used, and distinguish compilation from in-server tests. Never use a live server or real player data for regression tests.
+3. Before changing settings or storage, check the [configuration and data rules](docs/maintainer-guide.md#server-configuration). Keep defaults and reload behavior consistent.
+4. Redact logs, credentials, webhook URLs, private player information, and machine-specific paths. Do not copy secrets into source, fixtures, issue bodies, or PRs. Do not check out or execute PR code in the Discord notification workflow.
+5. Opening a PR or issue is separate from merging, publishing a release, changing repository visibility, or deploying. Do only what the maintainer has asked for.
