@@ -4,7 +4,7 @@
 
   <groupId>com.projectsevenhavens</groupId>
   <artifactId>projectsevenhavens</artifactId>
-  <version>1.13.0-spigot26.3-gameplay</version>
+  <version>1.0</version>
   <packaging>jar</packaging>
 
   <name>ProjectSevenHavens</name>
