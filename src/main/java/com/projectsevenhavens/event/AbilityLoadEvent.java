@@ -21,7 +21,7 @@ public class AbilityLoadEvent<T> extends Event {
 	/**
 	 * Creates a new AbilityLoadEvent.
 	 *
-	 * @param plugin The instance of ProjectKorra
+	 * @param plugin The instance of ProjectSevenHavens
 	 * @param loadable The class that was loaded
 	 * @param jarFile The JarFile the class was loaded from
 	 */
@@ -59,9 +59,9 @@ public class AbilityLoadEvent<T> extends Event {
 	}
 
 	/**
-	 * Gets the ProjectKorra instance the ability was loaded into.
+	 * Gets the ProjectSevenHavens instance the ability was loaded into.
 	 *
-	 * @return The ProjectKorra instance
+	 * @return The ProjectSevenHavens instance
 	 */
 	public Plugin getPlugin() {
 		return this.plugin;

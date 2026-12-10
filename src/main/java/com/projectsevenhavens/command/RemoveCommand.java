@@ -19,9 +19,9 @@ import com.projectsevenhavens.event.PlayerChangeElementEvent.Result;
 import com.projectsevenhavens.event.PlayerChangeSubElementEvent;
 
 /**
- * Executor for /b remove. Extends {@link PKCommand}.
+ * Executor for /b remove. Extends {@link BendingCommand}.
  */
-public class RemoveCommand extends PKCommand {
+public class RemoveCommand extends BendingCommand {
 
 	private final String succesfullyRemovedElementSelf, wrongElementSelf, invalidElement, playerNotFound, wrongElementTarget,
 			succesfullyRemovedElementTarget, succesfullyRemovedElementTargetConfirm, succesfullyRemovedAllElementsTarget,

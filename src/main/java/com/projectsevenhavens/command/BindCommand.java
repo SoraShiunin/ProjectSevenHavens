@@ -19,9 +19,9 @@ import com.projectsevenhavens.ability.PassiveAbility;
 import com.projectsevenhavens.configuration.ConfigManager;
 
 /**
- * Executor for /b bind. Extends {@link PKCommand}.
+ * Executor for /b bind. Extends {@link BendingCommand}.
  */
-public class BindCommand extends PKCommand {
+public class BindCommand extends BendingCommand {
 
 	private final String abilityDoesntExist;
 	private final String wrongNumber;

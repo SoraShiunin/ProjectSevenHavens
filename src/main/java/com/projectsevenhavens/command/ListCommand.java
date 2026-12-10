@@ -21,7 +21,7 @@ import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.NamespacedKey;
 import org.bukkit.persistence.PersistentDataType;
 
-public class ListCommand extends PKCommand {
+public class ListCommand extends BendingCommand {
     private static final List<String> TABS = List.of("Combat", "Utility", "Movement", "Combos", "Passives");
     private final YamlConfiguration categories;
     private final NamespacedKey view = new NamespacedKey("projectkorra", "ability_list");

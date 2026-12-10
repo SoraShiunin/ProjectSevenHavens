@@ -334,13 +334,13 @@ public abstract class WaterAbility extends ElementalAbility {
 		for (String block : transformableBlocks) {
 			String[] split = block.split(">");
 			if (split.length != 2) {
-				ProjectKorra.log.warning("Invalid TransformableBlock: " + block);
+				ProjectSevenHavens.log.warning("Invalid TransformableBlock: " + block);
 				continue;
 			}
 			Material from = Material.getMaterial(split[0]);
 			Material to = Material.getMaterial(split[1]);
 			if (from == null || to == null) {
-				ProjectKorra.log.warning("Invalid TransformableBlock: " + block);
+				ProjectSevenHavens.log.warning("Invalid TransformableBlock: " + block);
 				continue;
 			}
 			transformables.put(from, to);

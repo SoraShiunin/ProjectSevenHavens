@@ -21,9 +21,9 @@ import java.util.HashMap;
 import java.util.List;
 
 /**
- * Executor for /b preset. Extends {@link PKCommand}.
+ * Executor for /b preset. Extends {@link BendingCommand}.
  */
-public class PresetCommand extends PKCommand {
+public class PresetCommand extends BendingCommand {
 
 	private static final String[] createaliases = { "create", "c", "save" };
 	private static final String[] deletealiases = { "delete", "remove", "d", "del" };

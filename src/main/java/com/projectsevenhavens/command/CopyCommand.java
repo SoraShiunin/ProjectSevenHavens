@@ -19,7 +19,7 @@ import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.board.BendingBoardManager;
 import com.projectsevenhavens.configuration.ConfigManager;
 
-public class CopyCommand extends PKCommand {
+public class CopyCommand extends BendingCommand {
 
 	private final String playerNotFound;
 	private final String copied;

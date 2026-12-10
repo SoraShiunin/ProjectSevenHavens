@@ -10,7 +10,7 @@ import org.bukkit.command.CommandSender;
 import com.projectsevenhavens.ProjectSevenHavens;
 import com.projectsevenhavens.earthbending.metal.Extraction;
 
-public class ExtractionCommand extends PKCommand {
+public class ExtractionCommand extends BendingCommand {
     private static final Set<String> RESOLUTIONS = Set.of("reconcile", "forfeit", "retire");
 
     public ExtractionCommand() {

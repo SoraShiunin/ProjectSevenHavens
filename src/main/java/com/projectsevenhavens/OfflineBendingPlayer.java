@@ -224,8 +224,8 @@ public class OfflineBendingPlayer {
                         }
                         if (hasAddon) {
                             /*
-                             * Because plugins which depend on ProjectKorra
-                             * would be loaded after ProjectKorra, addon
+                             * Because plugins which depend on ProjectSevenHavens
+                             * would be loaded after ProjectSevenHavens, addon
                              * elements would = null. To work around this, we
                              * keep trying to load in the elements from the
                              * database until it successfully loads everything

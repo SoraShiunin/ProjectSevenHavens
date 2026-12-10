@@ -16,9 +16,9 @@ import com.projectsevenhavens.event.PlayerChangeElementEvent;
 import com.projectsevenhavens.event.PlayerChangeElementEvent.Result;
 
 /**
- * Executor for /b permaremove. Extends {@link PKCommand}.
+ * Executor for /b permaremove. Extends {@link BendingCommand}.
  */
-public class PermaremoveCommand extends PKCommand {
+public class PermaremoveCommand extends BendingCommand {
 
 	private final String invalidPlayer;
 	private final String restored;

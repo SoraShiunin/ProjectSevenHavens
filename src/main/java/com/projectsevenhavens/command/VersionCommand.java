@@ -10,9 +10,9 @@ import com.projectsevenhavens.ProjectSevenHavens;
 import com.projectsevenhavens.configuration.ConfigManager;
 
 /**
- * Executor for /b version. Extends {@link PKCommand}.
+ * Executor for /b version. Extends {@link BendingCommand}.
  */
-public class VersionCommand extends PKCommand {
+public class VersionCommand extends BendingCommand {
 
 	public VersionCommand() {
 		super("version", "/b version", ConfigManager.languageConfig.get().getString("Commands.Version.Description"), new String[] { "version", "v" });

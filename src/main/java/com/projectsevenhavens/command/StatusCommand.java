@@ -9,7 +9,7 @@ import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.ability.util.Stamina;
 import com.projectsevenhavens.configuration.ConfigManager;
 
-public class StatusCommand extends PKCommand {
+public class StatusCommand extends BendingCommand {
     public StatusCommand() {
         super("status", "/b status", ConfigManager.languageConfig.get().getString(
                 "Commands.Status.Description", "Show stamina and active cooldowns."),

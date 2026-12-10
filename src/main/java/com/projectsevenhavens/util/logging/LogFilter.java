@@ -12,7 +12,7 @@ import org.bukkit.Bukkit;
 import com.projectsevenhavens.ProjectSevenHavens;
 
 /**
- * This class should only be used to set {@link PKLogHandler}'s filter.
+ * This class should only be used to set {@link BendingLogHandler}'s filter.
  *
  * @author Jacklin213
  * @version 2.1.0
@@ -38,7 +38,7 @@ public class LogFilter implements Filter {
 				if (!record.getThrown().getMessage().contains("ProjectSevenHavens")) {
 					return false;
 				}
-				// record message doesnt have ProjectKorra but throwable does.
+				// record message does not have the plugin name but throwable does.
 			}
 			recordString = this.buildString(record);
 		} else {
@@ -49,7 +49,7 @@ public class LogFilter implements Filter {
 				if (!record.getThrown().getMessage().contains("ProjectSevenHavens")) {
 					return false;
 				}
-				// record message null but throwable has ProjectKorra.
+				// record message null but the throwable has the plugin name.
 				recordString = this.buildString(record);
 			}
 		}

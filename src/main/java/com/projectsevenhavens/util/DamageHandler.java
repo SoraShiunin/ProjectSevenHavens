@@ -100,7 +100,7 @@ public class DamageHandler {
 	/**
 	 * Basically, what is happening here is: We execute Entity#damage on the entity
 	 * (in {@link #damageEntity(Entity, Player, double, Ability, boolean)}) and that produces an {@link EntityDamageEvent} amongst other events.
-	 * We catch that {@link EntityDamageEvent} in {@link com.projectsevenhavens.PKListener}, and if an instance of damage is up for "armor ignoring" (checked with {@link #ignoreArmor(Entity)}),
+	 * We catch that {@link EntityDamageEvent} in {@link com.projectsevenhavens.BendingListener}, and if an instance of damage is up for "armor ignoring" (checked with {@link #ignoreArmor(Entity)}),
 	 * then we call back to this function, where it tinkers with the damage modifiers, so we can achieve the armor ignoring effect.
 	 * <p>
 	 * As for "DamageModifier" being depreciated

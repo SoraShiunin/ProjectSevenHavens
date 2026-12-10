@@ -9,9 +9,9 @@ import com.projectsevenhavens.board.BendingBoardManager;
 import com.projectsevenhavens.configuration.ConfigManager;
 
 /**
- * Executor for /b board. Extends {@link PKCommand}.
+ * Executor for /b board. Extends {@link BendingCommand}.
  */
-public class BoardCommand extends PKCommand {
+public class BoardCommand extends BendingCommand {
 
 	public BoardCommand() {
 		super("board", "/b board [stamina]", ConfigManager.languageConfig.get().getString("Commands.Board.Description"), new String[]{ "bendingboard", "board", "bb" });

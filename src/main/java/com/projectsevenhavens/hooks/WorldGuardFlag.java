@@ -11,7 +11,7 @@ public class WorldGuardFlag {
 
 		try {
 			if (registry.get("bending") != null) {
-				Bukkit.getLogger().warning("[ProjectSevenHavens] Bending flag already exists");  //Can't use the PK logger as this is called
+				Bukkit.getLogger().warning("[ProjectSevenHavens] Bending flag already exists");  //Can't use the plugin logger as this is called
 				return;																			//before the plugin is initialized
 			}
 			registry.register(new StateFlag("bending", false));

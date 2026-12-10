@@ -9,7 +9,7 @@ import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.PassiveAbility;
 import com.projectsevenhavens.ability.util.PassiveManager;
 
-public class PassiveCommand extends PKCommand {
+public class PassiveCommand extends BendingCommand {
     public PassiveCommand() {
         super("passive", "/b passive [ability on|off]", "List or toggle your individual passives.", new String[]{"passive", "passives", "pa"});
     }

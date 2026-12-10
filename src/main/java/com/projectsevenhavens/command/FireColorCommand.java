@@ -9,7 +9,7 @@ import org.bukkit.entity.Player;
 import org.bukkit.persistence.PersistentDataType;
 import com.projectsevenhavens.ProjectSevenHavens;
 
-public class FireColorCommand extends PKCommand {
+public class FireColorCommand extends BendingCommand {
 
     public FireColorCommand() {
         super("firecolor", "/b firecolor [color|#RRGGBB|rainbow|reset]", "View or change your fire particles.", new String[]{"firecolor"});

@@ -288,7 +288,7 @@ public abstract class CoreAbility implements Ability {
 						abil.attributesModified = true;
 					}*/
 
-					//try (MCTiming timing = ProjectKorra.timing(abil.getName()).startTiming()) {
+					// Ability timing instrumentation may be added here.
 						abil.progress();
 					//}
 
@@ -542,7 +542,7 @@ public abstract class CoreAbility implements Ability {
 
 	/**
 	 * Scans and loads plugin CoreAbilities, and Addon CoreAbilities that are
-	 * located in a Jar file inside of the /ProjectKorra/Abilities/ folder.
+	 * located in a Jar file inside of the plugins/ProjectSevenHavens/Abilities/ folder.
 	 */
 	public static void registerAbilities() {
 		ABILITIES_BY_NAME.clear();
@@ -621,7 +621,7 @@ public abstract class CoreAbility implements Ability {
 	}
 
 	/**
-	 * Scans all of the Jar files inside of /ProjectKorra/folder and registers
+	 * Scans all of the Jar files in the ProjectSevenHavens Abilities folder and registers
 	 * all of the CoreAbility class files that were found.
 	 *
 	 * @param folder the name of the folder to scan
@@ -1016,7 +1016,7 @@ public abstract class CoreAbility implements Ability {
 			Object initialValue = cache.getInitialValues().get(this);
 
 			if (initialValue == null) {
-				ProjectSevenHavens.log.severe("Initial value for " + attribute + " is null for " + this.getName() + "! Please report this to PK!");
+				ProjectSevenHavens.log.severe("Initial value for " + attribute + " is null for " + this.getName() + "! Please report this to ProjectSevenHavens!");
 				continue;
 			}
 

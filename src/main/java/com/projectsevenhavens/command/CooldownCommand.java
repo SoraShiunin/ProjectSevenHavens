@@ -28,7 +28,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
 
-public class CooldownCommand extends PKCommand {
+public class CooldownCommand extends BendingCommand {
 
     private static final Set<String> COOLDOWNS = new HashSet<>();
 

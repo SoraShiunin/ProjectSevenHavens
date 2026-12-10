@@ -224,7 +224,7 @@ import org.bukkit.util.Vector;
 
 import static com.projectsevenhavens.ProjectSevenHavens.plugin;
 
-public class PKListener implements Listener {
+public class BendingListener implements Listener {
 	private static final HashMap<Entity, Ability> BENDING_ENTITY_DEATH = new HashMap<>(); // Entities killed by Bending.
 	private static final HashMap<Player, Pair<String, Player>> BENDING_PLAYER_DEATH = new HashMap<>(); // Player killed by Bending. Stores the victim (k), and a pair of the ability and killer (v)
 	private static final Set<UUID> RIGHT_CLICK_INTERACT = new HashSet<>(); // Player right click block.

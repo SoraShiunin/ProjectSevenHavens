@@ -20,7 +20,7 @@ import java.util.List;
 public class ChatUtil {
 
     /**
-     * Send a message prefixed with the ProjectKorra branding to the provided receiver
+     * Send a message prefixed with the ProjectSevenHavens branding to the provided receiver
      * @param receiver The person to send the message to
      * @param message The message to send
      */
@@ -31,7 +31,7 @@ public class ChatUtil {
     }
 
     /**
-     * Send a message prefixed with the ProjectKorra branding to the provided receiver
+     * Send a message prefixed with the ProjectSevenHavens branding to the provided receiver
      * @param receiver The person to send the message to
      * @param message The message to send
      */
@@ -47,7 +47,7 @@ public class ChatUtil {
     }
 
     /**
-     * Send a message prefixed with the ProjectKorra branding to the provided receiver
+     * Send a message prefixed with the ProjectSevenHavens branding to the provided receiver
      * @param receiver The person to send the message to
      * @param message The message to send
      */

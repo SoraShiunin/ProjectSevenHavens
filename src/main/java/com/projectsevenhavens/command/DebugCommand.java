@@ -15,9 +15,9 @@ import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.configuration.ConfigManager;
 
 /**
- * Executor for /b debug. Extends {@link PKCommand}.
+ * Executor for /b debug. Extends {@link BendingCommand}.
  */
-public class DebugCommand extends PKCommand {
+public class DebugCommand extends BendingCommand {
 
 	public DebugCommand() {
 		super("debug", "/b debug", ConfigManager.languageConfig.get().getString("Commands.Debug.Description"), new String[] { "debug", "de" });

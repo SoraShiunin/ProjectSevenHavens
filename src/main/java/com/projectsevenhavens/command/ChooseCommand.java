@@ -21,9 +21,9 @@ import com.projectsevenhavens.event.PlayerChangeSubElementEvent;
 import com.projectsevenhavens.util.TimeUtil;
 
 /**
- * Executor for /b choose. Extends {@link PKCommand}.
+ * Executor for /b choose. Extends {@link BendingCommand}.
  */
-public class ChooseCommand extends PKCommand {
+public class ChooseCommand extends BendingCommand {
 
 	private final String invalidElement;
 	private final String playerNotFound;

@@ -78,7 +78,7 @@ public class BendingManager implements Runnable {
 
 				this.times.put(world, to);
 
-				//RPG will handle its own day/night messages, so don't run PK Core ones if RPG exists
+				//RPG will handle its own day/night messages, so don't run the built-in ones if RPG exists
 				if (GeneralMethods.getRPG() == null) {
 					for (final Player player : world.getPlayers()) {
 						final BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(player);

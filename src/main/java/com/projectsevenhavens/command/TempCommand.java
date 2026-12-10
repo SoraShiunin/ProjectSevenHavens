@@ -20,10 +20,10 @@ import java.util.List;
 import java.util.stream.Collectors;
 
 /**
- * Executor for /b temp. Extends {@link PKCommand}.
+ * Executor for /b temp. Extends {@link BendingCommand}.
  *
  */
-public class TempCommand extends PKCommand {
+public class TempCommand extends BendingCommand {
 
 	protected static TempCommand TEMP_COMMAND; //So the remove command can access some of the temp command methods
 

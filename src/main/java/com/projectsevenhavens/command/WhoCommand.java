@@ -29,9 +29,9 @@ import com.projectsevenhavens.configuration.ConfigManager;
 import org.jetbrains.annotations.NotNull;
 
 /**
- * Executor for /b who. Extends {@link PKCommand}.
+ * Executor for /b who. Extends {@link BendingCommand}.
  */
-public class WhoCommand extends PKCommand {
+public class WhoCommand extends BendingCommand {
 	final Map<String, String> playerInfoWords = new HashMap<String, String>();
 
 	private final String databaseOverload, noPlayersOnline, playerOffline, playerUnknown, subelementsWithoutParentElements, elementSpaces;

@@ -5,7 +5,7 @@ import org.bukkit.event.Event;
 import org.bukkit.event.HandlerList;
 
 /**
- * An event that is called when a player jumps. ProjectKorra tracks the jump statistic and fires this
+ * An event that is called when a player jumps. ProjectSevenHavens tracks the jump statistic and fires this
  * event when it increments. This event is useful for addon abilities that need to know when a player
  * jumps.
  * @author Simplicitee

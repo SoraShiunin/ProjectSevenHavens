@@ -112,7 +112,7 @@ public interface Ability {
 	public String getName();
 
 	/**
-	 * Return's the instructions of an ability. ProjectKorra's help command will
+	 * Return's the instructions of an ability. ProjectSevenHavens' help command will
 	 * then use this method to display the instructions of an ability when the
 	 * command is run.
 	 *

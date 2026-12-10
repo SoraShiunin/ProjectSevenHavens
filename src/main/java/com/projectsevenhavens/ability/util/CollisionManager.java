@@ -21,8 +21,8 @@ import com.projectsevenhavens.event.AbilityCollisionEvent;
  * collision between two abilities, as shown in {@link CollisionInitializer}.
  * <p>
  * Addon developers should use:<br>
- * ProjectKorra.getCollisionInitializer().addCollision(myCoreAbility)
- * ProjectKorra.getCollisionInitializer().addSmallAbility(myCoreAbility)
+ * ProjectSevenHavens.getCollisionInitializer().addCollision(myCoreAbility)
+ * ProjectSevenHavens.getCollisionInitializer().addSmallAbility(myCoreAbility)
  * <p>
  * For a CoreAbility to collide properly, the {@link CoreAbility#isCollidable}
  * , {@link CoreAbility#getCollisionRadius},

@@ -24,9 +24,9 @@ import com.projectsevenhavens.Element.SubElement;
 import com.projectsevenhavens.configuration.ConfigManager;
 
 /**
- * Executor for /b toggle. Extends {@link PKCommand}.
+ * Executor for /b toggle. Extends {@link BendingCommand}.
  */
-public class ToggleCommand extends PKCommand {
+public class ToggleCommand extends BendingCommand {
 
 	private final String toggledOffForAll, toggleOffSelf, toggleOnSelf, toggleOffAll, toggleOnAll, toggledOffSingleElement, toggledOnSingleElement, toggledOnSingleElementPassive, toggledOffSingleElementPassive, wrongElementOther, toggledOnOtherElementConfirm, toggledOffOtherElementConfirm, toggledOnOtherElement, toggledOffOtherElement, wrongElement, notFound, toggleAllPassivesOffSelf, toggleAllPassivesOnSelf;
 

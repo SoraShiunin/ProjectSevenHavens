@@ -70,7 +70,7 @@ public class Phase extends SpiritAbility implements ComboAbility {
         this.applyVanishCD = SpiritModule.getConfig().getBoolean("Abilities.Spirits.Neutral.Combo.Phase.Vanish.ApplyCooldown");
         this.vanishMultiplier = SpiritModule.getConfig().getLong("Abilities.Spirits.Neutral.Combo.Phase.Vanish.CooldownMultiplier");
 
-        applyLevitationCD = false; //Temp because of a PK bug
+        applyLevitationCD = false; //Temporary workaround for a bending bug
         levitationMultiplier = 4;
 
         this.origin = player.getLocation();

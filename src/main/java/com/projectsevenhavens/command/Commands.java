@@ -69,7 +69,7 @@ public class Commands {
 	public static String[] lightningaliases = { "lightningbending", "lightning" };
 
 	// Miscellaneous.
-	public static String[] commandaliases = { "b", "projectsevenhavens", "pk", "projectkorra", "bending", "mtla", "tla", "korra", "bend" };
+	public static String[] commandaliases = { "b", "projectsevenhavens", "bending", "mtla", "tla", "bend", "psh" };
 
 	private void init() {
 		final PluginCommand sevenHavens = this.plugin.getCommand("projectsevenhavens");
@@ -83,7 +83,7 @@ public class Commands {
 			if (c == sevenHavens) {
 				if (args.length > 0) {
 					final List<String> sendingArgs = Arrays.asList(args).subList(1, args.length);
-					for (final PKCommand command : PKCommand.instances.values()) {
+					for (final BendingCommand command : BendingCommand.instances.values()) {
 						if (Arrays.asList(command.getAliases()).contains(args[0].toLowerCase())) {
 							command.execute(s, sendingArgs);
 							return true;
@@ -91,7 +91,7 @@ public class Commands {
 					}
 				}
 
-				PKCommand.instances.get("help").execute(s, new ArrayList<String>());
+				BendingCommand.instances.get("help").execute(s, new ArrayList<String>());
 				return true;
 			}
 
@@ -103,11 +103,11 @@ public class Commands {
         PluginCommand paintColor = plugin.getCommand("paintcolor");
         if (paintColor != null) {
             paintColor.setExecutor((sender, command, label, args) -> {
-                PKCommand.instances.get("paintcolor").execute(sender, List.of(args));
+                BendingCommand.instances.get("paintcolor").execute(sender, List.of(args));
                 return true;
             });
             paintColor.setTabCompleter((sender, command, alias, args) -> args.length == 1
-                    ? BendingTabComplete.getPossibleCompletions(args, PKCommand.instances.get("paintcolor")
+                    ? BendingTabComplete.getPossibleCompletions(args, BendingCommand.instances.get("paintcolor")
                             .getTabCompletion(sender, List.of())) : List.of());
         }
 	}

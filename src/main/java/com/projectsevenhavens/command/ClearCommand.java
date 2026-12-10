@@ -16,9 +16,9 @@ import com.projectsevenhavens.configuration.ConfigManager;
 import com.projectsevenhavens.event.PlayerBindChangeEvent;
 
 /**
- * Executor for /b clear. Extends {@link PKCommand}.
+ * Executor for /b clear. Extends {@link BendingCommand}.
  */
-public class ClearCommand extends PKCommand {
+public class ClearCommand extends BendingCommand {
 
 	private final String cantEditBinds;
 	private final String cleared;

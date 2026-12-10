@@ -75,7 +75,7 @@ public class ProjectSevenHavens extends JavaPlugin {
 		BendingBoardManager.setup();
 		BendingPlayer.DISABLED_WORLDS = new HashSet<>(ConfigManager.ownerSettings().getStringList("Properties.DisabledWorlds"));
 
-		this.getServer().getPluginManager().registerEvents(new PKListener(), this);
+		this.getServer().getPluginManager().registerEvents(new BendingListener(), this);
         SpiritModule.registerListeners();
 		com.projectsevenhavens.earthbending.metal.Extraction.initializeRecovery();
 		this.getServer().getScheduler().scheduleSyncRepeatingTask(this, new BendingManager(), 0, 1);
@@ -88,7 +88,7 @@ public class ProjectSevenHavens extends JavaPlugin {
 		this.revertChecker = this.getServer().getScheduler().runTaskTimerAsynchronously(this, new RevertChecker(this), 0, 200);
 
 		for (final Player player : Bukkit.getOnlinePlayers()) {
-			PKListener.getJumpStatistics().put(player, player.getStatistic(Statistic.JUMP));
+			BendingListener.getJumpStatistics().put(player, player.getStatistic(Statistic.JUMP));
 
 			OfflineBendingPlayer.loadAsync(player.getUniqueId(), true);
 			Manager.getManager(StatisticsManager.class).load(player.getUniqueId());

@@ -13,7 +13,7 @@ import org.bukkit.plugin.RegisteredListener;
 
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.Element;
-import com.projectsevenhavens.PKListener;
+import com.projectsevenhavens.BendingListener;
 import com.projectsevenhavens.configuration.ConfigManager;
 import com.projectsevenhavens.storage.DBConnection;
 
@@ -23,14 +23,14 @@ import com.projectsevenhavens.spirit.utilities.Methods;
 import net.md_5.bungee.api.ChatColor;
 
 
-public class PKEvents implements Listener {
+public class SpiritBendingListener implements Listener {
 
 
-    public PKEvents() {
-        //Unregister the PK listener for the Async chat event, since we are inserting our own prefixes.
+    public SpiritBendingListener() {
+        //Unregister the bending listener for the Async chat event, since we are inserting our own prefixes.
         // **laughs manically in hackiness**
         for (RegisteredListener listener : AsyncPlayerChatEvent.getHandlerList().getRegisteredListeners()) {
-            if (listener.getListener().getClass().equals(PKListener.class)) {
+            if (listener.getListener().getClass().equals(BendingListener.class)) {
                 AsyncPlayerChatEvent.getHandlerList().unregister(listener.getListener());
             }
         }

@@ -21,9 +21,9 @@ import java.util.logging.LogRecord;
  * @author Jacklin213
  * @version 2.1.0
  */
-public class PKLogHandler extends FileHandler {
+public class BendingLogHandler extends FileHandler {
 
-	public PKLogHandler(final String filename) throws IOException {
+	public BendingLogHandler(final String filename) throws IOException {
 		super(filename, 500 * 1024, 20, true);
 		this.setLevel(Level.WARNING);
 		this.setFilter(new LogFilter());

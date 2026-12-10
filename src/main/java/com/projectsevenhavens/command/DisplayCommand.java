@@ -27,9 +27,9 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Executor for /b display. Extends {@link PKCommand}.
+ * Executor for /b display. Extends {@link BendingCommand}.
  */
-public class DisplayCommand extends PKCommand {
+public class DisplayCommand extends BendingCommand {
 
 	private static final Map<String, String> abbreviations = new HashMap<>();
 	private final String noCombosAvailable;

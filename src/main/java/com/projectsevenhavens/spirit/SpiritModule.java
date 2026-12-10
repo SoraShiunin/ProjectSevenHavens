@@ -20,7 +20,7 @@ import com.projectsevenhavens.spirit.ability.spirit.Swap;
 import com.projectsevenhavens.spirit.config.Config;
 import com.projectsevenhavens.spirit.listeners.Abilities;
 import com.projectsevenhavens.spirit.listeners.Passives;
-import com.projectsevenhavens.spirit.listeners.PKEvents;
+import com.projectsevenhavens.spirit.listeners.SpiritBendingListener;
 import com.projectsevenhavens.spirit.utilities.SpiritPlaceholder;
 import com.projectsevenhavens.spirit.utilities.versionadapter.ParticleAdapter;
 import com.projectsevenhavens.spirit.utilities.versionadapter.ParticleAdapterFactory;
@@ -74,7 +74,7 @@ public final class SpiritModule {
         var manager = plugin.getServer().getPluginManager();
         manager.registerEvents(new Abilities(), plugin);
         manager.registerEvents(new Passives(), plugin);
-        manager.registerEvents(new PKEvents(), plugin);
+        manager.registerEvents(new SpiritBendingListener(), plugin);
     }
 
     public static void registerPlaceholder() {

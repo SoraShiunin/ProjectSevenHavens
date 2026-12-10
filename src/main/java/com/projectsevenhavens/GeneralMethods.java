@@ -24,7 +24,7 @@ import com.projectsevenhavens.airbending.AirSwipe;
 import com.projectsevenhavens.airbending.util.AirbendingManager;
 import com.projectsevenhavens.board.BendingBoardManager;
 import com.projectsevenhavens.chiblocking.util.ChiblockingManager;
-import com.projectsevenhavens.command.PKCommand;
+import com.projectsevenhavens.command.BendingCommand;
 import com.projectsevenhavens.configuration.ConfigManager;
 import com.projectsevenhavens.earthbending.EarthBlast;
 import com.projectsevenhavens.earthbending.EarthTunnel;
@@ -1120,13 +1120,13 @@ public class GeneralMethods {
 		Preset.loadExternalPresets();
 		new MultiAbilityManager();
 		new ComboManager();
-		PKCommand.reloadCommands();
+		BendingCommand.reloadCommands();
 		// Stop the previous collision detection task before creating new manager.
 		ProjectSevenHavens.collisionManager.stopCollisionDetection();
 		ProjectSevenHavens.collisionManager = new CollisionManager();
 		ProjectSevenHavens.collisionInitializer = new CollisionInitializer(ProjectSevenHavens.collisionManager);
 		HandlerList.unregisterAll(plugin); //Unregister all listeners registered by addons and ProjectSevenHavens
-		Bukkit.getPluginManager().registerEvents(new PKListener(), plugin); //Re-register our listener
+		Bukkit.getPluginManager().registerEvents(new BendingListener(), plugin); //Re-register our listener
 		CoreAbility.registerAbilities(); //Register all abilities again
 		reloadAddonPlugins();  //Register all addons and addon listeners again
         com.projectsevenhavens.spirit.SpiritModule.registerListeners();
@@ -1289,9 +1289,9 @@ public class GeneralMethods {
 		f.add("Plugins Hooking Into Project Seven Havens");
 		f.add("====================");
 
-		final String[] pkPlugins = new String[] { "projectkorrarpg", "projectkorraitems", "projectkorraspirits", "probending" };
+		final String[] upstreamSidePluginIds = new String[] { "projectkorrarpg", "projectkorraitems", "projectkorraspirits", "probending" };
 		for (final Plugin plugin : Bukkit.getPluginManager().getPlugins()) {
-			if (plugin.getDescription().getDepend().contains("ProjectSevenHavens") && !Arrays.asList(pkPlugins).contains(plugin.getName().toLowerCase())) {
+			if (plugin.getDescription().getDepend().contains("ProjectSevenHavens") && !Arrays.asList(upstreamSidePluginIds).contains(plugin.getName().toLowerCase())) {
 				f.add("- " + plugin.getDescription().getName() + " v" + plugin.getDescription().getVersion());
 			}
 		}

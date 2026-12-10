@@ -15,3 +15,7 @@ ServerOverrides:
 ```
 
 Old `avatarstate.yml`, `stamina.yml`, `spirits.yml`, and `server-owner.yml` files are not imported, overwritten, or deleted. New sections start with defaults unless already present. The plugin does not clear an existing `config.yml`, `language.yml`, or `presets.yml`. Player data, databases, and worlds are not affected by this layout change.
+
+## Existing saved data
+
+This naming cleanup does not change player data. Internal storage retains the existing `pk_` SQL table names, `projectkorra.db` filename, and `projectkorra` persistent-data namespace so current profiles, presets, cooldowns, and preferences remain readable. These are storage identifiers, not a dependency on another plugin. The plugin command is `/projectsevenhavens`, with `/b` and `/psh` among its aliases.

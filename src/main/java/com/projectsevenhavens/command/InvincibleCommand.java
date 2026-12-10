@@ -9,9 +9,9 @@ import org.bukkit.command.CommandSender;
 import com.projectsevenhavens.configuration.ConfigManager;
 
 /**
- * Executor for /b invincible. Extends {@link PKCommand}.
+ * Executor for /b invincible. Extends {@link BendingCommand}.
  */
-public class InvincibleCommand extends PKCommand {
+public class InvincibleCommand extends BendingCommand {
 
 	public InvincibleCommand() {
 		super("invincible", "/b invincible", ConfigManager.languageConfig.get().getString("Commands.Invincible.Description"), new String[] { "invincible", "inv", "i" });

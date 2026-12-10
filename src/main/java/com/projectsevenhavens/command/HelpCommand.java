@@ -25,9 +25,9 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Executor for /b help. Extends {@link PKCommand}.
+ * Executor for /b help. Extends {@link BendingCommand}.
  */
-public class HelpCommand extends PKCommand {
+public class HelpCommand extends BendingCommand {
 	private final String properUsage;
 	private final Map<Element, String> elementHelp = new HashMap<>();
 	private final String invalidTopic;
@@ -175,14 +175,14 @@ public class HelpCommand extends PKCommand {
 	private void showCommands(CommandSender sender, int page) {
         var visible = instances.values().stream()
                 .filter(command -> sender.hasPermission("bending.command." + command.getName()))
-                .sorted(java.util.Comparator.comparing(PKCommand::getName)).toList();
+                .sorted(java.util.Comparator.comparing(BendingCommand::getName)).toList();
         int pages = Math.max(1, (visible.size() + 7) / 8);
         if (page < 1 || page > pages) {
             sender.sendMessage("Choose a page between 1 and " + pages + ".");
             return;
         }
         ChatUtil.sendBrandingMessage(sender, ChatColor.GOLD + "Bending commands · " + page + "/" + pages);
-        for (PKCommand command : visible.subList((page - 1) * 8, Math.min(page * 8, visible.size()))) {
+        for (BendingCommand command : visible.subList((page - 1) * 8, Math.min(page * 8, visible.size()))) {
             var row = new net.md_5.bungee.api.chat.TextComponent(command.getProperUse());
             row.setColor(ChatColor.YELLOW);
             row.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/b help " + command.getName()));

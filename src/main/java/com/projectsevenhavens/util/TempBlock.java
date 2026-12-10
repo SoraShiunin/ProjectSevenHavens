@@ -186,7 +186,7 @@ public class TempBlock {
 	}
 
 	/**
-	 * Remove and revert all TempBlocks on the server. Done at server shutdown or PK reload.
+	 * Remove and revert all TempBlocks on the server. Done at server shutdown or plugin reload.
 	 */
 	public static void removeAll() {
 		for (final Block block : new HashSet<>(instances_.keySet())) {

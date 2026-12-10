@@ -61,7 +61,7 @@ public class RegionProtection {
 
     /**
      * Removes region protection for the unloaded plugin.
-     * To be called by PK's Listener when a plugin unloads
+     * To be called by BendingListener when a plugin unloads
      * @param plugin The plugin
      */
     public static void unloadPlugin(JavaPlugin plugin) {

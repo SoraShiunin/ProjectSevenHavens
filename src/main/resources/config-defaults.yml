@@ -431,7 +431,7 @@ earth-chi-defaults:
   Abilities.Chi.WarriorStance.IncomingDamageMultiplier: 1.2
 
 fire-defaults:
-  # Existing ProjectKorra fire abilities, using their native configuration units.
+  # Existing fire abilities, using their native configuration units.
   Abilities.Fire.Blaze.Enabled: true
   Abilities.Fire.Blaze.Arc: 16
   Abilities.Fire.Blaze.ArcStep: 2.0
@@ -632,7 +632,7 @@ fire-defaults:
   Abilities.Fire.WallOfFire.Cooldown: 2000
 
 historical-ability-defaults:
-  # Exact prior stock defaults from a clean generation by ProjectKorra-modules.jar.
+  # Defaults carried over from the original module configuration.
   # Archive SHA-256: C5B128FDA350729F19EBCF1E6A6AE96E7CD355F099486622B1B9F6F59CD077E0
   # Baseline applies only to config.yml.
 
@@ -1438,7 +1438,7 @@ historical-ability-defaults:
           WaveRadius: 1.5
 
 historical-avatar-defaults:
-  # Exact prior stock defaults from a clean generation by ProjectKorra-modules.jar.
+  # Defaults carried over from the original module configuration.
   # Archive SHA-256: C5B128FDA350729F19EBCF1E6A6AE96E7CD355F099486622B1B9F6F59CD077E0
   # Baseline applies only to avatarstate.yml.
 
@@ -1461,7 +1461,7 @@ historical-avatar-defaults:
     Speed: 3
 
 water-defaults:
-  # Water module defaults for existing abilities. Timed ProjectKorra keys use milliseconds
+  # Water module defaults for existing abilities. Timed ability keys use milliseconds
   # unless the existing key represents potion ticks or a rate.
   Abilities.Water.Passive.FastSwim.Enabled: true
   Abilities.Water.Passive.FastSwim.Cooldown: 0

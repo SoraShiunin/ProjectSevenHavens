@@ -25,7 +25,7 @@ import com.projectsevenhavens.storage.DBConnection;
 import com.projectsevenhavens.util.Statistic;
 import com.projectsevenhavens.util.StatisticsMethods;
 
-public class StatsCommand extends PKCommand {
+public class StatsCommand extends BendingCommand {
 
 	private static final String[] getaliases = { "get", "g" };
 	private static final String[] leaderboardaliases = { "leaderboard", "lb", "l" };

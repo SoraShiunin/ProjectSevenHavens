@@ -4,7 +4,7 @@ import java.util.List;
 import org.bukkit.command.CommandSender;
 import com.projectsevenhavens.configuration.ConfigManager;
 
-public class CreditsCommand extends PKCommand {
+public class CreditsCommand extends BendingCommand {
 	public CreditsCommand() {
 		super("credits", "/b credits", ConfigManager.languageConfig.get().getString("Commands.Credits.Description"), new String[] { "credits", "cr" });
 	}

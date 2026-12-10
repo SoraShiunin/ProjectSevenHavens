@@ -20,9 +20,9 @@ import com.projectsevenhavens.event.PlayerChangeElementEvent.Result;
 import com.projectsevenhavens.event.PlayerChangeSubElementEvent;
 
 /**
- * Executor for /b add. Extends {@link PKCommand}.
+ * Executor for /b add. Extends {@link BendingCommand}.
  */
-public class AddCommand extends PKCommand {
+public class AddCommand extends BendingCommand {
 
 	private final String playerNotFound;
 	private final String invalidElement;

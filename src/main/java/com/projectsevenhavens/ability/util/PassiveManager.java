@@ -34,7 +34,7 @@ public class PassiveManager {
 					continue;
 					/*
 					 * Passive's such as not taking fall damage are managed in
-					 * PKListener, so we do not want to create instances of them
+					 * BendingListener, so we do not want to create instances of them
 					 * here. This just enables the passive to be displayed in /b
 					 * d [element]passive
 					 */

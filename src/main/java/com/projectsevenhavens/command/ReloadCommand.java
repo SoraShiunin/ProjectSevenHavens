@@ -9,9 +9,9 @@ import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.configuration.ConfigManager;
 
 /**
- * Executor for /b reload. Extends {@link PKCommand}.
+ * Executor for /b reload. Extends {@link BendingCommand}.
  */
-public class ReloadCommand extends PKCommand {
+public class ReloadCommand extends BendingCommand {
 
 	public ReloadCommand() {
 		super("reload", "/b reload", ConfigManager.languageConfig.get().getString("Commands.Reload.Description"), new String[] { "reload", "r" });

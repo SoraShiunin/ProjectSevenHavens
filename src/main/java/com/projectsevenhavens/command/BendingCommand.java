@@ -28,7 +28,7 @@ import org.jetbrains.annotations.NotNull;
  * @author kingbirdy
  *
  */
-public abstract class PKCommand implements SubCommand {
+public abstract class BendingCommand implements SubCommand {
 
 	protected String noPermissionMessage, mustBePlayerMessage;
 
@@ -37,7 +37,7 @@ public abstract class PKCommand implements SubCommand {
 	 */
 	private final String name;
 	/**
-	 * The proper use of the command, in the form '/b {@link PKCommand#name
+	 * The proper use of the command, in the form '/b {@link BendingCommand#name
 	 * name} arg1 arg2 ... '
 	 */
 	private final String properUse;
@@ -50,11 +50,11 @@ public abstract class PKCommand implements SubCommand {
 	 */
 	private final String[] aliases;
 	/**
-	 * List of all command executors which extends PKCommand
+	 * List of all command executors which extends BendingCommand
 	 */
-	public static Map<String, PKCommand> instances = new HashMap<String, PKCommand>();
+	public static Map<String, BendingCommand> instances = new HashMap<String, BendingCommand>();
 
-	public PKCommand(final String name, final String properUse, final String description, final String[] aliases) {
+	public BendingCommand(final String name, final String properUse, final String description, final String[] aliases) {
 		this.name = name;
 		this.properUse = properUse;
 		this.description = description;
@@ -98,7 +98,7 @@ public abstract class PKCommand implements SubCommand {
 	/**
 	 * Checks if the {@link CommandSender} has permission to execute the
 	 * command. The permission is in the format 'bending.command.
-	 * {@link PKCommand#name name}'. If not, they are told so.
+	 * {@link BendingCommand#name name}'. If not, they are told so.
 	 *
 	 * @param sender The CommandSender to check
 	 * @return True if they have permission, false otherwise
@@ -115,7 +115,7 @@ public abstract class PKCommand implements SubCommand {
 	/**
 	 * Checks if the {@link CommandSender} has permission to execute the
 	 * command. The permission is in the format 'bending.command.
-	 * {@link PKCommand#name name}.extra'. If not, they are told so.
+	 * {@link BendingCommand#name name}.extra'. If not, they are told so.
 	 *
 	 * @param sender The CommandSender to check
 	 * @param extra The additional node to check

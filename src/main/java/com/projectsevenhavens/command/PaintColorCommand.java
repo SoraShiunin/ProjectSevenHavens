@@ -7,7 +7,7 @@ import org.bukkit.entity.Player;
 
 import com.projectsevenhavens.spirit.ability.spirit.Paint;
 
-final class PaintColorCommand extends PKCommand {
+final class PaintColorCommand extends BendingCommand {
     private static final String PERMISSION = "bending.ability.paint";
     private static final List<String> COLORS = List.of("#8fc8f5", "#ffffff", "#e85d45", "#56b5ed", "#c4a565", "#ac83d1");
 

@@ -264,7 +264,7 @@ public class LightManager {
 
     /**
      * Reverts all active lights immediately with no fade-out, then restarts the revert scheduler.
-     * This does not normally need to be used as it's already called when ProjectKorra is reloaded.
+     * This does not normally need to be used as it's already called when ProjectSevenHavens is reloaded.
      */
     public void restart() {
         lightMap.values().forEach(set -> set.forEach(this::revertLight));

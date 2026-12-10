@@ -9,9 +9,9 @@ import com.projectsevenhavens.ProjectSevenHavens;
 import com.projectsevenhavens.configuration.ConfigManager;
 
 /**
- * Executor for /b check. Extends {@link PKCommand}.
+ * Executor for /b check. Extends {@link BendingCommand}.
  */
-public class CheckCommand extends PKCommand {
+public class CheckCommand extends BendingCommand {
 
 	private final String curVersion;
 

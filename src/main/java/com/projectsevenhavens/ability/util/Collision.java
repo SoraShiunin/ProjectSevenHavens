@@ -9,8 +9,8 @@ import com.projectsevenhavens.ability.CoreAbility;
  * objects.
  *
  * To register Collisions Addon developers should use:<br>
- * ProjectKorra.getCollisionInitializer().addCollision(myCoreAbility)
- * ProjectKorra.getCollisionInitializer().addSmallAbility(myCoreAbility)
+ * ProjectSevenHavens.getCollisionInitializer().addCollision(myCoreAbility)
+ * ProjectSevenHavens.getCollisionInitializer().addSmallAbility(myCoreAbility)
  *
  * @see CollisionManager
  */
