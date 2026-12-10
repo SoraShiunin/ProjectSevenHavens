@@ -32,14 +32,14 @@ public class SwiftKick extends ChiAbility {
 		this.cooldown = getConfig().getInt("Abilities.Chi.SwiftKick.Cooldown");
 		this.range = Math.max(0, Math.min(8, getConfig().getDouble("Abilities.Chi.SwiftKick.Range", 3)));
 		this.chiDuration = getConfig().getLong("Abilities.Chi.SwiftKick.ChiDuration");
-		if (!canReachMeleeTarget(targetentity, range) || !hasAirBelow()) return;
+		if (!canReachMeleeTarget(targetentity, range) || player.isOnGround()) return;
 		this.target = targetentity;
 		this.start();
 	}
 
 	@Override
 	public void progress() {
-		if (!bPlayer.canBendIgnoreBinds(this) || !canReachMeleeTarget(target, range) || !hasAirBelow()) {
+		if (!bPlayer.canBendIgnoreBinds(this) || !canReachMeleeTarget(target, range) || player.isOnGround()) {
 			this.remove();
 			return;
 		}
@@ -59,10 +59,6 @@ public class SwiftKick extends ChiAbility {
 		this.remove();
 	}
 
-	private boolean hasAirBelow() {
-		return player.getLocation().subtract(0, .5, 0).getBlock().getType().isAir();
-	}
-
 	@Override
 	public String getName() {
 		return "SwiftKick";
@@ -80,7 +76,7 @@ public class SwiftKick extends ChiAbility {
 
 	@Override
 	public boolean isSneakAbility() {
-		return true;
+		return false;
 	}
 
 	@Override

@@ -94,3 +94,9 @@ Scale can permanently grow or shrink ordinary mobs (0.5x to 2x), one step per hi
 - EarthArmor: selected Wilds timing for armor expiry and wall recovery now follows game ticks while honoring existing millisecond config. The wall rejects footprints outside loaded terrain before charging stamina. Preserved the finite shield, two-block formation, wall lease, and sneak-punch dismissal.
 - Extraction: selected original metal/quartz and golem-nugget behavior is already present; keep the native inventory/terrain journal and permission hooks.
 - No roster changes, build, test, or deployment.
+
+## Wave 16: existing chi abilities
+
+- SwiftKick uses the selected SwiftKick2 airborne strike condition on input and impact, replacing the older air-block-underfoot heuristic. It is an attack, not a sneak cast. Existing damage, chi-block settings, range protections and optional native knockback remain.
+- QuickStrike already follows the selected single-target impact behavior and only rolls chi block after damage connects. HighJump already has the four maneuvers and separate recovery mode; the configured shared-cooldown compatibility mode stays.
+- No roster changes, build, test, or deployment.
