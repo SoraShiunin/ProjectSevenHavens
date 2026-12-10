@@ -147,3 +147,8 @@ Scale can permanently grow or shrink ordinary mobs (0.5x to 2x), one step per hi
 
 - EarthSmash now counts charge time, the lifted boulder's age, and riding time in game ticks, matching the selected Wilds session and preserving the existing millisecond settings. Taking a boulder over keeps its age; a new ride starts its own timer. Caster permissions, movement and terrain ownership stay unchanged.
 - No roster changes, build, test, or deployment.
+
+## Wave 26: existing LightBeam and DarkBeam
+
+- The selected LightBeam and DarkBeam now sweep for terrain and shield defenses, require a clear line to each target, and ignore released, offline, or empty opposing beams during clashes. DarkBeam dispels only when damage lands, rather than stripping effects on an immune or cancelled hit. Kept native range, controls, damage settings, and clash presentation.
+- No roster changes, build, test, or deployment.

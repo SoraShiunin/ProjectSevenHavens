@@ -1,6 +1,9 @@
 package com.projectsevenhavens.spirit.ability.api;
 
+import com.projectsevenhavens.airbending.AirMovementRoute;
 import com.projectsevenhavens.airbending.AirShield;
+import com.projectsevenhavens.firebending.FireShield;
+import com.projectsevenhavens.util.DamageHandler;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -42,12 +45,17 @@ public final class SpiritBeam {
         double reach = Math.clamp(range, 0, 64) * Math.min(1, ++age / 4.0);
         for (double d = .25; d <= reach; d += .25) {
             Location next = start.clone().add(aim.clone().multiply(d));
-            if (next.getBlock().getType().isSolid() || GeneralMethods.isRegionProtectedFromBuild(ability, next) || AirShield.blocksAttack(ability, next)) break;
+            if (!visible(end, next, .08) || blocked(next)) break;
             end = next;
         }
         active.add(this);
         for (SpiritBeam other : List.copyOf(active)) {
-            if (dark == other.dark || !start.getWorld().equals(other.start.getWorld())) continue;
+            var otherPlayer = other.ability.getPlayer();
+            if (dark == other.dark || other.start == null || other.end == null
+                    || !start.getWorld().equals(other.start.getWorld())
+                    || !otherPlayer.isOnline() || otherPlayer.isDead() || !otherPlayer.isSneaking()
+                    || !otherPlayer.getWorld().equals(start.getWorld())
+                    || end.distanceSquared(start) < 1e-8 || other.end.distanceSquared(other.start) < 1e-8) continue;
             var a = new Vector3f();
             var b = new Vector3f();
             float separationSquared = org.joml.Intersectionf.findClosestPointsLineSegments(
@@ -75,10 +83,24 @@ public final class SpiritBeam {
                     || !com.projectsevenhavens.spirit.utilities.Methods.canTargetOpponent(player, living, ability)) continue;
             var box = living.getBoundingBox().expand(.8);
             if (!box.contains(start.toVector()) && box.rayTrace(start.toVector(), aim, length) == null) continue;
+            Location center = living.getLocation().add(0, living.getHeight() / 2, 0);
+            if (!visible(start, center, .05) || blocked(center)) continue;
+            double healthBefore = living.getHealth() + living.getAbsorptionAmount();
+            DamageHandler.damageEntity(living, damage, ability);
+            if (living.getHealth() + living.getAbsorptionAmount() >= healthBefore) continue;
             hits.put(living.getUniqueId(), age);
-            com.projectsevenhavens.util.DamageHandler.damageEntity(living, damage, ability);
             if (dark) for (var effect : living.getActivePotionEffects()) living.removePotionEffect(effect.getType());
         }
+    }
+
+    private boolean visible(Location from, Location to, double width) {
+        return from.getWorld().equals(to.getWorld())
+                && !GeneralMethods.isRegionProtectedFromBuild(ability, to)
+                && AirMovementRoute.clear(ability, from, to.toVector().subtract(from.toVector()), width);
+    }
+
+    private boolean blocked(Location point) {
+        return AirShield.blocksAttack(ability, point) || FireShield.isWithinShield(point, ability.getPlayer());
     }
 
     private void render(double length, Vector direction, double width) {
