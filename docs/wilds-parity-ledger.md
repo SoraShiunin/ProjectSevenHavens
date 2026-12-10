@@ -120,3 +120,8 @@ Scale can permanently grow or shrink ordinary mobs (0.5x to 2x), one step per hi
 
 - AirScooter now samples ahead from the center of the supporting block, as in the selected Wilds ride. The initial speed grace and optional duration use game ticks; ground probes stop at world bounds and never load a neighboring chunk. The existing takeoff, optional sitting, fall protection, and ending gestures stay.
 - No roster changes, build, test, or deployment.
+
+## Wave 21: existing FireJet cancel
+
+- Punching again cancels an active regular FireJet. The existing FireSki handoff has first refusal, and cancellation waits for the already queued combo so a newly attached JetBlast or JetBlaze is not cut off. Combo-only carriers keep their own lifecycle. No bind or recipe changed.
+- No roster changes, build, test, or deployment.

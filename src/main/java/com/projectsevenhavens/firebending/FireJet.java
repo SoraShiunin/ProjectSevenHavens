@@ -40,7 +40,13 @@ public class FireJet extends FireAbility {
 	private FireJet(Player player, boolean comboCarrier) {
 		super(player);
 		this.comboCarrier = comboCarrier;
-		if (bPlayer == null || getAbility(player, FireJet.class) != null || (!comboCarrier && bPlayer.isOnCooldown(this))) return;
+		if (bPlayer == null) return;
+		FireJet active = getAbility(player, FireJet.class);
+		if (active != null) {
+			if (!comboCarrier && !active.comboCarrier && active.flightStarted) active.cancelAfterComboInput();
+			return;
+		}
+		if (!comboCarrier && bPlayer.isOnCooldown(this)) return;
 
 		avatarStateToggled = getConfig().getBoolean("Abilities.Avatar.AvatarState.Fire.FireJet.IsAvatarStateToggle");
 		duration = getConfig().getLong("Abilities.Fire.FireJet.Duration");
@@ -56,6 +62,15 @@ public class FireJet extends FireAbility {
 			start();
 			if (isStarted() && !isRemoved()) launch(velocity);
 		}
+	}
+
+	private void cancelAfterComboInput() {
+		// The combo manager queues a matching JetBlast/JetBlaze before this swing reaches us.
+		FireAbility existingBoost = boostOwner;
+		org.bukkit.Bukkit.getScheduler().runTaskLater(com.projectsevenhavens.ProjectSevenHavens.plugin, () -> {
+			if (!isRemoved() && getAbility(player, FireJet.class) == this
+					&& (boostOwner == null || boostOwner == existingBoost)) remove();
+		}, 1L);
 	}
 
 	/** Shares an existing jet or prepares a temporary carrier whose only cost is the combo. */
