@@ -157,3 +157,9 @@ Scale can permanently grow or shrink ordinary mobs (0.5x to 2x), one step per hi
 
 - HealingWaters maintains its owned regeneration on the current recipient even at full health, like the selected Wilds session. Its cleanse uses the same permission and protection rules for the caster and someone they target; active Smokescreen blindness is preserved without skipping other harmful effects. Kept natural and portable water rules, cost, existing effect ownership and configurable pulse timing. Did not add a Rainbending reserve producer.
 - No roster changes, build, test, or deployment.
+
+## Wave 28: Chi source overlap
+
+- RapidPunch already keeps its initial target, checks melee reach and visibility for each strike, swings before each hit, stops if damage is denied, and applies Chi blocking only after a hit. It has a one-tick default strike cadence with a native configurable interval. No port change.
+- The selected WarriorStance is the damage-multiplier variant, not the original potion stance. PSH's default already uses 1.5× outgoing and 1.2× incoming damage with punch-to-toggle and mutual stance replacement. The optional native potion setting and independent stamina balance stay intact.
+- The selected Wilds Smokebomb, NinjaStance, Camouflage and Dodging are distinct IDs, not alternate names to enable through existing Smokescreen, WarriorStance or AcrobatStance. No move was added or renamed. No builds or tests were run.
