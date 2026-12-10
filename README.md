@@ -2,18 +2,16 @@
 
 **AI Powered and AI Assisted** · **Independent project** · **In development**
 
-Inspired by [ProjectKorra](https://github.com/ProjectKorra/ProjectKorra) and other PK addons. ProjectSevenHavens is an independent effort to bring spirit abilities and bending to newer Minecraft Java servers, starting with a Spigot compatibility port.
+ProjectSevenHavens is an independent Minecraft Java server plugin that adds elemental bending and spirit powers. Players choose a style, bind moves to hotbar slots, and use them to fight, move around, and chain abilities into combos.
 
 ---
 
-## What the plugins do
+## What you can do
 
-ProjectSevenHavens brings Avatar-style powers into Minecraft Java through two server-side plugins:
+- **Bend the elements.** Choose air, water, earth, or fire and build a hotbar around the moves you like to use.
+- **Play as a spirit.** Explore Light, Dark, or neutral spirit styles with their own active abilities, passives, and combos.
 
-- **ProjectKorra provides elemental bending.** Players choose an element such as air, water, earth, or fire, bind abilities to hotbar slots, and use those abilities in combat and movement. Some moves can be chained together into combos.
-- **[Spirits](https://github.com/SoraShiunin/Spirits-Random-Stuff-) adds spirit powers on top of bending.** Light, Dark, and neutral spirits have their own moves, passives, and combos. The original addon includes abilities such as LightBeam, Shelter, DarkBeam, and Nightmare.
-
-The goal of this port is to get both plugins working together on newer Spigot servers while preserving their gameplay, commands, permissions, and configuration. The abilities above are examples from the original plugins, not a list of features already verified in this port.
+The first release is targeting Spigot. These are the gameplay goals; release notes will list the exact server versions and abilities that have been tested.
 
 ## Start here
 
@@ -26,7 +24,7 @@ The goal of this port is to get both plugins working together on newer Spigot se
 ## Roadmap
 
 ### In progress
-- Port Spirits and ProjectKorra compatibility to newer Spigot versions without changing how abilities are meant to play.
+- Get ProjectSevenHavens running on newer Spigot versions and refine its bending and spirit abilities.
 - Check ability behavior in-game and distinguish what’s working from what still needs testing.
 
 ### Next
@@ -35,11 +33,13 @@ The goal of this port is to get both plugins working together on newer Spigot se
 - Use tester feedback to prioritize broken behavior and missing compatibility.
 
 ### Later
-- Evaluate other PK addons for compatibility, one at a time.
-- Explore original spirit and bending abilities once the port is stable.
+- Expand the roster of bending and spirit abilities.
+- Explore compatibility with other addons where it makes sense.
 
 ## Development credits
 
+Inspired by [ProjectKorra](https://github.com/ProjectKorra/ProjectKorra), [Spirits](https://github.com/SoraShiunin/Spirits-Random-Stuff-), and other PK addons. ProjectSevenHavens is a separate project, not an official release of either.
+
 OpenAI models and [OpenAI Codex](https://openai.com/codex/) are used in active development, including working through compatibility changes, reviewing code, and writing documentation. Thanks to the OpenAI and Codex teams for building tools that help make this project possible.
 
-**AI Powered and AI Assisted** describes how the project is developed. Players do not need an AI account or service to use the plugins.
+**AI Powered and AI Assisted** describes how the project is developed. Players do not need an AI account or service to play.
