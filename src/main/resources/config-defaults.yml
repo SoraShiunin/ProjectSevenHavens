@@ -1764,6 +1764,9 @@ stamina:
     Calling:
       Activation: 32.0
       PerSecond: 0.0
+    PrimalLink2:
+      Activation: 15.0
+      PerSecond: 0.3
     CallingRift2:
       Activation: 12.0
       PerSecond: 0.0

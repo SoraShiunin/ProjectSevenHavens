@@ -46,6 +46,7 @@ public final class SpiritModule {
 
     public static void reloadConfig() {
         if (sizes != null) sizes.closeAll();
+        com.projectsevenhavens.spirit.ability.primal.PrimalLink2.closeAll();
         TetherAbility.cleanupAll();
         com.projectsevenhavens.spirit.ability.spirit.combo.Skyrocket.clearDebris();
         settings.reload();
@@ -84,6 +85,11 @@ public final class SpiritModule {
         manager.registerEvents(new Shackle.RestraintListener(), plugin);
         manager.registerEvents(new Shelter.DamageWatch(), plugin);
         manager.registerEvents(new TetherHealthListener(), plugin);
+        manager.registerEvents(new com.projectsevenhavens.spirit.ability.primal.PrimalLink2.Controls(), plugin);
+        Bukkit.getScheduler().runTaskTimer(plugin, () -> {
+            com.projectsevenhavens.spirit.ability.primal.PrimalLink2.cleanOffers();
+            com.projectsevenhavens.spirit.ability.primal.PrimalLink.pulse();
+        }, 4L, 4L);
         manager.registerEvents(new com.projectsevenhavens.spirit.ability.primal.CallingRift2.Controls(), plugin);
         Bukkit.getScheduler().runTaskTimer(plugin, com.projectsevenhavens.spirit.ability.spirit.combo.TrueConnections::pulse, 4L, 4L);
         if (sizes == null) {
@@ -113,6 +119,7 @@ public final class SpiritModule {
             sizes.closeAll();
             sizes = null;
         }
+        com.projectsevenhavens.spirit.ability.primal.PrimalLink2.closeAll();
         TetherAbility.cleanupAll();
         com.projectsevenhavens.spirit.ability.spirit.combo.Skyrocket.clearDebris();
         if (unregisterPlaceholder != null) {

@@ -107,13 +107,23 @@ public abstract class TetherAbility extends SpiritAbility {
             for (Link link : tether.links) if (link.target instanceof Player target && ids.contains(target.getUniqueId())) result.add(target);
         return result;
     }
+    public static Set<Player> chargedSpiritOwners() {
+        Set<Player> owners = new HashSet<>();
+        for (TetherAbility tether : ACTIVE.values())
+            if (tether.charged && !tether.cleaned && "SpiritTether".equals(tether.getName())
+                    && tether.player.isOnline() && !tether.player.isDead() && !tether.player.hasMetadata("NPC"))
+                owners.add(tether.player);
+        return owners;
+    }
     public static Set<Player> tripleTargets(Player owner) {
         Set<Player> result = null;
         for (String name : List.of("SpiritTether", "LightTether", "DarkTether")) {
             TetherAbility tether = ACTIVE.get(new LinkKey(owner.getUniqueId(), name));
-            if (tether == null || !tether.charged || tether.cleaned) return Collections.emptySet();
+            if (tether == null || !tether.charged || tether.cleaned || !owner.isOnline() || owner.isDead() || owner.hasMetadata("NPC")
+                    || !tether.bPlayer.canBendIgnoreBindsCooldowns(tether)
+                    || GeneralMethods.isRegionProtectedFromBuild(tether, owner.getLocation())) return Collections.emptySet();
             Set<Player> matches = new HashSet<>();
-            for (Link link : tether.links) if (link.target instanceof Player target && target.isOnline() && tether.eligible(target)
+            for (Link link : tether.links) if (link.target instanceof Player target && target.isOnline() && !target.hasMetadata("NPC") && tether.eligible(target)
                     && target.getWorld().equals(owner.getWorld()) && target.getLocation().distanceSquared(owner.getLocation()) <= tether.range * tether.range) matches.add(target);
             if (result == null) result = matches; else result.retainAll(matches);
         }

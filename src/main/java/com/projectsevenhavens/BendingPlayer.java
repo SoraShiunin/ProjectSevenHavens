@@ -150,7 +150,7 @@ public class BendingPlayer extends OfflineBendingPlayer {
 	}
 
 	private boolean canBend(final CoreAbility ability, final boolean ignoreBinds, final boolean ignoreCooldowns) {
-		if (ability == null || com.projectsevenhavens.ability.util.Stamina.exhausted(player)) {
+		if (ability == null || com.projectsevenhavens.spirit.utilities.PrimalConnectionLease.controlsCaster(player) || com.projectsevenhavens.ability.util.Stamina.exhausted(player)) {
 			return false;
 		}
 		// Loop through all hooks and test them
@@ -208,6 +208,7 @@ public class BendingPlayer extends OfflineBendingPlayer {
 	}
 
 	public boolean canBendPassive(final CoreAbility ability) {
+        if (com.projectsevenhavens.spirit.utilities.PrimalConnectionLease.controlsCaster(player)) return false;
 		if (ability instanceof com.projectsevenhavens.ability.PassiveAbility && com.projectsevenhavens.ability.util.Stamina.enabled() && com.projectsevenhavens.ability.util.Stamina.exhausted(player)) return false;
 		if (ability == null || !individualPassiveEnabled(ability) || !this.isPassiveToggled(ability.getElement()) || !this.isToggledPassives()) {
 			return false; // If the passive is disabled.
@@ -313,7 +314,8 @@ public class BendingPlayer extends OfflineBendingPlayer {
 		} else if (!this.player.hasPermission("bending.ability." + ability.getName())) {
 			return false;
 		} else if (!this.hasElement(ability.getElement()) && !(ability instanceof AvatarAbility avatarAbility && !avatarAbility.requireAvatar())
-                && !com.projectsevenhavens.spirit.ability.spirit.combo.TrueConnections.lendsElement(this.player, ability)) {
+                && !com.projectsevenhavens.spirit.ability.spirit.combo.TrueConnections.lendsElement(this.player, ability)
+                && !com.projectsevenhavens.spirit.utilities.PrimalConnectionLease.lendsElement(this.player, ability)) {
 			return false;
 		} else if (ability.getElement() instanceof SubElement subElement) {
             if (subElement instanceof MultiSubElement multiSubElement) {

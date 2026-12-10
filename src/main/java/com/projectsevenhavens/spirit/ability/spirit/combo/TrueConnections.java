@@ -35,7 +35,7 @@ public final class TrueConnections extends SpiritAbility implements ComboAbility
         var cfg = SpiritModule.getConfig();
         if (!cfg.getBoolean(PATH + "Enabled", true)
                 || !cfg.getBoolean(PATH + "Lend." + element.getName(), true)) return false;
-        return eligible(recipient)
+        return eligible(recipient) && !com.projectsevenhavens.spirit.utilities.PrimalConnectionLease.received(recipient)
                 && TetherAbility.hasChargedTether("LightTether", recipient)
                 && TetherAbility.hasChargedTether("DarkTether", recipient);
     }
@@ -51,7 +51,7 @@ public final class TrueConnections extends SpiritAbility implements ComboAbility
         int count = 0;
         for (Player target : TetherAbility.connectedPlayerEntities("LightTether")) {
             if (count >= 128) break;
-            if (!eligible(target) || !dark.contains(target.getUniqueId())) continue;
+            if (!eligible(target) || !dark.contains(target.getUniqueId()) || com.projectsevenhavens.spirit.utilities.PrimalConnectionLease.received(target)) continue;
             var prior = target.getPotionEffect(PotionEffectType.GLOWING);
             if (prior == null || (!prior.isInfinite() && prior.getAmplifier() == 0 && prior.getDuration() <= 3))
                 target.addPotionEffect(new PotionEffect(PotionEffectType.GLOWING, 6, 0, true, false, false));

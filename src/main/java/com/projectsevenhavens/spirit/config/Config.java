@@ -185,6 +185,16 @@ public class Config {
         
         config.addDefault("Language.Abilities.Primal.CallingRift2.Description", "Spend health to open a short-lived primal rift. Its terror attacks eligible targets through your bending. A large rift requires at least three quarters of your maximum health.");
         config.addDefault("Language.Abilities.Primal.CallingRift2.Instructions", "Punch for a small rift. Start sneaking for the large rift. Either cast must leave at least two health.");
+        config.addDefault("Language.Abilities.Primal.Combo.PrimalLink.Description", "Follow a companion in spirit form and temporarily awaken their permitted basic bending and Avatar moves. You remain vulnerable and cannot attack while linked.");
+        config.addDefault("Language.Abilities.Primal.Combo.PrimalLink.Instructions", "Connect SpiritTether, LightTether, and DarkTether to the same nearby companion. Switch away from those binds to follow; sneak to leave.");
+        config.addDefault("Language.Abilities.Primal.Combo.PrimalLink2.Description", "Merge as a passenger with a consenting companion. They temporarily gain access to permitted Primal and Avatar moves; you cannot attack or bend.");
+        config.addDefault("Language.Abilities.Primal.Combo.PrimalLink2.Instructions", "Connect all three tethers to the same companion, then punch on SpiritTether, LightTether, and DarkTether in order. The companion right-clicks you to accept. Either can sneak to leave.");
+        config.addDefault("Abilities.Spirits.Primal.PrimalLink.Enabled", true);
+        config.addDefault("Abilities.Spirits.Primal.PrimalLink.DurationTicks", 18000);
+        config.addDefault("Abilities.Spirits.Primal.PrimalLink2.Enabled", true);
+        config.addDefault("Abilities.Spirits.Primal.PrimalLink2.DurationTicks", 18000);
+        config.addDefault("Abilities.Spirits.Primal.PrimalLink2.Cooldown", 5000);
+        config.addDefault("Abilities.Spirits.Primal.PrimalLink2.ConsentTicks", 200);
         config.addDefault("Abilities.Spirits.Primal.CallingRift2.Enabled", true);
         config.addDefault("Abilities.Spirits.Primal.CallingRift2.Cooldown", 100);
         config.addDefault("Abilities.Spirits.Primal.CallingRift2.DurationTicks", 320);
