@@ -173,3 +173,8 @@ Scale can permanently grow or shrink ordinary mobs (0.5x to 2x), one step per hi
 
 - Vanish now drifts along the player's aim while hidden, within the configured maximum radius and permitted body clearance. Releasing Sneak or reaching the charge window's duration attempts a clear-path blink. The configured low-health distance reduction is evaluated when blinking, and fire resistance is owned by the active concealment instead of a separate lingering potion. The existing controls and fire-extinguish setting stay in place.
 - No roster changes, build, test, or deployment.
+
+## Wave 31: existing Swap portal contact
+
+- Swap's portal starts at eye height and sweeps through loaded terrain. Blocks and applicable shields stop it. The closest eligible contact on the segment is resolved immediately, without a delayed target latch. Existing clear-destination, vehicle/passenger and teleport rollback guards stay. The selected same-bind volley is not in this increment.
+- No roster changes, build, test, or deployment.

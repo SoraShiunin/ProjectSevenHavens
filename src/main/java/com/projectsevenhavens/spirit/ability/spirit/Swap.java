@@ -3,12 +3,15 @@ package com.projectsevenhavens.spirit.ability.spirit;
 import org.bukkit.Location;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
-import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.util.Vector;
+import org.bukkit.util.BoundingBox;
 
-import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.airbending.AirMovementRoute;
+import com.projectsevenhavens.airbending.AirShield;
+import com.projectsevenhavens.firebending.FireShield;
+import com.projectsevenhavens.spirit.utilities.Methods;
 import com.projectsevenhavens.attribute.Attribute;
 
 import com.projectsevenhavens.spirit.SpiritModule;
@@ -16,15 +19,9 @@ import com.projectsevenhavens.spirit.ability.api.SpiritAbility;
 
 public class Swap extends SpiritAbility {
 
-    //TODO: Maybe smooth out the blast and entity detection logic, outdated.
-    //TODO: Remove the checkEntities boolean and add a Entity variable instead.
-    //TODO: Update sounds.
-
-    private Entity target;
     private Location location, origin;
     private Vector direction;
 
-    private boolean checkEntities;
     @Attribute(Attribute.RADIUS)
     private double radius;
     private int currPoint;
@@ -32,7 +29,6 @@ public class Swap extends SpiritAbility {
     private double range;
     @Attribute(Attribute.COOLDOWN)
     private long cooldown;
-    private long realStartTime;
 
     public Swap(Player player) {
         super(player);
@@ -55,10 +51,9 @@ public class Swap extends SpiritAbility {
         this.cooldown = SpiritModule.getConfig().getLong("Abilities.Spirits.Neutral.Swap.Cooldown");
         this.range = SpiritModule.getConfig().getDouble("Abilities.Spirits.Neutral.Swap.Range");
         this.radius = SpiritModule.getConfig().getDouble("Abilities.Spirits.Neutral.Swap.Radius");
-        this.origin = player.getLocation().clone().add(0, 1, 0);
+        this.origin = player.getEyeLocation();
         this.location = origin.clone();
-        this.direction = player.getLocation().getDirection();
-        this.checkEntities = true;
+        this.direction = origin.getDirection();
     }
 
     @Override
@@ -73,28 +68,43 @@ public class Swap extends SpiritAbility {
             remove();
             return;
         }
-        if (checkEntities) {
-            Location previous = location.clone();
-            Location blast = location.add(direction);
-            if (origin.distance(blast) > Math.min(48, range) || GeneralMethods.isRegionProtectedFromBuild(this, blast)
-                    || com.projectsevenhavens.airbending.AirShield.blocksAttack(this, previous, blast)) {
-                remove();
-                return;
-            }
-            blastSpiral(playerLoc);
-            blastSpiral(blast);
-            double reach = Math.clamp(radius, 0, 4);
-            for (Entity entity : blast.getWorld().getNearbyEntities(blast, reach, reach, reach)) {
-                if (entity instanceof LivingEntity living && com.projectsevenhavens.spirit.utilities.Methods.canTargetOpponent(player, living, this)) {
-                    target = living;
-                    checkEntities = false;
-                    break;
-                }
-            }
+        Location previous = location;
+        double step = Math.min(1, Math.clamp(range, 0, 32) - origin.distance(previous));
+        if (step <= 1e-8) {
+            remove();
             return;
         }
+        Vector motion = direction.clone().multiply(step);
+        Location blast = previous.clone().add(motion);
+        if (!AirMovementRoute.clear(this, previous, motion, .2)
+                || AirShield.blocksAttack(this, previous, blast)
+                || FireShield.isWithinShield(blast, player)) {
+            remove();
+            return;
+        }
+        location = blast;
+        blastSpiral(playerLoc);
+        blastSpiral(blast);
 
-        if (target instanceof LivingEntity living && com.projectsevenhavens.spirit.utilities.Methods.canTargetOpponent(player, living, this)
+        double reach = Math.clamp(radius, .05, 4);
+        var bounds = BoundingBox.of(previous, blast).expand(reach);
+        LivingEntity living = null;
+        double nearest = Double.POSITIVE_INFINITY;
+        for (var entity : blast.getWorld().getNearbyEntities(bounds)) {
+            if (!(entity instanceof LivingEntity candidate) || !Methods.canTargetOpponent(player, candidate, this)) continue;
+            var box = candidate.getBoundingBox().expand(reach);
+            var hit = box.rayTrace(previous.toVector(), direction, step);
+            double distance = box.contains(previous.toVector()) ? 0
+                    : hit == null ? Double.POSITIVE_INFINITY : hit.getHitPosition().distanceSquared(previous.toVector());
+            if (distance >= nearest) continue;
+            Vector toCenter = candidate.getBoundingBox().getCenter().subtract(blast.toVector());
+            if (!AirMovementRoute.clear(this, blast, toCenter, .05)) continue;
+            living = candidate;
+            nearest = distance;
+        }
+        if (living == null) return;
+
+        if (Methods.canTargetOpponent(player, living, this)
                 && living.getLocation().distanceSquared(playerLoc) <= 1024
                 && !living.hasMetadata("BendingImmunity") && !player.isInsideVehicle() && !living.isInsideVehicle()
                 && player.getPassengers().isEmpty() && living.getPassengers().isEmpty()) {
@@ -152,12 +162,6 @@ public class Swap extends SpiritAbility {
 
     @Override
     public void remove() {
-        if (this.target != null) {
-            if (this.target instanceof Player) {
-            }
-            LivingEntity livingTarget = (LivingEntity)this.target;
-            // livingTarget.addPotionEffect(new PotionEffect(PotionEffectType.SLOW, 40, 7));
-        }
         bPlayer.addCooldown(this);
         super.remove();
     }
