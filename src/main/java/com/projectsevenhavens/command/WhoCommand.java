@@ -1,15 +1,5 @@
 package com.projectsevenhavens.command;
 
-import java.io.BufferedReader;
-import java.io.FileNotFoundException;
-import java.io.IOException;
-import java.io.InputStreamReader;
-import java.net.MalformedURLException;
-import java.net.SocketException;
-import java.net.URL;
-import java.net.URLConnection;
-import java.nio.charset.Charset;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -28,7 +18,6 @@ import org.bukkit.ChatColor;
 import org.bukkit.OfflinePlayer;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
-import org.bukkit.scheduler.BukkitRunnable;
 
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.Element;
@@ -43,10 +32,7 @@ import org.jetbrains.annotations.NotNull;
  * Executor for /b who. Extends {@link PKCommand}.
  */
 public class WhoCommand extends PKCommand {
-	/**
-	 * Map storage of all ProjectKorra staffs' UUIDs and titles
-	 */
-	final Map<String, String> staff = new HashMap<String, String>(), playerInfoWords = new HashMap<String, String>();
+	final Map<String, String> playerInfoWords = new HashMap<String, String>();
 
 	private final String databaseOverload, noPlayersOnline, playerOffline, playerUnknown, subelementsWithoutParentElements, elementSpaces;
 
@@ -94,36 +80,6 @@ public class WhoCommand extends PKCommand {
         this.canLightningbend = this.elementSpaces + ConfigManager.languageConfig.get().getString("Commands.Who.Fire.CanLightningbend");
         this.canUseBlueFire = this.elementSpaces + ConfigManager.languageConfig.get().getString("Commands.Who.Fire.CanUseBlueFire");
 
-		new BukkitRunnable() {
-			@Override
-			public void run() {
-				final Map<String, String> updatedstaff = new HashMap<String, String>();
-				try {
-					// Create a URL for the desired page.
-					final URLConnection url = new URL("https://raw.githubusercontent.com/ProjectKorra/ProjectKorra/master/core/src/staff.txt").openConnection();
-					url.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 6.1; WOW64) AppleWebKit/537.11 (KHTML, like Gecko) Chrome/23.0.1271.95 Safari/537.11");
-
-					// Read all the text returned by the server.
-					final BufferedReader in = new BufferedReader(new InputStreamReader(url.getInputStream(), StandardCharsets.UTF_8));
-					String unparsed;
-					while ((unparsed = in.readLine()) != null) {
-						if (unparsed.startsWith("#")) continue; //Skip comment lines
-
-						final String[] staffEntry = unparsed.split("/");
-						if (staffEntry.length >= 2) {
-							updatedstaff.put(staffEntry[0], ChatColor.translateAlternateColorCodes('&', staffEntry[1]));
-						}
-					}
-					in.close();
-					WhoCommand.this.staff.clear();
-					WhoCommand.this.staff.putAll(updatedstaff);
-				} catch (final SocketException | FileNotFoundException e) {
-					ProjectSevenHavens.log.info("Could not update staff list.");
-				} catch (final IOException e) {
-					e.printStackTrace();
-				}
-			}
-		}.runTaskTimerAsynchronously(ProjectSevenHavens.plugin, 0, 20 * 60 * 60);
 	}
 
 	@Override
@@ -167,13 +123,6 @@ public class WhoCommand extends PKCommand {
 						result = ChatColor.WHITE + playerName + " - " + (((!bp.isElementToggled(element) || !bp.isToggled()) ? element.getColor() + "" + ChatColor.STRIKETHROUGH : element.getColor()) + element.getName().substring(0, 1) + ChatColor.WHITE + "*");
 					} else {
 						result = result + ChatColor.WHITE + " | " + (((!bp.isElementToggled(element) || !bp.isToggled()) ? element.getColor() + "" + ChatColor.STRIKETHROUGH : element.getColor()) + element.getName().substring(0, 1) + ChatColor.WHITE + "*");
-					}
-				}
-				if (this.staff.containsKey(player.getUniqueId().toString())) {
-					if (result == "") {
-						result = ChatColor.WHITE + playerName + " | " + this.staff.get(player.getUniqueId().toString());
-					} else {
-						result = result + ChatColor.WHITE + " | " + this.staff.get(player.getUniqueId().toString());
 					}
 				}
 				if (result == "") {
@@ -377,9 +326,6 @@ public class WhoCommand extends PKCommand {
 					sender.sendMessage(i + " - " + coreAbil.getElement().getColor() + ability);
 				}
 
-				if (this.staff.containsKey(uuid.toString())) {
-					sender.sendMessage(this.staff.get(uuid.toString()));
-				}
 			}, 1L);
 		}).exceptionally(e -> {
 			e.printStackTrace();

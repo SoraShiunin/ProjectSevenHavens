@@ -220,7 +220,7 @@ public class ConfigManager {
             config.addDefault("Commands.Who.Fire.CanUseBlueFire", "Can use Blue Fire");
 
 			config.addDefault("Commands.Credits.Description", "Show the upstream and contributor credits for Project Seven Havens.");
-			config.addDefault("Commands.Credits.Message", "ProjectKorra was founded by MistPhizzle, with special thanks to Orion304. Additional bending features were adapted from the independent bending modules. Individual add-on credits appear in their source notices.");
+			config.addDefault("Commands.Credits.Message", "ProjectSevenHavens is a standalone plugin built with contributions from multiple projects. Upstream credits and license notices are included with the plugin.");
 			config.addDefault("Commands.Version.Description", "Displays the installed version of Project Seven Havens.");
 
 			config.addDefault("Commands.Toggle.Description", "This command will toggle a player's own bending on or off. If toggled off, all abilities should stop working until it is toggled back on. Logging off will automatically toggle your Bending back on. If you run the command /bending toggle all, Bending will be turned off for all players and cannot be turned back on until the command is run again.");
@@ -397,11 +397,11 @@ public class ConfigManager {
 			config.addDefault("Commands.Choose.Other.SuccessfullyChosenCFW", "{target} is now a {element}.");
 			config.addDefault("Commands.Choose.Other.SuccessfullyChosenAE", "{target} is now an {element}.");
 
-			config.addDefault("Commands.Check.Description", "Shows the status of the upstream update checker.");
-			config.addDefault("Commands.Check.NewVersionAvailable", "There's a new version of ProjectKorra available!");
+			config.addDefault("Commands.Check.Description", "Shows the installed ProjectSevenHavens version.");
+			config.addDefault("Commands.Check.NewVersionAvailable", "There's a new version of ProjectSevenHavens available!");
 			config.addDefault("Commands.Check.CurrentVersion", "Current Version: {version}");
 			config.addDefault("Commands.Check.LatestVersion", "Latest Version: {version}");
-			config.addDefault("Commands.Check.UpToDate", "You have the latest version of ProjectKorra.");
+			config.addDefault("Commands.Check.UpToDate", "You have the latest version of ProjectSevenHavens.");
 
 			config.addDefault("Commands.Bind.Description", "This command will bind an ability to the slot you specify (if you specify one), or the slot currently selected in your hotbar (If you do not specify a Slot #).");
 			config.addDefault("Commands.Bind.AbilityDoesntExist", "{ability} is not a valid ability.");

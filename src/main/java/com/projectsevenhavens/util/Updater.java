@@ -74,7 +74,7 @@ public class Updater {
 						e.printStackTrace();
 					}
 				} catch (final IOException e) {
-					plugin.getLogger().info("Could not connect to projectkorra.com");
+					plugin.getLogger().info("Could not contact the configured update server");
 				}
 				this.checkUpdate();
 			});

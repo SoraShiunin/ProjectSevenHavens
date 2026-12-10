@@ -1,6 +1,5 @@
 package com.projectsevenhavens;
 
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.logging.Logger;
 import com.projectsevenhavens.spirit.SpiritModule;
@@ -31,10 +30,8 @@ import com.projectsevenhavens.hooks.PlaceholderAPIHook;
 import com.projectsevenhavens.hooks.WorldGuardFlag;
 import com.projectsevenhavens.object.Preset;
 import com.projectsevenhavens.storage.DBConnection;
-import com.projectsevenhavens.util.Metrics;
 import com.projectsevenhavens.util.RevertChecker;
 import com.projectsevenhavens.util.StatisticsManager;
-import com.projectsevenhavens.util.Updater;
 import com.projectsevenhavens.waterbending.util.WaterbendingManager;
 
 public class ProjectSevenHavens extends JavaPlugin {
@@ -44,7 +41,6 @@ public class ProjectSevenHavens extends JavaPlugin {
 	public static CollisionManager collisionManager;
 	public static CollisionInitializer collisionInitializer;
 	public static long time_step = 1;
-	public Updater updater;
 	BukkitTask revertChecker;
 	private static PlaceholderAPIHook papiHook;
 
@@ -56,7 +52,6 @@ public class ProjectSevenHavens extends JavaPlugin {
 
 		new ConfigManager();
         SpiritModule.initialize(this);
-		this.updater = new Updater(this, "https://projectkorra.com/forum/resources/projectkorra-core.1/", false);
 		new Commands(this);
 		new MultiAbilityManager();
 		new ComboManager();
@@ -99,23 +94,6 @@ public class ProjectSevenHavens extends JavaPlugin {
 			Manager.getManager(StatisticsManager.class).load(player.getUniqueId());
 		}
 
-		final Metrics metrics = new Metrics(this, 909);
-		metrics.addCustomChart(new Metrics.AdvancedPie("Elements", () -> {
-
-			final HashMap<String, Integer> valueMap = new HashMap<>();
-			for (final Element element : Element.getMainElements()) {
-				int counter = 0;
-				for (final Player player : Bukkit.getOnlinePlayers()) {
-					final BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(player);
-					if (bPlayer != null && bPlayer.hasElement(element)) {
-						counter++;
-					}
-				}
-				valueMap.put(element.getName(), counter);
-			}
-
-			return valueMap;
-		}));
 
 		final double cacheTime = ConfigManager.getConfig().getDouble("Properties.RegionProtection.CacheBlockTime");
 

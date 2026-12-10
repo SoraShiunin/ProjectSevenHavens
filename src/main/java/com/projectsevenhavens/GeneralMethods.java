@@ -1125,7 +1125,7 @@ public class GeneralMethods {
 		ProjectSevenHavens.collisionManager.stopCollisionDetection();
 		ProjectSevenHavens.collisionManager = new CollisionManager();
 		ProjectSevenHavens.collisionInitializer = new CollisionInitializer(ProjectSevenHavens.collisionManager);
-		HandlerList.unregisterAll(plugin); //Unregister all listeners registered by addons AND ProjectKorra
+		HandlerList.unregisterAll(plugin); //Unregister all listeners registered by addons and ProjectSevenHavens
 		Bukkit.getPluginManager().registerEvents(new PKListener(), plugin); //Re-register our listener
 		CoreAbility.registerAbilities(); //Register all abilities again
 		reloadAddonPlugins();  //Register all addons and addon listeners again
@@ -1152,7 +1152,6 @@ public class GeneralMethods {
 			PassiveManager.registerPassives(player);
 		}
 
-		plugin.updater.checkUpdate();
 		ProjectSevenHavens.log.info("Reload complete");
 	}
 
