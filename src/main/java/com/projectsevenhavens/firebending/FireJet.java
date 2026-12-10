@@ -123,7 +123,12 @@ public class FireJet extends FireAbility {
 			remove();
 			return;
 		}
-		Vector velocity = velocity(boostOwner == null ? speed : boostSpeed);
+		double thrust = boostSpeed;
+		if (boostOwner == null) {
+			double ageFraction = Math.max(0, now - time) / (double) Math.max(1, duration);
+			thrust = speed * Math.max(.5, 1 - ageFraction / 2);
+		}
+		Vector velocity = velocity(thrust);
 		if (!canTravel(this, player, velocity) || boostOwner != null && !canTravel(boostOwner, player, velocity)) {
 			remove();
 			return;

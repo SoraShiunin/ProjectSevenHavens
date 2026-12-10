@@ -71,3 +71,9 @@ Scale can permanently grow or shrink ordinary mobs (0.5x to 2x), one step per hi
 - Calling canonical overlap: applied Calling2's coordinated focus, a 15-tick portal and tick-based summon lifetime, two-health reserve, no loot, and caster-attributed controlled strikes. Native Vex display bodies use bounded local pursuit with region/terrain checks rather than vanilla AI. Kept owner-tuned existing ability costs and settings. This increment was not built or tested.
 
 - Rejuvenate and Infest: completed the selected OriginalSpiritFields targeting, including exact hostile classes, cube intersection, protected visible recipients and an independent caster pulse. Retained the correct full sneak-tap recipes and configured effects. Infest roots are hidden when endpoints are disallowed; the help now distinguishes monster resistance from Dark Spirit offensive buffs. Not built or tested.
+
+## Wave 12: existing fire abilities
+
+- FireJet: the standard jet now tapers from full to half configured thrust over its normal duration, as in the selected Wilds session. JetBlast and JetBlaze keep full configured combo thrust. The existing Bukkit swept-body checks already cover terrain clearance and were retained, along with duration and Avatar State extension, flight ownership and region gates. This is a thrust port, not a change to FireSki or combo gestures.
+- Illumination: source match for the core free-hand light lease, darkness threshold, movement refresh, finite duration and active punch toggle; no edit. Keep the optional PSH passive mode and owner settings.
+- No new moves, build, test, or deployment in this increment.
