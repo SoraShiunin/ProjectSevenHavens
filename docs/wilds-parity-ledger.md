@@ -136,3 +136,9 @@ Scale can permanently grow or shrink ordinary mobs (0.5x to 2x), one step per hi
 - The selected Wilds Shockwave uses game-tick charge timing, 32 ring rays or seven cone rays, and hits only targets close to the earth surface vertically. The matching PSH ability now follows that behavior in the native display mode. Ground checks use loaded, permitted earth before stamina is spent and along the wave. Kept configured cone angle, damage, fall threshold, protections and the optional legacy real-terrain emitter.
 - Selected FireWheel already has the growing ring, bounded steer, acceleration and one-hit behavior; keeps native permission and ignition settings. No FireWheel change.
 - No roster changes, build, test, or deployment.
+
+## Wave 24: existing FireManipulation
+
+- FireManipulation follows the selected drawing session's tick-timed ribbon and 20-tick locked stream after releasing Sneak. Stream movement checks defenses along quarter-block steps, and snow and sponge checks share the reference 128-cell budget per tick within loaded terrain. Retained the existing native drying protections, costs, tunable values, and cooldown ownership.
+- Wilds' InnerWarmth, SuperHeat, FieryCalm, FieryRage, Boil, and Evaporate are not implicitly part of PSH HeatControl; no new binds or effects from those distinct definitions were added.
+- No roster changes, build, test, or deployment.

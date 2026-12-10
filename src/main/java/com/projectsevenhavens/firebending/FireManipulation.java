@@ -6,6 +6,8 @@ import java.util.Map;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.UUID;
+import java.util.HashSet;
+import java.util.Set;
 
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.attribute.markers.DayNightFactor;
@@ -38,7 +40,9 @@ public class FireManipulation extends FireAbility {
 	private double streamSpeed;
 	private int streamParticles;
 	private boolean streamSneaking = true;
-	private long streamRemoveTime = 0;
+	private long streamReleasedTick;
+	private static final int MAX_DRY_PROBES_PER_TICK = 128;
+	private final Set<Block> drySeen = new HashSet<>();
 	private Vector streamSneakDirection;
 
 	@Attribute("Shield" + Attribute.COOLDOWN) @DayNightFactor(invert = true)
@@ -109,6 +113,7 @@ public class FireManipulation extends FireAbility {
 			remove();
 			return;
 		}
+		drySeen.clear();
 		if (firing) {
 			progressStream();
 		} else if (!player.isSneaking()) {
@@ -133,13 +138,13 @@ public class FireManipulation extends FireAbility {
 	}
 
 	private void drawShield() {
-		long now = System.currentTimeMillis();
-		if (now - getStartTime() > maxDuration) {
+		long now = getRunningTicks();
+		if (now * 50L > maxDuration) {
 			remove();
 			return;
 		}
 		Location eye = player.getEyeLocation();
-		points.entrySet().removeIf(entry -> now - entry.getValue() > 1500
+		points.entrySet().removeIf(entry -> now - entry.getValue() > 30
 				|| !entry.getKey().getWorld().equals(eye.getWorld()) || entry.getKey().distanceSquared(eye) > 400
 				|| GeneralMethods.isRegionProtectedFromBuild(this, entry.getKey()));
 		Location aim = aimedPoint(Math.clamp(shieldRange, 1, 8));
@@ -186,22 +191,27 @@ public class FireManipulation extends FireAbility {
 	private void progressStream() {
 		if (streamSneaking && !player.isSneaking()) {
 			streamSneaking = false;
-			streamRemoveTime = System.currentTimeMillis();
+			streamReleasedTick = getRunningTicks();
 			streamSneakDirection = player.getEyeLocation().getDirection();
 		}
-		if (!streamSneaking && System.currentTimeMillis() - streamRemoveTime > 1000
+		if (!streamSneaking && getRunningTicks() - streamReleasedTick > 20
 				|| !shotPoint.getWorld().equals(player.getWorld())) {
 			remove();
 			return;
 		}
 		Vector direction = streamSneaking ? player.getEyeLocation().getDirection() : streamSneakDirection;
-		Location next = shotPoint.clone().add(direction.clone().multiply(Math.clamp(streamSpeed, .05, 4)));
-		if (next.distanceSquared(origin) > streamRange * streamRange || !clear(shotPoint, next, .1)
-				|| com.projectsevenhavens.airbending.AirShield.blocksAttack(this, next) || FireShield.isWithinShield(next, player)) {
-			remove();
-			return;
+		double speed = Math.clamp(streamSpeed, .05, 4);
+		int steps = Math.max(1, (int) Math.ceil(speed / .25));
+		Vector step = direction.clone().multiply(speed / steps);
+		for (int i = 0; i < steps; i++) {
+			Location next = shotPoint.clone().add(step);
+			if (next.distanceSquared(origin) > streamRange * streamRange || !clear(shotPoint, next, .1)
+					|| com.projectsevenhavens.airbending.AirShield.blocksAttack(this, next) || FireShield.isWithinShield(next, player)) {
+				remove();
+				return;
+			}
+			shotPoint = next;
 		}
-		shotPoint = next;
 		render(shotPoint, Math.clamp(streamParticles, 1, 100), .5);
 		affect(shotPoint, 2, streamDamage);
 	}
@@ -224,7 +234,23 @@ public class FireManipulation extends FireAbility {
 				if (living.getHealth() + living.getAbsorptionAmount() < healthBefore) hits.put(living.getUniqueId(), getRunningTicks());
 			}
 		}
-		for (Block block : GeneralMethods.getBlocksAroundPoint(point, radius)) dryContactedBlock(block, point, this);
+		dryNearby(point, radius);
+	}
+
+	private void dryNearby(Location point, double radius) {
+		var world = point.getWorld();
+		for (int dx = -2; dx <= 2; dx++) for (int dz = -2; dz <= 2; dz++) {
+			int x = point.getBlockX() + dx, z = point.getBlockZ() + dz;
+			if (!world.isChunkLoaded(x >> 4, z >> 4)) continue;
+			for (int dy = -2; dy <= 2; dy++) {
+				if (drySeen.size() >= MAX_DRY_PROBES_PER_TICK) return;
+				int y = point.getBlockY() + dy;
+				if (y < world.getMinHeight() || y >= world.getMaxHeight()
+						|| point.distanceSquared(new Location(world, x + .5, y + .5, z + .5)) > radius * radius) continue;
+				Block block = world.getBlockAt(x, y, z);
+				if (drySeen.add(block)) dryContactedBlock(block, point, this);
+			}
+		}
 	}
 
 	private boolean clear(Location from, Location to, double width) {
