@@ -83,3 +83,8 @@ Scale can permanently grow or shrink ordinary mobs (0.5x to 2x), one step per hi
 - WaterBubble: punch and sneak now refresh the same bubble in the same world, even while it shrinks. Punch duration uses game ticks while honoring the existing millisecond setting. Old-world leases are released before a new cast, and the expanding bubble does not load neighboring chunks. Retained the existing permission checks, source protection, and owned restoration.
 - FastSwim: no change to the matching player behavior (hold sneak in water, avoid overriding other movement and sneak casts, check clearance, gate speed and per-hold recovery). The Bukkit passive remains input-driven rather than keeping an idle session.
 - No roster changes, build, test, or deployment.
+
+## Wave 14: existing air abilities
+
+- Tornado follows the selected Tornado2 behavior for the 20-tick ramp, wider funnel at its base, inward spiral and upward carry. Standing close to the base lifts the caster vertically rather than pushing them toward their crosshair. Kept configured dimensions, steering and the Bukkit protection and ceiling checks; kept the native eligible-projectile filter and visuals.
+- No roster changes, build, test, or deployment.

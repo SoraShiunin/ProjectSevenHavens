@@ -73,7 +73,7 @@ public class Tornado extends AirAbility {
 
 	@Override
 	public void progress() {
-		if (this.player.getEyeLocation().getBlock().isLiquid() || !this.player.isSneaking() || !this.bPlayer.canBend(this)) {
+		if (!this.player.getWorld().equals(this.origin.getWorld()) || this.player.getEyeLocation().getBlock().isLiquid() || !this.player.isSneaking() || !this.bPlayer.canBend(this)) {
 			this.bPlayer.addCooldown(this);
 			this.remove();
 			return;
@@ -137,8 +137,8 @@ public class Tornado extends AirAbility {
 		}
 		origin = next;
 		double maximum = Math.clamp(maxHeight, 3, 64);
-        currentHeight = Math.min(maximum, 2 + age++);
-        double scale = currentHeight / maximum;
+        double scale = Math.min(1, ++age / 20.0);
+        currentHeight = maximum * scale;
         currentRadius = Math.clamp(radius, 0, 32) * scale;
         int bands = Math.max(1, (int) (.3 * maximum));
         int stepHeight = Math.max(1, (int) maximum / bands);
@@ -157,35 +157,43 @@ public class Tornado extends AirAbility {
 
         int considered = 0;
         Location center = origin.clone().add(0, currentHeight / 2, 0);
-        for (Entity entity : origin.getWorld().getNearbyEntities(center, currentRadius, currentHeight / 2 + 1, currentRadius)) {
+        double reach = Math.max(.5, currentRadius);
+        for (Entity entity : origin.getWorld().getNearbyEntities(center, reach, currentHeight / 2 + 1, reach)) {
             if (++considered > 128) break;
-            if (!(entity instanceof LivingEntity || entity instanceof Projectile)
+            if (entity == player || !(entity instanceof LivingEntity || entity instanceof Projectile)
                     || entity.isDead() || entity.isInsideVehicle()
                     || GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation())
                     || entity instanceof LivingEntity living && !AirWallImpact.allowed(this, living)) continue;
             Vector offset = entity.getLocation().add(0, entity.getHeight() / 2, 0).toVector().subtract(origin.toVector());
             double y = offset.getY();
             double horizontal = Math.hypot(offset.getX(), offset.getZ());
-            if (y <= 0 || y >= currentHeight || horizontal >= currentRadius * y / currentHeight
+            double funnel = Math.max(.5, currentRadius * (y + 1) / Math.max(1, currentHeight));
+            if (y < -.5 || y > currentHeight || horizontal > funnel
                     || !clear(origin.clone().add(0, Math.max(.2, y), 0), origin.clone().add(offset))) continue;
 
-            Vector motion;
-            if (entity == player) {
-                motion = player.getEyeLocation().getDirection();
-                double heightFraction = y / currentHeight;
-                motion.setY(heightFraction >= .95 ? 0 : heightFraction >= .85 ? 6 * (.95 - heightFraction) : .6);
-            } else {
-                double angle = Math.toRadians(100);
-                double lift = entity instanceof Player ? .05 * playerPushFactor : .7 * npcPushFactor;
-                motion = horizontal > .00001
-                        ? new Vector((offset.getX() * Math.cos(angle) - offset.getZ() * Math.sin(angle)) / horizontal,
-                            lift, (offset.getX() * Math.sin(angle) + offset.getZ() * Math.cos(angle)) / horizontal)
-                        : new Vector(0, lift, 0);
-            }
-            GeneralMethods.setVelocity(this, entity, motion.multiply(scale));
+            double push = Math.clamp(entity instanceof Player ? playerPushFactor : npcPushFactor, 0, 4);
+            Vector tangent = horizontal > .00001
+                    ? new Vector(-offset.getZ() / horizontal, 0, offset.getX() / horizontal)
+                    : new Vector();
+            Vector inward = new Vector(-offset.getX(), 0, -offset.getZ());
+            if (inward.lengthSquared() > .18 * .18) inward.normalize().multiply(.18);
+            Vector motion = tangent.multiply(.25 * push).add(inward).setY(.35 * push);
+            GeneralMethods.setVelocity(this, entity, motion);
             entity.setFallDistance(0);
             breakBreathbendingHold(entity);
 		}
+
+        Location feet = player.getLocation();
+        Location eye = player.getEyeLocation();
+        Vector lift = new Vector(0, .45, 0);
+        if (!player.isInsideVehicle()
+                && feet.distanceSquared(origin) < Math.pow(Math.max(1, currentRadius * .6), 2)
+                && !GeneralMethods.isRegionProtectedFromBuild(this, feet.clone().add(lift))
+                && !GeneralMethods.isRegionProtectedFromBuild(this, eye.clone().add(lift))
+                && clear(eye, eye.clone().add(lift))) {
+            GeneralMethods.setVelocity(this, player, lift);
+            player.setFallDistance(0);
+        }
 	}
 
 	@Override
