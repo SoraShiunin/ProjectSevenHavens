@@ -18,6 +18,7 @@ import org.bukkit.block.data.Lightable;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
+import org.bukkit.util.BoundingBox;
 import org.bukkit.util.Vector;
 
 import com.projectsevenhavens.BendingPlayer;
@@ -34,7 +35,7 @@ import com.projectsevenhavens.util.TempBlock;
 
 public class AirBlast extends AirAbility {
 
-	private static final int MAX_TICKS = 10000;
+	private static final int MAX_TICKS = 400;
 	private record Selection(Location location, long expires) {}
     private static final Map<Player, Selection> ORIGINS = new ConcurrentHashMap<>();
 	public static final Material[] DOORS = Tag.WOODEN_DOORS.getValues().toArray(new Material[0]);
@@ -188,6 +189,23 @@ public class AirBlast extends AirAbility {
         ORIGINS.put(player, new Selection(location, System.currentTimeMillis() + 30000L));
     }
 
+    private static boolean loaded(Location at) {
+        final var world = at.getWorld();
+        return world != null && at.getBlockY() >= world.getMinHeight() && at.getBlockY() < world.getMaxHeight()
+                && world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4);
+    }
+
+    private boolean clearLoadedPath(Vector path) {
+        final double length = path.length();
+        if (length <= .001) return true;
+        final int samples = Math.max(1, (int) Math.ceil(length / .2));
+        for (int i = 1; i <= samples; i++) {
+            if (!loaded(this.location.clone().add(path.clone().multiply(i / (double) samples)))) return false;
+        }
+        return this.location.getWorld().rayTraceBlocks(this.location, path, length,
+                org.bukkit.FluidCollisionMode.NEVER, true) == null;
+    }
+
     private void advanceLocation() {
 		if (this.showParticles) {
 			playAirbendingParticles(this.location, this.particles, 0.275F, 0.275F, 0.275F);
@@ -199,6 +217,10 @@ public class AirBlast extends AirAbility {
 		int samples = Math.max(1, (int) Math.ceil(speedFactor / .2));
         for (int i = 0; i < samples; i++) {
             Location next = this.location.clone().add(this.direction.clone().multiply(speedFactor / samples));
+            if (!loaded(next) || next.distanceSquared(this.origin) > this.range * this.range) {
+                this.remove();
+                return;
+            }
             if (!checkLocation(next.getBlock())) return;
             if (next.getWorld().rayTraceBlocks(this.location, this.direction, speedFactor / samples,
                     org.bukkit.FluidCollisionMode.NEVER, true) != null) { remove(); return; }
@@ -269,10 +291,12 @@ public class AirBlast extends AirAbility {
 			knockback *= 0.85;
 		}
 		
+		if (knockback <= 0 || push.lengthSquared() <= .000001) return;
 		push.normalize().multiply(knockback);
-		
-		if (Math.abs(entity.getVelocity().dot(push)) > knockback && entity.getVelocity().angle(push) > Math.PI / 3) {
-			push.normalize().add(entity.getVelocity()).multiply(knockback);
+		final Vector motion = entity.getVelocity();
+		if (motion.lengthSquared() > .000001 && Math.abs(motion.dot(push)) > knockback
+				&& motion.angle(push) > Math.PI / 3) {
+			push.normalize().add(motion).multiply(knockback);
 		}
 		GeneralMethods.setVelocity(this, entity, push);
 		
@@ -288,17 +312,17 @@ public class AirBlast extends AirAbility {
 			this.affectedEntities.add(entity);
 		}
 
-		if (entity.getFireTicks() > 0) {
+		if (!isUser && entity.getFireTicks() > 0) {
 			entity.getWorld().playEffect(entity.getLocation(), Effect.EXTINGUISH, 0);
+			entity.setFireTicks(0);
 		}
-
-		entity.setFireTicks(0);
 		breakBreathbendingHold(entity);
 	}
 
 	@Override
 	public void progress() {
-		if (this.player.isDead() || !this.player.isOnline()) {
+		if (this.player.isDead() || !this.player.isOnline()
+				|| this.player.getWorld() != this.location.getWorld() || !loaded(this.location)) {
 			this.remove();
 			return;
 		} else if (GeneralMethods.isRegionProtectedFromBuild(this, this.location)) {
@@ -314,14 +338,16 @@ public class AirBlast extends AirAbility {
 			return;
 		}
 
-		for (Block nearby : GeneralMethods.getBlocksAroundPoint(this.location, this.radius)) {
-            if (FireAbility.isFire(nearby.getType()) && !RegionProtection.isRegionProtected(this, nearby.getLocation())) {
-                Location cell = nearby.getLocation().add(.5, .5, .5);
-                Vector trace = cell.toVector().subtract(this.location.toVector());
-                if (trace.lengthSquared() < .000001 || cell.getWorld().rayTraceBlocks(this.location, trace, trace.length(),
-                        org.bukkit.FluidCollisionMode.NEVER, true) == null) processBlock(cell);
-            }
-        }
+		final double contactRadius = Math.clamp(this.radius, .05, 3);
+		final int cells = (int) Math.ceil(contactRadius + .5);
+		final Location floor = new Location(this.location.getWorld(), this.location.getBlockX() + .5,
+				this.location.getBlockY() + .5, this.location.getBlockZ() + .5);
+		for (int x = -cells; x <= cells; x++) for (int y = -cells; y <= cells; y++) for (int z = -cells; z <= cells; z++) {
+			final Location cell = floor.clone().add(x, y, z);
+			if (cell.distanceSquared(this.location) > contactRadius * contactRadius || !loaded(cell)) continue;
+			if (FireAbility.isFire(cell.getBlock().getType()) && !RegionProtection.isRegionProtected(this, cell)
+					&& clearLoadedPath(cell.toVector().subtract(this.location.toVector()))) processBlock(cell);
+		}
 
         /*
 		 * If a player presses shift and AirBlasts straight down then the
@@ -338,14 +364,17 @@ public class AirBlast extends AirAbility {
 			return;
 		}
 
-		for (final Entity entity : GeneralMethods.getEntitiesAroundPoint(this.location, this.radius)) {
+		final BoundingBox contact = BoundingBox.of(this.location, contactRadius, contactRadius, contactRadius);
+		int visited = 0;
+		for (final Entity entity : this.location.getWorld().getNearbyEntities(this.location, contactRadius, contactRadius, contactRadius)) {
+			if (++visited > 128) break;
+			if (!entity.isValid() || !contact.overlaps(entity.getBoundingBox())) continue;
 			if (GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation()) || ((entity instanceof Player) && Commands.invincible.contains(((Player) entity).getName()))) {
 				continue;
 			}
 			if (entity instanceof LivingEntity living && !AirWallImpact.allowed(this, living)) continue;
             Vector path = entity.getBoundingBox().getCenter().subtract(this.location.toVector());
-            if (path.lengthSquared() > .000001 && this.location.getWorld().rayTraceBlocks(this.location, path,
-                    path.length(), org.bukkit.FluidCollisionMode.NEVER, true) != null) continue;
+            if (!clearLoadedPath(path)) continue;
             this.affect(entity);
 		}
 

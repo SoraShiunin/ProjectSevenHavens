@@ -199,3 +199,8 @@ Scale can permanently grow or shrink ordinary mobs (0.5x to 2x), one step per hi
 
 - The sneaking pool expands once per game tick, not once per scanned row. Integer cells keep the pool centered and its safe platform intact. The punch-to-melt front grows outward after the configured warmup; melt and cooling timing follow game ticks. Loaded terrain probes stay within world height. Native cleanup, owned lava contact, cooldown settings and the optional natural-flow setting are preserved. No LavaFlow2 bind was added.
 - No roster changes, build, test, or deployment.
+
+## Wave 36: existing AirBlast
+
+- The selected original gust now uses bounded hitbox contact, exits at its configured reach, and checks loaded terrain before movement and contact traces. Zero push no longer attempts a vector angle, and throwing from a selected origin does not extinguish the caster. Direct targets retain extinguish and existing wall-impact attribution. Kept native cooling, switch settings and the AirBurst adapter; AirSuction is a separate comparison.
+- No roster changes, build, test, or deployment.
