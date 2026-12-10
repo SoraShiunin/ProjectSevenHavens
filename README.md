@@ -36,6 +36,10 @@ The first release is targeting Spigot. These are the gameplay goals; release not
 - Expand the roster of bending and spirit abilities.
 - Explore compatibility with other addons where it makes sense.
 
+## Support development
+
+[Leave an optional tip on Ko-fi](https://ko-fi.com/safirey). Tips help cover the subscriptions and tools I use to build and test ProjectSevenHavens, including ChatGPT and Codex. You don't have to pay to use the plugin. Bug reports and testing help too.
+
 ## Development credits
 
 Inspired by [ProjectKorra](https://github.com/ProjectKorra/ProjectKorra), [Spirits](https://github.com/SoraShiunin/Spirits-Random-Stuff-), and other PK addons. ProjectSevenHavens is a separate project, not an official release of either.
