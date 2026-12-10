@@ -1,14 +1,15 @@
 package com.projectsevenhavens.spirit.ability.dark;
 
-import com.projectsevenhavens.airbending.AirShield;
-
-import java.util.Random;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
 
 import org.bukkit.Color;
+import org.bukkit.FluidCollisionMode;
 import org.bukkit.Location;
 import org.bukkit.Particle;
-import org.bukkit.Particle.DustOptions;
 import org.bukkit.Sound;
+import org.bukkit.entity.BlockDisplay;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
@@ -17,190 +18,113 @@ import org.bukkit.potion.PotionEffectType;
 import org.bukkit.util.Vector;
 
 import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.airbending.AirShield;
 import com.projectsevenhavens.attribute.Attribute;
-import com.projectsevenhavens.util.DamageHandler;
-
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.DarkAbility;
 import com.projectsevenhavens.spirit.utilities.Methods;
 
+/** Wilds' selected Intoxicate handler (Intoxicate2Session): repeated free-aim pulses. */
 public class Intoxicate extends DarkAbility {
-
-    //TODO: Make new sounds
-
-    private DustOptions black = new DustOptions(Color.fromRGB(0, 0, 0), 1);
-    private DustOptions customColor;
-    private LivingEntity target;
+    private static final String CONFIG = "Abilities.Spirits.DarkSpirit.Intoxicate.";
+    private static final Particle.DustOptions DUST = new Particle.DustOptions(Color.fromRGB(0x4f00cf), 1.5f);
+    @Attribute(Attribute.COOLDOWN) private long cooldown;
+    @Attribute(Attribute.RANGE) private double range;
+    @Attribute(Attribute.SPEED) private double speed;
+    @Attribute("SelfDamage") private double selfDamage;
+    private double traveled;
     private Location location;
-    private Vector vector = new Vector(1, 0, 0);
-
-    private boolean locked, hasReached;
-    @Attribute(Attribute.SPEED)
-    private double blastSpeed;
-    @Attribute(Attribute.RANGE)
-    private double range;
-    @Attribute("SelfDamage")
-    private double selfDamage;
-    private int currPoint;
-    private int witherDuration, hungerDuration, confusionDuration;
-    private int witherPower, hungerPower, confusionPower;
-    @Attribute(Attribute.COOLDOWN)
-    private long cooldown;
-    private long harmInt, potInt;
+    private Vector vector;
+    private long nextPulse;
+    private int interval, wither, hunger, nausea;
+    private final List<BlockDisplay> shards = new ArrayList<>(3);
 
     public Intoxicate(Player player) {
         super(player);
-
-        if (!bPlayer.canBend(this)) {
-            return;
-        }
-
-        setFields();
-        if (player.getHealth() < selfDamage + 2) return;
-        var eye = player.getEyeLocation();
-        var hit = player.getWorld().rayTraceEntities(eye, eye.getDirection(), Math.clamp(range, 0, 32),
-                .1, entity -> entity instanceof LivingEntity && entity != player);
-        if (hit != null && hit.getHitEntity() instanceof LivingEntity selected && player.hasLineOfSight(selected)) {
-            if (!Methods.canTargetOpponent(player, selected, this)) return;
-            target = selected;
-            location = player.getLocation().add(0, 1, 0);
-            locked = true;
-        } else if (!SpiritModule.getConfig().getBoolean("Abilities.Spirits.DarkSpirit.Intoxicate.AllowFreeAim", false)) {
-            return;
-        }
+        if (!bPlayer.canBend(this)) return;
+        var config = SpiritModule.getConfig();
+        cooldown = Math.max(0, config.getLong(CONFIG + "Cooldown", 2000));
+        range = config.getDouble(CONFIG + "Range", 9);
+        speed = config.getDouble(CONFIG + "BlastSpeed", .5);
+        selfDamage = config.getDouble(CONFIG + "SelfDamage", 6);
+        interval = Math.clamp(config.getInt(CONFIG + "PulseIntervalTicks", 24), 1, 1200);
+        wither = Math.clamp(config.getInt(CONFIG + "Potions.WitherTicks", 100), 0, 12000);
+        hunger = Math.clamp(config.getInt(CONFIG + "Potions.HungerTicks", 1000), 0, 12000);
+        nausea = Math.clamp(config.getInt(CONFIG + "Potions.NauseaTicks", 300), 0, 12000);
+        if (!canPay()) return;
         start();
     }
 
-    @Override
-    public String getAbilityType() {
-        return OFFENSE;
+    private boolean canPay() {
+        return Double.isFinite(selfDamage) && selfDamage >= 0 && player.getHealth() >= selfDamage + 2;
     }
 
-    private void setFields() {
-        this.cooldown = SpiritModule.getConfig().getLong("Abilities.Spirits.DarkSpirit.Intoxicate.Cooldown");
-        this.range = SpiritModule.getConfig().getDouble("Abilities.Spirits.DarkSpirit.Intoxicate.Range");
-        this.potInt = SpiritModule.getConfig().getLong("Abilities.Spirits.DarkSpirit.Intoxicate.PotionInterval");
-        this.harmInt = SpiritModule.getConfig().getLong("Abilities.Spirits.DarkSpirit.Intoxicate.HarmInterval");
-        this.selfDamage = SpiritModule.getConfig().getDouble("Abilities.Spirits.DarkSpirit.Intoxicate.SelfDamage");
-        this.blastSpeed = SpiritModule.getConfig().getDouble("Abilities.Spirits.DarkSpirit.Intoxicate.BlastSpeed");
-        this.witherDuration = SpiritModule.getConfig().getInt("Abilities.Spirits.DarkSpirit.Intoxicate.Potions.WitherDuration");
-        this.witherPower = SpiritModule.getConfig().getInt("Abilities.Spirits.DarkSpirit.Intoxicate.Potions.WitherPower");
-        this.hungerDuration = SpiritModule.getConfig().getInt("Abilities.Spirits.DarkSpirit.Intoxicate.Potions.HungerDuration");
-        this.hungerPower = SpiritModule.getConfig().getInt("Abilities.Spirits.DarkSpirit.Intoxicate.Potions.HungerPower");
-        this.confusionDuration = SpiritModule.getConfig().getInt("Abilities.Spirits.DarkSpirit.Intoxicate.Potions.ConfusionDuration");
-        this.confusionPower = SpiritModule.getConfig().getInt("Abilities.Spirits.DarkSpirit.Intoxicate.Potions.ConfusionPower");
-
-        int red = SpiritModule.getConfig().getInt("Abilities.Spirits.DarkSpirit.Intoxicate.ParticleColor.Red");
-        int green = SpiritModule.getConfig().getInt("Abilities.Spirits.DarkSpirit.Intoxicate.ParticleColor.Green");
-        int blue = SpiritModule.getConfig().getInt("Abilities.Spirits.DarkSpirit.Intoxicate.ParticleColor.Blue");
-        this.customColor = new DustOptions(Color.fromRGB(red, green, blue), 1);
-
-        this.selfDamage = Math.max(0, selfDamage);
-    }
-
-    @Override
-    public void progress() {
-        if (!player.isOnline() || player.isDead() || !bPlayer.canBend(this) || !player.isSneaking()
-                || getRunningTicks() > 600 || player.getHealth() < selfDamage + 2) {
+    @Override public void progress() {
+        if (!player.isOnline() || player.isDead() || !bPlayer.canBend(this)
+                || !player.isSneaking() || getRunningTicks() > 600 || !canPay()) {
             remove();
             return;
         }
-        if (locked) {
-            channel();
-            return;
-        }
-        if (getRunningTicks() < nextPulse) return;
         if (location == null) {
+            if (getRunningTicks() < nextPulse) return;
             location = player.getEyeLocation();
-            vector = location.getDirection();
+            vector = location.getDirection().normalize();
             traveled = 0;
         }
-        if (!location.getWorld().equals(player.getWorld())) { remove(); return; }
-        double step = Math.min(Math.clamp(range, 0, 32) - traveled, Math.clamp(blastSpeed, .1, 3));
-        if (step <= 0) { finishPulse(); return; }
+        if (!location.getWorld().equals(player.getWorld())) {
+            remove();
+            return;
+        }
+        double step = Math.min(Math.clamp(range, 0, 32) - traveled, Math.clamp(speed, .1, 3));
+        if (!(step > 0) || !Double.isFinite(step)) { finishPulse(); return; }
         var world = location.getWorld();
         for (double d = 0; d < step;) {
             double length = Math.min(.1, step - d);
-            if (world.rayTraceBlocks(location, vector, length, org.bukkit.FluidCollisionMode.NEVER, true) != null) {
+            Location sample = location.clone().add(vector.clone().multiply(length));
+            if (GeneralMethods.isRegionProtectedFromBuild(this, sample)
+                    || AirShield.blocksAttack(this, location, sample)
+                    || world.rayTraceBlocks(location, vector, length, FluidCollisionMode.NEVER, true) != null) {
                 finishPulse();
                 return;
             }
-            location.add(vector.clone().multiply(length));
+            location = sample;
             d += length;
-            if (GeneralMethods.isRegionProtectedFromBuild(this, location) || AirShield.blocksAttack(this, location)) { finishPulse(); return; }
-            for (Entity entity : world.getNearbyEntities(location, .25, .25, .25)) {
-                if (!(entity instanceof LivingEntity living) || !Methods.canTargetOpponent(player, living, this)) continue;
-                target = living;
-                player.setHealth(player.getHealth() - selfDamage);
-                for (PotionEffect effect : living.getActivePotionEffects()) {
-                    if (isPositiveEffect(effect.getType())) living.removePotionEffect(effect.getType());
-                }
-                living.addPotionEffect(new PotionEffect(PotionEffectType.WITHER, 20 * witherDuration, witherPower));
-                living.addPotionEffect(new PotionEffect(PotionEffectType.HUNGER, 20 * hungerDuration, hungerPower));
-                living.addPotionEffect(new PotionEffect(PotionEffectType.NAUSEA, 20 * confusionDuration, confusionPower));
-                living.addPotionEffect(new PotionEffect(PotionEffectType.DARKNESS, 20 * confusionDuration, confusionPower));
-                world.playSound(living.getLocation(), Sound.ENTITY_ENDER_EYE_DEATH, .5f, .5f);
-                showSpirals();
+            var at = sample.toVector();
+            LivingEntity target = world.getNearbyEntities(sample, .7, .7, .7,
+                    entity -> entity instanceof LivingEntity living && living != player && !living.isDead()
+                            && living.getBoundingBox().expand(.25).contains(at))
+                    .stream().map(LivingEntity.class::cast)
+                    .min(Comparator.comparingDouble(e -> e.getBoundingBox().getCenter().distanceSquared(at)))
+                    .orElse(null);
+            if (target != null) {
+                if (Methods.canTargetOpponent(player, target, this) && canPay()) impact(target);
                 finishPulse();
                 return;
             }
         }
         traveled += step;
-        world.spawnParticle(Particle.DUST, location, 2, .03, .03, .03, 0, customColor);
+        world.spawnParticle(Particle.DUST, location, 2, .03, .03, .03, 0, DUST);
         drawShards();
         if (traveled >= Math.min(32, range)) finishPulse();
     }
 
-    private void channel() {
-        double reach = Math.clamp(range, 0, 32);
-        if (!Methods.canTargetOpponent(player, target, this) || !player.hasLineOfSight(target)
-                || target.getLocation().distanceSquared(player.getLocation()) > reach * reach) {
-            remove();
-            return;
+    private void impact(LivingEntity target) {
+        player.setHealth(player.getHealth() - selfDamage);
+        for (PotionEffect effect : target.getActivePotionEffects()) {
+            if (isPositiveEffect(effect.getType())) target.removePotionEffect(effect.getType());
         }
-        if (!hasReached) {
-            var toward = target.getLocation().add(0, 1, 0).subtract(location).toVector();
-            if (toward.lengthSquared() > .000001) {
-                vector.add(toward);
-                if (vector.lengthSquared() < .000001) vector = toward;
-                vector.normalize();
-            }
-            double step = Math.clamp(blastSpeed, .1, 3);
-            Location next = location.clone().add(vector.clone().multiply(step));
-            if (next.distanceSquared(player.getLocation()) > reach * reach || next.getBlock().isLiquid() || GeneralMethods.isRegionProtectedFromBuild(this, next)
-                    || AirShield.blocksAttack(this, location, next) || next.getWorld().rayTraceBlocks(location, vector, step, org.bukkit.FluidCollisionMode.ALWAYS, true) != null) {
-                remove();
-                return;
-            }
-            location = next;
-            for (DustOptions dust : new DustOptions[]{black, customColor})
-                location.getWorld().spawnParticle(Particle.DUST, location, 10, 0, 0, 0, 0, dust);
-            hasReached = target.getBoundingBox().expand(1.3).contains(location.toVector());
-            return;
-        }
-        showSpirals();
-        long elapsed = System.currentTimeMillis() - getStartTime();
-        if (elapsed > potInt) {
-            for (PotionEffect effect : target.getActivePotionEffects())
-                if (isPositiveEffect(effect.getType())) target.removePotionEffect(effect.getType());
-        }
-        if (elapsed > harmInt) {
-            if (player.getHealth() > selfDamage + 2) {
-                player.setHealth(player.getHealth() - selfDamage);
-                target.addPotionEffect(new PotionEffect(PotionEffectType.WITHER, 20 * witherDuration, witherPower));
-                target.addPotionEffect(new PotionEffect(PotionEffectType.HUNGER, 20 * hungerDuration, hungerPower));
-                target.addPotionEffect(new PotionEffect(PotionEffectType.NAUSEA, 20 * confusionDuration, confusionPower));
-                target.addPotionEffect(new PotionEffect(PotionEffectType.DARKNESS, 20 * confusionDuration, confusionPower));
-            }
-            remove();
-        } else if (java.util.concurrent.ThreadLocalRandom.current().nextInt(20) == 0) {
-            player.getWorld().playSound(player.getLocation(), Sound.ENTITY_ENDER_EYE_DEATH, 1, .5f);
-        }
+        effect(target, PotionEffectType.WITHER, wither);
+        effect(target, PotionEffectType.HUNGER, hunger);
+        effect(target, PotionEffectType.NAUSEA, nausea);
+        effect(target, PotionEffectType.DARKNESS, nausea);
+        Location at = target.getLocation().add(0, target.getHeight() * .5, 0);
+        at.getWorld().playSound(at, Sound.ENTITY_ENDER_EYE_DEATH, .5f, .5f);
+        at.getWorld().spawnParticle(Particle.DUST, at, 8, .3, .3, .3, 0, DUST);
     }
-    private long nextPulse;
-    private double traveled;
-    private final java.util.List<org.bukkit.entity.BlockDisplay> shards = new java.util.ArrayList<>();
 
+    private void effect(LivingEntity target, PotionEffectType type, int ticks) {
+        if (ticks > 0) target.addPotionEffect(new PotionEffect(type, ticks, 1));
+    }
     private void drawShards() {
         Vector side = vector.clone().crossProduct(Math.abs(vector.getY()) > .95 ? new Vector(0,0,1) : new Vector(0,1,0)).normalize();
         Vector up = side.clone().crossProduct(vector);
@@ -229,79 +153,24 @@ public class Intoxicate extends DarkAbility {
         shards.forEach(Entity::remove);
         shards.clear();
         location = null;
-        target = null;
-        nextPulse = getRunningTicks() + Math.max(1, Math.round(harmInt / 50.0));
-    }
-    private void showSpirals() {
-        if (target == null) return;
-
-        Location location = target.getLocation();
-        for (int i = 0; i < 6; i++) {
-            currPoint += 360 / 200;
-            if (currPoint > 360) {
-                currPoint = 0;
-            }
-            double angle = currPoint * Math.PI / 180 * Math.cos(Math.PI);
-            double x = (float) 0.04 * (Math.PI * 4 - angle) * Math.cos(angle + i);
-            double y = 1.2 * Math.cos(angle) + 1.2;
-            double z = (float) 0.04 * (Math.PI * 4 - angle) * Math.sin(angle + i);
-            location.add(x, y, z);
-            player.getWorld().spawnParticle(Particle.DUST, location, 1, 0, 0, 0, 0, black);
-            player.getWorld().spawnParticle(Particle.DUST, location, 1, 0, 0, 0, 0, customColor);
-            location.subtract(x, y, z);
-        }
+        nextPulse = getRunningTicks() + interval;
     }
 
-    @Override
-    public void remove() {
+    @Override public void remove() {
         shards.forEach(Entity::remove);
         shards.clear();
-        if (isStarted()) bPlayer.addCooldown(this);
+        if (isStarted() && !isRemoved()) bPlayer.addCooldown(this);
         super.remove();
     }
 
-    @Override
-    public long getCooldown() {
-        return cooldown;
-    }
-
-    @Override
-    public Location getLocation() {
-        return isCollidable() ? location : target != null ? target.getLocation() : player.getLocation();
-    }
-
-    @Override
-    public boolean isCollidable() {
-        return location != null && !hasReached && getRunningTicks() >= nextPulse;
-    }
-
-    @Override
-    public double getCollisionRadius() {
-        return .25;
-    }
-
-    @Override
-    public String getName() {
-        return "Intoxicate";
-    }
-
-    @Override
-    public boolean isExplosiveAbility() {
-        return false;
-    }
-
-    @Override
-    public boolean isHarmlessAbility() {
-        return false;
-    }
-
-    @Override
-    public boolean isIgniteAbility() {
-        return false;
-    }
-
-    @Override
-    public boolean isSneakAbility() {
-        return true;
-    }
+    @Override public long getCooldown() { return cooldown; }
+    @Override public Location getLocation() { return location == null ? player.getLocation() : location; }
+    @Override public boolean isCollidable() { return location != null; }
+    @Override public double getCollisionRadius() { return .25; }
+    @Override public String getName() { return "Intoxicate"; }
+    @Override public String getAbilityType() { return OFFENSE; }
+    @Override public boolean isExplosiveAbility() { return false; }
+    @Override public boolean isHarmlessAbility() { return false; }
+    @Override public boolean isIgniteAbility() { return false; }
+    @Override public boolean isSneakAbility() { return true; }
 }

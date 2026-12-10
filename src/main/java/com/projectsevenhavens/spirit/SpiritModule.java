@@ -20,6 +20,8 @@ import com.projectsevenhavens.spirit.ability.spirit.Swap;
 import com.projectsevenhavens.spirit.config.Config;
 import com.projectsevenhavens.spirit.listeners.Abilities;
 import com.projectsevenhavens.spirit.listeners.Passives;
+import com.projectsevenhavens.spirit.ability.api.TetherAbility;
+import com.projectsevenhavens.spirit.listeners.TetherHealthListener;
 import com.projectsevenhavens.spirit.listeners.SpiritBendingListener;
 import com.projectsevenhavens.spirit.utilities.SpiritPlaceholder;
 import com.projectsevenhavens.spirit.utilities.versionadapter.ParticleAdapter;
@@ -31,6 +33,7 @@ public final class SpiritModule {
     private static com.projectsevenhavens.configuration.Config settings;
     private static ParticleAdapter particleAdapter;
     private static Runnable unregisterPlaceholder;
+    private static com.projectsevenhavens.spirit.utilities.SpiritSizeLeases sizes;
 
     private SpiritModule() {}
 
@@ -42,6 +45,9 @@ public final class SpiritModule {
     }
 
     public static void reloadConfig() {
+        if (sizes != null) sizes.closeAll();
+        TetherAbility.cleanupAll();
+        com.projectsevenhavens.spirit.ability.spirit.combo.Skyrocket.clearDebris();
         settings.reload();
         new Config();
     }
@@ -72,6 +78,19 @@ public final class SpiritModule {
 
     public static void registerListeners() {
         var manager = plugin.getServer().getPluginManager();
+        manager.registerEvents(new com.projectsevenhavens.spirit.ability.light.LightBarrier.DamageListener(), plugin);
+        manager.registerEvents(new com.projectsevenhavens.spirit.listeners.PredatorFeedingListener(), plugin);
+        manager.registerEvents(new com.projectsevenhavens.spirit.listeners.OvertakeListener(), plugin);
+        manager.registerEvents(new Shackle.RestraintListener(), plugin);
+        manager.registerEvents(new Shelter.DamageWatch(), plugin);
+        manager.registerEvents(new TetherHealthListener(), plugin);
+        if (sizes == null) {
+            sizes = new com.projectsevenhavens.spirit.utilities.SpiritSizeLeases(plugin);
+            manager.registerEvents(sizes, plugin);
+            Bukkit.getScheduler().runTaskTimer(plugin, sizes::retry, 4L, 4L);
+        }
+        manager.registerEvents(new com.projectsevenhavens.spirit.ability.spirit.SelfScale.Controls(), plugin);
+        manager.registerEvents(new com.projectsevenhavens.spirit.ability.spirit.Scale.Controls(), plugin);
         manager.registerEvents(new Abilities(), plugin);
         manager.registerEvents(new Passives(), plugin);
         manager.registerEvents(new SpiritBendingListener(), plugin);
@@ -84,7 +103,15 @@ public final class SpiritModule {
         }
     }
 
+    public static com.projectsevenhavens.spirit.utilities.SpiritSizeLeases getSizeLeases() { return sizes; }
+
     public static void shutdown() {
+        if (sizes != null) {
+            sizes.closeAll();
+            sizes = null;
+        }
+        TetherAbility.cleanupAll();
+        com.projectsevenhavens.spirit.ability.spirit.combo.Skyrocket.clearDebris();
         if (unregisterPlaceholder != null) {
             unregisterPlaceholder.run();
             unregisterPlaceholder = null;

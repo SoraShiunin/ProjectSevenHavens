@@ -1,0 +1,112 @@
+package com.projectsevenhavens.ability.passive;
+
+import com.projectsevenhavens.BendingPlayer;
+import com.projectsevenhavens.Element;
+import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.ability.CoreAbility;
+import com.projectsevenhavens.ability.PassiveAbility;
+import com.projectsevenhavens.ability.util.PassiveManager;
+import com.projectsevenhavens.airbending.Suffocate;
+import com.projectsevenhavens.configuration.ConfigManager;
+import com.projectsevenhavens.region.RegionProtection;
+import com.projectsevenhavens.util.MovementHandler;
+import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.Particle;
+import org.bukkit.World;
+import org.bukkit.block.Block;
+import org.bukkit.block.BlockFace;
+import org.bukkit.entity.Player;
+import org.bukkit.util.Vector;
+
+import java.util.List;
+
+/** Aim-directed physical wall burst, ported from the original WallRun behavior. */
+public final class WallRun extends CoreAbility implements PassiveAbility {
+    private static final String CONFIG = "Abilities.Global.Passive.WallRun.";
+    private static final BlockFace[] SIDES = {BlockFace.NORTH, BlockFace.EAST, BlockFace.SOUTH, BlockFace.WEST};
+    private final World originWorld;
+
+    public WallRun(final Player player) {
+        super(player);
+        this.originWorld = player.getWorld();
+    }
+
+    public static void punch(final Player player) {
+        final CoreAbility definition = CoreAbility.getAbility(WallRun.class);
+        if (!PassiveManager.hasPassive(player, definition)) return;
+        final BendingPlayer bender = BendingPlayer.getBendingPlayer(player);
+        if (bender == null || bender.isOnCooldown("WallRun")) return;
+        final WallRun active = CoreAbility.getAbility(player, WallRun.class);
+        if (active != null) {
+            active.remove();
+            return;
+        }
+        final WallRun burst = new WallRun(player);
+        if (burst.canMove(player.getLocation())) burst.start(false);
+    }
+
+    private boolean canMove(final Location at) {
+        if (player.getWorld() != originWorld || !player.isOnline() || player.isDead() || player.isOnGround()
+                || !player.isSprinting() || player.isInsideVehicle() || player.isSwimming() || player.isGliding()
+                || player.isFlying() || bPlayer == null || bPlayer.isChiBlocked() || bPlayer.isParalyzed()
+                || bPlayer.isBloodbent() || MovementHandler.isStopped(player) || Suffocate.isBreathbent(player)
+                || !PassiveManager.hasPassive(player, this) || RegionProtection.isRegionProtected(this, at)) return false;
+        final List<String> invalid = getConfig().getStringList(CONFIG + "InvalidBlocks");
+        for (final BlockFace side : SIDES) {
+            final Block block = at.getBlock().getRelative(side);
+            if (!originWorld.isChunkLoaded(block.getX() >> 4, block.getZ() >> 4)) continue;
+            final Material type = block.getType();
+            if (type.isSolid() && type != Material.BARRIER && !invalid.contains(type.name())
+                    && !RegionProtection.isRegionProtected(this, block.getLocation())) return true;
+        }
+        return false;
+    }
+
+    @Override
+    public void progress() {
+        final long age = getRunningTicks();
+        if (age <= 0) return;
+        final Location at = player.getLocation();
+        final int duration = Math.clamp(getConfig().getInt(CONFIG + "DurationTicks", 2), 1, 40);
+        if (age > duration || !canMove(at)) {
+            remove();
+            return;
+        }
+        final double configuredSpeed = getConfig().getDouble(CONFIG + "Speed", 1.15);
+        final double speed = Double.isFinite(configuredSpeed) ? Math.clamp(configuredSpeed, 0, 4) : 1.15;
+        final Vector velocity = at.getDirection().multiply(speed);
+        final Location destination = at.clone().add(velocity);
+        if (!originWorld.isChunkLoaded(destination.getBlockX() >> 4, destination.getBlockZ() >> 4)
+                || RegionProtection.isRegionProtected(this, destination)) {
+            remove();
+            return;
+        }
+        if (age > 1) bPlayer.addCooldown("WallRun", getCooldown());
+        GeneralMethods.setVelocity(this, player, velocity);
+        if (getConfig().getBoolean(CONFIG + "Particles", true)) {
+            originWorld.spawnParticle(Particle.CRIT, at, 4, .4, .4, .4, 0);
+            originWorld.spawnParticle(Particle.BLOCK, at, 3, .4, .4, .4, .1, Material.STONE.createBlockData());
+            originWorld.spawnParticle(Particle.CLOUD, at, 5, .4, .4, .4, 0);
+        }
+    }
+
+    @Override public boolean isInstantiable() { return false; }
+    @Override public boolean isProgressable() { return true; }
+    @Override public boolean isHarmlessAbility() { return false; }
+    @Override public boolean isSneakAbility() { return false; }
+    @Override public String getName() { return "WallRun"; }
+    @Override public Element getElement() { return Element.GLOBAL; }
+    @Override public Location getLocation() { return player == null ? null : player.getLocation(); }
+    @Override public long getCooldown() { return Math.clamp(getConfig().getLong(CONFIG + "RecoveryTicks", 16), 0, 1200) * 50L; }
+    @Override public String getDescription() {
+        return ConfigManager.languageConfig.get().getString(CONFIG + "Description",
+                "A global physical passive that gives you a short burst in the direction you aim while airborne beside a wall. It needs no bind or element.");
+    }
+    @Override public String getInstructions() {
+        return ConfigManager.languageConfig.get().getString(CONFIG + "Instructions",
+                "Sprint, jump beside a solid wall, and left-click. Aim upward to climb or along the wall to move sideways.");
+    }
+    @Override public boolean isIgniteAbility() { return false; }
+    @Override public boolean isExplosiveAbility() { return false; }
+}

@@ -55,6 +55,8 @@ public class Element {
 	public static final Element FIRE = new Element("Fire");
 	public static final Element CHI = new Element("Chi", ElementType.BLOCKING);
 	public static final Element AVATAR = new Element("Avatar", null);
+	/** Display group for physical passives, not an element a player can choose. */
+	public static final Element GLOBAL = new Element("Global", ElementType.NO_SUFFIX, ProjectSevenHavens.plugin, false);
 	public static final SubElement FLIGHT = new SubElement("Flight", AIR, ElementType.NO_SUFFIX);
 	public static final SubElement SPIRITUAL = new SubElement("Spiritual", AIR, ElementType.NO_SUFFIX);
 	public static final SubElement BLOOD = new SubElement("Blood", WATER);
@@ -111,11 +113,15 @@ public class Element {
 	 * @param plugin The plugin that is adding the element.
 	 */
 	public Element(final String name, final ElementType type, final Plugin plugin) {
+		this(name, type, plugin, true);
+	}
+
+	private Element(final String name, final ElementType type, final Plugin plugin, final boolean selectable) {
 		this.name = name;
 		this.type = type;
 		this.plugin = plugin;
 		this.isAvatarElement = name.equals("Air") || name.equals("Water") || name.equals("Earth") || name.equals("Fire");
-		ALL_ELEMENTS.put(name.toLowerCase(), this);
+		if (selectable) ALL_ELEMENTS.put(name.toLowerCase(), this);
 	}
 
 	public String getPrefix() {

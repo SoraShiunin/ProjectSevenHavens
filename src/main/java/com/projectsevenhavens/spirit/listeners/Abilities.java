@@ -27,6 +27,24 @@ import org.bukkit.event.player.PlayerTeleportEvent.TeleportCause;
 import org.bukkit.event.player.PlayerToggleSneakEvent;
 import org.bukkit.inventory.EquipmentSlot;
 
+import com.projectsevenhavens.spirit.ability.spirit.SpiritTether;
+import com.projectsevenhavens.spirit.ability.light.LightTether;
+import com.projectsevenhavens.spirit.ability.dark.DarkTether;
+import com.projectsevenhavens.spirit.ability.primal.PrimalLightTether;
+import com.projectsevenhavens.spirit.ability.primal.PrimalDarkTether;
+import com.projectsevenhavens.spirit.ability.dark.HuntStance;
+import com.projectsevenhavens.spirit.ability.dark.PredatorStance;
+import com.projectsevenhavens.spirit.ability.light.Wish2;
+import com.projectsevenhavens.spirit.ability.light.Lumen;
+import com.projectsevenhavens.spirit.ability.light.LightBarrier;
+import com.projectsevenhavens.spirit.ability.dark.MaliceStance;
+import com.projectsevenhavens.spirit.ability.dark.Sap;
+import com.projectsevenhavens.spirit.ability.light.LightDome;
+import com.projectsevenhavens.spirit.ability.light.EnergyTransfer;
+import com.projectsevenhavens.spirit.ability.spirit.EnergyScreech;
+import com.projectsevenhavens.spirit.ability.spirit.MomentumExchange;
+import com.projectsevenhavens.spirit.ability.spirit.Float2;
+import com.projectsevenhavens.spirit.ability.spirit.Agility2;
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.ability.Ability;
 import com.projectsevenhavens.ability.CoreAbility;
@@ -166,6 +184,12 @@ public class Abilities implements Listener {
 		if (sourceBPlayer == null) {
 			return;
 		}
+        if (e.getCause() == DamageCause.ENTITY_ATTACK && entity instanceof LivingEntity living
+                && "Lumen".equalsIgnoreCase(sourceBPlayer.getBoundAbilityName())
+                && Lumen.punch(sourcePlayer, living)) {
+            e.setCancelled(true);
+            return;
+        }
 		final Ability boundAbil = sourceBPlayer.getBoundAbility();
 		if (e.getDamage() == 0) return;
 		if (sourceBPlayer.getBoundAbility() != null) {
@@ -217,6 +241,10 @@ public class Abilities implements Listener {
 	public void onPlayerDamage(EntityDamageEvent event) {
 		
 		if (!(event.getEntity() instanceof Player player)) return;
+        if (event.getCause() == DamageCause.FALL && Skyrocket.protectsFromFall(player)) {
+            event.setCancelled(true);
+            return;
+        }
         var shadow = CoreAbility.getAbility(player, com.projectsevenhavens.spirit.ability.dark.Shadow.class);
         if (shadow != null && shadow.protectsCaster()) {
             event.setCancelled(true);
@@ -289,6 +317,28 @@ public class Abilities implements Listener {
         if (event.isCancelled() || bPlayer == null) return;
 			
 	
+        if ("Lumen".equalsIgnoreCase(bPlayer.getBoundAbilityName())) {
+            Lumen.punch(player, null); return;
+        }
+        if ("HuntStance".equalsIgnoreCase(bPlayer.getBoundAbilityName())) {
+            new HuntStance(player); return;
+        }
+        if ("PredatorStance".equalsIgnoreCase(bPlayer.getBoundAbilityName())) {
+            new PredatorStance(player); return;
+        }
+        if ("MaliceStance".equalsIgnoreCase(bPlayer.getBoundAbilityName())) {
+            new MaliceStance(player);
+            return;
+        }
+
+        if (com.projectsevenhavens.spirit.ability.spirit.SelfScale.ownsModeInput(player) || Skyrocket.dive(player)) return;
+        if ("Agility2".equalsIgnoreCase(bPlayer.getBoundAbilityName())) {
+            // A completed combo claims this punch before starting the ordinary dash.
+            player.getServer().getScheduler().runTaskLater(SpiritModule.plugin, () -> {
+                if (player.isOnline() && !CoreAbility.hasAbility(player, Skyrocket.class)) new Agility2(player, false);
+            }, 2L);
+            return;
+        }
         if (bPlayer.getBoundAbilityName().equalsIgnoreCase("Agility")) {
             if (bPlayer.isOnCooldown("Dash")) return;
             new Dash(player);
@@ -317,8 +367,8 @@ public class Abilities implements Listener {
         } else if (bPlayer.getBoundAbilityName().equalsIgnoreCase("LightShot")) {
             new LightShot(player);
                         
-        } else if (bPlayer.getBoundAbilityName().equalsIgnoreCase("Shelter") && !CoreAbility.hasAbility(player, Shelter.class)) {
-            new Shelter(player, ShelterType.CLICK);
+        } else if (bPlayer.getBoundAbilityName().equalsIgnoreCase("Shelter")) {
+            Shelter.punch(player);
 
         } else if (bPlayer.getBoundAbilityName().equalsIgnoreCase("Strike")) {
             new Strike(player);
@@ -356,7 +406,24 @@ public class Abilities implements Listener {
         if (event.isCancelled() || bPlayer == null) return;
 
         // Release is handled by each active cast during progress.
-        if (!event.isSneaking()) return;
+        if (!event.isSneaking() || com.projectsevenhavens.spirit.ability.spirit.SelfScale.ownsModeInput(player) || Skyrocket.dive(player)) return;
+
+        switch (bPlayer.getBoundAbilityName().toLowerCase(java.util.Locale.ROOT)) {
+            case "energyscreech" -> { new EnergyScreech(player); return; }
+            case "momentumexchange" -> { MomentumExchange.cancel(player); return; }
+            case "float2" -> { Float2.cancel(player); return; }
+            case "sap" -> { new Sap(player); return; }
+            case "wish2" -> { new Wish2(player); return; }
+            case "lightbarrier" -> { new LightBarrier(player); return; }
+            case "lightdome" -> { new LightDome(player); return; }
+            case "energytransfer" -> { new EnergyTransfer(player); return; }
+            case "spirittether" -> { new SpiritTether(player); return; }
+            case "lighttether" -> { new LightTether(player); return; }
+            case "darktether" -> { new DarkTether(player); return; }
+            case "primallighttether" -> { new PrimalLightTether(player); return; }
+            case "primaldarktether" -> { new PrimalDarkTether(player); return; }
+            default -> { }
+        }
 
         if (bPlayer.getBoundAbilityName().equalsIgnoreCase("CallingRift") && !CoreAbility.hasAbility(player, CallingRift.class)) {
             new CallingRift(player, true);
@@ -374,6 +441,8 @@ public class Abilities implements Listener {
 
         } else if ("Paint".equalsIgnoreCase(bPlayer.getBoundAbilityName()) && event.isSneaking()) {
             Paint.input(player, false);
+        } else if ("Agility2".equalsIgnoreCase(bPlayer.getBoundAbilityName()) && event.isSneaking()) {
+            new Agility2(player, true);
         } else if (bPlayer.getBoundAbilityName().equalsIgnoreCase("Agility") && event.isSneaking()) {
             if (bPlayer.isOnCooldown("Soar")) return;
             new Soar(player);
@@ -447,6 +516,13 @@ public class Abilities implements Listener {
 		if (bPlayer == null) {
 			return;
 		}
+        if ("MomentumExchange".equalsIgnoreCase(bPlayer.getBoundAbilityName())) {
+            MomentumExchange.punch(player); return;
+        }
+        if ("Float2".equalsIgnoreCase(bPlayer.getBoundAbilityName())) {
+            Float2.punch(player);
+            return;
+        }
 		final CoreAbility coreAbil = bPlayer.getBoundAbility();
 		final String abil = bPlayer.getBoundAbilityName();
 

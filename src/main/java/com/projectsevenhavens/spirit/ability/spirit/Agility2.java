@@ -1,0 +1,92 @@
+package com.projectsevenhavens.spirit.ability.spirit;
+
+import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.attribute.Attribute;
+import com.projectsevenhavens.spirit.SpiritModule;
+import com.projectsevenhavens.spirit.ability.api.SpiritAbility;
+import com.projectsevenhavens.spirit.ability.spirit.combo.Levitation;
+import com.projectsevenhavens.spirit.utilities.Methods;
+import org.bukkit.Location;
+import org.bukkit.Sound;
+import org.bukkit.entity.Player;
+import org.bukkit.util.Vector;
+
+/** The separate Wilds velocity-based dash and steerable flight. */
+public final class Agility2 extends SpiritAbility {
+    private static final String PATH = "Abilities.Spirits.Neutral.Agility2.";
+    private static final String DASH_RECOVERY = "Agility2Dash", SOAR_RECOVERY = "Agility2Soar";
+
+    private final boolean soaring;
+    private final int duration;
+    @Attribute(Attribute.SPEED)
+    private double power;
+    @Attribute(Attribute.COOLDOWN)
+    private long cooldown;
+    private boolean committed;
+
+    public Agility2(Player player, boolean soaring) {
+        super(player);
+        this.soaring = soaring;
+        var config = SpiritModule.getConfig();
+        power = config.getDouble(PATH + (soaring ? "SoarSpeed" : "DashSpeed"), soaring ? .8 : 2);
+        duration = Math.clamp(config.getInt(PATH + "SoarDurationTicks", 400), 1, 1200);
+        cooldown = Math.clamp(config.getLong(PATH + (soaring ? "SoarCooldown" : "DashCooldown"), soaring ? 500 : 2000), 0, 60_000);
+        if (bPlayer == null || !bPlayer.canBend(this) || bPlayer.isOnCooldown(recovery())
+                || hasAbility(player, Agility2.class) || hasAbility(player, Levitation.class)
+                || !validRoute(velocity())) return;
+        start();
+        committed = isStarted() && !isRemoved();
+    }
+
+    private Vector velocity() {
+        return player.getEyeLocation().getDirection().multiply(Double.isFinite(power) ? Math.clamp(power, 0, 3) : 0);
+    }
+
+    private boolean validRoute(Vector velocity) {
+        return velocity.lengthSquared() > 0 && !GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())
+                && Dash.clearRoute(this, player, velocity);
+    }
+
+    @Override public void progress() {
+        if (!committed || !player.isOnline() || player.isDead() || !bPlayer.canBend(this)
+                || (soaring && (!player.isSneaking() || getRunningTicks() > duration))) {
+            remove();
+            return;
+        }
+        Vector velocity = velocity();
+        if (!validRoute(velocity)) {
+            remove();
+            return;
+        }
+        GeneralMethods.setVelocity(this, player, velocity);
+        if (!soaring) {
+            remove();
+            return;
+        }
+        if (getRunningTicks() % 5 == 0) {
+            player.getWorld().playSound(player.getLocation(), Sound.ENTITY_ELDER_GUARDIAN_AMBIENT, .3f, 2f);
+        }
+        if (getRunningTicks() % 2 == 0) Methods.agilityTrail(player, this, 3);
+    }
+
+    private String recovery() { return soaring ? SOAR_RECOVERY : DASH_RECOVERY; }
+
+    @Override public void remove() {
+        if (committed) {
+            committed = false;
+            bPlayer.addCooldown(recovery(), cooldown, false);
+        }
+        super.remove();
+    }
+
+    @Override public boolean isEnabled() { return SpiritModule.getConfig().getBoolean(PATH + "Enabled", true); }
+    @Override public boolean consumesSustainedStamina() { return soaring && committed; }
+    @Override public long getCooldown() { return cooldown; }
+    @Override public Location getLocation() { return player == null ? null : player.getLocation(); }
+    @Override public String getName() { return "Agility2"; }
+    @Override public String getAbilityType() { return MOBILITY; }
+    @Override public boolean isSneakAbility() { return true; }
+    @Override public boolean isHarmlessAbility() { return true; }
+    @Override public boolean isExplosiveAbility() { return false; }
+    @Override public boolean isIgniteAbility() { return false; }
+}

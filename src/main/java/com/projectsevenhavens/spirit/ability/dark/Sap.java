@@ -1,0 +1,129 @@
+package com.projectsevenhavens.spirit.ability.dark;
+
+import org.bukkit.GameMode;
+import org.bukkit.Location;
+import org.bukkit.Particle;
+import org.bukkit.attribute.Attribute;
+import org.bukkit.entity.ArmorStand;
+import org.bukkit.entity.LivingEntity;
+import org.bukkit.entity.Player;
+import org.bukkit.event.entity.EntityRegainHealthEvent;
+import org.bukkit.event.entity.FoodLevelChangeEvent;
+
+import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.ability.CoreAbility;
+import com.projectsevenhavens.ability.FireAbility;
+import com.projectsevenhavens.spirit.SpiritModule;
+import com.projectsevenhavens.spirit.ability.api.DarkAbility;
+import com.projectsevenhavens.util.DamageHandler;
+
+/** Native adaptation of the Sap entry and session in Wilds SpiritHandover. */
+public final class Sap extends DarkAbility {
+    private static final String PATH = "Abilities.Spirits.DarkSpirit.Sap.";
+    private int age;
+    private double maxRadius, damage;
+    private int growthTicks, foodIntervalTicks;
+
+    public Sap(Player player) {
+        super(player);
+        if (player == null || bPlayer == null || !player.isSneaking() || !bPlayer.canBend(this)
+                || CoreAbility.hasAbility(player, Sap.class)
+                || GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) return;
+        var config = SpiritModule.getConfig();
+        maxRadius = finite(config.getDouble(PATH + "Radius", 3), 3, .5, 8);
+        damage = finite(config.getDouble(PATH + "DamagePerSecond", 2), 2, 0, 40);
+        growthTicks = Math.clamp(config.getInt(PATH + "GrowthTicks", 80), 1, 1200);
+        foodIntervalTicks = Math.clamp(config.getInt(PATH + "HungerIntervalTicks", 40), 1, 1200);
+        var foodChange = foodChange();
+        if (foodChange == null) return;
+        start();
+        if (isStarted() && !isRemoved()) player.setFoodLevel(foodChange.getFoodLevel());
+    }
+
+    private static double finite(double value, double fallback, double min, double max) {
+        return Double.isFinite(value) ? Math.clamp(value, min, max) : fallback;
+    }
+
+    private FoodLevelChangeEvent foodChange() {
+        int initial = player.getFoodLevel();
+        if (initial < 1) return null;
+        var event = new FoodLevelChangeEvent(player, initial - 1);
+        player.getServer().getPluginManager().callEvent(event);
+        return !event.isCancelled() && event.getFoodLevel() >= 0 && event.getFoodLevel() < initial ? event : null;
+    }
+
+    @Override public void progress() {
+        if (!player.isOnline() || player.isDead() || !player.isSneaking()
+                || !getName().equalsIgnoreCase(bPlayer.getBoundAbilityName())
+                || !bPlayer.canBendIgnoreBindsCooldowns(this)
+                || GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) {
+            remove();
+            return;
+        }
+        if (age > 0 && age % foodIntervalTicks == 0) {
+            var foodChange = foodChange();
+            if (foodChange == null) { remove(); return; }
+            player.setFoodLevel(foodChange.getFoodLevel());
+        }
+
+        Location center = player.getLocation().add(0, 1, 0);
+        double radius = maxRadius * Math.min(1, (age + 1) / (double) growthTicks);
+        if (age % 4 == 0) for (int n = 0; n < 16; n++) {
+            double angle = n * Math.PI / 8 + age * .03;
+            center.getWorld().spawnParticle(Particle.WITCH,
+                    center.clone().add(Math.cos(angle) * radius, (n % 3 - 1) * .5, Math.sin(angle) * radius),
+                    1, .15, .15, .15);
+        }
+        if (age % 20 == 0 && damage > 0) {
+            double drained = 0;
+            for (var entity : center.getWorld().getNearbyEntities(center, radius, radius, radius)) {
+                if (!(entity instanceof LivingEntity target) || target instanceof ArmorStand
+                        || !FireAbility.canAffectTarget(this, target)
+                        || target instanceof Player other && (other.getGameMode() == GameMode.CREATIVE
+                            || other.getGameMode() == GameMode.SPECTATOR)
+                        || target.getBoundingBox().getCenter().distanceSquared(center.toVector()) > radius * radius
+                        || !clear(center, target)) continue;
+                double before = target.getHealth();
+                DamageHandler.damageEntity(target, damage, this);
+                double after = target.isDead() ? 0 : target.getHealth();
+                drained += Math.max(0, Math.min(damage, before - after));
+            }
+            if (drained > 0) heal(drained);
+        }
+        age++;
+    }
+
+    private boolean clear(Location center, LivingEntity target) {
+        var direction = target.getBoundingBox().getCenter().subtract(center.toVector());
+        double length = direction.length();
+        return length < 1e-6 || center.getWorld().rayTraceBlocks(center, direction.multiply(1 / length), length,
+                org.bukkit.FluidCollisionMode.NEVER, true) == null;
+    }
+
+    private void heal(double amount) {
+        if (!player.isValid() || player.isDead()
+                || GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) return;
+        var maxHealth = player.getAttribute(Attribute.MAX_HEALTH);
+        if (maxHealth == null) return;
+        double healing = Math.min(amount, maxHealth.getValue() - player.getHealth());
+        if (healing <= 0) return;
+        var event = new EntityRegainHealthEvent(player, healing, EntityRegainHealthEvent.RegainReason.CUSTOM);
+        player.getServer().getPluginManager().callEvent(event);
+        if (!event.isCancelled() && Double.isFinite(event.getAmount()) && event.getAmount() > 0
+                && player.isValid() && !player.isDead())
+            player.setHealth(Math.min(maxHealth.getValue(), player.getHealth() + event.getAmount()));
+    }
+
+    @Override public void remove() {
+        if (isStarted() && !isRemoved()) bPlayer.addCooldown(this);
+        super.remove();
+    }
+    @Override public String getName() { return "Sap"; }
+    @Override public String getAbilityType() { return OFFENSE; }
+    @Override public Location getLocation() { return player == null ? null : player.getLocation(); }
+    @Override public long getCooldown() { return Math.max(0, SpiritModule.getConfig().getLong(PATH + "Cooldown", 3000)); }
+    @Override public boolean isSneakAbility() { return true; }
+    @Override public boolean isHarmlessAbility() { return false; }
+    @Override public boolean isIgniteAbility() { return false; }
+    @Override public boolean isExplosiveAbility() { return false; }
+}

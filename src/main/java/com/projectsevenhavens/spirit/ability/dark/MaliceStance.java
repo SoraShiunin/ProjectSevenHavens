@@ -1,0 +1,138 @@
+package com.projectsevenhavens.spirit.ability.dark;
+
+import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.Particle;
+import org.bukkit.entity.BlockDisplay;
+import org.bukkit.entity.Mob;
+import org.bukkit.entity.Player;
+import org.bukkit.util.Transformation;
+import org.bukkit.util.Vector;
+import org.joml.Quaternionf;
+import org.joml.Vector3f;
+
+import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.ability.CoreAbility;
+import com.projectsevenhavens.ability.StanceAbility;
+import com.projectsevenhavens.spirit.SpiritModule;
+import com.projectsevenhavens.spirit.ability.api.DarkAbility;
+
+/** Native adaptation of the Wilds MaliceStance entry and its cast-owned DarkFragments leak. */
+public final class MaliceStance extends DarkAbility implements StanceAbility {
+    private static final String PATH = "Abilities.Spirits.DarkSpirit.MaliceStance.";
+    private static final Material[] MATERIALS = {Material.OBSIDIAN, Material.CRYING_OBSIDIAN};
+    private double range;
+    private Fragment[] fragments = new Fragment[0];
+    private int age;
+
+    private static final class Fragment {
+        BlockDisplay display;
+        Location origin;
+        Vector direction;
+        void close() {
+            if (display != null) display.remove();
+            display = null;
+        }
+    }
+
+    public MaliceStance(Player player) {
+        super(player);
+        if (player == null || bPlayer == null) return;
+        StanceAbility previous = bPlayer.getStance();
+        if (previous instanceof MaliceStance active) { active.remove(); return; }
+        if (!bPlayer.canBend(this) || GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) return;
+        double configured = SpiritModule.getConfig().getDouble(PATH + "Range", 16);
+        range = Double.isFinite(configured) ? Math.clamp(configured, 1, 32) : 16;
+        start();
+        if (!isStarted() || isRemoved()) return;
+        if (previous instanceof CoreAbility active) active.remove();
+        bPlayer.setStance(this);
+        fragments = new Fragment[3 + Math.floorMod(player.getUniqueId().hashCode(), 4)];
+        for (int i = 0; i < fragments.length; i++) fragments[i] = new Fragment();
+        deter();
+        player.getWorld().spawnParticle(Particle.WITCH, player.getLocation().add(0, .5, 0), 8, .5, .3, .5, .01);
+    }
+
+    @Override public void progress() {
+        if (!player.isOnline() || player.isDead() || bPlayer.getStance() != this
+                || !bPlayer.canBendIgnoreBindsCooldowns(this)
+                || GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) {
+            remove();
+            return;
+        }
+        if (age % 10 == 0) deter();
+        if (age % 2 == 0) draw();
+        age++;
+    }
+
+    private void deter() {
+        for (var entity : player.getWorld().getNearbyEntities(player.getLocation(), range, range, range)) {
+            if (entity instanceof Mob mob && player.equals(mob.getTarget()) && !mob.hasMetadata("BendingImmunity")
+                    && !GeneralMethods.isRegionProtectedFromBuild(this, mob.getLocation()))
+                mob.setTarget(null);
+        }
+    }
+
+    private void draw() {
+        for (int i = 0; i < fragments.length; i++) {
+            var fragment = fragments[i];
+            int frame = Math.floorMod(age + i * 6, 28);
+            if (frame >= 24) { fragment.close(); continue; }
+
+            if (fragment.display == null || !fragment.display.isValid()
+                    || !player.getWorld().equals(fragment.origin.getWorld())
+                    || player.getLocation().distanceSquared(fragment.origin) > 64) {
+                fragment.close();
+                Vector back = player.getLocation().getDirection().setY(0).multiply(-1);
+                fragment.direction = back.lengthSquared() < .01 ? new Vector(0, 0, -1) : back.normalize();
+                fragment.origin = player.getLocation().add(0, 1, 0).add(fragment.direction.clone().multiply(.3));
+            }
+            Location at = fragment.origin.clone().add(fragment.direction.clone().multiply(frame * .035))
+                    .add(Math.sin(i * 2.4) * .15, -frame * .035, Math.cos(i * 2.4) * .15);
+            if (!at.getWorld().isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4)
+                    || GeneralMethods.isRegionProtectedFromBuild(this, at)) { fragment.close(); continue; }
+            at.setYaw(0);
+            at.setPitch(0);
+            if (fragment.display == null) {
+                final Material material = MATERIALS[i % MATERIALS.length];
+                fragment.display = at.getWorld().spawn(at, BlockDisplay.class, visual -> {
+                    visual.setBlock(material.createBlockData());
+                    visual.setPersistent(false);
+                    visual.setInvulnerable(true);
+                    visual.setGravity(false);
+                    visual.setShadowRadius(0);
+                    visual.setShadowStrength(0);
+                    visual.setInterpolationDuration(2);
+                    visual.setTeleportDuration(2);
+                    visual.addScoreboardTag("psh_malice_shard");
+                });
+            } else fragment.display.teleport(at);
+            float size = (float) (.12 * (1 - frame / 24.0));
+            Vector3f axis = new Vector3f((float) Math.sin(frame * .04 + i), .3f,
+                    (float) Math.cos(frame * .04 + i)).normalize();
+            Quaternionf rotation = new Quaternionf().rotateTo(new Vector3f(0, 0, 1), axis)
+                    .rotateZ((float) (frame * .05 + i));
+            fragment.display.setInterpolationDelay(0);
+            fragment.display.setTransformation(new Transformation(
+                    new Vector3f(-size / 2).rotate(rotation), rotation, new Vector3f(size), new Quaternionf()));
+        }
+    }
+
+    @Override public void remove() {
+        for (var fragment : fragments) fragment.close();
+        if (bPlayer != null && bPlayer.getStance() == this) {
+            bPlayer.setStance(null);
+            if (getCooldown() > 0) bPlayer.addCooldown(this);
+        }
+        super.remove();
+    }
+    @Override public String getName() { return "MaliceStance"; }
+    @Override public String getStanceName() { return getName(); }
+    @Override public String getAbilityType() { return "Stance"; }
+    @Override public Location getLocation() { return player == null ? null : player.getLocation(); }
+    @Override public long getCooldown() { return Math.max(0, SpiritModule.getConfig().getLong(PATH + "Cooldown", 0)); }
+    @Override public boolean isSneakAbility() { return false; }
+    @Override public boolean isHarmlessAbility() { return true; }
+    @Override public boolean isIgniteAbility() { return false; }
+    @Override public boolean isExplosiveAbility() { return false; }
+}

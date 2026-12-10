@@ -9,7 +9,7 @@ import org.bukkit.Location;
 import org.bukkit.Particle.DustOptions;
 import org.bukkit.Sound;
 import org.bukkit.entity.Entity;
-import org.bukkit.entity.HumanEntity;
+import org.bukkit.entity.ArmorStand;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.FluidCollisionMode;
 import org.bukkit.entity.Player;
@@ -31,11 +31,8 @@ import com.projectsevenhavens.spirit.ability.api.LightAbility;
 
 public class RadiantCorruption extends LightAbility implements ComboAbility {
 
-    //TODO: Add sounds.
-
     private Location circleCenter, location, location2, location3;
 
-    private boolean damageDarkSpirits, damageMonsters;
     @Attribute(Attribute.DAMAGE)
     private double playerDamage;
     @Attribute(Attribute.DAMAGE)
@@ -53,12 +50,14 @@ public class RadiantCorruption extends LightAbility implements ComboAbility {
     public RadiantCorruption(Player player) {
         super(player);
 
-        if (!bPlayer.canBendIgnoreBinds(this)) {
+        if (bPlayer == null || !bPlayer.canBendIgnoreBinds(this)
+                || GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) {
             return;
         }
         setFields();
-        player.getWorld().playSound(player.getLocation(), Sound.ENTITY_WITHER_SPAWN, 0.07F, 5);
         start();
+        if (!isStarted()) return;
+        circleCenter.getWorld().playSound(circleCenter, Sound.ENTITY_WITHER_SPAWN, 0.07F, 5);
         bPlayer.addCooldown(this);
     }
 
@@ -67,8 +66,6 @@ public class RadiantCorruption extends LightAbility implements ComboAbility {
         this.duration = SpiritModule.getConfig().getLong("Abilities.Spirits.LightSpirit.Combo.RadiantCorruption.Duration");
         this.radius = Math.clamp(SpiritModule.getConfig().getDouble("Abilities.Spirits.LightSpirit.Combo.RadiantCorruption.Radius"), 0, 24);
         this.effectInt = SpiritModule.getConfig().getInt("Abilities.Spirits.LightSpirit.Combo.RadiantCorruption.EffectInterval");
-        this.damageDarkSpirits = SpiritModule.getConfig().getBoolean("Abilities.Spirits.LightSpirit.Combo.RadiantCorruption.HurtDarkSpirits");
-        this.damageMonsters = SpiritModule.getConfig().getBoolean("Abilities.Spirits.LightSpirit.Combo.RadiantCorruption.HurtMonsters");
         this.playerDamage = SpiritModule.getConfig().getDouble("Abilities.Spirits.LightSpirit.Combo.RadiantCorruption.playerDamage");
         this.radiantcorruptionMobDamage = SpiritModule.getConfig().getDouble("Abilities.Spirits.LightSpirit.Combo.RadiantCorruption.radiantcorruptionMobDamage");
         location = player.getLocation();
@@ -79,11 +76,12 @@ public class RadiantCorruption extends LightAbility implements ComboAbility {
 
     @Override
     public void progress() {
-        if (!bPlayer.canBendIgnoreBindsCooldowns(this) || GeneralMethods.isRegionProtectedFromBuild(this, circleCenter)) {
+        if (player.getWorld() != circleCenter.getWorld() || !bPlayer.canBendIgnoreBindsCooldowns(this)
+                || GeneralMethods.isRegionProtectedFromBuild(this, circleCenter)) {
             remove();
             return;
         }
-        if (System.currentTimeMillis() > getStartTime() + duration) {
+        if (getRunningTicks() > Math.clamp(duration, 0, 60_000) / 50) {
             remove();
             return;
         }
@@ -94,7 +92,7 @@ public class RadiantCorruption extends LightAbility implements ComboAbility {
     private void spawnCircle() {
         Methods.createPolygon(location, 8, radius, 0.2, Particle.ENCHANT);
         for (int i = 0; i < 6; i++) {
-            this.currPoint += 360 / 300;
+            this.currPoint++;
             if (this.currPoint > 360) {
                 this.currPoint = 0;
             }
@@ -133,7 +131,9 @@ public class RadiantCorruption extends LightAbility implements ComboAbility {
                 double z = 0.5 * (Math.PI * 4 - counter) * Math.sin(counter - i);
                 location.add(x, y, z);
                 Methods.playSpiritParticles(SpiritElement.LIGHT, location, 0, 0, 0, 0, 1);
-                player.getWorld().spawnParticle(Particle.DUST, location, 1, 0.1, 0.1, 0.1, 0, new DustOptions(Color.fromBGR(255, 255, 255), 1));
+                if (!GeneralMethods.isRegionProtectedFromBuild(this, location)) {
+                    location.getWorld().spawnParticle(Particle.DUST, location, 1, 0.1, 0.1, 0.1, 0, new DustOptions(Color.WHITE, 1));
+                }
                 location.subtract(x, y, z);
             }
         }
@@ -146,19 +146,21 @@ public class RadiantCorruption extends LightAbility implements ComboAbility {
         int checked = 0;
         for (Entity entity : circleCenter.getWorld().getNearbyEntities(circleCenter, radius, radius, radius)) {
             if (++checked > 128) break;
-            if (!(entity instanceof LivingEntity target) || !Methods.canTargetOpponent(player, target, this)
-                    || ThreadLocalRandom.current().nextInt(Math.clamp(effectInt, 1, 1000)) != 0) continue;
+            if (!(entity instanceof LivingEntity target) || target instanceof ArmorStand
+                    || target.isInvulnerable() || target.hasMetadata("BendingImmunity")
+                    || (target instanceof Player other && (!other.isOnline() || !player.canSee(other)))
+                    || !Methods.canTargetOpponent(player, target, this)) continue;
             Vector path = target.getBoundingBox().getCenter().subtract(origin.toVector());
             double distance = path.length();
             if (distance > 0 && origin.getWorld().rayTraceBlocks(origin, path.normalize(), distance,
                     FluidCollisionMode.NEVER, true) != null) continue;
-            disruptVitality(target);
+            if (ThreadLocalRandom.current().nextInt(Math.clamp(effectInt, 1, 1000)) == 0) disruptVitality(target);
         }
     }
 
     private void disruptVitality(LivingEntity target) {
         double damage = radiantcorruptionMobDamage;
-        if (target instanceof HumanEntity human) {
+        if (target instanceof Player human) {
             int saturation = Math.min(20, Math.max(0, (int) human.getSaturation()));
             human.setSaturation(0);
             if (saturation > 0) {
@@ -166,7 +168,10 @@ public class RadiantCorruption extends LightAbility implements ComboAbility {
             }
             damage = playerDamage + saturation / 2;
         }
-        if (damage > 0) DamageHandler.damageEntity(target, damage, this);
+        if (damage > 0) {
+            DamageHandler.damageEntity(target, damage, this);
+            if (!target.isValid() || target.isDead()) return;
+        }
         long duration = 0;
         int level = 0;
         for (PotionEffectType type : new PotionEffectType[] {
@@ -191,10 +196,10 @@ public class RadiantCorruption extends LightAbility implements ComboAbility {
     @Override
     public ArrayList<AbilityInformation> getCombination() {
         ArrayList<AbilityInformation> combo = new ArrayList<AbilityInformation>();
-        combo.add(new AbilityInformation("LuminousCorruption", ClickType.LEFT_CLICK));
-        combo.add(new AbilityInformation("LuminousCorruption", ClickType.LEFT_CLICK));
-        combo.add(new AbilityInformation("LuminousCorruption", ClickType.SHIFT_DOWN));
-        combo.add(new AbilityInformation("LuminousCorruption", ClickType.SHIFT_UP));
+        combo.add(new AbilityInformation("Lumen", ClickType.LEFT_CLICK));
+        combo.add(new AbilityInformation("Lumen", ClickType.LEFT_CLICK));
+        combo.add(new AbilityInformation("Lumen", ClickType.SHIFT_DOWN));
+        combo.add(new AbilityInformation("Lumen", ClickType.SHIFT_UP));
         return combo;
     }
 
@@ -205,7 +210,7 @@ public class RadiantCorruption extends LightAbility implements ComboAbility {
 
     @Override
     public Location getLocation() {
-        return location;
+        return circleCenter;
     }
 
     @Override

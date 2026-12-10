@@ -1,5 +1,8 @@
 package com.projectsevenhavens.command;
 
+import com.projectsevenhavens.configuration.ConfigManager;
+import com.projectsevenhavens.ability.util.PassiveManager;
+
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -128,15 +131,18 @@ public class ListCommand extends BendingCommand {
                 var missing = missingBinds(bp, combo);
                 name.addExtra(missing.isEmpty() ? " · Binds ready" : " · Bind " + String.join(", ", missing));
             } else if (bp != null && a instanceof PassiveAbility) {
-                if (Commands.isToggledForAll || !bp.isToggled()) {
-                    name.addExtra(" · Bending disabled");
+                var own = a.getElement();
+                var parent = own instanceof Element.SubElement sub ? sub.getParentElement() : own;
+                if ((Commands.isToggledForAll || !bp.isToggled()) && ConfigManager.defaultConfig.get().getBoolean("Properties.TogglePassivesWithAllBending")) {
+                    name.addExtra(" \u2022 Bending disabled");
                 } else if (!bp.isToggledPassives()) {
-                    name.addExtra(" · All passives disabled");
-                } else if (!bp.isElementToggled(a.getElement()) || !bp.isPassiveToggled(a.getElement())) {
-                    name.addExtra(" · Disabled for this element");
-                } else if (!bp.canBendPassive(a)) {
-                    name.addExtra(" · Unavailable");
-                } else if (player.hasPermission("bending.command.passive")) {
+                    name.addExtra(" \u2022 All passives disabled");
+                } else if (!bp.isElementToggled(own) || !bp.isPassiveToggled(own) || !bp.isElementToggled(parent) || !bp.isPassiveToggled(parent)) {
+                    name.addExtra(" \u2022 Disabled for this element");
+                } else if (bp.individualPassiveEnabled(a) && !PassiveManager.hasPassive(player, a)) {
+                    name.addExtra(" \u2022 Temporarily inactive");
+                }
+                if (player.hasPermission("bending.command.passive")) {
                     name.addExtra(PassiveCommand.toggleLink(a, bp, false));
                 }
             }
@@ -149,7 +155,9 @@ public class ListCommand extends BendingCommand {
         sender.spigot().sendMessage(footer);
     }
     private static boolean known(Player player, BendingPlayer bender, CoreAbility ability) {
-        if (bender == null || !player.hasPermission("bending.ability." + ability.getName())) return false;
+        if (bender == null) return false;
+        if (ability instanceof PassiveAbility) return PassiveCommand.available(player, bender, ability);
+        if (!player.hasPermission("bending.ability." + ability.getName())) return false;
         return bender.hasElement(ability.getElement());
     }
 

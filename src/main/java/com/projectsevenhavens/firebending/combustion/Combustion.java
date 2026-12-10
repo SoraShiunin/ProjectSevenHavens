@@ -181,7 +181,7 @@ public class Combustion extends CombustionAbility {
 	private void prime() {
 		if (fuse >= 0) return;
 		fuse = 5;
-		location.getWorld().spawnParticle(Particle.FLASH, location, 1);
+		location.getWorld().spawnParticle(Particle.FLASH, location, 1, org.bukkit.Color.WHITE);
 
         smallExplosion();
     }

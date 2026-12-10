@@ -1,0 +1,180 @@
+package com.projectsevenhavens.spirit.ability.spirit;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
+
+import com.projectsevenhavens.BendingPlayer;
+import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.spirit.SpiritModule;
+import com.projectsevenhavens.spirit.ability.api.SpiritAbility;
+import com.projectsevenhavens.spirit.utilities.PersistentMobSize;
+import com.projectsevenhavens.util.ActionBar;
+import com.projectsevenhavens.util.DamageHandler;
+
+import org.bukkit.Bukkit;
+import org.bukkit.FluidCollisionMode;
+import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.Particle;
+import org.bukkit.entity.Mob;
+import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.Listener;
+import org.bukkit.event.entity.EntityDamageByEntityEvent;
+import org.bukkit.event.entity.EntityDamageEvent;
+import org.bukkit.event.player.PlayerAnimationEvent;
+import org.bukkit.event.player.PlayerAnimationType;
+import org.bukkit.util.Vector;
+
+/** Wilds' persistent size adjustment, separate from the self-only temporary form. */
+public final class Scale extends SpiritAbility {
+    private static final String PATH = "Abilities.Spirits.Neutral.Scale.";
+    private final long cooldown;
+    private UUID mobId;
+    private boolean shrink;
+
+    public Scale(Player player, Mob mob, boolean shrink) {
+        super(player);
+        cooldown = Math.clamp(SpiritModule.getConfig().getLong(PATH + "Cooldown", 250), 0, 60_000);
+        if (bPlayer == null || !bPlayer.canBend(this) || !valid(player, mob)) return;
+        var config = SpiritModule.getConfig();
+        double hpCost = config.getDouble(PATH + "HealthCost", 1);
+        int foodCost = config.getInt(PATH + "FoodCost", 1);
+        double oldHealth = player.getHealth();
+        int oldFood = player.getFoodLevel();
+        if (!Double.isFinite(hpCost) || hpCost < 0 || hpCost > 200 || foodCost < 0 || foodCost > 20
+                || oldHealth <= hpCost || oldFood < foodCost) return;
+        var change = PersistentMobSize.prepare(mob, shrink, config.getDouble(PATH + "Step", .1));
+        if (change == null) return;
+        mobId = mob.getUniqueId();
+        this.shrink = shrink;
+        start();
+        if (!isStarted() || isRemoved()) return;
+        // Recheck after the activation event. Do not spend health, food or apply a stale target plan.
+        if (!valid(player, mob) || player.getHealth() != oldHealth || player.getFoodLevel() != oldFood) {
+            remove();
+            return;
+        }
+        try {
+            player.setHealth(oldHealth - hpCost);
+            player.setFoodLevel(oldFood - foodCost);
+            if (!PersistentMobSize.apply(mob, change)) {
+                refund(player, oldHealth, oldFood, hpCost, foodCost);
+                remove();
+                return;
+            }
+        } catch (RuntimeException exception) {
+            refund(player, oldHealth, oldFood, hpCost, foodCost);
+            remove();
+            return;
+        }
+        for (Scale other : getAbilities(player, Scale.class)) if (other != this) other.remove();
+        bPlayer.addCooldown(this);
+        ActionBar.sendActionBar("Scale: " + Math.round(change.next() * 100) + "%", player);
+    }
+
+    private static void refund(Player player, double hp, int food, double cost, int foodCost) {
+        if (!player.isOnline() || player.isDead()) return;
+        if (player.getHealth() == hp - cost) player.setHealth(hp);
+        if (player.getFoodLevel() == food - foodCost) player.setFoodLevel(food);
+    }
+
+    private static double range() {
+        double n = SpiritModule.getConfig().getDouble(PATH + "Range", 8);
+        return Double.isFinite(n) ? Math.clamp(n, 1, 32) : 8;
+    }
+
+    private static boolean valid(Player player, Mob target) {
+        if (player == null || !player.isOnline() || player.isDead() || player.hasMetadata("NPC")
+                || !PersistentMobSize.eligible(target) || player.getWorld() != target.getWorld()
+                || player.getLocation().distanceSquared(target.getLocation()) > range() * range()) return false;
+        var eye = player.getEyeLocation();
+        var center = target.getBoundingBox().getCenter().toLocation(player.getWorld());
+        if (GeneralMethods.isRegionProtectedFromBuild(player, "Scale", player.getLocation())
+                || GeneralMethods.isRegionProtectedFromBuild(player, "Scale", center)
+                || GeneralMethods.isRegionProtectedFromBuild(player, "Scale", target.getLocation())) return false;
+        Vector direction = center.toVector().subtract(eye.toVector());
+        double length = direction.length();
+        return length <= .05 || eye.getWorld().rayTraceBlocks(eye, direction.multiply(1 / length),
+                length - .05, FluidCollisionMode.NEVER, true) == null;
+    }
+
+    @Override public void progress() {
+        long age = getRunningTicks();
+        var entity = mobId == null ? null : Bukkit.getEntity(mobId);
+        if (age > 16 || !(entity instanceof Mob mob) || !PersistentMobSize.eligible(mob)
+                || mob.getWorld() != player.getWorld() || GeneralMethods.isRegionProtectedFromBuild(this, mob.getLocation())) {
+            remove();
+            return;
+        }
+        var box = mob.getBoundingBox();
+        double close = Math.clamp(age / 16d, 0, 1);
+        double flow = shrink ? close : 1 - close;
+        double radius = .08 + flow * Math.min(1.6, .7 + box.getWidthX() * .5);
+        var center = box.getCenter().toLocation(mob.getWorld());
+        for (int i = 0; i < 6; i++) {
+            double angle = i * Math.PI / 3 + close * Math.PI;
+            var at = center.clone().add(Math.cos(angle) * radius, Math.sin(angle * 2) * radius * .4, Math.sin(angle) * radius);
+            if (!GeneralMethods.isRegionProtectedFromBuild(this, at))
+                mob.getWorld().spawnParticle(Particle.BLOCK, at, 1, 0, 0, 0, 0,
+                        (i % 2 == 0 ? Material.SEA_LANTERN : Material.LIGHT_BLUE_STAINED_GLASS).createBlockData());
+        }
+    }
+
+    @Override public boolean isEnabled() { return SpiritModule.getConfig().getBoolean(PATH + "Enabled", true); }
+    @Override public String getName() { return "Scale"; }
+    @Override public String getAbilityType() { return UTILITY; }
+    @Override public Location getLocation() { return player == null ? null : player.getLocation(); }
+    @Override public long getCooldown() { return cooldown; }
+    @Override public boolean isSneakAbility() { return false; }
+    @Override public boolean isHarmlessAbility() { return false; }
+    @Override public boolean isIgniteAbility() { return false; }
+    @Override public boolean isExplosiveAbility() { return false; }
+
+    public static final class Controls implements Listener {
+        private record Pending(Mob mob, boolean shrink, boolean contact) {}
+        private final Map<UUID, Pending> pending = new HashMap<>();
+
+        private boolean bound(Player player) {
+            var bender = BendingPlayer.getBendingPlayer(player);
+            var ability = getAbility(Scale.class);
+            return bender != null && ability != null && !SelfScale.ownsModeInput(player)
+                    && "Scale".equalsIgnoreCase(bender.getBoundAbilityName()) && bender.canBend(ability);
+        }
+
+        private void queue(Player player, Mob mob, boolean contact) {
+            var key = player.getUniqueId();
+            var prior = pending.get(key);
+            if (prior != null) {
+                if (contact && !prior.contact) pending.put(key, new Pending(mob, player.isSneaking(), true));
+                return;
+            }
+            pending.put(key, new Pending(mob, player.isSneaking(), contact));
+            Bukkit.getScheduler().runTask(SpiritModule.plugin, () -> {
+                var cast = pending.remove(key);
+                if (cast != null && player.isOnline() && bound(player)) new Scale(player, cast.mob, cast.shrink);
+            });
+        }
+
+        @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+        public void onSwing(PlayerAnimationEvent event) {
+            var player = event.getPlayer();
+            if (event.getAnimationType() != PlayerAnimationType.ARM_SWING || !bound(player)) return;
+            var eye = player.getEyeLocation();
+            var hit = eye.getWorld().rayTrace(eye, eye.getDirection(), range(), FluidCollisionMode.NEVER, true,
+                    .15, entity -> entity instanceof Mob mob && PersistentMobSize.eligible(mob));
+            if (hit != null && hit.getHitEntity() instanceof Mob mob && valid(player, mob)) queue(player, mob, false);
+        }
+
+        @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+        public void onMelee(EntityDamageByEntityEvent event) {
+            if (event.getCause() != EntityDamageEvent.DamageCause.ENTITY_ATTACK || !(event.getDamager() instanceof Player p)
+                    || !(event.getEntity() instanceof Mob mob) || DamageHandler.isReceivingDamage(mob)
+                    || !bound(p) || !valid(p, mob)) return;
+            event.setCancelled(true); // Scale replaces the melee strike on an eligible mob.
+            queue(p, mob, true);
+        }
+    }
+}

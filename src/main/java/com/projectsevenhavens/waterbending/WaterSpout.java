@@ -83,10 +83,9 @@ public class WaterSpout extends WaterAbility {
 		this.targetY = player.getLocation().getY();
 		this.recalculateAttributes();
 		if (bPlayer == null || !bPlayer.canBend(this)) return;
-        if (!hasSupportBelow(player.getLocation().getBlock())) {
-            new WaterSpoutWave(player, WaterSpoutWave.AbilityType.CLICK);
-            return;
-        }
+        final WaterSpoutWave wave = new WaterSpoutWave(player, WaterSpoutWave.AbilityType.CLICK);
+        if (wave.isStarted() && !wave.isRemoved()) return;
+        if (!hasSupportBelow(player.getLocation().getBlock())) return;
 
         if (spoutableWaterHeight(player.getLocation()) == -1) return;
 		this.flightHandler.createInstance(player, this.getName());

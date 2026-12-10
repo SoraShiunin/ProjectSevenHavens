@@ -15,7 +15,8 @@ public class PassiveCommand extends BendingCommand {
     }
 
     static boolean available(Player player, BendingPlayer bp, CoreAbility ability) {
-        return ability instanceof PassiveAbility && ability.isEnabled() && bp.hasElement(ability.getElement())
+        return bp != null && ability instanceof PassiveAbility && ability.isEnabled() && bp.hasElement(ability.getElement())
+                && player.hasPermission("bending." + ability.getElement().getName() + ".passive")
                 && player.hasPermission("bending.ability." + ability.getName());
     }
 

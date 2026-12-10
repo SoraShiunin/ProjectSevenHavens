@@ -375,6 +375,11 @@ public class ComboManager {
 			this.comboType = comboType;
 		}
 
+
+        public java.util.List<AbilityInformation> getAlternateAbilities() {
+            return this.alternate == null ? java.util.List.of() : java.util.List.copyOf(this.alternate);
+        }
+
 		public ArrayList<AbilityInformation> getAbilities() {
 			return this.abilities;
 		}

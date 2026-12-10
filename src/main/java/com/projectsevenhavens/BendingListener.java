@@ -94,8 +94,11 @@ import com.projectsevenhavens.firebending.BlazeArc;
 import com.projectsevenhavens.firebending.BlazeRing;
 import com.projectsevenhavens.firebending.FireBlast;
 import com.projectsevenhavens.firebending.FireBlastCharged;
+import com.projectsevenhavens.firebending.FireBreath;
 import com.projectsevenhavens.firebending.FireBurst;
 import com.projectsevenhavens.firebending.FireJet;
+import com.projectsevenhavens.firebending.FireShots;
+import com.projectsevenhavens.firebending.FireSki;
 import com.projectsevenhavens.firebending.FireManipulation;
 import com.projectsevenhavens.firebending.FireManipulation.FireManipulationType;
 import com.projectsevenhavens.firebending.FireShield;
@@ -134,6 +137,7 @@ import com.projectsevenhavens.waterbending.WaterSpout;
 import com.projectsevenhavens.waterbending.WaterSpoutWave;
 import com.projectsevenhavens.waterbending.blood.Bloodbending;
 import com.projectsevenhavens.waterbending.combo.IceBullet;
+import com.projectsevenhavens.waterbending.healing.Mend;
 import com.projectsevenhavens.waterbending.healing.HealingWaters;
 import com.projectsevenhavens.waterbending.ice.FrostBreath;
 import com.projectsevenhavens.waterbending.ice.IceBlast;
@@ -1369,6 +1373,7 @@ public class BendingListener implements Listener {
 			return;
 		}
 
+        if (com.projectsevenhavens.spirit.ability.spirit.SelfScale.ownsModeInput(player)) return;
 		final boolean sneaking = player.isSneaking();
 		if (bPlayer.canCurrentlyBendWithWeapons()) {
 			ComboManager.addComboAbility(player, sneaking ? ClickType.SHIFT_UP : ClickType.SHIFT_DOWN);
@@ -1404,6 +1409,7 @@ public class BendingListener implements Listener {
 			new FastSwim(player);
 		}
 
+        if (!event.isSneaking()) Mend.release(player);
 		if (ability == null || ability instanceof AddonAbility || sneaking || !bPlayer.canBendIgnoreCooldowns(ability)
 				|| !bPlayer.canCurrentlyBendWithWeapons() || !bPlayer.isElementToggled(ability.getElement())) {
 			return;
@@ -1433,12 +1439,15 @@ public class BendingListener implements Listener {
 				}
 			}
 			case WaterManipulation ignored -> new WaterManipulation(player);
+            case FireShots ignored -> FireShots.sneak(player);
+            case FireBreath ignored -> new FireBreath(player);
 			case WaterBubble ignored -> new WaterBubble(player, true);
 			case SurgeWall ignored -> SurgeWall.form(player);
 			case SurgeWave ignored -> SurgeWall.form(player);
 			case Torrent ignored -> Torrent.create(player);
 			case TorrentWave ignored -> Torrent.create(player);
 			case WaterArms ignored -> new WaterArms(player);
+            case Mend ignored -> new Mend(player);
 			case HealingWaters ignored -> new HealingWaters(player);
 			case FrostBreath ignored -> new FrostBreath(player);
 			case Catapult ignored -> new Catapult(player, true);
@@ -1482,6 +1491,11 @@ public class BendingListener implements Listener {
 			default -> {}
 		}
 	}
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onFireShotsSlotChange(final PlayerItemHeldEvent event) {
+        FireShots.slotChanged(event.getPlayer(), event.getNewSlot());
+    }
 
 	@EventHandler(priority = EventPriority.HIGHEST)
 	public void onPlayerSlotChange(final PlayerItemHeldEvent event) {
@@ -1551,6 +1565,7 @@ public class BendingListener implements Listener {
 			return;
 		}
 
+        if (com.projectsevenhavens.spirit.ability.spirit.SelfScale.ownsModeInput(player)) return;
 		final Entity target = GeneralMethods.getTargetedEntity(player, 3);
 		if (bPlayer.canCurrentlyBendWithWeapons()) {
 			ComboManager.addComboAbility(player, target instanceof LivingEntity && player != target ? ClickType.LEFT_CLICK_ENTITY : ClickType.LEFT_CLICK);
@@ -1579,6 +1594,8 @@ public class BendingListener implements Listener {
 		Bukkit.getPluginManager().callEvent(swingEvent);                       //needing to repeat the checks above themselves
 		if (swingEvent.isCancelled()) {
 			event.setCancelled(true);
+		} else {
+			com.projectsevenhavens.ability.passive.WallRun.punch(player);
 		}
 	}
 
@@ -1675,7 +1692,8 @@ public class BendingListener implements Listener {
 			case BlazeRing ignored -> new Blaze(player);
 			case FireBlast ignored -> new FireBlast(player);
 			case FireBlastCharged ignored -> new FireBlast(player);
-			case FireJet ignored -> new FireJet(player);
+            case FireShots ignored -> FireShots.punch(player);
+			case FireJet ignored -> { if (!FireSki.handleSwing(player)) new FireJet(player); }
 			case HeatControl ignored -> new HeatControl(player, HeatControlType.MELT);
 			case Illumination ignored -> {
 				if (ConfigManager.defaultConfig.get().getBoolean("Abilities.Fire.Illumination.Passive")) {

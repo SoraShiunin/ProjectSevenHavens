@@ -1,298 +1,257 @@
 package com.projectsevenhavens.spirit.ability.light;
 
-import com.projectsevenhavens.spirit.utilities.Methods;
-import org.bukkit.Location;
-import org.bukkit.Particle;
-import org.bukkit.Sound;
-import org.bukkit.entity.Entity;
-import org.bukkit.entity.EntityType;
-import org.bukkit.entity.LivingEntity;
-import org.bukkit.entity.Monster;
-import org.bukkit.entity.Player;
-import org.bukkit.entity.Projectile;
-import org.bukkit.potion.PotionEffect;
-import org.bukkit.potion.PotionEffectType;
-import org.bukkit.util.Vector;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
 
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.attribute.Attribute;
-import com.projectsevenhavens.util.DamageHandler;
-
 import com.projectsevenhavens.spirit.SpiritElement;
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.LightAbility;
+import com.projectsevenhavens.spirit.utilities.Methods;
+import com.projectsevenhavens.util.DamageHandler;
 
-public class Shelter extends LightAbility {
-    private static final java.util.Set<String> DISPERSIBLE = java.util.Set.of("ARROW", "SPECTRAL_ARROW",
-            "SNOWBALL", "EGG", "FIREBALL", "SMALL_FIREBALL", "DRAGON_FIREBALL", "WITHER_SKULL",
-            "SHULKER_BULLET", "WIND_CHARGE", "BREEZE_WIND_CHARGE");
+import org.bukkit.Bukkit;
+import org.bukkit.FluidCollisionMode;
+import org.bukkit.Location;
+import org.bukkit.Particle;
+import org.bukkit.Sound;
+import org.bukkit.entity.ArmorStand;
+import org.bukkit.entity.Enemy;
+import org.bukkit.entity.Entity;
+import org.bukkit.entity.LivingEntity;
+import org.bukkit.entity.Player;
+import org.bukkit.entity.Projectile;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.Listener;
+import org.bukkit.event.entity.EntityDamageEvent;
+import org.bukkit.potion.PotionEffect;
+import org.bukkit.potion.PotionEffectType;
+import org.bukkit.util.Vector;
 
-    //TODO: Add ability collisions
-    //TODO: Update sounds.
+/** The registered Wilds Shelter variant picks its recipient immediately and can retarget. */
+public final class Shelter extends LightAbility {
+    private static final String CONFIG = "Abilities.Spirits.LightSpirit.Shelter.";
+    private static final int CAP = 128;
+    public enum ShelterType { CLICK, SHIFT }
 
-    public enum ShelterType {
-        CLICK, SHIFT
+    private final Map<UUID,Long> lifted = new HashMap<>(), struck = new HashMap<>();
+    private boolean self, committed, knockedOut, blockArrows, removeIfFar, removeOnDamage;
+    private UUID recipient;
+    private Location center;
+    private double push, removeRange, hostileDamage, darkDamage, allDamage;
+    @Attribute(Attribute.RADIUS) private double radius;
+    @Attribute(Attribute.RANGE) private double range;
+    @Attribute(Attribute.DURATION) private long duration;
+    @Attribute(Attribute.COOLDOWN) private long cooldown;
+    private long retargetAt, retargetDelay;
+    private int retargets;
+
+    public static void punch(Player player) {
+        Shelter active = getAbility(player, Shelter.class);
+        if (active == null) new Shelter(player, ShelterType.CLICK);
+        else active.retarget();
     }
-    private Entity target;
-    private Location blast, location, origin;
-    private ShelterType shelterType;
-    private Vector direction;
 
-    private boolean blockArrowsSelf, blockArrowsOthers, moveBlast, removeIfFar, removeOnDamage;
-    private double othersRadius;
-    private double selfRadius;
-    @Attribute(Attribute.RADIUS)
-    private double radius;
-    private double startHealth;
-    private int currPoint;
-    @Attribute(Attribute.RANGE)
-    private double range;
-    @Attribute(Attribute.RANGE)
-    private double removeRange;
-    @Attribute(Attribute.DURATION)
-    private long duration;
-    private long othersCooldown;
-    private long selfCooldown;
-    private long darkSpiritDamage;
-    private long hostilemobDamage;
-    private long allDamage;
-    @Attribute(Attribute.COOLDOWN)
-    private long cooldown;
-    private long realStartTime;
-
-    public Shelter(Player player, ShelterType shelterType) {
+    public Shelter(Player player, ShelterType type) {
         super(player);
-
-        if (!bPlayer.canBend(this)) {
-            return;
-        }
-        this.shelterType = shelterType;
-        setFields();
-
-        realStartTime = System.currentTimeMillis();
-
-        startHealth = player.getHealth();
-        player.getWorld().playSound(player.getLocation(), Sound.BLOCK_PORTAL_TRAVEL, 0.1F, 2);
-
+        self = type == ShelterType.SHIFT;
+        if (bPlayer == null || !bPlayer.canBend(this) || bPlayer.isOnCooldown(recovery())
+                || hasAbility(player, Shelter.class)) return;
+        var cfg = SpiritModule.getConfig();
+        String mode = self ? "Self." : "Others.";
+        range = finite(cfg.getDouble(CONFIG + "Others.Range", 5), .1, 16, 5);
+        duration = Math.clamp(cfg.getLong(CONFIG + "Duration", 3000), 50, 60_000);
+        cooldown = Math.clamp(cfg.getLong(CONFIG + mode + "Cooldown", self ? 5200 : 10000), 0, 60_000);
+        retargetDelay = Math.clamp(cfg.getLong(CONFIG + "Others.ClickDelay", 2000), 0, 60_000) / 50;
+        radius = finite(cfg.getDouble(CONFIG + mode + "Radius", 3), .1, 12, 3);
+        push = finite(cfg.getDouble(CONFIG + mode + "KnockbackPower", 1), 0, 2, 1);
+        removeRange = finite(cfg.getDouble(CONFIG + "RemoveIfFarAway.Range", 5), .1, 64, 5);
+        removeIfFar = cfg.getBoolean(CONFIG + "RemoveIfFarAway.Enabled", false);
+        removeOnDamage = cfg.getBoolean(CONFIG + "RemoveOnDamage", false);
+        blockArrows = cfg.getBoolean(CONFIG + mode + "BlockArrows", true);
+        hostileDamage = finite(cfg.getDouble(CONFIG + "HostileMobDamage", 1), 0, 200, 1);
+        darkDamage = finite(cfg.getDouble(CONFIG + "DarkSpiritDamage", 0), 0, 200, 0);
+        allDamage = finite(cfg.getDouble(CONFIG + "DamageAll", 0), 0, 200, 0);
+        LivingEntity selected = self ? player : aim();
+        if (selected == null || !locate(selected)) return;
+        recipient = selected.getUniqueId();
         start();
+        if (!isStarted() || isRemoved()) return;
+        committed = true;
+        retargetAt = retargetDelay;
+        player.getWorld().playSound(player.getLocation(), Sound.BLOCK_PORTAL_TRAVEL, .1f, 2f);
     }
 
-    private void setFields() {
-        this.othersCooldown = SpiritModule.getConfig().getLong("Abilities.Spirits.LightSpirit.Shelter.Others.Cooldown");
-        this.selfCooldown = SpiritModule.getConfig().getLong("Abilities.Spirits.LightSpirit.Shelter.Self.Cooldown");
-        this.duration = SpiritModule.getConfig().getLong("Abilities.Spirits.LightSpirit.Shelter.Duration");
-        this.removeOnDamage = SpiritModule.getConfig().getBoolean("Abilities.Spirits.LightSpirit.Shelter.RemoveOnDamage");
-        this.range = SpiritModule.getConfig().getDouble("Abilities.Spirits.LightSpirit.Shelter.Others.Range");
-        this.removeIfFar = SpiritModule.getConfig().getBoolean("Abilities.Spirits.LightSpirit.Shelter.RemoveIfFarAway.Enabled");
-        this.removeRange = SpiritModule.getConfig().getDouble("Abilities.Spirits.LightSpirit.Shelter.RemoveIfFarAway.Range");
-        this.othersRadius = SpiritModule.getConfig().getDouble("Abilities.Spirits.LightSpirit.Shelter.Others.Radius");
-        this.selfRadius = SpiritModule.getConfig().getDouble("Abilities.Spirits.LightSpirit.Shelter.Self.Radius");
-        this.blockArrowsSelf = SpiritModule.getConfig().getBoolean("Abilities.Spirits.LightSpirit.Shelter.Self.BlockArrows");
-        this.blockArrowsOthers = SpiritModule.getConfig().getBoolean("Abilities.Spirits.LightSpirit.Shelter.Others.BlockArrows");
-        this.darkSpiritDamage = SpiritModule.getConfig().getLong("Abilities.Spirits.LightSpirit.Shelter.DarkSpiritDamage");
-        this.hostilemobDamage = SpiritModule.getConfig().getLong("Abilities.Spirits.LightSpirit.Shelter.HostileMobDamage");
-        this.allDamage = SpiritModule.getConfig().getLong("Abilities.Spirits.LightSpirit.Shelter.DamageAll");
+    private static double finite(double n, double min, double max, double fallback) {
+        return Double.isFinite(n) ? Math.clamp(n, min, max) : fallback;
+    }
 
-        this.origin = player.getLocation().clone().add(0, 1, 0);
-        this.location = origin.clone();
-        this.direction = player.getLocation().getDirection();
-        this.moveBlast = true;
+    private String recovery() { return self ? "ShelterSelf" : "ShelterOthers"; }
 
-        if (this.shelterType == ShelterType.CLICK) {
-            this.cooldown = this.othersCooldown;
-            this.radius = this.othersRadius;
-        } else {
-            this.cooldown = this.selfCooldown;
-            this.radius = this.selfRadius;
+    private boolean allowed(Location at) {
+        return at.getWorld() == player.getWorld() && !GeneralMethods.isRegionProtectedFromBuild(this, at);
+    }
+
+    private static boolean npc(Entity entity) { return entity.hasMetadata("NPC") || entity.hasMetadata("citizens_npc"); }
+
+    private boolean locate(LivingEntity target) {
+        if (!target.isValid() || target.isDead() || target.getWorld() != player.getWorld()
+                || target.getLocation().distanceSquared(player.getLocation()) > 64 * 64
+                || !self && removeIfFar && target.getLocation().distanceSquared(player.getLocation()) > removeRange * removeRange) return false;
+        Location at = self ? player.getLocation().add(0, 1, 0)
+                : target.getBoundingBox().getCenter().toLocation(target.getWorld());
+        if (!allowed(at)) return false;
+        center = at;
+        return true;
+    }
+
+    private LivingEntity aim() {
+        Location eye = player.getEyeLocation();
+        Vector start = eye.toVector(), delta = eye.getDirection().multiply(finite(range, .1, 16, 5));
+        double closest = range * range;
+        LivingEntity best = null;
+        int scanned = 0;
+        for (var candidate : player.getWorld().getNearbyEntities(eye, range, range, range, e -> e instanceof LivingEntity)) {
+            if (++scanned > CAP) break;
+            if (!(candidate instanceof LivingEntity living) || living == player || living.isDead()
+                    || living instanceof ArmorStand || npc(living)) continue;
+            if (living instanceof Player other && (!other.isOnline() || !player.canSee(other))) continue;
+            Vector spot = living.getBoundingBox().getCenter();
+            double d = spot.distanceSquared(start);
+            double precision = Math.max(.8, living.getBoundingBox().getWidthX() / 2);
+            if (d > closest || segmentDistanceSquared(start, delta, spot) >= precision * precision) continue;
+            var at = spot.toLocation(eye.getWorld());
+            if (!allowed(at) || !clear(eye, at)) continue;
+            best = living;
+            closest = d;
         }
+        return best;
     }
 
-    @Override
-    public void progress() {
-        if (!bPlayer.canBend(this)) {
+    static double segmentDistanceSquared(Vector start, Vector step, Vector point) {
+        Vector ab = point.clone().subtract(start);
+        double length = step.lengthSquared();
+        if (length <= 1e-10) return ab.lengthSquared();
+        double t = Math.clamp(ab.dot(step) / length, 0, 1);
+        return ab.subtract(step.clone().multiply(t)).lengthSquared();
+    }
+
+    static boolean approaching(Vector start, Vector velocity, Vector center, double radius) {
+        return velocity.dot(center.clone().subtract(start)) > 0
+                && segmentDistanceSquared(start, velocity, center) <= radius * radius;
+    }
+
+    private void retarget() {
+        if (self || !committed || knockedOut || getRunningTicks() < retargetAt || retargets >= 16
+                || !bPlayer.canBendIgnoreBindsCooldowns(this)) return;
+        var target = aim();
+        if (target == null || target.getUniqueId().equals(recipient) || !locate(target)) return;
+        recipient = target.getUniqueId();
+        retargetAt = getRunningTicks() + retargetDelay;
+        retargets++;
+    }
+
+    @Override public void progress() {
+        long age = getRunningTicks();
+        Entity target = recipient == null ? null : Bukkit.getEntity(recipient);
+        if (!committed || knockedOut || !player.isOnline() || player.isDead() || self && !player.isSneaking()
+                || age >= Math.clamp(duration, 50, 60_000) / 50 || !bPlayer.canBendIgnoreBindsCooldowns(this)
+                || !(target instanceof LivingEntity living) || !locate(living)) {
             remove();
             return;
         }
-        if (this.shelterType == ShelterType.CLICK) shieldOther();
-        else if (player.isSneaking()) shieldSelf();
-        else remove();
-    }
-
-    private void shieldSelf() {
-        if (System.currentTimeMillis() > realStartTime + duration) {
-            remove();
-        } else {
-            rotateShield(player.getLocation(), 96, radius);
-            for (Entity approachingEntity : GeneralMethods.getEntitiesAroundPoint(player.getLocation(), radius)) {
-                if (approachingEntity instanceof LivingEntity && !approachingEntity.getUniqueId().equals(player.getUniqueId())) {
-                    this.blockEntity((LivingEntity)approachingEntity);
-                } else if (approachingEntity instanceof Projectile && blockArrowsSelf) {
-                    Projectile projectile = (Projectile)approachingEntity;
-                    if (GeneralMethods.isRegionProtectedFromBuild(this, projectile.getLocation()) || projectile.getShooter() == player || projectile.getShooter() == target || !DISPERSIBLE.contains(projectile.getType().name())) continue;
-                    projectile.getWorld().spawnParticle(Particle.FIREWORK, projectile.getLocation(), 20, 0, 0, 0, 0.09);
-                    projectile.remove();
-                }
-            }
+        double size = finite(radius, .1, 12, 3);
+        if (age % 2 == 0) draw(size, age);
+        int scanned = 0;
+        for (Entity near : center.getWorld().getNearbyEntities(center, size + 2, size + 2, size + 2)) {
+            if (++scanned > CAP) break;
+            if (near == player || near.getUniqueId().equals(recipient)) continue;
+            if (near instanceof Projectile projectile) intercept(projectile, target, size);
+            else if (near instanceof LivingEntity inside) affect(inside, size, age);
         }
     }
 
-    private void shieldOther() {
-        if (moveBlast) {
-            blast = location.add(direction.multiply(1).normalize());
-            progressBlast(blast);
-            if (blast.getWorld() != player.getWorld() || origin.distance(blast) > Math.min(32, range) || !clearShelterPath(blast.clone().subtract(direction), blast) || GeneralMethods.isRegionProtectedFromBuild(this, blast)) {
-                remove();
-                return;
-            }
-            LivingEntity closest = null;
-            double distance = Double.POSITIVE_INFINITY;
-            for (Entity candidate : blast.getWorld().getNearbyEntities(blast, 2, 2, 2)) {
-                if (!(candidate instanceof LivingEntity living) || living == player || living.isDead()) continue;
-                Location center = living.getBoundingBox().getCenter().toLocation(living.getWorld());
-                double current = blast.distanceSquared(center);
-                if (current >= distance || GeneralMethods.isRegionProtectedFromBuild(this, center)
-                        || !clearShelterPath(blast, center)) continue;
-                distance = current;
-                closest = living;
-            }
-            if (closest != null) {
-                target = closest;
-                realStartTime = System.currentTimeMillis();
-                moveBlast = false;
-            }
-        } else {
-            if (System.currentTimeMillis() > realStartTime + duration) {
-                remove();
-            } else {
-                if (target == null || !target.isValid() || target.isDead() || target.getWorld() != player.getWorld()
-                        || GeneralMethods.isRegionProtectedFromBuild(this, target.getLocation())) {
-                    remove();
-                    return;
-                }
-                rotateShield(this.target.getLocation(), 100, radius);
-                if (removeIfFar && (player.getLocation().distance(target.getLocation()) > removeRange)) {
-                    remove();
-                    return;
-                }
-                if (removeOnDamage && (player.getHealth() < startHealth)) {
-                    remove();
-                    return;
-                }
-                for (Entity approachingEntity : GeneralMethods.getEntitiesAroundPoint(this.target.getLocation(), radius)) {
-                    if (approachingEntity instanceof LivingEntity && !approachingEntity.getUniqueId().equals(this.target.getUniqueId()) && !approachingEntity.getUniqueId().equals(player.getUniqueId())) {
-                        this.blockEntity((LivingEntity)approachingEntity);
-                    } else if (approachingEntity instanceof Projectile && blockArrowsOthers) {
-                        Projectile projectile = (Projectile)approachingEntity;
-                        if (GeneralMethods.isRegionProtectedFromBuild(this, projectile.getLocation()) || projectile.getShooter() == player || projectile.getShooter() == target || !DISPERSIBLE.contains(projectile.getType().name())) continue;
-                    projectile.getWorld().spawnParticle(Particle.FIREWORK, projectile.getLocation(), 20, 0, 0, 0, 0.09);
-                        projectile.remove();
-                    }
-                }
-            }
+    private void draw(double radius, long age) {
+        for (int i = 0; i < 24; i++) {
+            double y = 1 - 2 * (i + .5) / 24;
+            double ring = Math.sqrt(1 - y * y), angle = i * 2.3999632297 + age * .12;
+            var point = center.clone().add(radius * ring * Math.cos(angle), radius * y, radius * ring * Math.sin(angle));
+            if (allowed(point)) Methods.displaySpellInstantParticle(point, 1, 0, 0, 0, 0);
         }
     }
 
-    private void rotateShield(Location location, int points, double size) {
-        for (int t = 0; t < 6; t++) {
-            currPoint += 360 / points;
-            if (currPoint > 360) {
-                currPoint = 0;
-            }
-            double angle = currPoint * Math.PI / 180 * Math.cos(Math.PI);
-            double x2 = size * Math.cos(angle);
-            double y = 0.9 * (Math.PI * 5 - t) - 10;
-            double z2 = size * Math.sin(angle);
-            location.add(x2, y, z2);
-            Methods.displaySpellInstantParticle(location, 1, 0.5F, 0.5F, 0.5F, 0);
-            location.subtract(x2, y, z2);
+    private void intercept(Projectile arrow, Entity target, double size) {
+        if (!blockArrows || !arrow.isValid() || !allowed(arrow.getLocation())
+                || arrow.getShooter() == player || arrow.getShooter() == target
+                || !("ARROW".equals(arrow.getType().name()) || "SPECTRAL_ARROW".equals(arrow.getType().name()))
+                || !approaching(arrow.getLocation().toVector(), arrow.getVelocity(), center.toVector(), size)) return;
+        if (arrow.getShooter() instanceof Player shooter) {
+            var team = player.getScoreboard().getEntryTeam(player.getName());
+            if (!player.getWorld().getPVP() || team != null && team.hasEntry(shooter.getName())) return;
         }
-    }
-    private void progressBlast(Location location) {
-        for (int i = 0; i < 6; i++) {
-            currPoint += 360 / 100;
-            if (currPoint > 360) {
-                currPoint = 0;
-            }
-            double angle = currPoint * Math.PI / 180 * Math.cos(Math.PI);
-            double x = 0.04 * (Math.PI * 4 - angle) * Math.cos(angle + i);
-            double z = 0.04 * (Math.PI * 4 - angle) * Math.sin(angle + i);
-            location.add(x, 0.1F, z);
-            Methods.displaySpellInstantParticle(location, 1, 0, 0, 0, 0);
-            location.subtract(x, 0.1F, z);
-        }
+        arrow.getWorld().spawnParticle(Particle.FIREWORK, arrow.getLocation(), 8, .1, .1, .1, .1);
+        arrow.remove();
     }
 
-    private boolean clearShelterPath(Location start, Location end) {
-        Vector ray = end.toVector().subtract(start.toVector());
-        double distance = ray.length();
-        return distance < .00001 || start.getWorld().rayTraceBlocks(start, ray, distance,
-                org.bukkit.FluidCollisionMode.NEVER, true) == null;
+    private void affect(LivingEntity target, double size, long tick) {
+        var at = target.getBoundingBox().getCenter().toLocation(center.getWorld());
+        if (target instanceof ArmorStand || npc(target) || target.isInvulnerable()
+                || target.hasMetadata("BendingImmunity") || at.distanceSquared(center) > size * size
+                || !allowed(at) || !Methods.canTargetOpponent(player, target, this) || !clear(center, at)) return;
+        Vector outward = at.toVector().subtract(center.toVector());
+        if (outward.lengthSquared() <= 1e-10) outward.setY(1);
+        if (!target.hasMetadata("BendingMovementImmunity")) {
+            Vector velocity = outward.normalize().multiply(push).add(new Vector(0, .1, 0));
+            if (allowed(target.getLocation().add(velocity))) GeneralMethods.setVelocity(this, target, velocity);
+            if (due(lifted, target.getUniqueId(), tick)) target.addPotionEffect(new PotionEffect(PotionEffectType.LEVITATION, 60, 1));
+        }
+        double damage = allDamage + (target instanceof Enemy ? hostileDamage : 0);
+        if (target instanceof Player other) {
+            var profile = BendingPlayer.getBendingPlayer(other);
+            if (profile != null && profile.hasElement(SpiritElement.DARK)) damage += darkDamage;
+        }
+        if (damage > 0 && due(struck, target.getUniqueId(), tick)) DamageHandler.damageEntity(target, damage, this);
     }
 
-    private void blockEntity(LivingEntity entity) {
-        Location center = (shelterType == ShelterType.CLICK ? target.getLocation() : player.getLocation()).add(0, 1, 0);
-        if (!Methods.canTargetOpponent(player, entity, this)
-                || !clearShelterPath(center, entity.getBoundingBox().getCenter().toLocation(entity.getWorld()))) return;
-        Vector velocity = entity.getLocation().toVector().subtract(player.getLocation().toVector()).multiply(.1).setY(-.7);
-        GeneralMethods.setVelocity(this, entity, velocity);
-        entity.addPotionEffect(new PotionEffect(PotionEffectType.LEVITATION, 60, 1));
-        double damage = allDamage;
-        if (entity instanceof org.bukkit.entity.Enemy) damage += hostilemobDamage;
-        if (entity instanceof Player other) {
-            BendingPlayer profile = BendingPlayer.getBendingPlayer(other);
-            if (profile != null && profile.hasElement(SpiritElement.DARK)) damage += darkSpiritDamage;
-        }
-        if (damage > 0) DamageHandler.damageEntity(entity, damage, this);
+    private static boolean due(Map<UUID,Long> seen, UUID id, long tick) {
+        if (seen.getOrDefault(id, 0L) > tick || !seen.containsKey(id) && seen.size() >= CAP) return false;
+        seen.put(id, tick + 20);
+        return true;
     }
-    @Override
-    public void remove() {
-        bPlayer.addCooldown(this);
+
+    private static boolean clear(Location begin, Location end) {
+        Vector step = end.toVector().subtract(begin.toVector());
+        double distance = step.length();
+        return distance <= .05 || begin.getWorld().rayTraceBlocks(begin, step.multiply(1 / distance), distance - .05,
+                FluidCollisionMode.NEVER, true) == null;
+    }
+
+    @Override public void remove() {
+        if (committed) { committed = false; bPlayer.addCooldown(recovery(), cooldown, false); }
         super.remove();
     }
+    @Override public long getCooldown() { return cooldown; }
+    @Override public Location getLocation() { return center == null ? null : center.clone(); }
+    @Override public double getCollisionRadius() { return radius; }
+    @Override public String getName() { return "Shelter"; }
+    @Override public String getAbilityType() { return DEFENSE; }
+    @Override public boolean isExplosiveAbility() { return false; }
+    @Override public boolean isHarmlessAbility() { return false; }
+    @Override public boolean isIgniteAbility() { return false; }
+    @Override public boolean isSneakAbility() { return false; }
 
-    @Override
-    public long getCooldown() {
-        return cooldown;
-    }
-
-    @Override
-    public Location getLocation() {
-        return shelterType == ShelterType.CLICK ? blast : player.getLocation();
-    }
-
-    @Override
-    public double getCollisionRadius() {
-        return radius;
-    }
-
-    @Override
-    public String getName() {
-        return "Shelter";
-    }
-
-    @Override
-    public String getAbilityType() {
-        return DEFENSE;
-    }
-
-    @Override
-    public boolean isExplosiveAbility() {
-        return false;
-    }
-
-    @Override
-    public boolean isHarmlessAbility() {
-        return false;
-    }
-
-    @Override
-    public boolean isIgniteAbility() {
-        return false;
-    }
-
-    @Override
-    public boolean isSneakAbility() {
-        return false;
+    public static final class DamageWatch implements Listener {
+        @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+        public void onDamage(EntityDamageEvent event) {
+            if (event.getFinalDamage() <= 0) return;
+            for (Shelter shelter : getAbilities(Shelter.class)) {
+                if (shelter.committed && shelter.removeOnDamage
+                        && event.getEntity().getUniqueId().equals(shelter.recipient)) shelter.knockedOut = true;
+            }
+        }
     }
 }

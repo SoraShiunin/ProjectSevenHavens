@@ -17,21 +17,21 @@ import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 
 import com.projectsevenhavens.GeneralMethods;
-import com.projectsevenhavens.ability.CoreAbility;
+
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.util.DamageHandler;
 
-import com.projectsevenhavens.spirit.utilities.Methods;
+
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.LightAbility;
 
 public class Orb extends LightAbility {
 
-    //TODO: Add sounds.
+    private static final String PATH = "Abilities.Spirits.LightSpirit.Orb.";
 
     private Location targetLoc;
 
-    private boolean checkEntities, isCharged, playDormant, progressExplosion, registerOrbLoc, registerStageTimer, requireGround;
+    private boolean requireGround;
     @Attribute(Attribute.DAMAGE)
     private double damage;
     @Attribute("DetonateRange")
@@ -45,12 +45,12 @@ public class Orb extends LightAbility {
     private long cooldown;
     @Attribute(Attribute.DURATION)
     private long duration;
-    private long stageTime, stageTimer;
+    private long warmUpTime, plantedAt;
 
     public Orb(Player player) {
         super(player);
 
-        if (!bPlayer.canBend(this))
+        if (bPlayer == null || !bPlayer.canBend(this) || getAbilities(player, Orb.class).stream().anyMatch(orb -> orb.targetLoc == null))
             return;
 
         setFields();
@@ -58,100 +58,114 @@ public class Orb extends LightAbility {
     }
 
     private void setFields() {
-        this.cooldown = SpiritModule.getConfig().getLong("Abilities.Spirits.LightSpirit.Orb.Cooldown");
-        this.chargeTime = SpiritModule.getConfig().getLong("Abilities.Spirits.LightSpirit.Orb.ChargeTime");
-        this.duration = SpiritModule.getConfig().getLong("Abilities.Spirits.LightSpirit.Orb.Duration");
-        this.stageTime = SpiritModule.getConfig().getLong("Abilities.Spirits.LightSpirit.Orb.WarmUpTime");
-        this.damage = SpiritModule.getConfig().getDouble("Abilities.Spirits.LightSpirit.Orb.Damage");
-        this.plantRange = SpiritModule.getConfig().getInt("Abilities.Spirits.LightSpirit.Orb.PlaceRange");
-        this.detonateRange = SpiritModule.getConfig().getInt("Abilities.Spirits.LightSpirit.Orb.DetonateRange");
-        this.effectRange = SpiritModule.getConfig().getInt("Abilities.Spirits.LightSpirit.Orb.EffectRange");
-        this.blindDuration = SpiritModule.getConfig().getInt("Abilities.Spirits.LightSpirit.Orb.BlindnessDuration");
-        this.nauseaDuration = SpiritModule.getConfig().getInt("Abilities.Spirits.LightSpirit.Orb.NauseaDuration");
-        this.potionAmp = Math.clamp(SpiritModule.getConfig().getInt("Abilities.Spirits.LightSpirit.Orb.PotionPower"), 0, 5);
-        this.requireGround = SpiritModule.getConfig().getBoolean("Abilities.Spirits.LightSpirit.Orb.RequireGround");
+        var config = SpiritModule.getConfig();
+        cooldown = Math.clamp(config.getLong(PATH + "Cooldown", 4500), 0, 120000);
+        chargeTime = Math.clamp(config.getLong(PATH + "ChargeTime", 2000), 0, 60000);
+        duration = Math.clamp(config.getLong(PATH + "Duration", 2500), 0, 60000);
+        warmUpTime = Math.clamp(config.getLong(PATH + "WarmUpTime", 500), 0, 60000);
+        damage = setting(config.getDouble(PATH + "Damage", 4), 0, 200, 4);
+        plantRange = Math.clamp(config.getInt(PATH + "PlaceRange", 16), 1, 48);
+        detonateRange = setting(config.getDouble(PATH + "DetonateRange", 2), 0, 12, 2);
+        effectRange = setting(config.getDouble(PATH + "EffectRange", 3), 0, 16, 3);
+        blindDuration = Math.clamp(config.getInt(PATH + "BlindnessDuration", 60), 0, 1200);
+        nauseaDuration = Math.clamp(config.getInt(PATH + "NauseaDuration", 220), 0, 1200);
+        potionAmp = Math.clamp(config.getInt(PATH + "PotionPower", 2), 0, 5);
+        requireGround = config.getBoolean(PATH + "RequireGround", false);
+    }
 
-        this.registerOrbLoc = true;
-        this.registerStageTimer = true;
+    private static double setting(double value, double min, double max, double fallback) {
+        return Double.isFinite(value) ? Math.clamp(value, min, max) : fallback;
     }
 
     @Override
     public void progress() {
         if (!player.isOnline() || player.isDead() || !bPlayer.canBendIgnoreBindsCooldowns(this)) { remove(); return; }
-        long now = System.currentTimeMillis();
+        long tick = getRunningTicks();
         if (targetLoc == null) {
-            double charge = Math.clamp((now - getStartTime()) / (double) Math.max(1, chargeTime), 0, 1);
+            double charge = Math.clamp(tick * 50.0 / Math.max(1, chargeTime), 0, 1);
             Location eye = player.getEyeLocation();
+            if (GeneralMethods.isRegionProtectedFromBuild(this, eye)) { remove(); return; }
             if (player.isSneaking()) {
-                render(eye.clone().add(eye.getDirection().multiply(3)), charge);
+                Location preview = eye.clone().add(eye.getDirection().multiply(.7));
+                if (!GeneralMethods.isRegionProtectedFromBuild(this, preview) && clear(eye, preview)) render(preview, charge);
+                else clearDisplays();
                 return;
             }
             if (charge < 1) { remove(); return; }
             Location point = eye.clone();
-            for (double d = .25; d <= Math.min(48, plantRange); d += .25) {
+            for (double d = .25; d <= plantRange; d += .25) {
                 Location next = eye.clone().add(eye.getDirection().multiply(d));
-                if (!next.getBlock().isPassable() || GeneralMethods.isRegionProtectedFromBuild(this, next)) break;
+                if (!next.getBlock().isPassable() || GeneralMethods.isRegionProtectedFromBuild(this, next)
+                        || !clear(point, next)) break;
                 point = next;
-
+                if (!targets(point, 1).isEmpty()) break;
             }
             if (requireGround) {
-                boolean groundNearby = false;
-                for (int x = -2; x <= 2 && !groundNearby; x++) {
-                    for (int y = -2; y <= 2 && !groundNearby; y++) {
-                        for (int z = -2; z <= 2; z++) {
-                            Block block = point.getBlock().getRelative(x, y, z);
-                            if (block.getType().isSolid() && block.getLocation().add(.5, .5, .5).distanceSquared(point) <= 4) {
-                                groundNearby = true;
-                                break;
-                            }
-                        }
-                    }
+                Block support = null;
+                for (int step = 0; step <= 3; step++) {
+                    Block block = point.getBlock().getRelative(0, -step, 0);
+                    if (block.getType().isSolid()) { support = block; break; }
                 }
-                if (!groundNearby) { remove(); return; }
-                Location adjusted = point.clone().add(eye.getDirection().multiply(1.3));
-                if (!adjusted.getBlock().isPassable()) adjusted.add(0, 1, 0);
-                Vector offset = adjusted.toVector().subtract(point.toVector());
-                if (offset.lengthSquared() > .000001 && point.getWorld().rayTraceBlocks(point, offset, offset.length(),
-                        org.bukkit.FluidCollisionMode.NEVER, true) != null) { remove(); return; }
+                if (support == null) { remove(); return; }
+                Location adjusted = point.clone();
+                adjusted.setY(support.getY() + 1.35);
+                if (!adjusted.getBlock().isPassable() || !clear(point, adjusted)
+                        || GeneralMethods.isRegionProtectedFromBuild(this, adjusted)) { remove(); return; }
                 point = adjusted;
             }
             if (point.distanceSquared(eye) < .25 || GeneralMethods.isRegionProtectedFromBuild(this, point)) { remove(); return; }
             if (!com.projectsevenhavens.ability.util.Stamina.spend(this, false)) { remove(); return; }
             targetLoc = point;
-            stageTimer = now;
+            plantedAt = tick;
             bPlayer.addCooldown(this);
         }
-        if (!targetLoc.getWorld().equals(player.getWorld()) || GeneralMethods.isRegionProtectedFromBuild(this, targetLoc)) { remove(); return; }
+
+        if (targetLoc.getWorld() != player.getWorld() || GeneralMethods.isRegionProtectedFromBuild(this, targetLoc)) {
+            remove();
+            return;
+        }
         if (burstAge < 0) {
-            long grace = SpiritModule.getConfig().getLong("Abilities.Spirits.LightSpirit.Orb.GraceTime", 3000);
-            if (now - getStartTime() > duration + Math.max(0, grace)) { remove(); return; }
-            render(targetLoc, 1);
-            boolean manual = player.isSneaking() && "Orb".equalsIgnoreCase(bPlayer.getBoundAbilityName());
-            boolean proximity = now - stageTimer >= stageTime && !targets(targetLoc, detonateRange).isEmpty();
-            if (!manual && !proximity) return;
-            burstAge = 0;
+            long plantedMillis = (tick - plantedAt) * 50;
+            if (plantedMillis > duration) { remove(); return; }
+            if (plantedMillis < warmUpTime || targets(targetLoc, detonateRange).isEmpty()) {
+                render(targetLoc, 1);
+                return;
+            }
+            // The first planted tick may trigger if configured with a zero warmup.
+            if (pieces.isEmpty()) render(targetLoc, 1);
             pieces.get(0).remove();
+            burstAge = 0;
             targetLoc.getWorld().playSound(targetLoc, Sound.BLOCK_AMETHYST_BLOCK_CHIME, 1, 1.4f);
         }
-        int expansion = Math.clamp(SpiritModule.getConfig().getInt("Abilities.Spirits.LightSpirit.Orb.ExpansionTicks", 8), 1, 40);
-        double effectRadius = Math.clamp(effectRange, 0, 16);
-        double radius = effectRadius * Math.min(1, (burstAge + 1.0) / expansion);
+
+        int expansion = Math.clamp(SpiritModule.getConfig().getInt(PATH + "ExpansionTicks", 8), 1, 40);
+        double radius = Math.clamp(effectRange, 0, 16) * Math.min(1, (burstAge + 1.0) / expansion);
         render(targetLoc, 1);
         if (burstAge < expansion) {
-            if (burstAge == 0) for (LivingEntity living : targets(targetLoc, effectRadius)) {
+            for (LivingEntity living : targets(targetLoc, radius)) {
                 if (hit.size() >= 128 || AirShield.blocksAttack(this, living.getEyeLocation()) || !hit.add(living.getUniqueId())) continue;
-                DamageHandler.damageEntity(living, damage, this);
-                living.addPotionEffect(new PotionEffect(PotionEffectType.BLINDNESS, blindDuration, potionAmp));
-                living.addPotionEffect(new PotionEffect(PotionEffectType.NAUSEA, nauseaDuration, potionAmp));
-                living.getWorld().playSound(living.getLocation(), Sound.BLOCK_PORTAL_TRAVEL, .5f, 2f);
+                double beforeHealth = living.getHealth();
+                double beforeAbsorption = living.getAbsorptionAmount();
+                DamageHandler.damageEntity(living, Math.max(0, damage), this);
+                if (living.isDead() || living.getHealth() >= beforeHealth && living.getAbsorptionAmount() >= beforeAbsorption) continue;
+                if (blindDuration > 0) living.addPotionEffect(new PotionEffect(PotionEffectType.BLINDNESS, blindDuration, potionAmp));
+                if (nauseaDuration > 0) living.addPotionEffect(new PotionEffect(PotionEffectType.NAUSEA, nauseaDuration, potionAmp));
             }
             for (int i = 0; i < 32; i++) {
                 double y = 1 - 2 * (i + .5) / 32, angle = i * 2.3999632297, r = Math.sqrt(1-y*y);
                 Location at = targetLoc.clone().add(radius*r*Math.cos(angle),radius*y,radius*r*Math.sin(angle));
-                at.getWorld().spawnParticle(Particle.END_ROD, at, 1, .03,.03,.03,0);
+                if (!GeneralMethods.isRegionProtectedFromBuild(this, at))
+                    at.getWorld().spawnParticle(Particle.END_ROD, at, 1, .03,.03,.03,0);
             }
         }
         if (++burstAge >= Math.max(16, expansion)) remove();
+    }
+
+    private static boolean clear(Location from, Location to) {
+        Vector ray = to.toVector().subtract(from.toVector());
+        double distance = ray.length();
+        return distance <= .05 || from.getWorld().rayTraceBlocks(from, ray.normalize(), distance - .05,
+                org.bukkit.FluidCollisionMode.NEVER, true) == null;
     }
 
     private int burstAge = -1;
@@ -160,15 +174,21 @@ public class Orb extends LightAbility {
 
     private List<LivingEntity> targets(Location point, double radius) {
         List<LivingEntity> eligible = new ArrayList<>();
+        if (radius <= 0) return eligible;
+        var team = player.getScoreboard().getEntryTeam(player.getName());
         for (Entity entity : point.getWorld().getNearbyEntities(point, radius, radius, radius)) {
-            if (!(entity instanceof LivingEntity living) || living.equals(player) || living.isDead()
-                    || living instanceof org.bukkit.entity.Tameable pet && player.equals(pet.getOwner())
-                    || living instanceof Player p && com.projectsevenhavens.command.Commands.invincible.contains(p.getName())) continue;
+            if (!(entity instanceof LivingEntity living) || living.equals(player) || !living.isValid() || living.isDead()
+                    || living.isInvulnerable() || living instanceof org.bukkit.entity.ArmorStand
+                    || living.hasMetadata("BendingImmunity")
+                    || living instanceof org.bukkit.entity.Tameable pet && player.equals(pet.getOwner())) continue;
+            if (living instanceof Player recipient && (!point.getWorld().getPVP() || !player.canSee(recipient)
+                    || com.projectsevenhavens.command.Commands.invincible.contains(recipient.getName())
+                    || team != null && team.hasEntry(recipient.getName()))) continue;
             Location center = living.getBoundingBox().getCenter().toLocation(point.getWorld());
-            var ray = center.toVector().subtract(point.toVector());
-            if (GeneralMethods.isRegionProtectedFromBuild(this, center)) continue;
-            if (ray.lengthSquared() > .000001 && point.getWorld().rayTraceBlocks(point, ray, ray.length(), org.bukkit.FluidCollisionMode.NEVER, true) != null) continue;
+            if (center.distanceSquared(point) > radius * radius || GeneralMethods.isRegionProtectedFromBuild(this, center)
+                    || !clear(point, center)) continue;
             eligible.add(living);
+            if (eligible.size() >= 128) break;
         }
         return eligible;
     }
@@ -196,10 +216,14 @@ public class Orb extends LightAbility {
         if (burstAge < 0 && getRunningTicks()%6 == 0) center.getWorld().spawnParticle(Particle.END_ROD, center, 2,.16,.16,.16,0);
     }
 
-    @Override
-    public void remove() {
+    private void clearDisplays() {
         pieces.forEach(Entity::remove);
         pieces.clear();
+    }
+
+    @Override
+    public void remove() {
+        clearDisplays();
         super.remove();
     }
     @Override

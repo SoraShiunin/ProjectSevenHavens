@@ -1705,6 +1705,9 @@ stamina:
     Agility:
       Activation: 20.0
       PerSecond: 10.0
+    Agility2:
+      Activation: 4.0
+      PerSecond: 2.0
     AirBlast:
       Activation: 16.0
       PerSecond: 0.0
@@ -1848,6 +1851,9 @@ stamina:
     FireJet:
       Activation: 15.0
       PerSecond: 0.0
+    FireSki:
+      Activation: 15.0
+      PerSecond: 0.0
     FireKick:
       Activation: 24.0
       PerSecond: 0.0
@@ -1866,6 +1872,53 @@ stamina:
     Flight:
       Activation: 25.0
       PerSecond: 40.0
+    HuntStance:
+      Activation: 4.0
+      PerSecond: 1.0
+    PredatorStance:
+      Activation: 4.0
+      PerSecond: 0.0
+    LightBarrier:
+      Activation: 10.0
+      PerSecond: 0.0
+    Mend:
+      Activation: 20.0
+      PerSecond: 0.0
+    Overtake:
+      Activation: 8.0
+      PerSecond: 0.0
+      PerMobPerTick: 0.0075
+    Wish2:
+      Activation: 8.0
+      PerSecond: 0.0
+    EnergyScreech:
+      Activation: 16.0
+      PerSecond: 16.0
+    Lumen:
+      Activation: 5.0
+      PerSecond: 0.0
+    MomentumExchange:
+      Activation: 80.0
+      PerSecond: 0.0
+    FireShots:
+      Activation: 12.0
+      AdditionalShot: 2.0
+      PerSecond: 0.0
+    FireBreath:
+      Activation: 16.0
+      PerSecond: 12.0
+    Float2:
+      Activation: 15.0
+      PerSecond: 5.0
+    MaliceStance:
+      Activation: 20.0
+      PerSecond: 1.0
+    Sap:
+      Activation: 4.0
+      PerSecond: 4.0
+    LightDome:
+      Activation: 12.0
+      PerSecond: 8.0
     Float:
       Activation: 15.0
       PerSecond: 5.0
@@ -2013,6 +2066,15 @@ stamina:
     SinisterAura:
       Activation: 0.0
       PerSecond: 0.0
+    Scale:
+      Activation: 20.0
+      PerSecond: 0.0
+    SelfScale:
+      Activation: 8.0
+      PerSecond: 2.0
+      Jump: 30.0
+      Break: 10.0
+      Synergize: 4.0
     Skyrocket:
       Activation: 24.0
       PerSecond: 6.0

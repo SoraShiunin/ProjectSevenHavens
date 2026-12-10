@@ -32,7 +32,13 @@ final class AbilityHelp {
 
         var config = SpiritModule.getConfig();
         for (String key : keys) {
-            if (config.isSet(key) && config.isString(key)) return config.getString(key, "");
+            if (config.contains(key, true) && config.isString(key)) return config.getString(key, "");
+        }
+        var defaults = config.getDefaults();
+        if (defaults != null) {
+            for (String key : keys) {
+                if (defaults.isString(key)) return defaults.getString(key, "");
+            }
         }
         for (String key : keys) {
             if (config.isString(key)) return config.getString(key, "");

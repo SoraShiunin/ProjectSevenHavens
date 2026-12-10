@@ -59,8 +59,11 @@ public class FireJet extends FireAbility {
 	}
 
 	/** Shares an existing jet or prepares a temporary carrier whose only cost is the combo. */
-	public static FireJet claimCombo(FireAbility combo, double speed, long duration) {
+	boolean canYieldToSki() { return flightStarted && boostOwner == null; }
+
+    public static FireJet claimCombo(FireAbility combo, double speed, long duration) {
 		Player player = combo.getPlayer();
+        if (hasAbility(player, FireSki.class)) return null;
 		FireJet carrier = getAbility(player, FireJet.class);
 		if (carrier != null && carrier.boostOwner != null) return null;
 		Vector velocity = player.getEyeLocation().getDirection().multiply(Math.clamp(speed, 0, 3));
@@ -137,7 +140,7 @@ public class FireJet extends FireAbility {
 		return player.getEyeLocation().getDirection().multiply(Math.clamp(strength, 0, 3));
 	}
 
-	private static boolean canTravel(FireAbility ability, Player player, Vector velocity) {
+	static boolean canTravel(FireAbility ability, Player player, Vector velocity) {
 		Location feet = player.getLocation();
 		if (!Double.isFinite(velocity.lengthSquared()) || velocity.lengthSquared() < .000001
 				|| isWater(feet.getBlock().getBlockData()) || GeneralMethods.isRegionProtectedFromBuild(ability, feet)) return false;

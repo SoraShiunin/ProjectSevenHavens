@@ -85,7 +85,7 @@ public class AvatarState extends AvatarAbility {
 		if (playSound) playAvatarSound(player.getLocation().add(0, 1, 0));
 
 		if (showParticles) {
-			player.getWorld().spawnParticle(Particle.FLASH, player.getLocation().add(0, 0.8, 0), 1);
+			player.getWorld().spawnParticle(Particle.FLASH, player.getLocation().add(0, 0.8, 0), 1, org.bukkit.Color.WHITE);
 
 			for (int i = 0; i < 60; i++) {
 				Particle particle = i % 2 == 0 ? Particle.END_ROD : (darkAvatar ? Particle.WITCH : Particle.FIREWORK);

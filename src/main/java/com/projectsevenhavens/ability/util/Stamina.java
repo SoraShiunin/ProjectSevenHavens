@@ -164,6 +164,7 @@ public final class Stamina {
 
     private static boolean spend(Player player, double cost) {
         if (exhausted(player)) return false;
+        cost *= com.projectsevenhavens.spirit.ability.dark.HuntStance.activeCostMultiplier(player);
         if (cost == 0) {
             return true;
         }
@@ -193,6 +194,31 @@ public final class Stamina {
         return true;
     }
 
+
+    /**
+     * Transfer normal stamina, keeping exhaustion intact and clipping both balances.
+     * Caller supplies action-specific protection and line-of-sight checks.
+     */
+    public static double transfer(Player donor, Player recipient, double offered, double efficiency, double reserve) {
+        if (!Bukkit.isPrimaryThread() || donor == null || recipient == null || donor.getUniqueId().equals(recipient.getUniqueId())
+                || !enabled() || !donor.isOnline() || !recipient.isOnline() || donor.isDead() || recipient.isDead()
+                || donor.getWorld() != recipient.getWorld() || donor.getLocation().distanceSquared(recipient.getLocation()) > 1024
+                || !Double.isFinite(offered) || offered <= 0 || offered > 50
+                || !Double.isFinite(efficiency) || efficiency <= 0 || efficiency > 1
+                || !Double.isFinite(reserve) || reserve < 1 || exhausted(donor)) return 0;
+        double capacity = maximum();
+        double source = remaining(donor), target = remaining(recipient);
+        double cost = Math.min(offered, Math.min(Math.max(0, source - reserve), Math.max(0, capacity - target) / efficiency));
+        if (cost <= 1e-9) return 0;
+        State from = STATES.computeIfAbsent(donor.getUniqueId(), id -> new State());
+        State to = STATES.computeIfAbsent(recipient.getUniqueId(), id -> new State());
+        double gain = cost * efficiency;
+        from.remaining = Math.max(0, source - cost);
+        from.recoverAt = Math.max(from.recoverAt, tick + Math.clamp(ConfigManager.staminaConfig.get().getLong("RegenerationDelayTicks"), 0, Integer.MAX_VALUE));
+        to.remaining = Math.min(capacity, target + gain);
+        return gain;
+    }
+
     public static void tick() {
         tick++;
         if (!enabled()) {
@@ -207,7 +233,7 @@ public final class Stamina {
             if (state == null) continue;
             if (player.isSprinting()) state.recoverAt = Math.max(state.recoverAt, tick + delay);
             if (tick >= state.recoverAt && tick >= state.exhaustedUntil && !player.isDead()) {
-                state.remaining = Math.min(maximum, state.remaining + regeneration);
+                state.remaining = Math.min(maximum, state.remaining + regeneration * com.projectsevenhavens.spirit.ability.dark.HuntStance.activeRegenerationMultiplier(player));
             }
             if (state.remaining >= maximum && tick >= state.exhaustedUntil && tick >= state.recoverAt) {
                 STATES.remove(player.getUniqueId());

@@ -948,6 +948,7 @@ public class OfflineBendingPlayer {
      * @return true If the player knows the element
      */
     public boolean hasElement(@NotNull final Element element) {
+        if (element == Element.GLOBAL) return true;
         if (element == Element.AVATAR) {
             // At the moment we'll allow for both permissions to return true.
             // Later on we can consider deleting the bending.ability.avatarstate option.

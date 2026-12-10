@@ -3,7 +3,6 @@ package com.projectsevenhavens.spirit.ability.light.combo;
 import com.projectsevenhavens.airbending.AirShield;
 
 import java.util.ArrayList;
-import java.util.Random;
 
 import org.bukkit.Particle;
 import org.bukkit.Location;
@@ -12,17 +11,11 @@ import org.bukkit.Sound;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.configuration.file.FileConfiguration;
-import org.bukkit.entity.Allay;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.EntityType;
-import org.bukkit.entity.Fox;
-import org.bukkit.entity.Frog;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Monster;
-import org.bukkit.entity.Parrot;
 import org.bukkit.entity.Player;
-import org.bukkit.entity.Rabbit;
-import org.bukkit.entity.Sheep;
 import org.bukkit.util.Vector;
 
 import com.projectsevenhavens.BendingPlayer;
@@ -39,7 +32,6 @@ import com.projectsevenhavens.spirit.utilities.Methods;
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.LightAbility;
 import com.projectsevenhavens.spirit.ability.api.SpiritAbility;
-import net.md_5.bungee.api.ChatColor;
 
 public class Awakening extends LightAbility implements ComboAbility {
 	
@@ -55,21 +47,11 @@ public class Awakening extends LightAbility implements ComboAbility {
 	private double damage;
 	private double healAmount;
 	private int attackInterval;
-    private double spawnChance;
-	private double attackChance;
+
 	private boolean enableParticles;
 	
-	private long time;
 	
 	private Location origin;
-	private Location location;
-	private Vector direction;
-	private Entity lightSpirit;
-	static String[] lightSpiritNames = {"Aurora", "Celestia", "Dawn", "Eos", "Helios", "Luna", "Phoebe", "Ra", "Sol", "Sun", "Venus", "Zephyr", "Harmony", "Joy", "Bliss", 
-	"Grace", "Hope", "Faith", "Charity", "Serenity", "Peace", "Love", "Kindness", "Purity", "Radiance", "Virtue", "Bliss", "Euphoria", "Tranquility", "Compassion", "Gentleness", 
-	"Mercy", "Benevolence", "Generosity", "Forgiveness", "Humility", "Patience", "Wisdom", "Courage", "Strength", "Unity", "Friendship", "Honesty", "Integrity", "Loyalty", "Respect",
-	 "Dignity", "Empathy"};
-	Random rand = new Random();
 	
 	private Material[] plants = new Material[] {
     		Material.SHORT_GRASS, Material.FERN, Material.TALL_GRASS, Material.LARGE_FERN, Material.DANDELION, Material.POPPY, 
@@ -88,12 +70,11 @@ public class Awakening extends LightAbility implements ComboAbility {
 		duration = config.getLong(path + "Duration");
 		healAmount = config.getDouble(path + "HealAmount");
 		damage = config.getDouble(path + "Damage");
-		attackChance = Math.clamp(config.getDouble(path + "AttackChance"), 0, 1);
-        attackInterval = Math.clamp(config.getInt(path + "AttackInterval", 5), 1, 1200);
-        spawnChance = Math.clamp(config.getDouble(path + "SpawnChance", .15), 0, 1);
+
+        int interval = config.getInt(path + "AttackInterval", 20);
+        attackInterval = Math.clamp(interval == 5 ? 20 : interval, 1, 1200);
 		enableParticles = config.getBoolean(path + "EnableParticles");
 		
-		time = System.currentTimeMillis();
 		origin = player.getLocation();
 		
         start();
@@ -127,56 +108,42 @@ public class Awakening extends LightAbility implements ComboAbility {
 			remove();
 			return;
 		}
-		if (System.currentTimeMillis() - time >= Math.min(60000, duration)) {
-			remove();
-			return;
-		} else {
-			awakenSpirits();
-		}
-	}
-	
-	private void awakenSpirits() {
-		if (GeneralMethods.isRegionProtectedFromBuild(player, "Awakening", origin)) {
-			return;
-		}
-		
-		summonLightSpirits();
-		
-		changeBlocks();
-		
+        if (getRunningTicks() >= Math.clamp(duration / 50, 1, 1200)) closeField();
+        else awakenSpirits();
+        tickBeams();
+        if (closed && beams.isEmpty()) remove();
+    }
+
+    private int plantSample, summonAttempts;
+    private long nextShot;
+
+    private void awakenSpirits() {
+        long age = getRunningTicks();
         entities.removeIf(entity -> !entity.isValid() || entity.isDead());
-        if (getRunningTicks() % attackInterval == 1 % attackInterval) attack();
-	}
-	
-	private void changeBlocks() {
-		for (int i = 1; i < 16; i++) {
-			Location loc = origin.clone();
-			loc.add((rand.nextBoolean() ? 1 : -1) * rand.nextInt((int) radius),
-					(rand.nextBoolean() ? 1 : -1) * rand.nextInt((int) radius),
-					(rand.nextBoolean() ? 1 : -1) * rand.nextInt((int) radius));
-			
-			Block block = loc.getBlock().getRelative(BlockFace.UP);
-			
-			if (block.getType() != Material.AIR) {
-				if (GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())) {
-					continue;
-				}
-				
-				Methods.spawnParticle(Particle.END_ROD, origin, 1, radius, 0F, radius, 0.05F);
-				
-				if (GeneralMethods.isSolid(block)) {
-					// final TempBlock temp = new TempBlock(block, Material.BARRIER);
-					
-					if (enableParticles) {
-						Methods.displaySpellInstantParticle(block.getLocation().add(0, 1, 0), 3, 0.2F, 0.2F, 0.2F, 0.2F);
-					}
-					
-				//	tempBlocks.add(temp);
-				}
-				
-                if (java.util.Arrays.asList(plants).contains(block.getType())) clearPlant(block);
-            }
+        if (age % 4 == 1) summonLightSpirit();
+        changeBlocks();
+        if (age >= nextShot && attack()) nextShot = age + attackInterval;
+    }
+
+    private void changeBlocks() {
+        int r = (int) radius, width = 2 * r + 1, total = width * width * width;
+        for (int n = 0; n < 16 && plantSample < total && tempBlocks.size() < 64; n++) {
+            int i = (plantSample++ * 127 + total / 2) % total;
+            int x = i % width - r, y = i / width % width - r, z = i / (width * width) - r;
+            if (x*x + y*y + z*z > r*r) continue;
+            Block block = origin.getBlock().getRelative(x, y + 1, z);
+            if (java.util.Arrays.asList(plants).contains(block.getType()) && plantAllowed(block)) clearPlant(block);
         }
+    }
+
+    private boolean plantAllowed(Block block) {
+        Location center = block.getLocation().add(.5, .5, .5);
+        if (TempBlock.isTempBlock(block) || GeneralMethods.isRegionProtectedFromBuild(this, center)) return false;
+        Location eye = origin.clone().add(0, 1.6, 0);
+        Vector delta = center.toVector().subtract(eye.toVector());
+        if (delta.lengthSquared() < .000001) return true;
+        var hit = eye.getWorld().rayTraceBlocks(eye, delta, delta.length(), org.bukkit.FluidCollisionMode.NEVER, true);
+        return hit == null || block.equals(hit.getHitBlock());
     }
 
     private void clearPlant(Block block) {
@@ -184,8 +151,7 @@ public class Awakening extends LightAbility implements ComboAbility {
         if (block.getBlockData() instanceof org.bukkit.block.data.Bisected part) {
             Block other = block.getRelative(part.getHalf() == org.bukkit.block.data.Bisected.Half.TOP
                     ? BlockFace.DOWN : BlockFace.UP);
-            if (other.getType() != block.getType() || TempBlock.isTempBlock(other)
-                    || GeneralMethods.isRegionProtectedFromBuild(this, other.getLocation()) || tempBlocks.size() > 62) return;
+            if (other.getType() != block.getType() || !plantAllowed(other) || tempBlocks.size() > 62) return;
             TempBlock first = new TempBlock(block, Material.AIR);
             TempBlock second = new TempBlock(other, Material.AIR);
             first.addAttachedBlock(second);
@@ -194,133 +160,146 @@ public class Awakening extends LightAbility implements ComboAbility {
         } else {
             tempBlocks.add(new TempBlock(block, Material.AIR));
         }
-        Methods.displaySpellInstantParticle(block.getLocation().add(0, .5, 0), 3, .2F, .2F, .2F, .2F);
+        if (enableParticles) Methods.displaySpellInstantParticle(block.getLocation().add(0, .5, 0), 3, .2F, .2F, .2F, .2F);
     }
-	private void summonLightSpirits() {
-		if (entities.size() < Math.clamp(config.getInt(path + "MaxSummons", 16), 1, 16) && rand.nextDouble() < spawnChance) {
-			Location loc = origin.clone();
-			loc.add((rand.nextBoolean() ? 1 : -1) * rand.nextInt((int) radius),
-					(rand.nextBoolean() ? 1 : -1) * rand.nextInt((int) radius),
-					(rand.nextBoolean() ? 1 : -1) * rand.nextInt((int) radius));
-			
-			if (loc.getBlock().getType() == Material.AIR) {
-				if (GeneralMethods.isRegionProtectedFromBuild(this, loc)) {
-					return;
-				}
-				if (Math.random() < 0.35) {
-					lightSpirit = player.getWorld().spawnEntity(loc, EntityType.ALLAY);
-				}
-				else if (Math.random() < 0.10) {
-					lightSpirit = player.getWorld().spawnEntity(loc, EntityType.FOX);
-				}
-				else if (Math.random() < 0.10) {
-					lightSpirit = player.getWorld().spawnEntity(loc, EntityType.RABBIT);
-				}
-				else if (Math.random() < 0.10) {
-					lightSpirit = player.getWorld().spawnEntity(loc, EntityType.FROG);
-				}
-				else if (Math.random() < 0.05) {
-					lightSpirit = player.getWorld().spawnEntity(loc, EntityType.SHEEP);
-				}
-				else if (Math.random() < 0.05) {
-					lightSpirit = player.getWorld().spawnEntity(loc, EntityType.PARROT);
-				}
-				else {
-					lightSpirit = player.getWorld().spawnEntity(loc, EntityType.ALLAY);
-				}
-				
-				lightSpirit.setCustomName(ChatColor.YELLOW + "" + ChatColor.BOLD + lightSpiritNames[rand.nextInt(lightSpiritNames.length)]);
-				lightSpirit.setInvulnerable(true);
-                lightSpirit.setPersistent(false);
-				lightSpirit.setGlowing(true);
-				
-				player.getWorld().playSound(loc, Sound.ENTITY_ENDERMAN_TELEPORT, 1F, 2F);
-				
-				Methods.spawnParticle(Particle.ENCHANT, loc, 10, 0.2F, 0.2F, 0.2F, 0.2F);
-				
-				entities.add(lightSpirit);
-			}
-		}
-	}
-	
-    private void attack() {
-        var nearby = origin.getWorld().getNearbyEntities(origin, radius, radius, radius);
-        int shots = 0;
-        for (Entity spirit : entities) {
-            if (rand.nextDouble() >= attackChance) continue;
-            for (Entity entity : nearby) {
-                if (!(entity instanceof LivingEntity living) || isSummonForm(entity)
-                        || !Methods.canTargetOpponent(player, living, this)) continue;
-                if (living instanceof Player recipient) {
-                    BendingPlayer profile = BendingPlayer.getBendingPlayer(recipient);
-                    if (profile == null || !profile.hasElement(com.projectsevenhavens.spirit.SpiritElement.DARK)) continue;
-                }
-                if (shots++ >= 32) return;
-                beam(spirit, living);
-                if (living instanceof Monster && rand.nextDouble() < attackChance && shots++ < 32) beam(spirit, living);
+    private static final EntityType[] SPIRIT_FORMS = {EntityType.ALLAY, EntityType.ALLAY, EntityType.FOX,
+            EntityType.ALLAY, EntityType.RABBIT, EntityType.FROG, EntityType.ALLAY, EntityType.SHEEP, EntityType.PARROT};
+
+    private static Location summonPosition(Location origin, double radius, int attempt) {
+        double angle = attempt * 2.3999632297;
+        return origin.clone().add(Math.cos(angle) * radius * .55, 1, Math.sin(angle) * radius * .55);
+    }
+
+    private void summonLightSpirit() {
+        int limit = Math.clamp(config.getInt(path + "MaxSummons", 16), 1, 16);
+        if (entities.size() >= limit || summonAttempts >= limit * 4) return;
+        int attempt = summonAttempts++;
+        Location at = summonPosition(origin, radius, attempt);
+        Location start = origin.clone().add(0, 1, 0);
+        Vector delta = at.toVector().subtract(start.toVector());
+        if (!at.getBlock().isPassable() || at.getBlock().isLiquid() || GeneralMethods.isRegionProtectedFromBuild(this, at)
+                || at.getWorld().rayTraceBlocks(start, delta, delta.length(), org.bukkit.FluidCollisionMode.NEVER, true) != null) return;
+        var type = SPIRIT_FORMS[attempt % SPIRIT_FORMS.length].getEntityClass().asSubclass(org.bukkit.entity.Mob.class);
+        var spirit = at.getWorld().spawn(at, type, mob -> {
+            mob.setAI(false);
+            mob.setGravity(false);
+            mob.setCollidable(false);
+            mob.setSilent(true);
+            mob.setInvulnerable(true);
+            mob.setPersistent(false);
+            mob.setGlowing(true);
+        });
+        if (!spirit.isValid()) return;
+        entities.add(spirit);
+        if (enableParticles) Methods.spawnParticle(Particle.ENCHANT, at, 10, .2, .2, .2, .2);
+        at.getWorld().playSound(at, Sound.ENTITY_ENDERMAN_TELEPORT, .5f, 2f);
+    }
+
+    private record Beam(Location tip, Vector direction, double remaining) {}
+    private final java.util.List<Beam> beams = new ArrayList<>();
+    private boolean closed;
+    private int shooter;
+
+    private static Location center(LivingEntity entity) {
+        return entity.getBoundingBox().getCenter().toLocation(entity.getWorld());
+    }
+
+    private boolean dark(LivingEntity living) {
+        if (living instanceof Player recipient) {
+            if (recipient.hasMetadata("NPC")) return false;
+            BendingPlayer profile = BendingPlayer.getBendingPlayer(recipient);
+            return profile != null && profile.hasElement(com.projectsevenhavens.spirit.SpiritElement.DARK);
+        }
+        return living instanceof Monster || switch (living.getType().name()) {
+            case "SLIME", "MAGMA_CUBE", "GHAST", "PHANTOM", "HOGLIN", "ZOGLIN",
+                    "SHULKER", "ENDER_DRAGON", "CREAKING" -> true;
+            default -> false;
+        };
+    }
+
+    private boolean attack() {
+        if (entities.isEmpty() || beams.size() >= 32) return false;
+        Entity spirit = entities.get(Math.floorMod(shooter++, entities.size()));
+        Location at = spirit.getLocation().add(0, .6, 0);
+        if (GeneralMethods.isRegionProtectedFromBuild(this, at)) return false;
+        double best = radius * radius;
+        Vector aim = null;
+        for (Entity entity : at.getWorld().getNearbyEntities(at, radius, radius, radius)) {
+            if (!(entity instanceof LivingEntity living) || !dark(living)
+                    || !Methods.canTargetOpponent(player, living, this)) continue;
+            Location position = center(living);
+            Vector delta = position.toVector().subtract(at.toVector());
+            double distance = delta.lengthSquared();
+            if (distance <= .000001 || distance > best || GeneralMethods.isRegionProtectedFromBuild(this, position)
+                    || at.getWorld().rayTraceBlocks(at, delta, Math.sqrt(distance), org.bukkit.FluidCollisionMode.NEVER, true) != null) continue;
+            best = distance;
+            aim = delta.normalize();
+        }
+        if (aim == null) return false;
+        beams.add(new Beam(at, aim, radius * 2));
+        return true;
+    }
+
+    private void tickBeams() {
+        for (int i = beams.size() - 1; i >= 0; i--) {
+            Beam beam = beams.get(i);
+            double distance = Math.min(.6, beam.remaining());
+            Location at = beam.tip();
+            Location end = at.clone().add(beam.direction().clone().multiply(distance));
+            if (GeneralMethods.isRegionProtectedFromBuild(this, end) || AirShield.blocksAttack(this, at, end)) {
+                beams.remove(i);
+                continue;
+            }
+            var hit = at.getWorld().rayTrace(at, beam.direction(), distance, org.bukkit.FluidCollisionMode.NEVER, true, .18,
+                    entity -> entity instanceof LivingEntity && entity != player && !entity.isDead() && !entities.contains(entity));
+            if (hit != null) {
+                Location point = hit.getHitPosition().toLocation(at.getWorld());
+                if (hit.getHitEntity() instanceof LivingEntity living && !GeneralMethods.isRegionProtectedFromBuild(this, point)
+                        && !GeneralMethods.isRegionProtectedFromBuild(this, living.getLocation())) impact(living);
+                beams.remove(i);
+            } else if (beam.remaining() <= distance) beams.remove(i);
+            else {
+                if (enableParticles) Methods.spawnParticle(Particle.ENCHANTED_HIT, end, 3);
+                beams.set(i, new Beam(end, beam.direction(), beam.remaining() - distance));
             }
         }
     }
 
-    private static boolean isSummonForm(Entity entity) {
-        return entity instanceof Allay || entity instanceof Fox || entity instanceof Rabbit
-                || entity instanceof Frog || entity instanceof Sheep || entity instanceof Parrot;
+    private void impact(LivingEntity living) {
+        if (living instanceof Player recipient) {
+            if (recipient.hasMetadata("NPC") || Commands.invincible.contains(recipient.getName())) return;
+            BendingPlayer profile = BendingPlayer.getBendingPlayer(recipient);
+            if (profile != null && profile.hasElement(com.projectsevenhavens.spirit.SpiritElement.LIGHT)) {
+                var max = recipient.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH);
+                if (max == null || !Double.isFinite(healAmount) || healAmount <= 0) return;
+                var event = new org.bukkit.event.entity.EntityRegainHealthEvent(recipient, healAmount,
+                        org.bukkit.event.entity.EntityRegainHealthEvent.RegainReason.CUSTOM);
+                org.bukkit.Bukkit.getPluginManager().callEvent(event);
+                if (!event.isCancelled() && Double.isFinite(event.getAmount()) && event.getAmount() > 0 && !recipient.isDead())
+                    recipient.setHealth(Math.min(max.getValue(), recipient.getHealth() + event.getAmount()));
+                return;
+            }
+        }
+        if (dark(living) && Double.isFinite(damage) && damage > 0 && Methods.canTargetOpponent(player, living, this))
+            DamageHandler.damageEntity(living, damage, this);
     }
-	private void beam(Entity spirit, Entity target) {
-		Location point = spirit.getLocation().add(0, 1, 0);
-		Location end = target.getLocation().add(0, 1, 0);
-		Vector delta = end.toVector().subtract(point.toVector());
-		double distance = delta.length();
-		if (distance < .001) return;
-		Vector step = delta.normalize();
-		java.util.Set<java.util.UUID> touched = new java.util.HashSet<>();
-		point.getWorld().playSound(point, Sound.BLOCK_BEACON_DEACTIVATE, .5F, 1F);
-		for (double travelled = 0; travelled < distance; travelled++) {
-			double length = Math.min(1, distance - travelled);
-			if (point.getWorld().rayTraceBlocks(point, step, length, org.bukkit.FluidCollisionMode.NEVER, true) != null) break;
-			point.add(step.clone().multiply(length));
-			if (GeneralMethods.isRegionProtectedFromBuild(this, point) || AirShield.blocksAttack(this, point)) break;
-			Methods.spawnParticle(Particle.ENCHANTED_HIT, point, 5);
-			for (Entity hit : GeneralMethods.getEntitiesAroundPoint(point, 1.5)) {
-				if (!(hit instanceof LivingEntity living) || hit.equals(player) || hit.isDead()
-						|| hit instanceof Allay || hit instanceof Fox || hit instanceof Rabbit || hit instanceof Frog
-						|| hit instanceof Sheep || hit instanceof Parrot || !touched.add(hit.getUniqueId())
-						|| GeneralMethods.isRegionProtectedFromBuild(this, hit.getLocation())) continue;
-				if (living instanceof Player recipient) {
-					if (Commands.invincible.contains(recipient.getName())) continue;
-					BendingPlayer profile = BendingPlayer.getBendingPlayer(recipient);
-					if (profile == null) continue;
-					if (profile.hasElement(com.projectsevenhavens.spirit.SpiritElement.LIGHT)) {
-						double maximum = recipient.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH).getValue();
-						recipient.setHealth(Math.min(maximum, recipient.getHealth() + Math.max(0, healAmount)));
-						Methods.spawnParticle(Particle.HEART, recipient.getEyeLocation(), 1);
-						continue;
-					}
-					if (!profile.hasElement(com.projectsevenhavens.spirit.SpiritElement.DARK)) continue;
-				}
-                if (Methods.canTargetOpponent(player, living, this))
-				    DamageHandler.damageEntity(living, living instanceof Monster ? 1 + damage * 3 : damage, this);
-			}
-		}
-	}
 
-	@Override
-	public void remove() {
-		super.remove();
-		
-		for (TempBlock temp : tempBlocks) {
-			if(TempBlock.isTempBlock(temp.getBlock())) {
-				temp.revertBlock();
-			}
-		}
-		
-		for (Entity entity : entities) {
-			Methods.displaySpellInstantParticle(entity.getLocation().add(0, 1, 0), 10, 0.2F, 0.2F, 0.2F, 0.2F);
-			Methods.spawnParticle(Particle.ENCHANT, entity.getLocation(), 20, 0.2F, 0.2F, 0.2F, 0.2F);
-			entity.getWorld().playSound(entity.getLocation(), Sound.ENTITY_ENDERMAN_TELEPORT, 0.5F, 0.5F);
-			entity.remove();
-		}
-	}
+    private void closeField() {
+        if (closed) return;
+        closed = true;
+        for (TempBlock temp : tempBlocks) {
+            if (TempBlock.get(temp.getBlock()) == temp) temp.revertBlock();
+        }
+        tempBlocks.clear();
+        for (Entity entity : entities) entity.remove();
+        entities.clear();
+    }
+
+    @Override public void remove() {
+        closeField();
+        beams.clear();
+        super.remove();
+    }
 
 	@Override
 	public Object createNewComboInstance(Player player) {

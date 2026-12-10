@@ -1,0 +1,237 @@
+package com.projectsevenhavens.spirit.ability.light;
+
+import org.bukkit.Particle;
+import org.bukkit.Location;
+import org.bukkit.Sound;
+import org.bukkit.attribute.Attribute;
+import org.bukkit.configuration.file.FileConfiguration;
+import org.bukkit.entity.BlockDisplay;
+import org.bukkit.Material;
+import org.bukkit.util.Transformation;
+import org.joml.Quaternionf;
+import org.joml.Vector3f;
+import org.bukkit.entity.Player;
+import org.bukkit.potion.PotionEffect;
+import org.bukkit.potion.PotionEffectType;
+import com.projectsevenhavens.GeneralMethods;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import com.projectsevenhavens.spirit.utilities.Methods;
+import com.projectsevenhavens.spirit.SpiritElement;
+import com.projectsevenhavens.spirit.SpiritModule;
+import com.projectsevenhavens.spirit.ability.api.LightAbility;
+import com.projectsevenhavens.spirit.ability.api.SpiritAbility;
+
+public final class Wish2 extends LightAbility {
+
+	private String path() { return "Abilities.Spirits.LightSpirit." + getName() + "."; }
+	FileConfiguration config = SpiritModule.getConfig();
+
+	private long cooldown;
+	private long chargeTime;
+	private long waitDuration;
+
+
+    private final List<BlockDisplay> fragments = new ArrayList<>();
+    private long releaseTick = -1;
+    private Location releaseOrigin;
+	private double absorptionHealthRatio;
+	private int healthBoostDuration;
+	private int healthBoostPower;
+	private int regenerationDuration;
+	private int regenerationPower;
+	private long wishDuration;
+
+	public Wish2(Player player) {
+		super(player);
+
+		if (bPlayer == null || hasAbility(player, getClass()) || !bPlayer.canBend(this)) {
+			return;
+		}
+
+		cooldown = config.getLong(path() + "Cooldown", 10000);
+		chargeTime = config.getLong(path() + "ChargeTime", 1500);
+		waitDuration = config.getLong(path() + "WaitDuration", 6000);
+		absorptionHealthRatio = config.getDouble(path() + "AbsorptionHealthRatio", .325);
+		healthBoostDuration = config.getInt(path() + "HealthBoostDuration", 600);
+		healthBoostPower = config.getInt(path() + "HealthBoostPower", 9);
+		regenerationDuration = config.getInt(path() + "RegenerationDuration", 50);
+		regenerationPower = config.getInt(path() + "RegenerationPower", 5);
+		wishDuration = config.getLong(path() + "WishDuration", 600);
+
+
+
+		player.getWorld().playSound(player.getLocation(), Sound.BLOCK_PORTAL_AMBIENT, 0.5F, 1F);
+
+		start(false);
+	}
+
+	@Override
+	public long getCooldown() {
+		return cooldown;
+	}
+
+	@Override
+	public Location getLocation() {
+		return player == null ? null : player.getLocation();
+	}
+
+	@Override
+	public String getName() {
+		return "Wish2";
+	}
+
+	@Override
+	public boolean isSneakAbility() {
+		return true;
+	}
+
+	@Override
+	public void progress() {
+        if (!player.isOnline() || player.isDead()) {
+            remove();
+            return;
+        }
+        long age = getRunningTicks();
+        if (releaseTick < 0) {
+            if (GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation()) || age > 1200) {
+                remove();
+                return;
+            }
+            if (player.isSneaking()) {
+                double charge = Math.min(1, age * 50.0 / Math.max(1, chargeTime));
+                drawFragments(player.getLocation().add(0, .7, 0), charge, age, false);
+                if (charge == 1 && age % 5 == 0)
+                    Methods.spawnParticle(Particle.END_ROD, player.getLocation().add(0, .7, 0), 2, .15F, .15F, .15F, 0);
+                return;
+            }
+            if (age * 50 < chargeTime) {
+                remove();
+                return;
+            }
+            if (!com.projectsevenhavens.ability.util.Stamina.spend(this, false)) {
+                remove();
+                return;
+            }
+            releaseTick = age;
+            releaseOrigin = player.getLocation().add(0, .7, 0);
+            bPlayer.addCooldown(this);
+            drawFragments(releaseOrigin, 1, age, true);
+            player.getWorld().playSound(releaseOrigin, Sound.BLOCK_PORTAL_AMBIENT, .5F, 1F);
+
+        }
+        if (age - releaseTick >= 6 && !fragments.isEmpty()) {
+            clearFragments();
+            for (int i = 0; i < 8; i++) {
+                double angle = i * Math.PI / 4;
+                Location point = releaseOrigin.clone().add(Math.cos(angle) * .5, 2.4, Math.sin(angle) * .5);
+                Methods.spawnParticle(Particle.END_ROD, point, 2, .1F, 1.5F, .1F, 0);
+            }
+        }
+        if ((age - releaseTick) * 50 >= Math.min(60000, Math.max(0, waitDuration))) {
+            if (!GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) grantWish();
+            remove();
+        }
+    }
+
+    private void drawFragments(Location center, double progress, long age, boolean released) {
+        for (int i = 0; i < 8; i++) {
+            double angle = i * Math.PI / 4 + (released ? 0 : age * .045);
+            double radius = released ? .5 : 1.15 - .87 * progress;
+            double y = released ? 3 : .22 * Math.sin(angle * 2) * (1 - progress);
+            Location point = center.clone().add(Math.cos(angle) * radius, y, Math.sin(angle) * radius);
+            point.setYaw(0);
+            point.setPitch(0);
+            if (fragments.size() <= i) {
+                BlockDisplay fragment = point.getWorld().spawn(point, BlockDisplay.class);
+                fragment.setBlock(Material.PEARLESCENT_FROGLIGHT.createBlockData());
+                fragment.setPersistent(false);
+                fragments.add(fragment);
+            }
+            BlockDisplay fragment = fragments.get(i);
+            fragment.teleport(point);
+            float width = released ? .065F : .12F;
+            float height = released ? 6 : .12F;
+            fragment.setTransformation(new Transformation(new Vector3f(-width / 2, -height / 2, -width / 2),
+                    new Quaternionf().rotateY((float) angle), new Vector3f(width, height, width), new Quaternionf()));
+        }
+    }
+
+    private void grantWish() {
+        Location center = player.getLocation();
+        player.getWorld().playSound(center, Sound.ENTITY_PLAYER_LEVELUP, .5F, 1F);
+        {
+            double healing = config.getDouble(path() + "Healing", 4);
+            var maximum = player.getAttribute(Attribute.MAX_HEALTH);
+            if (maximum != null && Double.isFinite(healing) && healing > 0) {
+                var event = new org.bukkit.event.entity.EntityRegainHealthEvent(player, healing,
+                        org.bukkit.event.entity.EntityRegainHealthEvent.RegainReason.CUSTOM);
+                org.bukkit.Bukkit.getPluginManager().callEvent(event);
+                if (!event.isCancelled() && Double.isFinite(event.getAmount()) && event.getAmount() > 0)
+                    player.setHealth(Math.min(maximum.getValue(), player.getHealth() + event.getAmount()));
+            }
+            grantEffects();
+        }
+        var maxHealth = player.getAttribute(Attribute.MAX_HEALTH);
+        if (maxHealth != null) {
+            double amount = Math.round(maxHealth.getValue() * Math.clamp(absorptionHealthRatio, 0, 1));
+            double existing = player.getAbsorptionAmount();
+            if (amount > existing && player.addPotionEffect(new PotionEffect(PotionEffectType.ABSORPTION,
+                    (int) Math.clamp(wishDuration, 1, 12000), Math.clamp((int) Math.ceil(amount / 4) - 1, 0, 15), true, false))) {
+                player.setAbsorptionAmount(amount);
+            }
+        }
+
+        Methods.spawnParticle(Particle.END_ROD, center.add(0, 1.1, 0), 32, .8F, .8F, .8F, .1F);
+    }
+
+    @Override public String getDescription() { return "Release a wish of light. After a short delay, recover health and gain temporary regeneration, extra maximum health and absorption."; }
+    @Override public String getInstructions() { return "Hold sneak to gather light. Release once charged, then wait for the wish to resolve."; }
+
+    private void grantEffects() {
+        if (healthBoostDuration > 0) player.addPotionEffect(new PotionEffect(PotionEffectType.HEALTH_BOOST,
+                Math.min(12000, healthBoostDuration), Math.clamp(healthBoostPower, 0, 15)));
+        if (regenerationDuration > 0) player.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION,
+                Math.min(12000, regenerationDuration), Math.clamp(regenerationPower, 0, 15)));
+    }
+
+    private void clearFragments() {
+        fragments.forEach(BlockDisplay::remove);
+        fragments.clear();
+    }
+
+    @Override
+    public void remove() {
+        clearFragments();
+        super.remove();
+    }
+    @Override
+    public boolean isEnabled() {
+        return SpiritModule.getConfig().getBoolean(path() + "Enabled", true);
+    }
+
+	@Override
+	public String getAbilityType() {
+		return SpiritAbility.UTILITY;
+	}
+
+	@Override
+	public boolean isExplosiveAbility() {
+		// TODO Auto-generated method stub
+		return false;
+	}
+
+	@Override
+	public boolean isHarmlessAbility() {
+		// TODO Auto-generated method stub
+		return false;
+	}
+
+	@Override
+	public boolean isIgniteAbility() {
+		// TODO Auto-generated method stub
+		return false;
+	}
+}

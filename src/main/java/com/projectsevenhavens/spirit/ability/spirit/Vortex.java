@@ -1,224 +1,147 @@
 package com.projectsevenhavens.spirit.ability.spirit;
 
-import java.util.Random;
+import java.util.Comparator;
 
-import org.bukkit.Particle;
+import org.bukkit.Color;
+import org.bukkit.FluidCollisionMode;
+import org.bukkit.GameMode;
 import org.bukkit.Location;
+import org.bukkit.Particle;
 import org.bukkit.Sound;
+import org.bukkit.entity.ArmorStand;
+import org.bukkit.entity.Display;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
+import org.bukkit.entity.Projectile;
+import org.bukkit.entity.Tameable;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 import org.bukkit.util.Vector;
 
 import com.projectsevenhavens.GeneralMethods;
-
-import com.projectsevenhavens.spirit.utilities.Methods;
+import com.projectsevenhavens.event.AbilityVelocityAffectEntityEvent;
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.SpiritAbility;
+import com.projectsevenhavens.spirit.utilities.Methods;
 
+/** A stationary Wilds gravity well, not an instantaneous velocity reset. */
 public class Vortex extends SpiritAbility {
-	
-	private long cooldown;
-	private double radius;
-	private double pull;
-	private long duration;
-	private int slowPower;
-	private int slowDuration;
-	private long effectDuration;
-	
-	private long time;
-	private double size;
-	private int rotation;
-	
-	private Location origin;
-	private Location location;
-	private Vector pullDirection;
-	Random rand = new Random();
+    private static final String CONFIG = "Abilities.Spirits.Neutral.Vortex.";
+    private static final Particle.DustOptions DUST = new Particle.DustOptions(Color.fromRGB(0x9c82bc), .7f);
+    private Location origin;
+    private long cooldown;
+    private int durationTicks;
+    private double radius;
+    private double pull;
+    private int effectLevel;
+    private int pulseSlowTicks;
 
-	public Vortex(Player player) {
-		super(player);
-
-		if (!bPlayer.canBendIgnoreBinds(this)) {
-			return;
-		}
-
-		if (GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) {
-			return;
-		}
-		
-        boolean enabled = SpiritModule.getConfig().getBoolean("Abilities.Spirits.Neutral.Vortex.Enabled");
-        this.cooldown = SpiritModule.getConfig().getLong("Abilities.Spirits.Neutral.Vortex.Cooldown");
-        this.radius = Math.clamp(SpiritModule.getConfig().getDouble("Abilities.Spirits.Neutral.Vortex.Radius"), 0, 24);
-        this.pull = SpiritModule.getConfig().getDouble("Abilities.Spirits.Neutral.Vortex.Pull");
-        this.duration = SpiritModule.getConfig().getInt("Abilities.Spirits.Neutral.Vortex.Duration");
-        this.slowPower = Math.clamp(SpiritModule.getConfig().getInt("Abilities.Spirits.Neutral.Vortex.EffectAmplifier"), 0, 255);
-        this.effectDuration = SpiritModule.getConfig().getLong("Abilities.Spirits.Neutral.Vortex.EffectDuration");
-		
-		slowDuration = (int) Math.clamp(effectDuration * 20.0, 1, 12000);
-		time = System.currentTimeMillis();
-		origin = player.getLocation();
-		size = radius;
-		
-		
-		
-		
-		
-		if (enabled) {
-			if (player.isSneaking()) {
-			player.getWorld().playSound(player.getLocation(), Sound.BLOCK_BELL_RESONATE, 2F, 2F);
-			player.getWorld().playSound(player.getLocation(), Sound.BLOCK_RESPAWN_ANCHOR_DEPLETE, 2F, 1.5F);
-			start();
-            if (isStarted()) bPlayer.addCooldown(this);
-			}
-		}
-	}
-
-	@Override
-	public long getCooldown() {
-		return cooldown;
-	}
-
-	@Override
-	public Location getLocation() {
-		return location;
-	}
-
-	@Override
-	public String getName() {
-		return "Vortex";
-	}
-
-	@Override
-	public boolean isSneakAbility() {
-		return false;
-	}
-
-	@Override
-	public void progress() {
-		if (!player.isOnline() || player.isDead() || player.getWorld() != origin.getWorld() || GeneralMethods.isRegionProtectedFromBuild(this, origin)) {
-			remove();
-			return;
-		}
-		if (System.currentTimeMillis() > time + duration) {
-			remove();
-			return;
-		} else {
-			Vortex();
-		}
-	}
-	
-	private void Vortex() {
-		rotation++;
-		
-		if (rotation % 3 == 0) {
-            int checked = 0;
-			for (Entity entity : origin.getWorld().getNearbyEntities(origin, radius, radius, radius)) {
-                if (++checked > 128) break;
-				if (entity instanceof LivingEntity living && (entity == player || Methods.canTargetOpponent(player, living, this))) {
-					if (GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation()) /*|| ((entity instanceof Player) && Commands.invincible.contains(((Player) entity).getName()))*/) {
-						continue;
-					}
-					if (GeneralMethods.locationEqualsIgnoreDirection(origin, entity.getLocation())) {
-						continue;
-					}
-					//PullDirection is the direction to pull in :)
-					//pullDirection = GeneralMethods.getDirection(entity.getLocation(), origin);
-					pullDirection = new Vector(0, -Math.clamp(pull * 2, 0, 96), 0);
-                    var event = new com.projectsevenhavens.event.AbilityVelocityAffectEntityEvent(this, entity, pullDirection);
-                    player.getServer().getPluginManager().callEvent(event);
-                    if (event.isCancelled() || event.getVelocity() == null || !Double.isFinite(event.getVelocity().lengthSquared())) continue;
-                    Vector velocity = event.getVelocity();
-                    if (velocity.lengthSquared() > 96 * 96) velocity = velocity.clone().normalize().multiply(96);
-                    entity.setVelocity(velocity);
-					
-					((LivingEntity) entity).addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, slowDuration, slowPower));
-				}
-			}
-		}
-		
-		if (size <= 0) {
-			size = radius;
-			
-			player.getWorld().playSound(origin, Sound.BLOCK_BELL_RESONATE, 2F, 1.5F);
-			
-			if (rand.nextInt(2) == 0) {
-				origin.getWorld().playSound(origin, Sound.BLOCK_BELL_RESONATE, 2F, 1.5F);
-			}
-		} else {
-			size -= 0.3;
-            java.util.Set<java.util.UUID> marked = new java.util.HashSet<>();
-			for (int i = -180; i < 180; i += 90) {
-				double angle = Math.toRadians(i + rotation * 1.5); // Increase the rotation speed for a more pronounced spiral
-		        //double angle = i * 3.141592653589793D / 180.0D;
-		        double x = size * Math.cos(angle /*+ rotation*/);
-		        double z = size * Math.sin(angle /*+ rotation*/);
-		        double y = radius - size;
-		        //Location loc = origin.clone();
-		        Location loc = origin.clone().add(x, -y, z);
-                if (GeneralMethods.isRegionProtectedFromBuild(this, loc)) continue;
-		        //loc.add(x, 0, z);
-                if (GeneralMethods.isRegionProtectedFromBuild(this, loc)) continue;
-		        Methods.spawnParticle(Particle.SMOKE, loc, 3, 0.2F, 2.2F, 0.2F, 0F);
-		        Methods.spawnParticle(Particle.SMOKE, loc, 3, 0.8F, 2.3F, 0.8F, 0F);
-		        Methods.spawnParticle(Particle.ENCHANTED_HIT, loc, 3, 0.1F, 2.1F, 0.1F, 0.1F);
-		    
-	    	}
-			for (int jer = -180; jer < 180; jer += 20) {
-	        	double angle = jer * 3.141592653589793D / 180.0D;
-	        	double x = size * Math.cos(angle + rotation);
-	        	double z = size * Math.sin(angle + rotation);
-	        	Location loc = origin.clone();
-	        	loc.add(x, 0, z);
-                if (GeneralMethods.isRegionProtectedFromBuild(this, loc)) continue;
-			Methods.spawnParticle(Particle.ENCHANTED_HIT, loc, 1, 0.1F, 0.1F, 0.1F, 0.1F);
-			}
-			
-			for (int j = -180; j < 180; j += 20) {
-	        	double angle = Math.toRadians(j + rotation * 5);
-	        	double x = size * Math.cos(angle /*+ rotation*/);
-	        	double z = size * Math.sin(angle /*+ rotation*/);
-	        	double y = radius - size;
-	        	//Location loc = origin.clone();
-	        	//loc.add(x, 0, z);
-	        	Location loc = origin.clone().add(x, -y, z);
-                if (GeneralMethods.isRegionProtectedFromBuild(this, loc)) continue;
-			Methods.spawnParticle(Particle.ENCHANTED_HIT, loc, 3, 0.1F, 2.1F, 0.1F, 0.1F);
-			Methods.spawnParticle(Particle.CURRENT_DOWN, loc, 3, 0.2F, 2.4F, 0.2F, 0.1F);
-	        	
-	        	for (Entity entity : GeneralMethods.getEntitiesAroundPoint(loc, 1.5)) {
-					if (entity instanceof LivingEntity && marked.size() < 128) {
-						if (GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation())) {
-							continue;
-						}
-                        if (!marked.add(entity.getUniqueId())) continue;
-						Methods.spawnParticle(Particle.ENCHANTED_HIT, entity.getLocation(), 5, 0.3F, 0.3F, 0.3F, 0.05F);
-					}
-				}
-	        }
-		}
-	}
-
-
-    @Override
-    public String getAbilityType() {
-        return UTILITY;
+    public Vortex(Player player) {
+        super(player);
+        if (bPlayer == null || !player.isSneaking() || !bPlayer.canBendIgnoreBinds(this)
+                || hasAbility(player, Vortex.class)) return;
+        Location center = player.getLocation();
+        if (GeneralMethods.isRegionProtectedFromBuild(this, center)) return;
+        var cfg = SpiritModule.getConfig();
+        cooldown = Math.max(0, cfg.getLong(CONFIG + "Cooldown", 8500));
+        long duration = cfg.getLong(CONFIG + "Duration", 3600);
+        durationTicks = (int) Math.clamp(Math.ceil(duration / 50d), 1, 1200);
+        radius = Math.clamp(cfg.getDouble(CONFIG + "Radius", 16), 0, 24);
+        // Keep the installed configuration in hundredths of a block per tick; stock 14 now means .14.
+        pull = Math.clamp(cfg.getDouble(CONFIG + "Pull", 14) / 100, 0, 1.5);
+        effectLevel = Math.clamp(cfg.getInt(CONFIG + "EffectAmplifier", 1), 0, 255);
+        long oldDuration = cfg.getLong(CONFIG + "EffectDuration", 1);
+        int stockOrCustomTicks = oldDuration == 1 ? 3 : (int) Math.clamp(oldDuration * 20d, 1, 12000);
+        pulseSlowTicks = Math.clamp(cfg.getInt(CONFIG + "PulseSlowTicks", stockOrCustomTicks), 1, 12000);
+        if (!Double.isFinite(radius) || !Double.isFinite(pull) || radius <= 0) return;
+        origin = center;
+        start();
+        if (!isStarted() || isRemoved()) return;
+        bPlayer.addCooldown(this);
+        origin.getWorld().playSound(origin, Sound.BLOCK_BELL_RESONATE, .6f, 2f);
     }
 
-    @Override
-    public boolean isExplosiveAbility() {
-        return false;
+    @Override public boolean consumesSustainedStamina() { return isStarted() && !isRemoved(); }
+
+    @Override public void progress() {
+        long age = getRunningTicks();
+        if (origin == null || !player.isOnline() || player.isDead() || player.getWorld() != origin.getWorld()
+                || age >= durationTicks || !bPlayer.canBendIgnoreBindsCooldowns(this)
+                || GeneralMethods.isRegionProtectedFromBuild(this, origin)) {
+            remove();
+            return;
+        }
+        if (!GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) pullTargets();
+        if (age % 4 == 0) draw(age);
     }
 
-    @Override
-    public boolean isHarmlessAbility() {
-        return false;
+    private void pullTargets() {
+        var world = origin.getWorld();
+        var from = origin.clone().add(0, 1, 0);
+        var nearby = world.getNearbyEntities(origin, radius, radius, radius).stream()
+                .filter(this::eligible).sorted(Comparator.comparingDouble(e -> e.getLocation().distanceSquared(origin)))
+                .limit(128).toList();
+        for (var entity : nearby) {
+            var center = entity.getBoundingBox().getCenter().toLocation(world);
+            if (center.distanceSquared(origin) >= radius * radius) continue;
+            var direction = center.toVector().subtract(from.toVector());
+            double distance = direction.length();
+            if (distance > 1e-6 && world.rayTraceBlocks(from, direction, distance, FluidCollisionMode.NEVER, true) != null) continue;
+            var proposal = Motion.nextVelocity(entity.getVelocity(), pull);
+            var event = new AbilityVelocityAffectEntityEvent(this, entity, proposal);
+            player.getServer().getPluginManager().callEvent(event);
+            var approved = event.getVelocity();
+            if (event.isCancelled() || approved == null || !Double.isFinite(approved.lengthSquared())) continue;
+            approved = new Vector(Math.clamp(approved.getX(), -4, 4), Math.clamp(approved.getY(), -1.5, 4),
+                    Math.clamp(approved.getZ(), -4, 4));
+            entity.setVelocity(approved);
+            if (entity instanceof LivingEntity living) living.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, pulseSlowTicks, effectLevel));
+        }
     }
 
-    @Override
-    public boolean isIgniteAbility() {
-        return false;
+    static final class Motion {
+        private Motion() {}
+        static Vector nextVelocity(Vector initial, double downward) {
+            return new Vector(initial.getX() * .95, Math.max(-1.5, initial.getY() - downward), initial.getZ() * .95);
+        }
     }
 
+    private boolean eligible(Entity entity) {
+        if (entity.equals(player) || !entity.isValid() || entity.isDead()
+                || entity instanceof Display || entity instanceof ArmorStand
+                || GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation())) return false;
+        if (entity instanceof Player other
+                && (other.getGameMode() == GameMode.CREATIVE || other.getGameMode() == GameMode.SPECTATOR)) return false;
+        if (entity instanceof Tameable tame && tame.getOwner() != null
+                && tame.getOwner().getUniqueId().equals(player.getUniqueId())) return false;
+        if (entity instanceof Projectile projectile && projectile.getShooter() instanceof LivingEntity shooter
+                && !Methods.canTargetOpponent(player, shooter, this)) return false;
+        return !(entity instanceof LivingEntity living) || Methods.canTargetOpponent(player, living, this);
+    }
+
+    private void draw(long age) {
+        var world = origin.getWorld();
+        for (int i = 0; i < 32; i++) {
+            double phase = (age % 40) / 40d;
+            double angle = (i % 8) * Math.PI / 4 + age * .06 + (i / 8) * .4;
+            double r = radius * (.15 + .85 * ((i / 8 + 1 - phase) / 4));
+            var point = origin.clone().add(Math.cos(angle) * r, .25 + (1 - r / radius) * 1.4, Math.sin(angle) * r);
+            if (!world.isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4)
+                    || GeneralMethods.isRegionProtectedFromBuild(this, point)) continue;
+            world.spawnParticle(Particle.DUST, point, 1, DUST);
+            world.spawnParticle(Particle.ENCHANTED_HIT, point, 1, 0, 0, 0, .015);
+            if (point.getBlock().isLiquid()) world.spawnParticle(Particle.CURRENT_DOWN, point, 1);
+        }
+    }
+
+    @Override public String getName() { return "Vortex"; }
+    @Override public Location getLocation() { return origin; }
+    @Override public long getCooldown() { return cooldown; }
+    @Override public boolean isEnabled() { return SpiritModule.getConfig().getBoolean(CONFIG + "Enabled", true); }
+    @Override public String getAbilityType() { return UTILITY; }
+    @Override public boolean isSneakAbility() { return false; }
+    @Override public boolean isHarmlessAbility() { return false; }
+    @Override public boolean isExplosiveAbility() { return false; }
+    @Override public boolean isIgniteAbility() { return false; }
 }

@@ -57,7 +57,7 @@ public final class SpiritBeam {
             if (separationSquared > .55 * .55) continue;
             Location impact = start.clone().add((a.x+b.x)/2, (a.y+b.y)/2, (a.z+b.z)/2);
             if (GeneralMethods.isRegionProtectedFromBuild(ability, impact) || GeneralMethods.isRegionProtectedFromBuild(other.ability, impact)) continue;
-            impact.getWorld().spawnParticle(Particle.FLASH, impact, 1);
+            impact.getWorld().spawnParticle(Particle.FLASH, impact, 1, org.bukkit.Color.WHITE);
             impact.getWorld().spawnParticle(Particle.END_ROD, impact, 20, .5, .5, .5, 0);
             for (SpiritBeam beam : List.of(this, other)) {
                 com.projectsevenhavens.BendingPlayer.getBendingPlayer(beam.ability.getPlayer()).addCooldown(beam.ability);

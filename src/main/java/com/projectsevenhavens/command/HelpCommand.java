@@ -122,7 +122,6 @@ public class HelpCommand extends BendingCommand {
 			
 			if (isAddonAbility) {
 				final AddonAbility addonAbility = (AddonAbility) ability;
-				sender.sendMessage(color + "- By: " + ChatColor.WHITE + addonAbility.getAuthor());
 				sender.sendMessage(color + "- Version: " + ChatColor.WHITE + addonAbility.getVersion());
 			}
 		} else if (Arrays.asList(Commands.airaliases).contains(arg)) {
@@ -145,7 +144,8 @@ public class HelpCommand extends BendingCommand {
 			for (final String combo : ComboManager.getDescriptions().keySet()) {
 				if (combo.equalsIgnoreCase(arg)) {
 					final CoreAbility ability = CoreAbility.getAbility(combo);
-					final ChatColor color = ability != null ? ability.getElement().getColor() : null;
+					if (ability == null) continue;
+                    final ChatColor color = ability.getElement().getColor();
 
 					if (ability instanceof AddonAbility) {
 						sender.sendMessage(color + (ChatColor.BOLD + ability.getName()) + ChatColor.WHITE + " (Addon Combo)");
@@ -156,21 +156,62 @@ public class HelpCommand extends BendingCommand {
 						}
 
 						final AddonAbility abil = (AddonAbility) CoreAbility.getAbility(arg);
-						sender.sendMessage(color + "- By: " + ChatColor.WHITE + abil.getAuthor());
 						sender.sendMessage(color + "- Version: " + ChatColor.WHITE + abil.getVersion());
 					} else {
 						sender.sendMessage(color + (ChatColor.BOLD + ability.getName()) + ChatColor.WHITE + " (Combo)");
-						sender.sendMessage(color + ComboManager.getDescriptions().get(combo));
-						sender.sendMessage(ChatColor.WHITE + this.usage + ComboManager.getInstructions().get(combo));
+                        String description = ComboManager.getDescriptions().get(combo);
+                        if (description != null && !description.isBlank()) sender.sendMessage(color + description);
+                        String instructions = ComboManager.getInstructions().get(combo);
+                        if (instructions != null && !instructions.isBlank()) sender.sendMessage(ChatColor.WHITE + this.usage + instructions);
 					}
 
-					return;
+                    sendRegisteredRecipe(sender, combo);
+                    return;
 				}
 			}
 
 			sender.sendMessage(ChatColor.RED + this.invalidTopic);
 		}
 	}
+
+
+    private void sendRegisteredRecipe(CommandSender sender, String combo) {
+        var config = ConfigManager.languageConfig.get();
+        var recipe = ComboManager.getComboAbilities().get(combo);
+        if (recipe == null) return;
+        sendRecipe(sender, config.getString("Commands.Help.Recipe", "Recipe: "), recipe.getAbilities());
+        if (!recipeText(recipe.getAbilities()).equals(recipeText(recipe.getAlternateAbilities()))) {
+            sendRecipe(sender, config.getString("Commands.Help.AlternateRecipe", "Alternate recipe: "), recipe.getAlternateAbilities());
+        }
+        if (combo.equalsIgnoreCase("EarthDome")) {
+            var projected = ComboManager.getComboAbilities().get("EarthDomeOthers");
+            if (projected != null) {
+                sendRecipe(sender, config.getString("Commands.Help.ProjectedRecipe", "Projected recipe: "), projected.getAbilities());
+                if (!recipeText(projected.getAbilities()).equals(recipeText(projected.getAlternateAbilities()))) {
+                    sendRecipe(sender, config.getString("Commands.Help.AlternateRecipe", "Alternate recipe: "), projected.getAlternateAbilities());
+                }
+            }
+        }
+    }
+
+    private static void sendRecipe(CommandSender sender, String prefix, List<ComboManager.AbilityInformation> steps) {
+        if (steps.isEmpty()) return;
+        sender.sendMessage(ChatColor.WHITE + prefix + recipeText(steps));
+    }
+
+    private static String recipeText(List<ComboManager.AbilityInformation> steps) {
+        return steps.stream().map(step -> step.getAbilityName() + " (" + switch (step.getClickType()) {
+            case SHIFT_DOWN -> "press sneak";
+            case SHIFT_UP -> "release sneak";
+            case LEFT_CLICK -> "left-click";
+            case LEFT_CLICK_ENTITY -> "hit an entity";
+            case RIGHT_CLICK -> "right-click";
+            case RIGHT_CLICK_BLOCK -> "right-click a block";
+            case RIGHT_CLICK_ENTITY -> "right-click an entity";
+            case OFFHAND_TRIGGER -> "swap hands";
+            case CUSTOM -> "custom input";
+        } + ")").collect(java.util.stream.Collectors.joining(" > "));
+    }
 
 	private void showCommands(CommandSender sender, int page) {
         var visible = instances.values().stream()

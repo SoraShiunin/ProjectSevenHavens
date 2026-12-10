@@ -1,0 +1,57 @@
+# Wilds → ProjectSevenHavens parity ledger
+
+Scope: registered, executable Wilds prototype abilities across Spirits, Fire, Water, Air, Earth, Chi, and Avatar. Source of truth is each module's active catalog and selected session, not uncalled builders or class names. PSH-only abilities stay available unless removed by the maintainer. Record differences in input, permissions, behavior, tuning, region rules, and help; avoid silently changing administrator-authored settings. Debug-only and disabled entries are tracked separately.
+
+Evidence states: **source-mapped**, **ported**, **registered on Spigot**, **gameplay verified**. A build or startup alone is not gameplay verification.
+
+## Spirits
+
+| Roster | Ported and registered in the current test wave | Present in PSH; compare active selected Wilds behavior | Still missing |
+|---|---|---|---|
+| Neutral (22) | EnergyScreech, Float2, SpiritTether, Agility2, MomentumExchange, SelfScale, Scale, Vortex and Skyrocket (behavior updates) | SpiritStruck, SpiritualBody, Agility, Float, EnergyVeil, Vanish, Levitation, Phase, Paint, Calling, Possess, Swap | TrueConnections |
+| Light (22) | LightDome, Wish2, EnergyTransfer, LightBarrier, Lumen, LightTether, RadiantCorruption (recipe and field update) | LightBeam, Wish, LightAgility, Orb, EphemeralBody, Safeguard, Shelter, LightShot, Alleviate, WishfulThinking, Rejuvenate, Sanctuary, Enlightenment, Awakening, Afterglow | LightForm |
+| Dark (20) | PredatorStance, HuntStance, Sap, MaliceStance, Overtake, DarkTether | DarkBeam, DarkAgility, EtherealBody, Shackle, Strike, Intoxicate, SinisterAura, Berserker, Infest, Pandemonium, Nightmare, Shadow, Onslaught, Corruption | No missing names from active catalog; behavioral reconciliation is incomplete |
+| Primal (7) | PrimalLightTether, PrimalDarkTether | CallingRift, Exchange | CallingRift2, PrimalLink, PrimalLink2 |
+
+The four roster counts refer to the current source-mapped active names, not necessarily every castable variant on player servers. Legacy implementations and hidden charge phases are not counted as duplicate binds. Vortex vector math and EnergyScreech cone geometry have focused checks; player encounters remain unplayed in the harness.
+
+## Non-Spirit catalogs
+
+Air 52, Earth 64, Chi 26, Avatar 10, Fire 52, Water 68 before disabled/admin filters. Existing comparison CSVs are leads, not proof of parity. FireSki and WallRun retain the owner's original activation and the requested global WallRun behavior; Mend is ported and registered. Alias examples: IceSpikeBlast/IceSpikePillar/IceSpikePillarField are IceSpike implementations; BlazeArc/BlazeRing are Blaze; do not make competing binds just because the filenames differ. Next lightweight Fire ports: FireBreath and FireShots. Rainbending and WaterAffinity/Hydrojet must share a provenance-aware water reserve rather than granting placed blocks or water bottles.
+
+## Next dependency work
+
+- LightForm needs a native mode selector with owned slot overlay and cleanup for all seven phases.
+- SelfScale and Scale need bounded transient size modifiers, room to restore the previous body dimensions, retries rather than trapping the player, and cleanup for death, disconnect, world change, reload, and disable.
+- PrimalLink and PrimalLink2 need temporary capability grants and ownership/consent restoration, not permanent or global permission changes. TrueConnections must use its narrower basic-element lease.
+- CallingRift2 needs event ownership and safe summoned-mob cleanup: no uncontrolled vanilla terrain, projectile, or loot effects.
+- Canonical Orb and Intoxicate using selected Wilds variants staged independently; integrate defaults/help with the existing server configuration migration.
+
+## Wave 2 checkpoint
+
+Registered and documented on isolated Spigot 26.3: FireBreath, FireShots and MomentumExchange. Canonical existing moves updated to their active Wilds sessions: Orb (enemy proximity only), Intoxicate (aimed repeating pulses), Alleviate (aimed health exchange or self), and Shackle (short through-cover movement restraint). Removed MomentumExchange from the missing queue. All Wave 1 registration/help checks still pass. Exact cooked JAR SHA-256 is listed in the delivery manifest. Still need player casts, timings, effect cleanup, movement, damage and permissions behavior tests. Native Shackle mob damping and FireShots shield integration differ from the Wilds server's dedicated mob-movement and projectile-reflection APIs.
+
+## Wave 3 checkpoint
+
+RadiantCorruption now uses the selected Wilds Lumen recipe (punch twice, tap Sneak), its growing stationary field and tick-based duration, with updated help and target checks. Retains administrator-tuned cooldown, damage, duration, and radius. Bukkit damage handling and product-wide Stamina remain integration differences; no player casts verified yet.
+
+Agility2 now separately registers with Wilds punch dash and sustained hold-Sneak flight, distinct recovery clocks and documented neutral Spirit permission. Agility stays registered. Both new checks (Agility2 help/permission and actual RadiantCorruption recipe) plus earlier regression assertions pass on isolated Spigot 26.3. Skyrocket still needs its separate selected Skyrocket2 session: vertical launch, unbound dive input, downward steering and protected earth-only landing impact.
+
+Skyrocket now uses the active Wilds Agility2 double sneak-tap then punch recipe. It launches vertically, responds to unbound punch/sneak once airborne, automatically dives after 12 ticks, and only ruptures eligible temporary earth on landing. Replaced the old forward jump and indiscriminate block loop. The recipe and horizontal vector helper checks pass; player casting, landing damage, terrain restoration and fall cancellation in live gameplay are still unverified.
+
+## Wave 4: size abilities
+
+Integrated TemporarySpiritSize without registering or enabling SelfScale. Live disposable Spigot 26.3 mob probe verified extension of native scale, shrink after growth, exact restoration of another modifier and the base, refusal to grow into a solid overhead block, protection rejection, rollback from beneath a low slab, and absence of PSH's modifier in the native serialized entity snapshot. This is not a player logout/rejoin test. Keep activation unavailable until ownership/recovery lifecycle and all seven controls are integrated.
+
+Added and wired UUID-scoped SelfScale size ownership with guarded restore, retry, death, quit, rejoin, world-change and disable listeners. Still no SelfScale cast exposed. Build and earlier isolated Spigot registration checks pass; live client lifecycle needs direct coverage.
+
+SelfScale registered in the candidate with the seven equivalent slot controls (action bar instead of replacing actual binds). Exit and EnergyRelease wait for a successful body restore; movement and health are transient owned attributes. The exact seven-slot order, permissions, help and cleanup listener registration passed on isolated Spigot 26.3. No connected-player casting, relog, or multiplayer impacts verified yet.
+
+Scale can permanently grow or shrink ordinary mobs (0.5x to 2x), one step per hit, with health, food and Stamina costs. Real mob checks verify both kinds of resize, ability-owned modifiers, base and unrelated modifier preservation, stale update rejection, lower clamp, boss exclusion, and serializing a permanently scaled mob vs a temporary change. Spigot confirms both new abilities have separate names, permissions and help. Player-originated aim/attack, relog/restart recovery, and multiplayer damage still need client testing.
+
+## Wave 5 staging: Shelter and LightShot
+
+- Shelter follows the registered Shelter2 session: immediate aim and bounded retargeting, separate self and recipient recovery, recipient damage checks, and directional vanilla arrow interception. The isolated Spigot 26.3 proof covered help, the listener, and four arrow trajectories. Player casts remain unverified.
+- LightShot follows the registered LightShot2 session: sneak then punch, eye-height launch, health cost with a two-health reserve, and an exposed spherical burst on impact or range expiry, even for the caster. Grants Regeneration, Resistance, and Health Boost at level I. Bukkit swept block ray and AirShield integration remain native approximations. Exact-server proof covered stock help, registration, and the health-cost boundary; effect delivery and impact still need live-client coverage.
+
+- Awakening: canonical Alleviate double tap-sneak/punch recipe verified in isolated Spigot 26.3. Replaced instantaneous multi-hit scanning with one swept finite beam at a time per fire interval, rotating shooters, first-hit damage/healing, Bukkit heal cancellation, and cleanup of the owned plant snapshots and stationary summons. Added deterministic bounded summon placement on the Wilds cadence, protected line-of-sight plant sampling, and paired plant restoration. The isolated proof checked all 64 possible placement coordinates and all configured native summon classes, not actual player casts or physical plant restoration.

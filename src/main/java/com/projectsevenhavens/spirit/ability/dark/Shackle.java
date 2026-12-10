@@ -1,38 +1,53 @@
 package com.projectsevenhavens.spirit.ability.dark;
 
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
+import org.bukkit.entity.BlockDisplay;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
-import org.bukkit.potion.PotionEffect;
-import org.bukkit.potion.PotionEffectType;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.Listener;
+import org.bukkit.event.entity.EntityTeleportEvent;
+import org.bukkit.event.player.PlayerMoveEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.util.Vector;
 
 import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.airbending.AirShield;
 import com.projectsevenhavens.attribute.Attribute;
-
 import com.projectsevenhavens.spirit.SpiritModule;
-import com.projectsevenhavens.spirit.utilities.TemporarySpiritEffects;
 import com.projectsevenhavens.spirit.ability.api.DarkAbility;
+import com.projectsevenhavens.spirit.utilities.Methods;
+import com.projectsevenhavens.util.MovementHandler;
 
+/** The registered Wilds OriginalShackle: a through-cover tendril with a short foot restraint. */
 public class Shackle extends DarkAbility {
-    private final TemporarySpiritEffects effects = new TemporarySpiritEffects();
+    private static final String CONFIG = "Abilities.Spirits.DarkSpirit.Shackle.";
+    private static final Map<UUID, Shackle> RESTRAINTS = new HashMap<>();
 
-    //TODO: Maybe smooth out the blast and entity detection logic, outdated.
-    //TODO: Remove the checkEntities boolean and add a Entity variable instead.
-    //TODO: Update sounds.
-
-    private Entity target;
+    private LivingEntity target;
     private Location location, origin;
     private Vector direction;
+    @Attribute(Attribute.RADIUS) private double radius;
+    @Attribute(Attribute.RANGE) private double range;
+    @Attribute(Attribute.COOLDOWN) private long cooldown;
+    @Attribute(Attribute.DURATION) private long duration;
+    private long captured;
 
-    private boolean checkEntities;
-    @Attribute(Attribute.RADIUS)
-    private double radius;
-    private final java.util.List<org.bukkit.entity.BlockDisplay> strand = new java.util.ArrayList<>();
-    private final java.util.List<org.bukkit.entity.BlockDisplay> coil = new java.util.ArrayList<>();
+    private final List<BlockDisplay> strand = new ArrayList<>();
+    private final List<BlockDisplay> coil = new ArrayList<>();
     private double entryAngle;
     private int wrapTicks;
     private Vector previousBody;
@@ -40,114 +55,116 @@ public class Shackle extends DarkAbility {
     private final Vector lag = new Vector();
     private final Vector swing = new Vector();
     private int currPoint;
-    @Attribute(Attribute.RANGE)
-    private double range;
-    @Attribute(Attribute.COOLDOWN)
-    private long cooldown;
-    @Attribute(Attribute.DURATION)
-    private long duration;
-    private long realStartTime;
 
     public Shackle(Player player) {
         super(player);
-
-        if (!bPlayer.canBend(this)) {
-            return;
-        }
-
-        setFields();
-        player.getWorld().playSound(player.getLocation(), Sound.ENTITY_ENDER_EYE_DEATH, 1, .5F);
+        if (!bPlayer.canBend(this)) return;
+        var cfg = SpiritModule.getConfig();
+        cooldown = Math.max(0, cfg.getLong(CONFIG + "Cooldown", 3500));
+        duration = Math.clamp(cfg.getLong(CONFIG + "Duration", 1800), 50, 60000);
+        range = cfg.getDouble(CONFIG + "Range", 16);
+        radius = cfg.getDouble(CONFIG + "Radius", 2);
+        if (!Double.isFinite(range) || !Double.isFinite(radius) || range <= 0 || radius <= 0) return;
+        origin = player.getLocation().add(0, 1, 0);
+        location = origin.clone();
+        direction = player.getLocation().getDirection().normalize();
         start();
+        if (isStarted() && !isRemoved()) {
+            bPlayer.addCooldown(this);
+            player.getWorld().playSound(origin, Sound.ENTITY_ENDER_EYE_DEATH, 1, .5f);
+        }
     }
 
-    @Override
-    public String getAbilityType() {
-        return DEFENSE;
+    private boolean casterValid() {
+        return player.isOnline() && !player.isDead() && player.getWorld() == origin.getWorld()
+                && bPlayer.canBendIgnoreBindsCooldowns(this)
+                && !GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation());
     }
 
-    private void setFields() {
-        this.cooldown = SpiritModule.getConfig().getLong("Abilities.Spirits.DarkSpirit.Shackle.Cooldown");
-        this.duration = SpiritModule.getConfig().getLong("Abilities.Spirits.DarkSpirit.Shackle.Duration");
-        this.range = SpiritModule.getConfig().getDouble("Abilities.Spirits.DarkSpirit.Shackle.Range");
-        this.radius = SpiritModule.getConfig().getDouble("Abilities.Spirits.DarkSpirit.Shackle.Radius");
-        this.origin = player.getLocation().clone().add(0, 1, 0);
-        this.location = origin.clone();
-        this.direction = player.getLocation().getDirection();
-        this.checkEntities = true;
+    private boolean eligible(LivingEntity victim, Location at) {
+        return at != null && at.getWorld() == player.getWorld() && !victim.isInsideVehicle()
+                && !victim.hasMetadata("BendingImmunity") && !MovementHandler.isStopped(victim)
+                && (!(victim instanceof Player p) || p.isOnline() && p.getGameMode() != GameMode.CREATIVE
+                        && p.getGameMode() != GameMode.SPECTATOR)
+                && Methods.canTargetOpponent(player, victim, this)
+                && !GeneralMethods.isRegionProtectedFromBuild(this, at);
     }
 
-    @Override
-    public void progress() {
-        if (!player.isOnline() || player.isDead() || getRunningTicks() > 1300 || !bPlayer.canBend(this)) {
+    @Override public void progress() {
+        if (!casterValid() || getRunningTicks() > 1300) { remove(); return; }
+        if (target == null) { advance(); return; }
+        Location at = target.getLocation();
+        if (!activeAt(at)) {
+            if (getRunningTicks() - captured >= durationTicks() && target.isValid() && at.getWorld() == player.getWorld())
+                at.getWorld().playSound(at, Sound.BLOCK_IRON_TRAPDOOR_CLOSE, .5f, 1.5f);
             remove();
             return;
         }
-        bind();
+        Vector velocity = target.getVelocity();
+        if (velocity.getX() != 0 || velocity.getZ() != 0 || velocity.getY() > 0) {
+            GeneralMethods.setVelocity(this, target, new Vector(0, Math.min(0, velocity.getY()), 0));
+        }
+        holdSpiral(at);
+        drawTether(at, true);
     }
 
-    private void bind() {
-        if (checkEntities) {
-            Location previous = location.clone();
-            Location blast = location.add(direction.multiply(1).normalize());
+    private long durationTicks() { return Math.clamp(Math.round(duration / 50.0), 1, 1200); }
 
+    private boolean activeAt(Location at) {
+        return target != null && isStarted() && !isRemoved() && getRunningTicks() - captured < durationTicks()
+                && RESTRAINTS.get(target.getUniqueId()) == this && casterValid() && eligible(target, at)
+                && player.getLocation().distanceSquared(at) <= 128 * 128;
+    }
 
-            if (origin.distance(blast) > Math.min(48, range) || player.getWorld() != origin.getWorld() || GeneralMethods.isRegionProtectedFromBuild(this, blast)
-                    || com.projectsevenhavens.airbending.AirShield.blocksAttack(this, previous, blast)) {
-                remove();
-                return;
-            }
-            blastSpiral(blast);
-            drawTether(blast, false);
-            double reach = Math.clamp(radius, 0, 4);
-            for (Entity entity : blast.getWorld().getNearbyEntities(blast, reach, reach, reach)) {
-                if (entity instanceof LivingEntity && eligible(entity)) {
-                    this.realStartTime = System.currentTimeMillis();
-                    this.target = entity;
-                    Vector incoming = origin.toVector().subtract(entity.getLocation().toVector());
-                    entryAngle = Math.atan2(incoming.getZ(), incoming.getX());
-                    checkEntities = false;
-                    break;
-                }
-            }
-        } else {
-            if (this.target == null || !eligible(target) || player.getLocation().distanceSquared(target.getLocation()) > 128 * 128) {
-                remove();
-                return;
-            }
-            if (System.currentTimeMillis() > realStartTime + Math.min(60000, duration)) {
-                target.getWorld().spawnParticle(Particle.CLOUD, target.getLocation(), 5, 0, 0, 0, 0.08);
-                target.getWorld().playSound(target.getLocation(), Sound.BLOCK_IRON_TRAPDOOR_CLOSE, 0.5F, 1.5F);
-                remove();
-            } else {
-                Vector velocity = target.getVelocity();
-                if (Math.abs(velocity.getX()) + Math.abs(velocity.getZ()) > .0001)
-                    GeneralMethods.setVelocity(this, target, velocity.setX(0).setZ(0));
-                holdSpiral(target.getLocation());
-                drawTether(target.getLocation(), true);
+    private void advance() {
+        Location previous = location.clone();
+        location.add(direction);
+        if (origin.distanceSquared(location) > Math.pow(Math.min(48, range), 2)
+                || GeneralMethods.isRegionProtectedFromBuild(this, location)
+                || AirShield.blocksAttack(this, previous, location)) { remove(); return; }
+        drawTether(location, false);
+        blastSpiral(location);
+        if (RESTRAINTS.size() >= 1024) return;
+        double reach = Math.min(4, radius);
+        target = location.getWorld().getNearbyEntities(location, reach, reach, reach,
+                entity -> entity instanceof LivingEntity living && !RESTRAINTS.containsKey(living.getUniqueId())
+                        && eligible(living, living.getLocation()))
+                .stream().map(LivingEntity.class::cast)
+                .min(Comparator.comparingDouble(e -> e.getBoundingBox().getCenter().distanceSquared(location.toVector())))
+                .orElse(null);
+        if (target == null) return;
+        RESTRAINTS.put(target.getUniqueId(), this);
+        captured = getRunningTicks();
+        Vector incoming = origin.toVector().subtract(target.getBoundingBox().getCenter());
+        entryAngle = Math.atan2(incoming.getZ(), incoming.getX());
+        drawTether(target.getLocation(), true);
+    }
 
-                if (this.target instanceof Player) {
-                    Player playerTarget = (Player)this.target;
-                    effects.maintain(playerTarget, PotionEffectType.SLOWNESS, 5);
-                    effects.maintain(playerTarget, PotionEffectType.JUMP_BOOST, 128);
-                } else {
-                    LivingEntity livingTarget = (LivingEntity)this.target;
-                    effects.maintain(livingTarget, PotionEffectType.SLOWNESS, 128);
-                    effects.maintain(livingTarget, PotionEffectType.JUMP_BOOST, 128);
-                }
-            }
+    public static final class RestraintListener implements Listener {
+        @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+        public void onMove(PlayerMoveEvent event) {
+            if (event instanceof PlayerTeleportEvent || event.getTo() == null) return;
+            Shackle effect = RESTRAINTS.get(event.getPlayer().getUniqueId());
+            if (effect == null) return;
+            Location from = event.getFrom(), to = event.getTo();
+            if (from.getWorld() != to.getWorld() || !effect.activeAt(to)) { effect.remove(); return; }
+            if (from.getX() == to.getX() && from.getZ() == to.getZ() && to.getY() <= from.getY()) return;
+            event.setTo(new Location(from.getWorld(), from.getX(), Math.min(from.getY(), to.getY()),
+                    from.getZ(), to.getYaw(), to.getPitch()));
+        }
 
+        @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+        public void playerTeleport(PlayerTeleportEvent event) { release(event.getPlayer()); }
+        @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+        public void entityTeleport(EntityTeleportEvent event) { release(event.getEntity()); }
+        @EventHandler(priority = EventPriority.MONITOR)
+        public void playerQuit(PlayerQuitEvent event) { release(event.getPlayer()); }
+
+        private void release(Entity entity) {
+            Shackle effect = RESTRAINTS.get(entity.getUniqueId());
+            if (effect != null) effect.remove();
         }
     }
-
-    private boolean eligible(Entity entity) {
-        if (entity == player || entity.hasMetadata("BendingImmunity") || com.projectsevenhavens.util.MovementHandler.isStopped(entity) || !entity.isValid() || entity.isDead() || entity.getWorld() != player.getWorld()
-                || GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation())) return false;
-        if (!(entity instanceof Player victim)) return true;
-        var team = player.getScoreboard().getEntryTeam(player.getName());
-        return player.getWorld().getPVP() && (team == null || !team.hasEntry(victim.getName()))
-                && !com.projectsevenhavens.command.Commands.invincible.contains(victim.getName());
-    }
-
     private void drawTether(Location end, boolean captured) {
         Location body = player.getLocation().add(0, 1, 0);
         double height = captured ? Math.min(2, target.getHeight()) : 0;
@@ -213,7 +230,8 @@ public class Shackle extends DarkAbility {
         Vector span = to.toVector().subtract(from.toVector());
         if (span.lengthSquared() < .000001) return;
         Location anchor = from.clone().setDirection(span);
-        if (pool.size() <= i) {
+        if (pool.size() < i) return;
+        if (pool.size() == i) {
             var link = anchor.getWorld().spawn(anchor, org.bukkit.entity.BlockDisplay.class);
             link.setPersistent(false);
             link.setBlock((i % 2 == 0 ? org.bukkit.Material.OBSIDIAN : org.bukkit.Material.CRYING_OBSIDIAN).createBlockData());
@@ -254,55 +272,21 @@ public class Shackle extends DarkAbility {
         }
     }
 
-    @Override
-    public void remove() {
-        if (this.target != null) {
-            LivingEntity livingTarget = (LivingEntity)this.target;
-            effects.release(livingTarget);
-        }
+    @Override public void remove() {
+        if (target != null) RESTRAINTS.remove(target.getUniqueId(), this);
         strand.forEach(Entity::remove);
         coil.forEach(Entity::remove);
-        bPlayer.addCooldown(this);
+        strand.clear();
+        coil.clear();
         super.remove();
     }
-
-    @Override
-    public long getCooldown() {
-        return cooldown;
-    }
-
-    @Override
-    public Location getLocation() {
-        return location;
-    }
-
-    @Override
-    public double getCollisionRadius() {
-        return radius;
-    }
-
-    @Override
-    public String getName() {
-        return "Shackle";
-    }
-
-    @Override
-    public boolean isExplosiveAbility() {
-        return false;
-    }
-
-    @Override
-    public boolean isHarmlessAbility() {
-        return false;
-    }
-
-    @Override
-    public boolean isIgniteAbility() {
-        return false;
-    }
-
-    @Override
-    public boolean isSneakAbility() {
-        return false;
-    }
+    @Override public long getCooldown() { return cooldown; }
+    @Override public Location getLocation() { return location == null ? player.getLocation() : location; }
+    @Override public double getCollisionRadius() { return radius; }
+    @Override public String getName() { return "Shackle"; }
+    @Override public String getAbilityType() { return DEFENSE; }
+    @Override public boolean isExplosiveAbility() { return false; }
+    @Override public boolean isHarmlessAbility() { return false; }
+    @Override public boolean isIgniteAbility() { return false; }
+    @Override public boolean isSneakAbility() { return false; }
 }

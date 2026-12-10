@@ -13,6 +13,12 @@ commands:
     usage: /paintcolor <#RRGGBB>
     permission: bending.ability.paint
 permissions:
+  bending.global.passive:
+    description: Allows use of global physical passives when their individual ability permission is granted.
+    default: true
+  bending.ability.WallRun:
+    description: Allows the unbound WallRun passive, regardless of element.
+    default: true
   bending.stamina.bypass:
     description: Bypass bending stamina costs and exhaustion.
     default: false
@@ -115,7 +121,10 @@ permissions:
       bending.command.add.plant: true
       bending.command.choose.water: true
       bending.ability.Bloodbending: true
+      bending.ability.Mend: true
       bending.ability.HealingWaters: true
+      bending.ability.Corrupt: true
+      bending.ability.Purify: true
       bending.ability.IceBlast: true
       bending.ability.IceSpike: true
       bending.ability.OctopusForm: true
@@ -185,7 +194,10 @@ permissions:
       bending.ability.Blaze: true
       bending.ability.FireBlast: true
       bending.ability.FireBurst: true
+      bending.ability.FireBreath: true
+      bending.ability.FireShots: true
       bending.ability.FireJet: true
+      bending.ability.FireSki: true
       bending.ability.FireShield: true
       bending.ability.HeatControl: true
       bending.ability.Illumination: true
@@ -314,10 +326,18 @@ permissions:
       bending.ability.SpiritualBody: true
       bending.ability.EnergyVeil: true
       bending.ability.SpiritVortex: true
+      bending.ability.SpiritTether: true
+      bending.ability.Vortex: true
       bending.ability.SpiritBlast: true
       bending.ability.Calling: true
       bending.ability.Paint: true
       bending.ability.skyrocket: true
+      bending.ability.EnergyScreech: true
+      bending.ability.MomentumExchange: true
+      bending.ability.Float2: true
+      bending.ability.Agility2: true
+      bending.ability.SelfScale: true
+      bending.ability.Scale: true
       bending.ability.float: true
   bending.lightspirit:
     default: true
@@ -327,6 +347,14 @@ permissions:
       bending.ability.ephemeralbody: true
       bending.ability.alleviate: true
       bending.ability.lightagility: true
+      bending.ability.Lumen: true
+      bending.ability.Wish2: true
+      bending.ability.LightBarrier: true
+      bending.ability.LightDome: true
+      bending.ability.EnergyTransfer: true
+      bending.ability.LightTether: true
+      bending.ability.LightShot: true
+      bending.lightspirit.passive: true
       bending.ability.orb: true
       bending.ability.rejuvenate: true
       bending.ability.LuminousCorruption: true
@@ -350,6 +378,16 @@ permissions:
       bending.ability.etherealbody: true
       bending.ability.infest: true
       bending.ability.darkagility: true
+      bending.ability.DarkBlast: true
+      bending.ability.DarkAlliance: true
+      bending.ability.HuntStance: true
+      bending.ability.PredatorStance: true
+      bending.ability.Overtake: true
+      bending.ability.MaliceStance: true
+      bending.ability.Sap: true
+      bending.ability.DarkTether: true
+      bending.ability.SinisterAura: true
+      bending.darkspirit.passive: true
       bending.ability.intoxicate: true
       bending.ability.shackle: true
       bending.ability.strike: true
@@ -366,6 +404,9 @@ permissions:
     children:
       bending.command.choose.primal: false
       bending.ability.callingrift: true
+      bending.ability.PrimalLightTether: true
+      bending.ability.PrimalDarkTether: true
+      bending.ability.Exchange: true
   bending.spirit:
     default: false
     description: Do not grant this permission. This being false stops players from becoming ONLY a neutral spirit
