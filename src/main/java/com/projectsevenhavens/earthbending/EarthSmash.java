@@ -49,6 +49,7 @@ public class EarthSmash extends EarthAbility {
 	@Attribute("Flight" + Attribute.DURATION)
 	private long flightDuration;
 	private long flightStartTime;
+	private long flightStartedTick;
 	private long shootAnimationInterval;
 	private long flightAnimationInterval;
 	private long liftAnimationInterval;
@@ -100,7 +101,7 @@ public class EarthSmash extends EarthAbility {
 				flySmash.state = State.FLYING;
 				flySmash.setPlayer(player);
 				flySmash.setFields();
-				flySmash.flightStartTime = System.currentTimeMillis();
+				flySmash.setFlightStartTime(System.currentTimeMillis());
 				return;
 			}
 
@@ -143,7 +144,7 @@ public class EarthSmash extends EarthAbility {
 				grabbedSmash.state = State.FLYING;
 				grabbedSmash.setPlayer(player);
 				grabbedSmash.setFields();
-				grabbedSmash.flightStartTime = System.currentTimeMillis();
+				grabbedSmash.setFlightStartTime(System.currentTimeMillis());
 			}
 			return;
 		}
@@ -183,7 +184,7 @@ public class EarthSmash extends EarthAbility {
     @Override
 	public void progress() {
 		this.progressCounter++;
-		if (this.state == State.LIFTED && this.duration > 0 && System.currentTimeMillis() - this.getStartTime() > this.duration) {
+		if (this.state == State.LIFTED && this.duration > 0 && this.getRunningTicks() * 50L > this.duration) {
 			this.remove();
 			return;
 		}
@@ -197,7 +198,7 @@ public class EarthSmash extends EarthAbility {
         }
 		if (this.state == State.START && this.progressCounter > 1) {
 			if (!this.player.isSneaking()) {
-				if (System.currentTimeMillis() - this.getStartTime() >= this.chargeTime) {
+				if (this.getRunningTicks() * 50L >= this.chargeTime) {
 					this.origin = this.getEarthSourceBlock(this.selectRange);
 					if (this.origin == null) {
 						this.remove();
@@ -214,7 +215,7 @@ public class EarthSmash extends EarthAbility {
 					this.remove();
 					return;
 				}
-			} else if (System.currentTimeMillis() - this.getStartTime() > this.chargeTime) {
+			} else if (this.getRunningTicks() * 50L > this.chargeTime) {
 				final Location tempLoc = this.player.getEyeLocation().add(this.player.getEyeLocation().getDirection().normalize().multiply(1.2));
 				tempLoc.add(0, 0.3, 0);
 				tempLoc.getWorld().spawnParticle(Particle.SMOKE, tempLoc, 4, 0.3, 0.1, 0.3, 0, null, true);
@@ -292,6 +293,10 @@ public class EarthSmash extends EarthAbility {
 				state = State.LIFTED;
 				return;
 			}
+			if ((this.getRunningTicks() - this.flightStartedTick) * 50L > this.flightDuration) {
+				this.remove();
+				return;
+			}
 			if (System.currentTimeMillis() - delay >= flightAnimationInterval) {
 				delay = System.currentTimeMillis();
 				revert();
@@ -318,10 +323,6 @@ public class EarthSmash extends EarthAbility {
 				Vector motion = location.getBlock().getLocation().add(.5, 2.02, .5).toVector().subtract(player.getLocation().toVector());
 				if (motion.lengthSquared() > 1) motion.normalize();
 				GeneralMethods.setVelocity(this, player, motion);
-			}
-			if (System.currentTimeMillis() - this.flightStartTime > this.flightDuration) {
-				this.remove();
-				return;
 			}
 		}
 	}
@@ -879,6 +880,7 @@ public class EarthSmash extends EarthAbility {
 
 	public void setFlightStartTime(final long flightStartTime) {
 		this.flightStartTime = flightStartTime;
+		this.flightStartedTick = this.getRunningTicks();
 	}
 
 	public long getShootAnimationInterval() {

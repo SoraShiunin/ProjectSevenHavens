@@ -142,3 +142,8 @@ Scale can permanently grow or shrink ordinary mobs (0.5x to 2x), one step per hi
 - FireManipulation follows the selected drawing session's tick-timed ribbon and 20-tick locked stream after releasing Sneak. Stream movement checks defenses along quarter-block steps, and snow and sponge checks share the reference 128-cell budget per tick within loaded terrain. Retained the existing native drying protections, costs, tunable values, and cooldown ownership.
 - Wilds' InnerWarmth, SuperHeat, FieryCalm, FieryRage, Boil, and Evaporate are not implicitly part of PSH HeatControl; no new binds or effects from those distinct definitions were added.
 - No roster changes, build, test, or deployment.
+
+## Wave 25: existing EarthSmash
+
+- EarthSmash now counts charge time, the lifted boulder's age, and riding time in game ticks, matching the selected Wilds session and preserving the existing millisecond settings. Taking a boulder over keeps its age; a new ride starts its own timer. Caster permissions, movement and terrain ownership stay unchanged.
+- No roster changes, build, test, or deployment.
