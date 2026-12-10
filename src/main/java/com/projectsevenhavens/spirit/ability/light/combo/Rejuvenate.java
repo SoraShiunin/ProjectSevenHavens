@@ -10,7 +10,7 @@ import org.bukkit.Particle.DustOptions;
 import org.bukkit.Sound;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
-import org.bukkit.entity.Enemy;
+import com.projectsevenhavens.spirit.utilities.SpiritFieldTargets;
 import org.bukkit.entity.Player;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
@@ -52,13 +52,14 @@ public class Rejuvenate extends LightAbility implements ComboAbility {
     public Rejuvenate(Player player) {
         super(player);
 
-        if (!bPlayer.canBendIgnoreBinds(this)) {
+        if (bPlayer == null || !bPlayer.canBendIgnoreBinds(this) || hasAbility(player, Rejuvenate.class)
+                || GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) {
             return;
         }
         setFields();
         player.getWorld().playSound(player.getLocation(), Sound.ENTITY_WITHER_SPAWN, 0.07F, 5);
         start();
-        bPlayer.addCooldown(this);
+        if (isStarted() && !isRemoved()) bPlayer.addCooldown(this);
     }
 
     private void setFields() {
@@ -79,11 +80,11 @@ public class Rejuvenate extends LightAbility implements ComboAbility {
 
     @Override
     public void progress() {
-        if (!bPlayer.canBendIgnoreBindsCooldowns(this) || !player.getWorld().equals(circleCenter.getWorld()) || GeneralMethods.isRegionProtectedFromBuild(this, circleCenter)) {
+        if (!player.isOnline() || player.isDead() || !bPlayer.canBendIgnoreBindsCooldowns(this) || !player.getWorld().equals(circleCenter.getWorld()) || GeneralMethods.isRegionProtectedFromBuild(this, circleCenter)) {
             remove();
             return;
         }
-        if (System.currentTimeMillis() > getStartTime() + duration) {
+        if (getRunningTicks() > Math.clamp(duration / 50, 1, 1200)) {
             remove();
             return;
         }
@@ -128,21 +129,22 @@ public class Rejuvenate extends LightAbility implements ComboAbility {
     }
 
     private void grabEntities() {
-        Location source = circleCenter.clone().add(0, 1, 0);
+        if (!Double.isFinite(radius) || radius <= 0) return;
+        if (SpiritFieldTargets.within(this, circleCenter, radius, player, true)) roll(player);
         int checked = 0;
         for (Entity entity : circleCenter.getWorld().getNearbyEntities(circleCenter, radius, radius, radius)) {
-            if (entity != player && ++checked > 128) continue;
-            if (!(entity instanceof LivingEntity living) || living.isDead()
-                    || GeneralMethods.isRegionProtectedFromBuild(this, living.getLocation())) continue;
-            var ray = living.getBoundingBox().getCenter().subtract(source.toVector());
-            if (living != player && ray.lengthSquared() > .000001 && source.getWorld().rayTraceBlocks(
-                    source, ray, ray.length(), org.bukkit.FluidCollisionMode.NEVER, true) != null) continue;
-            if (ThreadLocalRandom.current().nextInt(Math.clamp(effectInt, 1, 1000)) == 0) applyField(living);
+            if (entity == player) continue;
+            if (++checked > 128) break;
+            if (entity instanceof LivingEntity living && SpiritFieldTargets.within(this, circleCenter, radius, living, false)) roll(living);
         }
     }
 
+    private void roll(LivingEntity target) {
+        if (ThreadLocalRandom.current().nextInt(Math.clamp(effectInt, 1, 1000)) == 0) applyField(target);
+    }
+
     private void applyField(LivingEntity target) {
-        boolean harmful = damageMonsters && target instanceof Enemy;
+        boolean harmful = damageMonsters && SpiritFieldTargets.monster(target);
         if (target instanceof Player recipient) {
             BendingPlayer bender = BendingPlayer.getBendingPlayer(recipient);
             harmful = damageDarkSpirits && bender != null && bender.hasElement(Element.getElement("DarkSpirit"))
@@ -185,6 +187,9 @@ public class Rejuvenate extends LightAbility implements ComboAbility {
     public double getCollisionRadius() {
         return radius;
     }
+
+    @Override
+    public boolean isEnabled() { return SpiritModule.getConfig().getBoolean("Abilities.Spirits.LightSpirit.Combo.Rejuvenate.Enabled", true); }
 
     @Override
     public String getName() {

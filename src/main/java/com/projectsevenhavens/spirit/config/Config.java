@@ -123,7 +123,8 @@ public class Config {
         /*config.addDefault("Language.Abilities.LightSpirit.LightBlast.Description", "Shoot a radiating blast of light towards your opponent!");
         config.addDefault("Language.Abilities.LightSpirit.LightBlast.Instructions", "Left-click to shoot the blast ⏐ Tap-shift to select a target then left-click to shoot a different kind of blast.");
 */
-        config.addDefault("Language.Abilities.LightSpirit.Combo.Rejuvenate.Description", "After executing the combo sequence, you will mark the ground with positively charged spiritual energy for a duration of time. Entities can come to this location to heal themselves, but dark creatures must beware!");
+        config.addDefault("Language.Abilities.LightSpirit.Combo.Rejuvenate.Description", "Leave a field that grants regeneration to peaceful targets and harms eligible monsters and dark spirits.");
+        refreshStockHelp(config, "Language.Abilities.LightSpirit.Combo.Rejuvenate.Description", "After executing the combo sequence, you will mark the ground with positively charged spiritual energy for a duration of time. Entities can come to this location to heal themselves, but dark creatures must beware!", "Leave a field that grants regeneration to peaceful targets and harms eligible monsters and dark spirits.");
         refreshStockHelp(config, "Language.Abilities.LightSpirit.Combo.Rejuvenate.Instructions", "Alleviate (Left Click) > Alleviate (Left Click) > Alleviate (Sneak)", "");
 
         refreshStockHelp(config, "Language.Abilities.LightSpirit.Combo.RadiantCorruption.Description", "Effects similar to LuminousCorruption applied as an Area of Effect.", "Create an expanding radiant field that drains enemies' saturation and turns their regeneration, absorption, and health boost into Wither.");
@@ -155,7 +156,8 @@ public class Config {
         refreshStockHelp(config, "Language.Abilities.DarkSpirit.Shackle.Description", "With this technique a DarkSpirit is able to temporarily trap an anyone dead in their tracks, even if you can't see them! Useful for a quick get away...", "Launch a dark projectile that can pass through cover. It briefly pins a struck target without stopping them from looking or bending.");
         refreshStockHelp(config, "Language.Abilities.DarkSpirit.Shackle.Instructions", "Left click", "Left-click to cast. Aim toward the target, even behind cover.");
         
-        config.addDefault("Language.Abilities.DarkSpirit.Combo.Infest.Description", "After executing the combo sequence, you will mark the ground with negatively charged spiritual energy for a duration of time. Monsters can come to this location for strength, but any other entities must beware!");
+        config.addDefault("Language.Abilities.DarkSpirit.Combo.Infest.Description", "Leave a dark field. Dark spirits gain strength, speed and protection, monsters gain resistance, and eligible other targets can take damage.");
+        refreshStockHelp(config, "Language.Abilities.DarkSpirit.Combo.Infest.Description", "After executing the combo sequence, you will mark the ground with negatively charged spiritual energy for a duration of time. Monsters can come to this location for strength, but any other entities must beware!", "Leave a dark field. Dark spirits gain strength, speed and protection, monsters gain resistance, and eligible other targets can take damage.");
         refreshStockHelp(config, "Language.Abilities.DarkSpirit.Combo.Infest.Instructions", "Intoxicate (Left Click) > Intoxicate (Left Click) > Intoxicate (Sneak)", "");
 
         config.addDefault("Language.Abilities.DarkSpirit.Strike.Description", "The most basic ability of an aggressive, unbalanced Spirit is to rush towards their enemy and try to bite them in 1 swift motion. When you activate this ability, you'll see your target zone. If your target zone gets in range of another entity, you'll be rushed over to them an deal damage.");
