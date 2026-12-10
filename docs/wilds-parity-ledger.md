@@ -163,3 +163,8 @@ Scale can permanently grow or shrink ordinary mobs (0.5x to 2x), one step per hi
 - RapidPunch already keeps its initial target, checks melee reach and visibility for each strike, swings before each hit, stops if damage is denied, and applies Chi blocking only after a hit. It has a one-tick default strike cadence with a native configurable interval. No port change.
 - The selected WarriorStance is the damage-multiplier variant, not the original potion stance. PSH's default already uses 1.5× outgoing and 1.2× incoming damage with punch-to-toggle and mutual stance replacement. The optional native potion setting and independent stamina balance stay intact.
 - The selected Wilds Smokebomb, NinjaStance, Camouflage and Dodging are distinct IDs, not alternate names to enable through existing Smokescreen, WarriorStance or AcrobatStance. No move was added or renamed. No builds or tests were run.
+
+## Wave 29: existing Torrent
+
+- Torrent's launch counts only landed hits and uses tick-based per-target spacing without overwriting vanilla damage immunity. The forming arc applies its reference angled horizontal deflection only after damage lands; both horizontal axes now work, and same-column contact cannot produce invalid movement. Kept configured damage, Avatar scaling, water source and freeze rules, and the original gestures.
+- The separately defined Surge2 and selected WaterPulse names are not substitutes for the existing Surge and Torrent. No new moves, build, test, or deployment.

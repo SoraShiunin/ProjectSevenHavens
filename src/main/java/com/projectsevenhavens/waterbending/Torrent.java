@@ -541,41 +541,24 @@ public class Torrent extends WaterAbility {
 	}
 
 	private void deflect(final Entity entity) {
-		if (entity.getEntityId() == this.player.getEntityId()) {
-			return;
+		if (!(entity instanceof LivingEntity living) || !opponent(living)) return;
+		double health = living.getHealth() + living.getAbsorptionAmount();
+		DamageHandler.damageEntity(living, this.deflectDamage, this);
+		if (!living.isValid() || living.isDead() || living.getHealth() + living.getAbsorptionAmount() >= health) return;
+
+		var delta = living.getLocation().toVector().subtract(this.player.getLocation().toVector()).setY(0);
+		if (delta.lengthSquared() > 1e-8) {
+			double angle = Math.toRadians(50);
+			double x = delta.getX(), z = delta.getZ();
+			Vector push = new Vector(x * Math.cos(angle) - z * Math.sin(angle), 0,
+					x * Math.sin(angle) + z * Math.cos(angle)).normalize().multiply(this.knockback);
+			Vector motion = living.getVelocity();
+			motion.setX(this.bPlayer.isAvatarState() ? AvatarState.getValue(push.getX()) : push.getX());
+			motion.setZ(this.bPlayer.isAvatarState() ? AvatarState.getValue(push.getZ()) : push.getZ());
+			GeneralMethods.setVelocity(this, living, motion);
+			living.setFallDistance(0);
 		}
-		if (GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation()) || ((entity instanceof Player) && Commands.invincible.contains(((Player) entity).getName()))) {
-			return;
-		}
-		double x, z, vx, vz, mag;
-		double angle = 50;
-		angle = Math.toRadians(angle);
-
-		x = entity.getLocation().getX() - this.player.getLocation().getX();
-		z = entity.getLocation().getZ() - this.player.getLocation().getZ();
-
-		mag = Math.sqrt(x * x + z * z);
-
-		vx = (x * Math.cos(angle) - z * Math.sin(angle)) / mag;
-		vz = (x * Math.sin(angle) + z * Math.cos(angle)) / mag;
-
-		final Vector vec = new Vector(vx, 0, vz).normalize().multiply(this.knockback);
-		final Vector velocity = entity.getVelocity();
-
-		if (this.bPlayer.isAvatarState()) {
-			velocity.setX(AvatarState.getValue(vec.getX()));
-			velocity.setZ(AvatarState.getValue(vec.getZ()));
-		} else {
-			velocity.setX(vec.getX());
-			velocity.setZ(vec.getY());
-		}
-
-		GeneralMethods.setVelocity(this, entity, velocity);
-		entity.setFallDistance(0);
-		if (entity instanceof LivingEntity) {
-			DamageHandler.damageEntity(entity, this.deflectDamage, this);
-			AirAbility.breakBreathbendingHold(entity);
-		}
+		AirAbility.breakBreathbendingHold(living);
 	}
 
 	private void affect(final Entity entity, final Vector direction) {
@@ -592,13 +575,20 @@ public class Torrent extends WaterAbility {
 			GeneralMethods.setVelocity(this, entity, direction.multiply(this.knockback));
 		}
         if (!(entity instanceof LivingEntity living)) return;
-        long now = System.currentTimeMillis();
+        long now = getRunningTicks();
         TorrentHit previous = trainHits.get(entity.getUniqueId());
         int count = previous == null ? 0 : previous.count();
         long hitInterval = Math.max(50, getConfig().getLong("Abilities.Water.Torrent.HitInterval", 1000));
-        if (count >= this.maxHits || previous != null && now - previous.time() < hitInterval) return;
+        if (count >= this.maxHits || previous != null && (now - previous.time()) * 50L < hitInterval) return;
+        double health = living.getHealth() + living.getAbsorptionAmount();
+        int previousImmunity = living.getNoDamageTicks();
         living.setNoDamageTicks(0);
-        DamageHandler.damageEntity(entity, count == 0 ? this.damage : this.successiveDamage, this);
+        try {
+            DamageHandler.damageEntity(entity, count == 0 ? this.damage : this.successiveDamage, this);
+        } finally {
+            if (living.isValid() && !living.isDead()) living.setNoDamageTicks(previousImmunity);
+        }
+        if (living.getHealth() + living.getAbsorptionAmount() >= health) return;
         trainHits.put(entity.getUniqueId(), new TorrentHit(now, count + 1));
         AirAbility.breakBreathbendingHold(entity);
     }
