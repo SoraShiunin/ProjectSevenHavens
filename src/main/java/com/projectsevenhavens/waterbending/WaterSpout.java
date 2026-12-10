@@ -94,10 +94,18 @@ public class WaterSpout extends WaterAbility {
 	}
 
 	private void hop() {
-		if (player.isSneaking() && !bPlayer.isOnCooldown("SpoutHop") && canSpoutHop) {
-			Vector push = player.getEyeLocation().getDirection().multiply(spoutHopPower);
-			GeneralMethods.setVelocity(this, player, push);
-			bPlayer.addCooldown("SpoutHop", spoutHopCooldown);
+		if (player.isSneaking() && !bPlayer.isOnCooldown("SpoutHop") && canSpoutHop && Double.isFinite(spoutHopPower)) {
+			Location eye = player.getEyeLocation();
+			Location feet = player.getLocation();
+			Vector push = eye.getDirection().multiply(Math.clamp(spoutHopPower, 0, 3));
+			if (push.lengthSquared() > 0
+					&& !GeneralMethods.isRegionProtectedFromBuild(this, feet.clone().add(push))
+					&& !GeneralMethods.isRegionProtectedFromBuild(this, eye.clone().add(push))
+					&& clearTravelPath(eye, push, .3)
+					&& clearTravelPath(feet.clone().add(0, .31, 0), push, .25)) {
+				GeneralMethods.setVelocity(this, player, push);
+				bPlayer.addCooldown("SpoutHop", spoutHopCooldown);
+			}
 		}
 		this.bPlayer.addCooldown(this);
 	}

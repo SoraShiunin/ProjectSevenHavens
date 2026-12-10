@@ -110,3 +110,8 @@ Scale can permanently grow or shrink ordinary mobs (0.5x to 2x), one step per hi
 
 - AirShield uses tick-based held duration and calculates its optional early-release cooldown on the same basis. Extinguishing is restricted to loaded cells with current permission; it respects the native block-break veto and does not edit temporary blocks owned by another effect. The established Avatar toggle, growing barrier, projectile rules, and spiral push remain.
 - No roster changes, build, test, or deployment.
+
+## Wave 19: existing WaterSpout hop
+
+- WaterSpout's existing sneak-and-punch hop now uses the selected Wilds motion cap and checks the head and feet travel path before applying velocity. An obstructed hop ends the spout as before, but does not spend the hop-specific cooldown. The wave's click priority, steering, and speed taper stay unchanged.
+- No roster changes, build, test, or deployment.
