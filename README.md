@@ -6,6 +6,15 @@ Inspired by [ProjectKorra](https://github.com/ProjectKorra/ProjectKorra) and oth
 
 ---
 
+## What the plugins do
+
+ProjectSevenHavens brings Avatar-style powers into Minecraft Java through two server-side plugins:
+
+- **ProjectKorra provides elemental bending.** Players choose an element such as air, water, earth, or fire, bind abilities to hotbar slots, and use those abilities in combat and movement. Some moves can be chained together into combos.
+- **[Spirits](https://github.com/SoraShiunin/Spirits-Random-Stuff-) adds spirit powers on top of bending.** Light, Dark, and neutral spirits have their own moves, passives, and combos. The original addon includes abilities such as LightBeam, Shelter, DarkBeam, and Nightmare.
+
+The goal of this port is to get both plugins working together on newer Spigot servers while preserving their gameplay, commands, permissions, and configuration. The abilities above are examples from the original plugins, not a list of features already verified in this port.
+
 ## Start here
 
 | I want to… | Go here |
@@ -29,6 +38,8 @@ Inspired by [ProjectKorra](https://github.com/ProjectKorra/ProjectKorra) and oth
 - Evaluate other PK addons for compatibility, one at a time.
 - Explore original spirit and bending abilities once the port is stable.
 
-## About the AI label
+## Development credits
 
-AI helps develop, review, and document the port. The label describes how the project is built, not a requirement to use an AI service to play.
+OpenAI models and [OpenAI Codex](https://openai.com/codex/) are used in active development, including working through compatibility changes, reviewing code, and writing documentation. Thanks to the OpenAI and Codex teams for building tools that help make this project possible.
+
+**AI Powered and AI Assisted** describes how the project is developed. Players do not need an AI account or service to use the plugins.
