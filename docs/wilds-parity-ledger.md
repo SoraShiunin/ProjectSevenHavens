@@ -115,3 +115,8 @@ Scale can permanently grow or shrink ordinary mobs (0.5x to 2x), one step per hi
 
 - WaterSpout's existing sneak-and-punch hop now uses the selected Wilds motion cap and checks the head and feet travel path before applying velocity. An obstructed hop ends the spout as before, but does not spend the hop-specific cooldown. The wave's click priority, steering, and speed taper stay unchanged.
 - No roster changes, build, test, or deployment.
+
+## Wave 20: existing AirScooter
+
+- AirScooter now samples ahead from the center of the supporting block, as in the selected Wilds ride. The initial speed grace and optional duration use game ticks; ground probes stop at world bounds and never load a neighboring chunk. The existing takeoff, optional sitting, fall protection, and ending gestures stay.
+- No roster changes, build, test, or deployment.

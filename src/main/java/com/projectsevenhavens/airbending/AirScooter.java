@@ -113,8 +113,13 @@ public class AirScooter extends AirAbility {
 	 */
 	private void getFloor() {
 		this.floorblock = null;
-		for (int i = 0; i <= Math.clamp(this.maxHeightFromGround, 0, 32); i++) {
-			final Block block = this.player.getEyeLocation().getBlock().getRelative(BlockFace.DOWN, i);
+		Location eye = this.player.getEyeLocation();
+		var world = eye.getWorld();
+		int x = eye.getBlockX(), y = eye.getBlockY(), z = eye.getBlockZ();
+		if (!world.isChunkLoaded(x >> 4, z >> 4)) return;
+		for (int i = 0; i <= Math.clamp(this.maxHeightFromGround, 0, 32) && y - i >= world.getMinHeight(); i++) {
+			if (y - i >= world.getMaxHeight()) continue;
+			final Block block = world.getBlockAt(x, y - i, z);
 			if (GeneralMethods.isSolid(block) || ElementalAbility.isWater(block)) {
 				this.floorblock = block;
 				return;
@@ -127,7 +132,7 @@ public class AirScooter extends AirAbility {
 		if (!this.bPlayer.canBendIgnoreBindsCooldowns(this)) {
 			this.remove();
 			return;
-		} else if (this.duration > 0 && System.currentTimeMillis() > this.getStartTime() + this.duration) {
+		} else if (this.duration > 0 && getRunningTicks() > this.duration / 50) {
 			this.bPlayer.addCooldown(this);
 			this.remove();
 			return;
@@ -156,7 +161,7 @@ public class AirScooter extends AirAbility {
 		/*
 		 * checks the players speed and ends the move if they are going too slow
 		 */
-		if (System.currentTimeMillis() > this.getStartTime() + this.interval) {
+		if (getRunningTicks() * 50.0 > Math.max(0, this.interval)) {
 			if (this.useslime) {
 				if (this.slime.getVelocity().length() < this.speed * 0.3) {
 					this.remove();
@@ -185,7 +190,13 @@ public class AirScooter extends AirAbility {
 		}
 
 		final Vector v = velocity.clone().setY(0);
-		final Block b = this.floorblock.getLocation().clone().add(v.multiply(1.2)).getBlock();
+		Location ahead = this.floorblock.getLocation().add(.5, 0, .5).add(v.multiply(1.2));
+		if (!ahead.getWorld().isChunkLoaded(ahead.getBlockX() >> 4, ahead.getBlockZ() >> 4)
+				|| ahead.getBlockY() + 1 >= ahead.getWorld().getMaxHeight()) {
+			remove();
+			return;
+		}
+		final Block b = ahead.getBlock();
 		if (!GeneralMethods.isSolid(b) && !ElementalAbility.isWater(b)) {
 			velocity.add(new Vector(0, -0.1, 0));
 		} else if (GeneralMethods.isSolid(b.getRelative(BlockFace.UP)) || ElementalAbility.isWater(b.getRelative(BlockFace.UP))) {
