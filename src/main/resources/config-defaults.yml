@@ -1878,6 +1878,10 @@ stamina:
     PredatorStance:
       Activation: 4.0
       PerSecond: 0.0
+    LightForm:
+      Activation: 8.0
+      PerSecond: 2.0
+      Float: 4.0
     LightBarrier:
       Activation: 10.0
       PerSecond: 0.0

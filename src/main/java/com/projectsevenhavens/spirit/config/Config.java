@@ -201,6 +201,17 @@ public class Config {
         config.addDefault("Abilities.Spirits.DarkSpirit.HuntStance.PhysicalMultiplier", 1.4);
         config.addDefault("Abilities.Spirits.DarkSpirit.HuntStance.StaminaCostMultiplier", 3.0);
         config.addDefault("Abilities.Spirits.DarkSpirit.HuntStance.StaminaRegenerationMultiplier", 0.0);
+        config.addDefault("Language.Abilities.LightSpirit.LightForm.Description", "Four fragments of light orbit your spirit. Assign them to heal, protect, hinder, float, or launch a traveling gift of light. Returning fragments cannot be reassigned yet.");
+        config.addDefault("Language.Abilities.LightSpirit.LightForm.Instructions", "Punch to enter. Slots: 1 Shower, 2 Armor, 3 Attack, 4 Hover, 5 Float, 6 Shoot, 7 Exit. Punch to toggle the selected mode or launch one shot.");
+        config.addDefault("Abilities.Spirits.LightSpirit.LightForm.Enabled", true);
+        config.addDefault("Abilities.Spirits.LightSpirit.LightForm.Cooldown", 2000);
+        config.addDefault("Abilities.Spirits.LightSpirit.LightForm.ReturnTicks", 50);
+        config.addDefault("Abilities.Spirits.LightSpirit.LightForm.ShowerRadius", 4.0);
+        config.addDefault("Abilities.Spirits.LightSpirit.LightForm.AttackRange", 8.0);
+        config.addDefault("Abilities.Spirits.LightSpirit.LightForm.AttackRecoveryTicks", 100);
+        config.addDefault("Abilities.Spirits.LightSpirit.LightForm.ShotRange", 16.0);
+        config.addDefault("Abilities.Spirits.LightSpirit.LightForm.ShotSpeed", 0.55);
+        config.addDefault("Abilities.Spirits.LightSpirit.LightForm.FloatHeight", 16.0);
         config.addDefault("Abilities.Spirits.LightSpirit.LightBarrier.Enabled", true);
         config.addDefault("Abilities.Spirits.LightSpirit.LightBarrier.ChargeTicks", 40);
         config.addDefault("Abilities.Spirits.LightSpirit.LightBarrier.ShareRadius", 1.5);

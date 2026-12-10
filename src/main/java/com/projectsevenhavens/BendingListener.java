@@ -1373,7 +1373,7 @@ public class BendingListener implements Listener {
 			return;
 		}
 
-        if (com.projectsevenhavens.spirit.ability.spirit.SelfScale.ownsModeInput(player)) return;
+        if (com.projectsevenhavens.spirit.ability.spirit.SelfScale.ownsModeInput(player) || com.projectsevenhavens.spirit.ability.light.LightForm.ownsModeInput(player)) return;
 		final boolean sneaking = player.isSneaking();
 		if (bPlayer.canCurrentlyBendWithWeapons()) {
 			ComboManager.addComboAbility(player, sneaking ? ClickType.SHIFT_UP : ClickType.SHIFT_DOWN);
@@ -1565,7 +1565,7 @@ public class BendingListener implements Listener {
 			return;
 		}
 
-        if (com.projectsevenhavens.spirit.ability.spirit.SelfScale.ownsModeInput(player)) return;
+        if (com.projectsevenhavens.spirit.ability.spirit.SelfScale.ownsModeInput(player) || com.projectsevenhavens.spirit.ability.light.LightForm.ownsModeInput(player)) return;
 		final Entity target = GeneralMethods.getTargetedEntity(player, 3);
 		if (bPlayer.canCurrentlyBendWithWeapons()) {
 			ComboManager.addComboAbility(player, target instanceof LivingEntity && player != target ? ClickType.LEFT_CLICK_ENTITY : ClickType.LEFT_CLICK);

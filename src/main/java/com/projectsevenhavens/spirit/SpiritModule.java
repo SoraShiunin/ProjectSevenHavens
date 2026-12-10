@@ -90,6 +90,7 @@ public final class SpiritModule {
             Bukkit.getScheduler().runTaskTimer(plugin, sizes::retry, 4L, 4L);
         }
         manager.registerEvents(new com.projectsevenhavens.spirit.ability.spirit.SelfScale.Controls(), plugin);
+        manager.registerEvents(new com.projectsevenhavens.spirit.ability.light.LightForm.Controls(), plugin);
         manager.registerEvents(new com.projectsevenhavens.spirit.ability.spirit.Scale.Controls(), plugin);
         manager.registerEvents(new Abilities(), plugin);
         manager.registerEvents(new Passives(), plugin);

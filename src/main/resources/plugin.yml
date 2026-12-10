@@ -350,6 +350,7 @@ permissions:
       bending.ability.Lumen: true
       bending.ability.Wish2: true
       bending.ability.LightBarrier: true
+      bending.ability.LightForm: true
       bending.ability.LightDome: true
       bending.ability.EnergyTransfer: true
       bending.ability.LightTether: true

@@ -331,7 +331,7 @@ public class Abilities implements Listener {
             return;
         }
 
-        if (com.projectsevenhavens.spirit.ability.spirit.SelfScale.ownsModeInput(player) || Skyrocket.dive(player)) return;
+        if (com.projectsevenhavens.spirit.ability.spirit.SelfScale.ownsModeInput(player) || com.projectsevenhavens.spirit.ability.light.LightForm.ownsModeInput(player) || Skyrocket.dive(player)) return;
         if ("Agility2".equalsIgnoreCase(bPlayer.getBoundAbilityName())) {
             // A completed combo claims this punch before starting the ordinary dash.
             player.getServer().getScheduler().runTaskLater(SpiritModule.plugin, () -> {
@@ -406,7 +406,7 @@ public class Abilities implements Listener {
         if (event.isCancelled() || bPlayer == null) return;
 
         // Release is handled by each active cast during progress.
-        if (!event.isSneaking() || com.projectsevenhavens.spirit.ability.spirit.SelfScale.ownsModeInput(player) || Skyrocket.dive(player)) return;
+        if (!event.isSneaking() || com.projectsevenhavens.spirit.ability.spirit.SelfScale.ownsModeInput(player) || com.projectsevenhavens.spirit.ability.light.LightForm.ownsModeInput(player) || Skyrocket.dive(player)) return;
 
         switch (bPlayer.getBoundAbilityName().toLowerCase(java.util.Locale.ROOT)) {
             case "energyscreech" -> { new EnergyScreech(player); return; }

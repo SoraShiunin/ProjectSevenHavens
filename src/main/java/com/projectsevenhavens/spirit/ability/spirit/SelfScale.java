@@ -51,7 +51,7 @@ public final class SelfScale extends SpiritAbility {
         oldSlot = player == null ? -1 : player.getInventory().getHeldItemSlot();
         cooldown = integer("Cooldown", 2000, 0, 60000);
         var manager = SpiritModule.getSizeLeases();
-        if (manager == null || bPlayer == null || !bPlayer.canBend(this) || hasAbility(player, SelfScale.class)
+        if (manager == null || bPlayer == null || !bPlayer.canBend(this) || hasAbility(player, SelfScale.class) || hasAbility(player, com.projectsevenhavens.spirit.ability.light.LightForm.class)
                 || MultiAbilityManager.hasMultiAbilityBound(player)) return;
         body = manager.acquire(player, this::allowed);
         if (body == null) return;
