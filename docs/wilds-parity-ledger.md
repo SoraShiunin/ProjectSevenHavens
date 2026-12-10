@@ -189,3 +189,8 @@ Scale can permanently grow or shrink ordinary mobs (0.5x to 2x), one step per hi
 
 - The fixed-axis drill and existing two-by-two punch burst remain. Drill interval and the 24-tick stacking burst boost now use game ticks; a successful burst makes the next drill step immediately eligible. The tunnel starts from the aimed block's center and skips ores and protected utility blocks. Excavation verifies world height and loaded chunks before inspecting drill, burst or plant-cover blocks. Kept native stamina costs, restoration, and configurable loot options.
 - No roster changes, build, test, or deployment.
+
+## Wave 34: existing EarthGrab
+
+- EarthGrab's fixed-heading pulse follows the selected two-block ground profile and uses hitbox contact within a one-block cube. Terrain and target support must be loaded and permitted. Releasing Sneak ends drag even while airborne; crop and loose-item scans stay in loaded terrain. The existing default Slowness, optional native movement trap, crop caps, configured values and pickup-arrow restrictions remain. The separately defined EarthGrab2 was not added.
+- No roster changes, build, test, or deployment.

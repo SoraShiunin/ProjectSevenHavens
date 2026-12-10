@@ -22,6 +22,7 @@ import org.bukkit.entity.Zombie;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.LeatherArmorMeta;
 import org.bukkit.metadata.FixedMetadataValue;
+import org.bukkit.util.BoundingBox;
 import org.bukkit.util.Vector;
 
 import com.projectsevenhavens.BendingPlayer;
@@ -79,7 +80,9 @@ public class EarthGrab extends EarthAbility {
 			return;
 		}
 
-		if (!this.isEarthbendable(player.getLocation().getBlock().getRelative(BlockFace.DOWN))) {
+		final Block source = loadedBlock(player.getLocation().subtract(0, 1, 0));
+		if (source == null || !this.isEarthbendable(source)
+				|| GeneralMethods.isRegionProtectedFromBuild(this, source.getLocation())) {
 			return;
 		}
 
@@ -97,7 +100,9 @@ public class EarthGrab extends EarthAbility {
 		this.trapHP = getConfig().getDouble("Abilities.Earth.EarthGrab.TrapHP");
 		this.damageThreshold = getConfig().getDouble("Abilities.Earth.EarthGrab.DamageThreshold");
 		this.origin = this.player.getLocation().clone();
-		this.direction = this.player.getLocation().getDirection().setY(0).normalize();
+		this.direction = this.player.getLocation().getDirection().setY(0);
+		if (this.direction.lengthSquared() > 1e-10) this.direction.normalize();
+		else this.direction.zero();
 		this.lastHit = 0;
 	}
 
@@ -136,15 +141,44 @@ public class EarthGrab extends EarthAbility {
 		}
 	}
 
+	private static Block loadedBlock(Location point) {
+		final var world = point.getWorld();
+		final int y = point.getBlockY();
+		if (world == null || y < world.getMinHeight() || y >= world.getMaxHeight()
+				|| !world.isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4)) return null;
+		return point.getBlock();
+	}
+
+	private static Block surface(Location point) {
+		Block top = loadedBlock(point);
+		if (top == null) return null;
+		if (top.getType().isAir()) {
+			for (int dy = 1; dy <= 2 && top.getType().isAir(); dy++) {
+				top = loadedBlock(point.clone().subtract(0, dy, 0));
+				if (top == null) return null;
+			}
+		} else {
+			for (int dy = 1; dy <= 2; dy++) {
+				final Block above = loadedBlock(point.clone().add(0, dy, 0));
+				if (above == null) return null;
+				if (above.getType().isAir()) break;
+				top = above;
+			}
+		}
+		return top;
+	}
+
 	public void project() {
+		if (this.direction.lengthSquared() == 0) { this.remove(); return; }
 		this.origin = this.origin.add(this.direction);
-		Block top = GeneralMethods.getTopBlock(this.origin, 2);
 		if (this.origin.distance(this.player.getLocation()) > this.range) {
 			this.remove();
 			return;
 		}
 
-		if (!this.isTransparent(top.getRelative(BlockFace.UP))) {
+		Block top = surface(this.origin);
+		final Block above = top == null ? null : loadedBlock(top.getLocation().add(0, 1, 0));
+		if (above == null || !above.isPassable()) {
 			this.remove();
 			return;
 		}
@@ -162,9 +196,9 @@ public class EarthGrab extends EarthAbility {
 		}
 
 		if (!this.isEarthbendable(top)) {
-			Block under = top.getRelative(BlockFace.DOWN);
+			Block under = loadedBlock(top.getLocation().subtract(0, 1, 0));
 
-			if (this.isTransparent(top) && this.isEarthbendable(under)) {
+			if (under != null && top.isPassable() && this.isEarthbendable(under)) {
 				top = under;
 			} else {
 				this.remove();
@@ -172,7 +206,8 @@ public class EarthGrab extends EarthAbility {
 			}
 		}
 
-		if (GeneralMethods.isRegionProtectedFromBuild(this.player, this.origin)) {
+		if (GeneralMethods.isRegionProtectedFromBuild(this.player, this.origin)
+				|| GeneralMethods.isRegionProtectedFromBuild(this, top.getLocation())) {
 			this.remove();
 			return;
 		}
@@ -181,8 +216,13 @@ public class EarthGrab extends EarthAbility {
 
 		this.origin.getWorld().spawnParticle(Particle.BLOCK, this.origin, 27, 0.2, 0.5, 0.2, 0, this.origin.getBlock().getRelative(BlockFace.DOWN).getBlockData(), true);
 		playEarthbendingSound(this.origin);
-		for (final Entity entity : GeneralMethods.getEntitiesAroundPoint(this.origin, 1)) {
-			if (entity instanceof LivingEntity && entity.getEntityId() != this.player.getEntityId() && this.isEarthbendable(entity.getLocation().getBlock().getRelative(BlockFace.DOWN))) {
+		final BoundingBox contact = BoundingBox.of(this.origin, 1, 1, 1);
+		for (final Entity entity : this.origin.getWorld().getNearbyEntities(this.origin, 1, 1, 1)) {
+			if (entity instanceof LivingEntity && entity.isValid() && entity.getEntityId() != this.player.getEntityId()
+					&& contact.overlaps(entity.getBoundingBox())) {
+				final Block support = loadedBlock(entity.getLocation().subtract(0, 1, 0));
+				if (support == null || !this.isEarthbendable(support)
+						|| GeneralMethods.isRegionProtectedFromBuild(this, support.getLocation())) continue;
 				if (entity instanceof Player && BendingPlayer.getBendingPlayer((Player) entity) != null) {
 					if (CoreAbility.hasAbility((Player) entity, AvatarState.class)) {
 						continue;
@@ -294,10 +334,6 @@ public class EarthGrab extends EarthAbility {
 	}
 
 	public void drag() {
-		if (!this.player.isOnGround()) {
-			return;
-		}
-
 		if (!this.player.isSneaking()) {
 			this.remove();
 			return;
@@ -308,19 +344,21 @@ public class EarthGrab extends EarthAbility {
 			return;
 		}
 
+		if (!this.player.isOnGround()) return;
 		int radius = Math.clamp((int) Math.floor(range), 1, 24);
-		Block center = player.getLocation().getBlock();
+		Location center = player.getLocation();
 		int harvested = 0;
 		for (int x = -radius; x <= radius && harvested < 16; x++) {
 			for (int z = -radius; z <= radius && harvested < 16; z++) {
 				if (x*x + z*z > radius*radius) continue;
 				for (int y = 0; y < 2 && harvested < 16; y++) {
-					Block crop = center.getRelative(x, y, z);
-					if (!Arrays.asList(crops).contains(crop.getType()) || TempBlock.isTempBlock(crop)
+					Block crop = loadedBlock(center.clone().add(x, y, z));
+					if (crop == null || !Arrays.asList(crops).contains(crop.getType()) || TempBlock.isTempBlock(crop)
 							|| GeneralMethods.isRegionProtectedFromBuild(this, crop.getLocation())) continue;
 					boolean mature = crop.getBlockData() instanceof Ageable age && age.getAge() == age.getMaximumAge()
 							|| crop.getType() == Material.MELON || crop.getType() == Material.PUMPKIN
-							|| crop.getType() == Material.SUGAR_CANE && crop.getRelative(BlockFace.DOWN).getType() == Material.SUGAR_CANE;
+							|| crop.getType() == Material.SUGAR_CANE && crop.getY() > crop.getWorld().getMinHeight()
+							&& crop.getRelative(BlockFace.DOWN).getType() == Material.SUGAR_CANE;
 					if (!mature) continue;
 					var permission = new org.bukkit.event.block.BlockBreakEvent(crop, player);
 					org.bukkit.Bukkit.getPluginManager().callEvent(permission);
@@ -336,9 +374,12 @@ public class EarthGrab extends EarthAbility {
 		}
 
 		for (Entity entity : ents) {
-			Block ground = entity.getLocation().getBlock().getRelative(BlockFace.DOWN);
-			if (!(entity instanceof Item || entity instanceof Arrow) || (!isEarthbendable(ground) && ground.getType() != Material.FARMLAND)
-					|| GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation())) continue;
+			if (!(entity instanceof Item || entity instanceof Arrow)
+					|| entity.getLocation().distanceSquared(this.player.getLocation()) > this.range * this.range) continue;
+			Block ground = loadedBlock(entity.getLocation().subtract(0, 1, 0));
+			if (ground == null || (!isEarthbendable(ground) && ground.getType() != Material.FARMLAND)
+					|| GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation())
+					|| GeneralMethods.isRegionProtectedFromBuild(this, ground.getLocation())) continue;
 			if (entity instanceof Arrow arrow) {
 				if (!arrow.isInBlock() || arrow.getPickupStatus() != Arrow.PickupStatus.ALLOWED || !commitDrag()) continue;
 				Location at = arrow.getLocation();
