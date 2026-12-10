@@ -229,3 +229,13 @@ Scale can permanently grow or shrink ordinary mobs (0.5x to 2x), one step per hi
 
 - The selected FireShield already has the eye-centered sphere and forward disc, fire-only blocking, visible ignition and drying. Bounded the target scan and aligned terrain drying with the loaded spherical footprint. Shield interception now skips protected or unloaded centers. Preserved native gestures, ignite setting, cooldown and FireShield2 exclusion.
 - No roster changes, build, test, or deployment.
+
+## Wave 42: existing Suffocate
+
+- The selected channel already matches the nearest visible target, Avatar multi-target, independent pulses and interruption recovery. Charge now follows game ticks while respecting the native millisecond setting. Initial aim stops at unloaded or out-of-height terrain. Existing stamina, immunity, bind and target-loss rules stay. Suffocate2 was not added.
+- No roster changes, build, test, or deployment.
+
+## Maintainer handoff: frozen-roster behavior pass
+
+- The later behavior-only scope supersedes the earlier missing-ability table and dependency wishlist above. Separate IDs, inactive variants, new bindings and mechanics that require them were excluded. Existing legacy toggles, player data and the live server were not replaced.
+- This is a source handoff, not certification of every mechanic or a new release. Build and playtest private main before distributing a new JAR. Start with Combustion activation on Spigot 26.3, the WaterSpout left-click wave, passive off/on, and the changed projectiles against cover and protected terrain. Then try Spirit combos and interrupted/long-running casts under normal player permissions. Reuse earlier gameplay findings only for the snapshots they covered.

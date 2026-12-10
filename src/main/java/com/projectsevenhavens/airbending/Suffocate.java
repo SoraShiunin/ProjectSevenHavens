@@ -111,13 +111,33 @@ public class Suffocate extends AirAbility {
 		} else {
             Location eye = player.getEyeLocation();
             var direction = eye.getDirection();
-            var obstruction = eye.getWorld().rayTraceBlocks(eye, direction, range, org.bukkit.FluidCollisionMode.NEVER, true);
-            double visible = obstruction == null ? range : obstruction.getHitPosition().distance(eye.toVector());
-            var hit = eye.getWorld().rayTraceEntities(eye, direction, visible, .5,
-                    candidate -> candidate instanceof LivingEntity living && validTarget(living));
-            if (hit != null && hit.getHitEntity() instanceof LivingEntity target) targets.add(target);
+            final double loadedRange = loadedReach(eye, range);
+            if (loadedRange > 0) {
+                var obstruction = eye.getWorld().rayTraceBlocks(eye, direction, loadedRange, org.bukkit.FluidCollisionMode.NEVER, true);
+                double visible = obstruction == null ? loadedRange : obstruction.getHitPosition().distance(eye.toVector());
+                if (visible > 0) {
+                    var hit = eye.getWorld().rayTraceEntities(eye, direction, visible, .5,
+                            candidate -> candidate instanceof LivingEntity living && validTarget(living));
+                    if (hit != null && hit.getHitEntity() instanceof LivingEntity target) targets.add(target);
+                }
+            }
         }
 		if (!targets.isEmpty()) this.start(false);
+	}
+
+	private static double loadedReach(Location eye, double distance) {
+		final World world = eye.getWorld();
+		final var direction = eye.getDirection();
+		final int steps = Math.max(1, (int) Math.ceil(distance / .2));
+		for (int i = 0; i <= steps; i++) {
+			final double reach = distance * i / steps;
+			final Location point = eye.clone().add(direction.clone().multiply(reach));
+			if (point.getBlockY() < world.getMinHeight() || point.getBlockY() >= world.getMaxHeight()
+					|| !world.isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4)) {
+				return i == 0 ? 0 : distance * (i - 1) / steps;
+			}
+		}
+		return distance;
 	}
 
 	private boolean validTarget(LivingEntity target) {
@@ -184,7 +204,7 @@ public class Suffocate extends AirAbility {
 			}
 		}
 
-		if (System.currentTimeMillis() - this.getStartTime() < this.chargeTime) {
+		if (getRunningTicks() < (this.chargeTime + 49L) / 50L) {
 			return;
 		} else if (!this.started) {
 			if (!com.projectsevenhavens.ability.util.Stamina.spend(this, false)) { remove(); return; }
