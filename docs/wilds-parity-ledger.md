@@ -214,3 +214,8 @@ Scale can permanently grow or shrink ordinary mobs (0.5x to 2x), one step per hi
 
 - The original stream checks a bounded hitbox on its damaging flight, not during the initial lift. Each potential target still needs hostile contact, a clear path and permission. Travel stops at unloaded or out-of-height terrain before reading the destination block. Retained existing water sourcing, redirect input, cooldown, damage attribution, recovery and temporary trail mechanics. WaterManipulation2 and NPC adjunct sequences were not added.
 - No roster changes, build, test, or deployment.
+
+## Wave 39: existing EarthBlast
+
+- The selected Wilds catalog uses the hover-source implementation under the same EarthBlast ID. Its flight now checks permitted, loaded terrain and shields along each movement step and stops at the remaining configured range. The existing hit still applies directional knockback and lava burn on accepted damage. Retained the native source restoration, costs, visual toggle, and opt-out legacy rising path. No new bind or variant was enabled.
+- No roster changes, build, test, or deployment.

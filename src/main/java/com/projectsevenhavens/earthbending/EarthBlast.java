@@ -200,10 +200,12 @@ public class EarthBlast extends EarthAbility {
 	}
 
 	private void hoverProgress() {
-		if (!player.getWorld().equals(location.getWorld()) || !bPlayer.canBendIgnoreBindsCooldowns(this)
+		if (location == null || !player.getWorld().equals(location.getWorld())
+				|| !loadedHoverCell(location) || !bPlayer.canBendIgnoreBindsCooldowns(this)
 				|| !isProgressing && !getName().equalsIgnoreCase(bPlayer.getBoundAbilityName())) { remove(); return; }
 		if (borrowed == null) {
-			if (!sourceBlock.getBlockData().equals(appearance) || GeneralMethods.isRegionProtectedFromBuild(this, location)) { remove(); return; }
+			if (!loadedHoverCell(sourceBlock.getLocation()) || !sourceBlock.getBlockData().equals(appearance)
+					|| GeneralMethods.isRegionProtectedFromBuild(this, location)) { remove(); return; }
 			borrowed = new TempBlock(sourceBlock, Material.AIR);
 			if (org.bukkit.entity.EntityType.fromName("block_display") != null && getConfig().getBoolean("Abilities.Earth.EarthBlast.BlockDisplays", true)) {
 				display = location.getWorld().spawn(location.clone().subtract(.275,.275,.275), org.bukkit.entity.BlockDisplay.class);
@@ -223,14 +225,21 @@ public class EarthBlast extends EarthAbility {
 		}
 		ready = false;
 		if (delta.lengthSquared() < .0001 || isProgressing && travelled >= range || !isProgressing && hand.distance(location) > selectRange + 2) { remove(); return; }
-		double step = Math.min(delta.length(), isProgressing ? Math.clamp(speed / 20, .05, 8) : .55);
+		double step = Math.min(delta.length(), isProgressing ? Math.min(range - travelled, Math.clamp(speed / 20, .05, 8)) : .55);
+		if (!Double.isFinite(step) || step <= 0) { remove(); return; }
 		Vector direction = delta.normalize();
 		Location next = location.clone().add(direction.clone().multiply(step));
-		if (GeneralMethods.isRegionProtectedFromBuild(this, next)
-				|| isProgressing && com.projectsevenhavens.airbending.AirShield.blocksAttack(this, next)) { remove(); return; }
+		final int samples = Math.max(1, (int) Math.ceil(step / .2));
+		Location previous = location;
+		for (int i = 1; i <= samples; i++) {
+			Location sample = location.clone().add(direction.clone().multiply(step * i / samples));
+			if (!loadedHoverCell(sample) || GeneralMethods.isRegionProtectedFromBuild(this, sample)
+					|| isProgressing && com.projectsevenhavens.airbending.AirShield.blocksAttack(this, previous, sample)) { remove(); return; }
+			previous = sample;
+		}
 		var world = location.getWorld();
 		var collision = world.rayTraceBlocks(location, direction, step, org.bukkit.FluidCollisionMode.NEVER, true);
-		double reach = collision == null ? step : collision.getHitPosition().distance(location.toVector());
+		double reach = collision == null ? step : Math.min(step, collision.getHitPosition().distance(location.toVector()));
 		if (isProgressing && reach > 0) {
 			var contact = world.rayTraceEntities(location, direction, reach, collisionRadius,
 					entity -> entity instanceof LivingEntity && (canHitSelf || !entity.equals(player)) && !GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation()));
@@ -252,6 +261,14 @@ public class EarthBlast extends EarthAbility {
 		if (display != null) display.teleport(location.clone().subtract(.275,.275,.275));
 		else world.spawnParticle(org.bukkit.Particle.BLOCK, location, 5,.15,.15,.15,0,appearance);
 		if (isProgressing && sourceType == Material.LAVA) world.spawnParticle(org.bukkit.Particle.FLAME, location, 3,.07,.07,.07,0);
+		if (isProgressing && travelled >= range) remove();
+	}
+
+	private static boolean loadedHoverCell(final Location at) {
+		final var world = at.getWorld();
+		return Double.isFinite(at.getX()) && Double.isFinite(at.getY()) && Double.isFinite(at.getZ())
+				&& at.getBlockY() >= world.getMinHeight() && at.getBlockY() < world.getMaxHeight()
+				&& world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4);
 	}
 
 	@Override
