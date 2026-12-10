@@ -51,12 +51,17 @@ public class EarthDome extends EarthAbility {
 		this(player, player.getLocation().clone().subtract(0, 1, 0));
 	}
 
-	private Block getAppropriateBlock(final Block block) {
-		int[] offsets = {0, 1, 2, -1, -2, -3, -4};
-		for (int offset : offsets) {
-			Block floor = block.getRelative(0, offset, 0);
-			if (floor.getType().isSolid() && floor.getRelative(BlockFace.UP).isPassable() && !floor.getRelative(BlockFace.UP).isLiquid()
-					&& !com.projectsevenhavens.util.TempBlock.isTempBlock(floor.getRelative(BlockFace.UP)) && isEarthbendable(floor)
+	private Block getAppropriateBlock(final Location sample) {
+		final var world = sample.getWorld();
+		final int x = sample.getBlockX(), y = sample.getBlockY(), z = sample.getBlockZ();
+		if (!world.isChunkLoaded(x >> 4, z >> 4)) return null;
+		for (int offset : new int[]{0, 1, 2, -1, -2, -3, -4}) {
+			final int floorY = y + offset;
+			if (floorY < world.getMinHeight() || floorY + 1 >= world.getMaxHeight()) continue;
+			final Block floor = world.getBlockAt(x, floorY, z);
+			final Block above = floor.getRelative(BlockFace.UP);
+			if (floor.getType().isSolid() && above.isPassable() && !above.isLiquid()
+					&& !com.projectsevenhavens.util.TempBlock.isTempBlock(above) && isEarthbendable(floor)
 					&& !GeneralMethods.isRegionProtectedFromBuild(this, floor.getLocation())) return floor;
 		}
 		return null;
@@ -78,25 +83,24 @@ public class EarthDome extends EarthAbility {
 		boolean forming = false;
 		for (int i = 0; i < 2; i++) {
 			for (final Location check : this.getCircle(this.center, Math.clamp(this.radius, 1, 6) + i, 10)) {
-				Block currBlock = check.getBlock();
-				if (this.checked.contains(currBlock)) {
-					continue;
-				}
-
-				currBlock = this.getAppropriateBlock(currBlock);
+				final Block currBlock = this.getAppropriateBlock(check);
 				if (currBlock == null || !checked.add(currBlock)) {
 					continue;
 				}
 
 				int columnHeight = Math.clamp(height - i, 1, 12);
-				int depth = getEarthbendableBlocksLength(currBlock, new org.bukkit.util.Vector(0, -1, 0), columnHeight);
+				final var world = currBlock.getWorld();
+				final int safeDepth = Math.min(columnHeight,
+						Math.min(currBlock.getY() - world.getMinHeight() + 1, world.getMaxHeight() - currBlock.getY() - 1));
+				if (safeDepth <= 0) continue;
+				int depth = getEarthbendableBlocksLength(currBlock, new org.bukkit.util.Vector(0, -1, 0), safeDepth);
 				if (!EarthColumnGuard.canShift(this, currBlock, BlockFace.UP, depth)) continue;
 				if (!forming && !projected && !com.projectsevenhavens.ability.util.Stamina.spendCombo(player, "EarthDome")) {
 					remove();
 					return;
 				}
 				forming = true;
-				new RaiseEarth(player, currBlock.getLocation(), columnHeight, false, getConfig().getDouble("Abilities.Earth.EarthDome.Speed", 10));
+				new RaiseEarth(player, currBlock.getLocation(), safeDepth, false, getConfig().getDouble("Abilities.Earth.EarthDome.Speed", 10));
 			}
 
 		}

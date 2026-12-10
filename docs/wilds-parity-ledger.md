@@ -219,3 +219,8 @@ Scale can permanently grow or shrink ordinary mobs (0.5x to 2x), one step per hi
 
 - The selected Wilds catalog uses the hover-source implementation under the same EarthBlast ID. Its flight now checks permitted, loaded terrain and shields along each movement step and stops at the remaining configured range. The existing hit still applies directional knockback and lava burn on accepted damage. Retained the native source restoration, costs, visual toggle, and opt-out legacy rising path. No new bind or variant was enabled.
 - No roster changes, build, test, or deployment.
+
+## Wave 40: shared EarthDome ring construction
+
+- EarthDome and EarthDomeOthers already use the selected two staggered rings, exposed ground and the existing shared cooldown. Their shared ring builder now rejects unloaded candidate columns before block lookup and bounds height and source depth to the world limits. Existing safe-shift validation, permissions, live combo IDs and stamina handling stay in place.
+- SandBlast, SandBlast2, EarthLine and EarthShard were not present in the frozen roster and were not added. No builds, tests, or deployments.
