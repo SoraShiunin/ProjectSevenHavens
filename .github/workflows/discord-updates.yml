@@ -1,0 +1,90 @@
+name: PSV Discord updates
+
+on:
+  pull_request_target:
+    types: [opened, reopened, ready_for_review, closed]
+  release:
+    types: [published, edited]
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Channel to test with a clearly labeled message
+        required: true
+        type: choice
+        options: [pull-requests, releases]
+
+# Do not check out or execute PR code. This workflow does not use a GitHub token.
+permissions: {}
+
+jobs:
+  publish:
+    if: github.repository_id == '1491053028' && (github.event_name != 'release' || !github.event.release.draft)
+    timeout-minutes: 2
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send the channel update
+        env:
+          DISCORD_WEBHOOK: ${{ (github.event_name == 'release' || inputs.target == 'releases') && secrets.DISCORD_RELEASES_WEBHOOK || '' }}
+          DISCORD_PR_WEBHOOK: ${{ (github.event_name == 'pull_request_target' || inputs.target == 'pull-requests') && secrets.DISCORD_PR_WEBHOOK || '' }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, sys, unicodedata
+          from urllib.parse import quote
+          from urllib.request import Request, urlopen, HTTPRedirectHandler, build_opener
+
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+
+          with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as file:
+              event = json.load(file)
+          kind = os.environ["GITHUB_EVENT_NAME"]
+          target = (event.get("inputs") or {}).get("target")
+          release = kind == "release" or target == "releases"
+          hook = os.environ["DISCORD_WEBHOOK" if release else "DISCORD_PR_WEBHOOK"]
+          if not re.fullmatch(r"https://discord\.com/api/webhooks/[0-9]+/[A-Za-z0-9_-]+", hook):
+              sys.exit("Missing or invalid Discord webhook secret for this channel.")
+
+          public = (event.get("repository") or {}).get("private") is False
+          base = "https://github.com/SoraShiunin/ProjectSevenHavens"
+
+          def clean(text):
+              text = "".join(c if not unicodedata.category(c).startswith("C") else " " for c in str(text or ""))
+              text = re.sub(r"\s+", " ", text).strip()[:140]
+              return re.sub(r"([\\`*_~|\[\]<>@#!:/])", r"\\\1", text)
+
+          if kind == "workflow_dispatch":
+              if target not in ("pull-requests", "releases"):
+                  sys.exit("Unknown test channel.")
+              body = "PSV GitHub test: notification delivery to #" + target + " works."
+          elif release:
+              item = event["release"]
+              if item["draft"]:
+                  sys.exit(0)
+              action = {"published": "published", "edited": "updated"}[event["action"]]
+              body = "GitHub release " + action + "."
+              if public:
+                  tag = item["tag_name"]
+                  title = clean(item.get("name") or tag)
+                  body = f"GitHub release {action}: {title}\n<{base}/releases/tag/{quote(tag, safe='')}>"
+          else:
+              pr = event["pull_request"]
+              action = {"opened": "opened", "reopened": "reopened", "ready_for_review": "ready for review",
+                        "closed": "merged" if pr["merged"] else "closed"}[event["action"]]
+              body = f"GitHub pull request {action}."
+              if public:
+                  number = int(pr["number"])
+                  body = f"GitHub PR #{number} {action}: {clean(pr['title'])}\n<{base}/pull/{number}>"
+
+          data = json.dumps({"content": body, "allowed_mentions": {"parse": []}, "flags": 4}).encode()
+          request = Request(hook + "?wait=true", data=data, method="POST",
+                            headers={"Content-Type": "application/json", "User-Agent": "PSV GitHub notifications"})
+          try:
+              with build_opener(NoRedirect).open(request, timeout=15) as response:
+                  if response.status != 200:
+                      sys.exit("Discord did not confirm delivery.")
+          except Exception as error:
+              status = getattr(error, "code", "network error")
+              sys.exit(f"Discord delivery failed: {status}.")
+          print("Discord confirmed delivery.")
+          PY
