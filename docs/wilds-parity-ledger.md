@@ -125,3 +125,8 @@ Scale can permanently grow or shrink ordinary mobs (0.5x to 2x), one step per hi
 
 - Punching again cancels an active regular FireJet. The existing FireSki handoff has first refusal, and cancellation waits for the already queued combo so a newly attached JetBlast or JetBlaze is not cut off. Combo-only carriers keep their own lifecycle. No bind or recipe changed.
 - No roster changes, build, test, or deployment.
+
+## Wave 22: existing AirSpout
+
+- AirSpout now shares a single bounded solid-or-water ground sample across each tick and ends when the caster enters a protected location, as in the selected Wilds AirMobility ride. Ground and eye probes stay in loaded chunks and within world height. The punch toggle, jump/sneak height controls, legacy flight fallback, cooldowns and server settings remain. Wilds' custom sprite still uses native particles on PSH.
+- No roster changes, build, test, or deployment.

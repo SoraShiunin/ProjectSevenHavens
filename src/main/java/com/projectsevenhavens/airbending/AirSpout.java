@@ -4,8 +4,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.bukkit.Location;
+import org.bukkit.World;
 import org.bukkit.block.Block;
-import org.bukkit.block.BlockFace;
 import org.bukkit.entity.Player;
 
 import com.projectsevenhavens.GeneralMethods;
@@ -13,6 +13,7 @@ import com.projectsevenhavens.ability.AirAbility;
 import com.projectsevenhavens.ability.ElementalAbility;
 import com.projectsevenhavens.ability.util.Collision;
 import com.projectsevenhavens.attribute.Attribute;
+import com.projectsevenhavens.region.RegionProtection;
 
 public class AirSpout extends AirAbility {
 
@@ -52,7 +53,8 @@ public class AirSpout extends AirAbility {
 		this.height = Math.clamp(getConfig().getDouble("Abilities.Air.AirSpout.Height"), .15, 24);
 
 		final double heightRemoveThreshold = 2;
-		if (!this.isWithinMaxSpoutHeight(heightRemoveThreshold)) {
+		if (RegionProtection.isRegionProtected(this, player.getLocation())
+				|| !this.isWithinMaxSpoutHeight(this.getGround(), heightRemoveThreshold)) {
 			return;
 		}
 
@@ -106,22 +108,20 @@ public class AirSpout extends AirAbility {
 		}
 	}
 
-	private boolean isWithinMaxSpoutHeight(final double threshold) {
-		final Block ground = this.getGround();
-		if (ground == null) {
-			return false;
-		}
-		final double playerHeight = this.player.getLocation().getY();
-		if (playerHeight > ground.getLocation().getY() + this.height + threshold) {
-			return false;
-		}
-		return true;
+	private boolean isWithinMaxSpoutHeight(final Block ground, final double threshold) {
+		return ground != null && this.player.getLocation().getY() - ground.getY() <= this.height + threshold;
 	}
 
 	private Block getGround() {
-		final Block standingblock = this.player.getLocation().getBlock();
-		for (int i = 0; i <= this.height + 5; i++) {
-			final Block block = standingblock.getRelative(BlockFace.DOWN, i);
+		final Location feet = this.player.getLocation();
+		final World world = feet.getWorld();
+		final int x = feet.getBlockX(), z = feet.getBlockZ();
+		if (!world.isChunkLoaded(x >> 4, z >> 4)) return null;
+		final int startY = feet.getBlockY();
+		final int supportDepth = Math.min(32, (int) Math.min(24, this.height) + 5);
+		final int lowY = Math.max(world.getMinHeight(), startY - supportDepth);
+		for (int y = Math.min(startY, world.getMaxHeight() - 1); y >= lowY; y--) {
+			final Block block = world.getBlockAt(x, y, z);
 			if (GeneralMethods.isSolid(block) || ElementalAbility.isWater(block)) {
 				return block;
 			}
@@ -140,14 +140,23 @@ public class AirSpout extends AirAbility {
 			return;
 		}
 
+		final Block support = this.getGround();
 		final double heightRemoveThreshold = 2;
-		if (!this.isWithinMaxSpoutHeight(heightRemoveThreshold)) {
+		if (!this.isWithinMaxSpoutHeight(support, heightRemoveThreshold)) {
 			this.bPlayer.addCooldown(this);
 			this.remove();
 			return;
 		}
 
-		final Block eyeBlock = this.player.getEyeLocation().getBlock();
+		final Location eye = this.player.getEyeLocation();
+		final World world = eye.getWorld();
+		if (RegionProtection.isRegionProtected(this, this.player.getLocation())
+				|| eye.getBlockY() < world.getMinHeight() || eye.getBlockY() >= world.getMaxHeight()
+				|| !world.isChunkLoaded(eye.getBlockX() >> 4, eye.getBlockZ() >> 4)) {
+			this.remove();
+			return;
+		}
+		final Block eyeBlock = eye.getBlock();
 		if (ElementalAbility.isWater(eyeBlock) || GeneralMethods.isSolid(eyeBlock)) {
 			this.remove();
 			return;
@@ -160,23 +169,18 @@ public class AirSpout extends AirAbility {
 			player.getWorld().playSound(player.getLocation(), org.bukkit.Sound.ENTITY_BREEZE_IDLE_AIR, .5f, 1f);
 		}
 
-		final Block block = this.getGround();
-		if (block != null) {
-			final double dy = this.player.getLocation().getY() - block.getY();
-			if (controlledHover) {
-				if (!moveColumn(block)) {
-					remove();
-					return;
-				}
-			} else if (dy > this.height) {
-				this.removeFlight();
-			} else {
-				this.allowFlight();
+		final double dy = this.player.getLocation().getY() - support.getY();
+		if (controlledHover) {
+			if (!moveColumn(support)) {
+				remove();
+				return;
 			}
-			this.rotateAirColumn(block);
+		} else if (dy > this.height) {
+			this.removeFlight();
 		} else {
-			this.remove();
+			this.allowFlight();
 		}
+		this.rotateAirColumn(support);
 	}
 
 	@Override
@@ -208,7 +212,7 @@ public class AirSpout extends AirAbility {
 				forward * Math.cos(yaw) + left * Math.sin(yaw));
 		if (motion.lengthSquared() > 0) motion.normalize().multiply(.2);
 		motion.setY(Math.clamp((targetY - feet.getY()) * .5, -.4, .4));
-		if (com.projectsevenhavens.region.RegionProtection.isRegionProtected(this, feet.clone().add(motion))) return false;
+		if (RegionProtection.isRegionProtected(this, feet.clone().add(motion))) return false;
 		if (!AirMovementRoute.clear(this, player.getEyeLocation(), motion, .3)) return false;
         GeneralMethods.setVelocity(this, player, motion);
 		return true;
