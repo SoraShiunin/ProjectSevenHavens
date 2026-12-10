@@ -104,8 +104,8 @@ public class AvatarState extends AvatarAbility {
 			return;
 		}
 
-		//Check the duration of the ability
-		if (System.currentTimeMillis() - this.getStartTime() > this.duration) {
+		// Follow elapsed game ticks so a slow server does not shorten the state in play.
+		if (getRunningTicks() > Math.max(0, this.duration / 50)) {
 			player.playSound(player.getLocation(), Sound.ENTITY_ARROW_HIT_PLAYER, 0.5F, 0.1F);
 			this.remove();
 			return;
@@ -269,7 +269,7 @@ public class AvatarState extends AvatarAbility {
 	public long getCooldown() {
 		//Scale the cooldown based on the duration of the ability
 		if (!scaleCooldown || !isStarted() || duration <= 0) return cooldown;
-		double elapsed = (double) (System.currentTimeMillis() - getStartTime()) / duration;
+		double elapsed = getRunningTicks() * 50.0 / duration;
 		return (long) (Math.clamp(elapsed, 0, 1) * cooldown);
 	}
 

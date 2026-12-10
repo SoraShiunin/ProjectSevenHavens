@@ -100,3 +100,8 @@ Scale can permanently grow or shrink ordinary mobs (0.5x to 2x), one step per hi
 - SwiftKick uses the selected SwiftKick2 airborne strike condition on input and impact, replacing the older air-block-underfoot heuristic. It is an attack, not a sneak cast. Existing damage, chi-block settings, range protections and optional native knockback remain.
 - QuickStrike already follows the selected single-target impact behavior and only rolls chi block after damage connects. HighJump already has the four maneuvers and separate recovery mode; the configured shared-cooldown compatibility mode stays.
 - No roster changes, build, test, or deployment.
+
+## Wave 17: existing Avatar ability
+
+- AvatarState uses the selected Wilds session's tick-based lifetime. The optional native proportional cooldown now uses the same elapsed-time basis, while preserving the player's existing toggle, messages, effects, and server settings.
+- No roster changes, build, test, or deployment.
