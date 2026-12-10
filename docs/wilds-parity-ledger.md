@@ -105,3 +105,8 @@ Scale can permanently grow or shrink ordinary mobs (0.5x to 2x), one step per hi
 
 - AvatarState uses the selected Wilds session's tick-based lifetime. The optional native proportional cooldown now uses the same elapsed-time basis, while preserving the player's existing toggle, messages, effects, and server settings.
 - No roster changes, build, test, or deployment.
+
+## Wave 18: existing AirShield
+
+- AirShield uses tick-based held duration and calculates its optional early-release cooldown on the same basis. Extinguishing is restricted to loaded cells with current permission; it respects the native block-break veto and does not edit temporary blocks owned by another effect. The established Avatar toggle, growing barrier, projectile rules, and spiral push remain.
+- No roster changes, build, test, or deployment.

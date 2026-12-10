@@ -142,7 +142,8 @@ public class AirShield extends AirAbility {
 		} else if (!this.bPlayer.isAvatarState() || !this.isToggledByAvatarState) {
 			if (!this.player.isSneaking() || !this.bPlayer.canBend(this)) {
 				if (this.dynamicCooldown) {
-					Long reducedCooldown = this.cooldown - (this.duration - (System.currentTimeMillis() - this.getStartTime()));
+					long unusedDuration = Math.max(0, this.duration - getRunningTicks() * 50);
+					long reducedCooldown = this.cooldown - unusedDuration;
 					if (reducedCooldown < 0L) {
 						reducedCooldown = 0L;
 					}
@@ -153,7 +154,7 @@ public class AirShield extends AirAbility {
 				this.remove();
 				return;
 			} else if (this.duration != 0) {
-				if (this.getStartTime() + this.duration <= System.currentTimeMillis()) {
+				if (getRunningTicks() >= (this.duration <= 0 ? 0 : 1 + (this.duration - 1) / 50)) {
 					this.bPlayer.addCooldown(this);
 					this.remove();
 					return;
@@ -225,12 +226,23 @@ public class AirShield extends AirAbility {
 			int y = index / width % width - extent;
 			int z = index / (width * width) - extent;
 			if (x*x + y*y + z*z > radius * radius) continue;
-			Block block = origin.getBlock().getRelative(x, y, z);
-			if ((block.getType() == Material.FIRE || block.getType() == Material.SOUL_FIRE)
-                    && !RegionProtection.isRegionProtected(this, block.getLocation())) {
-				block.setType(Material.AIR);
-				block.getWorld().playEffect(block.getLocation(), Effect.EXTINGUISH, 0);
-			}
+			int bx = origin.getBlockX() + x, by = origin.getBlockY() + y, bz = origin.getBlockZ() + z;
+			var world = origin.getWorld();
+			if (by < world.getMinHeight() || by >= world.getMaxHeight() || !world.isChunkLoaded(bx >> 4, bz >> 4)) continue;
+			Block block = world.getBlockAt(bx, by, bz);
+			Material fire = block.getType();
+			if ((fire != Material.FIRE && fire != Material.SOUL_FIRE)
+                    || com.projectsevenhavens.util.TempBlock.isTempBlock(block)
+                    || RegionProtection.isRegionProtected(this, block.getLocation())) continue;
+			var permission = new org.bukkit.event.block.BlockBreakEvent(block, player);
+			permission.setDropItems(false);
+			permission.setExpToDrop(0);
+			org.bukkit.Bukkit.getPluginManager().callEvent(permission);
+			if (permission.isCancelled() || block.getType() != fire
+                    || com.projectsevenhavens.util.TempBlock.isTempBlock(block)
+                    || RegionProtection.isRegionProtected(this, block.getLocation())) continue;
+			block.setType(Material.AIR);
+			world.playEffect(block.getLocation(), Effect.EXTINGUISH, 0);
 		}
 
 		if (++shieldTicks % 10 == 0 && getConfig().getBoolean("Properties.Air.PlaySound")) {
