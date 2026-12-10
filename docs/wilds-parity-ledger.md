@@ -184,3 +184,8 @@ Scale can permanently grow or shrink ordinary mobs (0.5x to 2x), one step per hi
 - Catapult charge stages now run on game ticks while honoring the existing StageTimeMult setting. The launch affects entities whose hitboxes intersect the selected two-block cube. Earth source and chain probes reject out-of-bounds, unloaded or protected terrain. Maintained the native launch sweep, angle, cooldown, terrain restoration and configured costs.
 - The separate sneak-and-punch Swap volley remains excluded as a newly exposed alternate mode. The normal single portal stays ported.
 - No roster changes, build, test, or deployment.
+
+## Wave 33: existing EarthTunnel
+
+- The fixed-axis drill and existing two-by-two punch burst remain. Drill interval and the 24-tick stacking burst boost now use game ticks; a successful burst makes the next drill step immediately eligible. The tunnel starts from the aimed block's center and skips ores and protected utility blocks. Excavation verifies world height and loaded chunks before inspecting drill, burst or plant-cover blocks. Kept native stamina costs, restoration, and configurable loot options.
+- No roster changes, build, test, or deployment.

@@ -22,6 +22,7 @@ public class EarthTunnel extends EarthAbility {
 	
 	private long interval;
 	private long boostUntil;
+	private long nextDrillTick;
 	private int boost;
 	@Attribute(Attribute.SPEED)
 	private int blocksPerInterval;
@@ -83,7 +84,7 @@ public class EarthTunnel extends EarthAbility {
 		this.up = right.clone().crossProduct(direction).normalize();
 		this.depth = 0;
 		if (this.origin.getWorld().equals(this.location.getWorld())) {
-			this.depth = Math.max(0, this.origin.distance(this.location) - 1);
+			this.depth = Math.max(0, this.origin.clone().add(.5, .5, .5).distance(this.location) - 1);
 		}
 		this.angle = 0;
 
@@ -112,10 +113,11 @@ public class EarthTunnel extends EarthAbility {
 			return;
 		}
 
-		long now = System.currentTimeMillis();
-		int activeBoost = now < boostUntil ? boost : 0;
-		if (now - time < Math.max(50, interval / (1 + activeBoost))) return;
-		time = now;
+		long tick = player.getTicksLived();
+		int activeBoost = tick < boostUntil ? boost : 0;
+		if (tick < nextDrillTick) return;
+		nextDrillTick = tick + Math.max(1L, Math.round(interval / (50.0 * (1 + activeBoost))));
+		time = System.currentTimeMillis();
 		int limit = Math.clamp(blocksPerInterval + 2 * activeBoost, 1, 16);
 		for (int scanned = 0, removed = 0; scanned < 512 && removed < limit; scanned++) {
 			if (depth > range || examined.size() >= 8192) {
@@ -123,12 +125,11 @@ public class EarthTunnel extends EarthAbility {
 				return;
 			}
 			Block cell = nextCell();
-			if (!examined.add(cell) || shouldIgnoreBlock(cell) || TempBlock.isTempBlock(cell)) continue;
-			if (cell.getY() < cell.getWorld().getMinHeight() || cell.getY() >= cell.getWorld().getMaxHeight()
-					|| !cell.getWorld().isChunkLoaded(cell.getX() >> 4, cell.getZ() >> 4)) {
+			if (!loaded(cell)) {
 				finishDrill();
 				return;
 			}
+			if (!examined.add(cell) || shouldIgnoreBlock(cell) || TempBlock.isTempBlock(cell)) continue;
 			if (cell.isPassable()) continue;
 			if (!mayExcavate(cell) || !commitExcavation()) {
 				finishDrill();
@@ -166,9 +167,9 @@ public class EarthTunnel extends EarthAbility {
 			long duration = Math.clamp(revertTime, 50, 600000);
 			Block cover = cell.getRelative(BlockFace.UP);
 			Block upper = cover.getRelative(BlockFace.UP);
-			if ((isPlant(cover) || isSnow(cover)) && !TempBlock.isTempBlock(cover)
+			if (loaded(cover) && (isPlant(cover) || isSnow(cover)) && !TempBlock.isTempBlock(cover)
 					&& !GeneralMethods.isRegionProtectedFromBuild(this, cover.getLocation())) {
-				if (upper.getType() == Material.TALL_GRASS && !TempBlock.isTempBlock(upper)
+				if (loaded(upper) && upper.getType() == Material.TALL_GRASS && !TempBlock.isTempBlock(upper)
 						&& !GeneralMethods.isRegionProtectedFromBuild(this, upper.getLocation()))
 					new TempBlock(upper, Material.AIR.createBlockData(), duration, this);
 				new TempBlock(cover, Material.AIR.createBlockData(), duration, this);
@@ -187,8 +188,13 @@ public class EarthTunnel extends EarthAbility {
 		return player.getTargetBlockExact((int)Math.clamp(range, 1, 8));
 	}
 
+	private static boolean loaded(Block block) {
+		return block.getY() >= block.getWorld().getMinHeight() && block.getY() < block.getWorld().getMaxHeight()
+				&& block.getWorld().isChunkLoaded(block.getX() >> 4, block.getZ() >> 4);
+	}
+
 	private boolean mayExcavate(Block cell) {
-		return EarthAbility.isEarthbendable(player, cell) && !shouldIgnoreBlock(cell)
+		return loaded(cell) && EarthAbility.isEarthbendable(player, cell) && !shouldIgnoreBlock(cell)
 				&& !cell.isLiquid() && !TempBlock.isTempBlock(cell) && !(cell.getState() instanceof org.bukkit.block.TileState)
 				&& !GeneralMethods.isRegionProtectedFromBuild(this, cell.getLocation());
 	}
@@ -213,16 +219,18 @@ public class EarthTunnel extends EarthAbility {
 				excavate(cell);
 			}
 		}
-		long now = System.currentTimeMillis();
-		boost = now < boostUntil ? Math.min(4, boost + 1) : 1;
-		boostUntil = now + 1200;
+		long tick = player.getTicksLived();
+		boost = tick < boostUntil ? Math.min(4, boost + 1) : 1;
+		boostUntil = tick + 24;
+		nextDrillTick = tick;
 		bPlayer.addCooldown("EarthTunnel Burst", getConfig().getLong("Abilities.Earth.EarthTunnel.BurstCooldown", 150));
 	}
 
 	private static boolean shouldIgnoreBlock(final Block block) {
 		String name = block.getType().name();
 		return name.endsWith("_ORE") || name.equals("ANCIENT_DEBRIS") || name.equals("GILDED_BLACKSTONE")
-				|| IGNORED_BLOCKS.contains(name);
+				|| name.equals("BEDROCK") || name.equals("BARRIER") || name.equals("STRUCTURE_BLOCK")
+				|| name.equals("JIGSAW") || IGNORED_BLOCKS.contains(name);
 	}
 
 	@Override
