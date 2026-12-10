@@ -6,7 +6,6 @@ import org.bukkit.Location;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
 import org.bukkit.entity.Player;
-import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 
 import com.projectsevenhavens.GeneralMethods;
@@ -19,6 +18,7 @@ import com.projectsevenhavens.spirit.ability.api.SpiritAbility;
 import com.projectsevenhavens.spirit.ability.spirit.combo.Levitation;
 import com.projectsevenhavens.spirit.utilities.Methods;
 import com.projectsevenhavens.spirit.utilities.SpiritConcealment;
+import com.projectsevenhavens.spirit.utilities.SpiritRelocation;
 
 public class Vanish extends SpiritAbility {
     private final TemporarySpiritEffects effects = new TemporarySpiritEffects();
@@ -61,17 +61,7 @@ public class Vanish extends SpiritAbility {
         this.particleFrequency = SpiritModule.getConfig().getInt("Abilities.Spirits.Neutral.Vanish.ParticleFrequency");
         this.removeFire = SpiritModule.getConfig().getBoolean("Abilities.Spirits.Neutral.Vanish.RemoveFire");
 
-        // DivideRange configuration
-        boolean doHalfEffect = SpiritModule.getConfig().getBoolean("Abilities.Spirits.Neutral.Vanish.DivideRange.Enabled");
-        double healthReq = SpiritModule.getConfig().getDouble("Abilities.Spirits.Neutral.Vanish.DivideRange.HealthRequired");
-        int divideFactor = SpiritModule.getConfig().getInt("Abilities.Spirits.Neutral.Vanish.DivideRange.DivideFactor");
-
-        // Health logic
-        if (doHalfEffect && player.getHealth() < healthReq) {
-            this.range = SpiritModule.getConfig().getDouble("Abilities.Spirits.Neutral.Vanish.Range") / Math.max(1, divideFactor);
-        } else {
-            this.range = SpiritModule.getConfig().getDouble("Abilities.Spirits.Neutral.Vanish.Range");
-        }
+        this.range = SpiritModule.getConfig().getDouble("Abilities.Spirits.Neutral.Vanish.Range");
 
         this.origin = player.getLocation();
         this.isCharged = false;
@@ -92,10 +82,11 @@ public class Vanish extends SpiritAbility {
 
     private void chargingSequence() {
         if (player.isSneaking()) {
-            if (System.currentTimeMillis() > getStartTime() + chargeTime) {
+            if (getRunningTicks() * 50L >= chargeTime) {
                 if (!com.projectsevenhavens.ability.util.Stamina.spend(this, false)) { remove(); return; }
                 isCharged = true;
                 bPlayer.addCooldown(this);
+                if (removeFire) player.setFireTicks(0);
                 playEffects();
             }
             else if (new Random().nextInt(Math.max(1, particleFrequency)) == 0)
@@ -106,22 +97,35 @@ public class Vanish extends SpiritAbility {
     }
 
     private void hasChargedSequence() {
-        if (player.isSneaking()) {
-            playEffects();
-
-            if (origin.getWorld() != player.getWorld() || (origin.distanceSquared(player.getLocation()) > radius * radius) || (System.currentTimeMillis() > getStartTime() + duration)) {
-                player.getWorld().playSound(player.getLocation(), Sound.ENTITY_ENDERMAN_TELEPORT, 0.5F, .5F);
-                remove();
+        if (!player.isSneaking() || getRunningTicks() * 50L >= duration) {
+            double blinkRange = range;
+            var config = SpiritModule.getConfig();
+            if (config.getBoolean("Abilities.Spirits.Neutral.Vanish.DivideRange.Enabled")
+                    && player.getHealth() < config.getDouble("Abilities.Spirits.Neutral.Vanish.DivideRange.HealthRequired")) {
+                blinkRange /= Math.max(1, config.getInt("Abilities.Spirits.Neutral.Vanish.DivideRange.DivideFactor"));
             }
-        } else {
-            if (!Methods.blink(player, this, range)) { remove(); return; }
-            player.setFireTicks(0);
-            player.getWorld().playSound(player.getLocation(), Sound.ENTITY_ENDERMAN_TELEPORT, 0.5F, .5F);
-            player.addPotionEffect(new PotionEffect(PotionEffectType.FIRE_RESISTANCE, 20, 0)); 
+            if (Methods.blink(player, this, blinkRange)) {
+                if (removeFire) player.setFireTicks(0);
+                player.getWorld().playSound(player.getLocation(), Sound.ENTITY_ENDERMAN_TELEPORT, .5F, .7F);
+            }
             remove();
+            return;
         }
-        if (removeFire) {
-            player.setFireTicks(-1);
+
+        Location feet = player.getLocation();
+        double driftRadius = Math.clamp(radius, 0, 16);
+        if (origin.distanceSquared(feet) > driftRadius * driftRadius) {
+            remove();
+            return;
+        }
+        playEffects();
+        var motion = player.getEyeLocation().getDirection().multiply(.5);
+        var next = feet.clone().add(motion);
+        if (origin.distanceSquared(next) <= driftRadius * driftRadius
+                && SpiritRelocation.canOccupy(this, player, feet.clone().add(motion.clone().multiply(.5)))
+                && SpiritRelocation.canOccupy(this, player, next)
+                && com.projectsevenhavens.airbending.AirMovementRoute.clear(this, player.getEyeLocation(), motion, .3)) {
+            GeneralMethods.setVelocity(this, player, motion);
         }
     }
 
@@ -131,6 +135,7 @@ public class Vanish extends SpiritAbility {
             Methods.playSpiritParticles(player, player.getLocation().add(0, 1, 0), 0.5, 0.5, 0.5, 0, 1);
         }
         effects.maintain(player, PotionEffectType.INVISIBILITY, 2);
+        effects.maintain(player, PotionEffectType.FIRE_RESISTANCE, 0);
         if (applyInvis) {
             
             player.getWorld().playSound(player.getLocation(), Sound.ENTITY_ENDERMAN_TELEPORT, 0.5F, .5F);

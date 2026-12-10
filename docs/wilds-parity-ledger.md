@@ -168,3 +168,8 @@ Scale can permanently grow or shrink ordinary mobs (0.5x to 2x), one step per hi
 
 - Torrent's launch counts only landed hits and uses tick-based per-target spacing without overwriting vanilla damage immunity. The forming arc applies its reference angled horizontal deflection only after damage lands; both horizontal axes now work, and same-column contact cannot produce invalid movement. Kept configured damage, Avatar scaling, water source and freeze rules, and the original gestures.
 - The separately defined Surge2 and selected WaterPulse names are not substitutes for the existing Surge and Torrent. No new moves, build, test, or deployment.
+
+## Wave 30: existing Vanish
+
+- Vanish now drifts along the player's aim while hidden, within the configured maximum radius and permitted body clearance. Releasing Sneak or reaching the charge window's duration attempts a clear-path blink. The configured low-health distance reduction is evaluated when blinking, and fire resistance is owned by the active concealment instead of a separate lingering potion. The existing controls and fire-extinguish setting stay in place.
+- No roster changes, build, test, or deployment.
