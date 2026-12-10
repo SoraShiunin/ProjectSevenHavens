@@ -89,7 +89,7 @@ final class ExtractionJournal implements Listener {
 
 	ExtractionJournal(ProjectSevenHavens plugin) throws IOException {
 		this.plugin = plugin;
-		receiptKey = new NamespacedKey("projectkorra", "extraction_receipt");
+		receiptKey = new NamespacedKey("projectsevenhavens", "extraction_receipt");
 		directory = plugin.getDataFolder().toPath().resolve("extraction");
 		Files.createDirectories(directory);
 		try (var files = Files.list(directory)) {

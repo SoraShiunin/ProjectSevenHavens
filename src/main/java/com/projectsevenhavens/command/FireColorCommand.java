@@ -19,7 +19,7 @@ public class FireColorCommand extends BendingCommand {
     public void execute(CommandSender sender, List<String> args) {
         if (!hasPermission(sender) || !isPlayer(sender) || !correctLength(sender, args.size(), 0, 1)) return;
         var data = ((Player)sender).getPersistentDataContainer();
-        var key = new NamespacedKey("projectkorra", "fire_color");
+        var key = new NamespacedKey("projectsevenhavens", "fire_color");
         if (!args.isEmpty()) {
             String name = args.get(0).toLowerCase(Locale.ROOT);
             String color = FireAbility.resolveParticleColor(name);

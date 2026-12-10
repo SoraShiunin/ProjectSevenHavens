@@ -42,7 +42,7 @@ The first release is targeting Spigot. These are the gameplay goals; release not
 
 ## Development credits
 
-Inspired by [ProjectKorra](https://github.com/ProjectKorra/ProjectKorra), [Spirits](https://github.com/SoraShiunin/Spirits-Random-Stuff-), and other bending addons. ProjectSevenHavens is a separate project, not an official release of either.
+Inspired by [ProjectKorra](https://github.com/ProjectKorra/ProjectKorra), [Spirits](https://github.com/SoraShiunin/Spirits-Random-Stuff-), and other bending addons. ProjectSevenHavens is a separate project, not an official release of either. [Upstream license notices](src/main/resources/META-INF/NOTICE.txt) are included with the source and JAR.
 
 OpenAI models and [OpenAI Codex](https://openai.com/codex/) are used in active development, including working through compatibility changes, reviewing code, and writing documentation. Thanks to the OpenAI and Codex teams for building tools that help make this project possible.
 

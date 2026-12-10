@@ -56,47 +56,47 @@ public class StatisticsManager extends Manager implements Runnable {
 	}
 
 	public void setupStatistics() {
-		// Create pk_statKeys table.
-		if (!DBConnection.sql.tableExists("pk_statKeys")) {
-			ProjectSevenHavens.log.info("Creating pk_statKeys table");
+		// Create psh_stat_keys table.
+		if (!DBConnection.sql.tableExists("psh_stat_keys")) {
+			ProjectSevenHavens.log.info("Creating psh_stat_keys table");
 			String query = "";
 			if (DBConnection.sql instanceof MySQL) {
-				query = "CREATE TABLE `pk_statKeys` (`id` INTEGER PRIMARY KEY AUTO_INCREMENT, `statName` VARCHAR(64));";
+				query = "CREATE TABLE `psh_stat_keys` (`id` INTEGER PRIMARY KEY AUTO_INCREMENT, `statName` VARCHAR(64));";
 			} else if (DBConnection.sql instanceof SQLite) {
-				query = "CREATE TABLE `pk_statKeys` (`id` INTEGER PRIMARY KEY AUTOINCREMENT, `statName` TEXT(64));";
+				query = "CREATE TABLE `psh_stat_keys` (`id` INTEGER PRIMARY KEY AUTOINCREMENT, `statName` TEXT(64));";
 			}
 			DBConnection.sql.modifyQuerySync(query);
 		}
-		// Create pk_stats table.
-		if (!DBConnection.sql.tableExists("pk_stats")) {
-			ProjectSevenHavens.log.info("Creating pk_stats table");
+		// Create psh_stats table.
+		if (!DBConnection.sql.tableExists("psh_stats")) {
+			ProjectSevenHavens.log.info("Creating psh_stats table");
 			String query = "";
 			if (DBConnection.sql instanceof MySQL) {
-				query = "CREATE TABLE `pk_stats` (`statId` INTEGER, `uuid` VARCHAR(36), `statValue` BIGINT, PRIMARY KEY (statId, uuid));";
+				query = "CREATE TABLE `psh_stats` (`statId` INTEGER, `uuid` VARCHAR(36), `statValue` BIGINT, PRIMARY KEY (statId, uuid));";
 			} else if (DBConnection.sql instanceof SQLite) {
-				query = "CREATE TABLE `pk_stats` (`statId` INTEGER, `uuid` TEXT(36), `statValue` BIGINT, PRIMARY KEY (statId, uuid));";
+				query = "CREATE TABLE `psh_stats` (`statId` INTEGER, `uuid` TEXT(36), `statValue` BIGINT, PRIMARY KEY (statId, uuid));";
 			}
 			DBConnection.sql.modifyQuerySync(query);
 		}
-		// Insert all abilities into pk_statKeys for all statistics.
+		// Insert all abilities into psh_stat_keys for all statistics.
 		for (final CoreAbility ability : CoreAbility.getAbilitiesByName()) {
 			if (ability.isHarmlessAbility()) {
 				continue;
 			}
 			for (final Statistic statistic : Statistic.values()) {
 				final String statName = statistic.getStatisticName(ability);
-				final ResultSet rs = DBConnection.sql.readQuery("SELECT * FROM pk_statKeys WHERE statName = ?", statName);
+				final ResultSet rs = DBConnection.sql.readQuery("SELECT * FROM psh_stat_keys WHERE statName = ?", statName);
 				try {
 					if (!rs.next()) {
-						DBConnection.sql.modifyQuerySync("INSERT INTO pk_statKeys (statName) VALUES (?)", statName);
+						DBConnection.sql.modifyQuerySync("INSERT INTO psh_stat_keys (statName) VALUES (?)", statName);
 					}
 				} catch (final SQLException e) {
 					e.printStackTrace();
 				}
 			}
 		}
-		// Populate Keys Map with all loaded statName(s) in pk_statKeys.
-		final ResultSet rs = DBConnection.sql.readQuery("SELECT * FROM pk_statKeys");
+		// Populate Keys Map with all loaded statName(s) in psh_stat_keys.
+		final ResultSet rs = DBConnection.sql.readQuery("SELECT * FROM psh_stat_keys");
 		try {
 			while (rs.next()) {
 				this.KEYS_BY_NAME.put(rs.getString("statName"), rs.getInt("id"));
@@ -110,7 +110,7 @@ public class StatisticsManager extends Manager implements Runnable {
 	public void load(final UUID uuid) {
 		this.STATISTICS.put(uuid, new HashMap<>());
 		this.DELTA.put(uuid, new HashMap<>());
-		try (ResultSet rs = DBConnection.sql.readQuery("SELECT * FROM pk_stats WHERE uuid = ?", uuid.toString())) {
+		try (ResultSet rs = DBConnection.sql.readQuery("SELECT * FROM psh_stats WHERE uuid = ?", uuid.toString())) {
 			while (rs.next()) {
 				this.STATISTICS.get(uuid).put(rs.getInt("statId"), rs.getLong("statValue"));
 				this.DELTA.get(uuid).put(rs.getInt("statId"), 0L);
@@ -128,18 +128,18 @@ public class StatisticsManager extends Manager implements Runnable {
 		for (final Entry<Integer, Long> entry : stats.entrySet()) {
 			final int statId = entry.getKey();
 			final long statValue = entry.getValue();
-			try (ResultSet rs = DBConnection.sql.readQuery("SELECT * FROM pk_stats WHERE uuid = ? AND statId = ?", uuid.toString(), statId)) {
+			try (ResultSet rs = DBConnection.sql.readQuery("SELECT * FROM psh_stats WHERE uuid = ? AND statId = ?", uuid.toString(), statId)) {
 				if (!rs.next()) {
 					if (async) {
-						DBConnection.sql.modifyQueryAsync("INSERT INTO pk_stats (statId, uuid, statValue) VALUES (?, ?, ?)", statId, uuid.toString(), statValue);
+						DBConnection.sql.modifyQueryAsync("INSERT INTO psh_stats (statId, uuid, statValue) VALUES (?, ?, ?)", statId, uuid.toString(), statValue);
 					} else {
-						DBConnection.sql.modifyQuerySync("INSERT INTO pk_stats (statId, uuid, statValue) VALUES (?, ?, ?)", statId, uuid.toString(), statValue);
+						DBConnection.sql.modifyQuerySync("INSERT INTO psh_stats (statId, uuid, statValue) VALUES (?, ?, ?)", statId, uuid.toString(), statValue);
 					}
 				} else {
 					if (async) {
-						DBConnection.sql.modifyQueryAsync("UPDATE pk_stats SET statValue = statValue + ? WHERE uuid = ? AND statId = ?;", statValue, uuid.toString(), statId);
+						DBConnection.sql.modifyQueryAsync("UPDATE psh_stats SET statValue = statValue + ? WHERE uuid = ? AND statId = ?;", statValue, uuid.toString(), statId);
 					} else {
-						DBConnection.sql.modifyQuerySync("UPDATE pk_stats SET statValue = statValue + ? WHERE uuid = ? AND statId = ?;", statValue, uuid.toString(), statId);
+						DBConnection.sql.modifyQuerySync("UPDATE psh_stats SET statValue = statValue + ? WHERE uuid = ? AND statId = ?;", statValue, uuid.toString(), statId);
 					}
 				}
 			} catch (final SQLException e) {
@@ -161,7 +161,7 @@ public class StatisticsManager extends Manager implements Runnable {
 	public long getStatisticCurrent(final UUID uuid, final int statId) {
 		// If the player is offline, pull value from database.
 		if (!this.STATISTICS.containsKey(uuid)) {
-			try (ResultSet rs = DBConnection.sql.readQuery("SELECT statValue FROM pk_stats WHERE uuid = ? AND statId = ?;", uuid.toString(), statId)) {
+			try (ResultSet rs = DBConnection.sql.readQuery("SELECT statValue FROM psh_stats WHERE uuid = ? AND statId = ?;", uuid.toString(), statId)) {
 				if (rs.next()) {
 					return rs.getLong("statValue");
 				}
@@ -188,7 +188,7 @@ public class StatisticsManager extends Manager implements Runnable {
 		final Map<Integer, Long> map = new HashMap<>();
 		// If the player is offline, create a new temporary Map from the database.
 		if (!this.STATISTICS.containsKey(uuid)) {
-			try (ResultSet rs = DBConnection.sql.readQuery("SELECT * FROM pk_stats WHERE uuid = ?", uuid.toString())) {
+			try (ResultSet rs = DBConnection.sql.readQuery("SELECT * FROM psh_stats WHERE uuid = ?", uuid.toString())) {
 				while (rs.next()) {
 					final int statId = rs.getInt("statId");
 					final long statValue = rs.getLong("statValue");

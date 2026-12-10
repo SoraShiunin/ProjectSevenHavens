@@ -1,5 +1,5 @@
 name: ProjectSevenHavens
-authors: [ProjectKorra contributors, Numin, StrangeOne101, Darkermoon, Pride]
+author: Safirey
 api-version: 1.21.11
 version: ${project.version}
 main: com.projectsevenhavens.ProjectSevenHavens

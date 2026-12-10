@@ -35,7 +35,7 @@ public final class BendingBoardManager {
 	
 	private BendingBoardManager() {}
 	
-	private static final NamespacedKey BOARD_PREFERENCE = new NamespacedKey("projectkorra", "bending_board_visible");
+	private static final NamespacedKey BOARD_PREFERENCE = new NamespacedKey("projectsevenhavens", "bending_board_visible");
 	private static final Set<String> disabledWorlds = new HashSet<>();
 	private static final Map<String, ChatColor> trackedCooldowns = new ConcurrentHashMap<>();
 	private static final Set<UUID> disabledPlayers = Collections.synchronizedSet(new HashSet<>());
@@ -223,7 +223,7 @@ public final class BendingBoardManager {
 	 */
     public static void loadDisabledPlayers() {
         Set<UUID> disabled = new HashSet<>();
-        try (var statement = DBConnection.sql.getConnection().prepareStatement("SELECT uuid FROM pk_board WHERE enabled = 0");
+        try (var statement = DBConnection.sql.getConnection().prepareStatement("SELECT uuid FROM psh_board WHERE enabled = 0");
              ResultSet rows = statement.executeQuery()) {
             while (rows.next()) disabled.add(UUID.fromString(rows.getString("uuid")));
         } catch (SQLException failure) {

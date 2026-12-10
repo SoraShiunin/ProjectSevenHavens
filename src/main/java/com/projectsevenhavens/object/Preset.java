@@ -48,9 +48,9 @@ public class Preset {
 	public static Map<UUID, List<Preset>> presets = new ConcurrentHashMap<>();
 	public static FileConfiguration config = ConfigManager.presetConfig.get();
 	public static HashMap<String, ArrayList<String>> externalPresets = new HashMap<>();
-	static String loadQuery = "SELECT * FROM pk_presets WHERE uuid = ?";
-	static String deleteQuery = "DELETE FROM pk_presets WHERE uuid = ? AND name = ?";
-	static String insertQuery = "INSERT INTO pk_presets (uuid, name, slot1, slot2, slot3, slot4, slot5, slot6, slot7, " +
+	static String loadQuery = "SELECT * FROM psh_presets WHERE uuid = ?";
+	static String deleteQuery = "DELETE FROM psh_presets WHERE uuid = ? AND name = ?";
+	static String insertQuery = "INSERT INTO psh_presets (uuid, name, slot1, slot2, slot3, slot4, slot5, slot6, slot7, " +
 			"slot8, slot9) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
 	private final UUID uuid;
@@ -201,7 +201,7 @@ public class Preset {
 	}
 
 	public boolean replaceBindings(Map<Integer, String> bindings) {
-        String update = "UPDATE pk_presets SET slot1=?, slot2=?, slot3=?, slot4=?, slot5=?, "
+        String update = "UPDATE psh_presets SET slot1=?, slot2=?, slot3=?, slot4=?, slot5=?, "
                 + "slot6=?, slot7=?, slot8=?, slot9=? WHERE uuid=? AND name=?";
         try (var connection = DBConnection.sql.openTransactionConnection();
              var statement = connection.prepareStatement(update)) {
@@ -257,7 +257,7 @@ public class Preset {
                     }
                 }
                 try (var store = connection.prepareStatement(insertQuery);
-                     var active = connection.prepareStatement("UPDATE pk_players SET slot1=?, slot2=?, slot3=?, slot4=?, slot5=?, slot6=?, slot7=?, slot8=?, slot9=? WHERE uuid=?")) {
+                     var active = connection.prepareStatement("UPDATE psh_players SET slot1=?, slot2=?, slot3=?, slot4=?, slot5=?, slot6=?, slot7=?, slot8=?, slot9=? WHERE uuid=?")) {
                     store.setString(1, uuid);
                     store.setString(2, storedName);
                     for (int slot = 1; slot <= 9; slot++) {

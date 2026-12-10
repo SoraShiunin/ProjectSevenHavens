@@ -5,7 +5,6 @@ import java.util.List;
 import org.bukkit.ChatColor;
 import org.bukkit.command.CommandSender;
 
-import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ProjectSevenHavens;
 import com.projectsevenhavens.configuration.ConfigManager;
 
@@ -24,19 +23,7 @@ public class VersionCommand extends BendingCommand {
 			return;
 		}
 
-		sender.sendMessage(ChatColor.GREEN + "Core Version: " + ChatColor.RED + ProjectSevenHavens.plugin.getDescription().getVersion());
-		if (GeneralMethods.hasRPG()) {
-			sender.sendMessage(ChatColor.GREEN + "RPG Version: " + ChatColor.RED + GeneralMethods.getRPG().getDescription().getVersion());
-		}
-		if (GeneralMethods.hasItems()) {
-			sender.sendMessage(ChatColor.GREEN + "Items Version: " + ChatColor.RED + GeneralMethods.getItems().getDescription().getVersion());
-		}
-		if (GeneralMethods.hasSpirits()) {
-			sender.sendMessage(ChatColor.GREEN + "Spirits Version: " + ChatColor.RED + GeneralMethods.getSpirits().getDescription().getVersion());
-		}
-		if (GeneralMethods.hasProbending()) {
-			sender.sendMessage(ChatColor.GREEN + "Probending Version: " + ChatColor.RED + GeneralMethods.getProbending().getDescription().getVersion());
-		}
+		sender.sendMessage(ChatColor.GREEN + "ProjectSevenHavens Version: " + ChatColor.RED + ProjectSevenHavens.plugin.getDescription().getVersion());
 		sender.sendMessage(ChatColor.GREEN + "Founded by: " + ChatColor.RED + "MistPhizzle");
 		sender.sendMessage(ChatColor.GREEN + "Special thanks to " + ChatColor.RED + "Orion304 " + ChatColor.GREEN + "for establishing this great community.");
 	}

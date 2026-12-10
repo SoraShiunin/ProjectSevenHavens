@@ -613,13 +613,6 @@ public class GeneralMethods {
         };
 	}
 
-	public static Plugin getItems() {
-		if (hasItems()) {
-			return Bukkit.getServer().getPluginManager().getPlugin("ProjectKorraItems");
-		}
-		return null;
-	}
-
 	/**
 	 * Returns the last ability used by a player. Also checks if a combo was
 	 * used.
@@ -718,27 +711,6 @@ public class GeneralMethods {
 			return getLeftSide(player.getLocation(), .55).add(0, y, 0)
 					.add(player.getLocation().getDirection().multiply(0.8));
 		}
-	}
-
-	public static Plugin getProbending() {
-		if (hasProbending()) {
-			return Bukkit.getServer().getPluginManager().getPlugin("Probending");
-		}
-		return null;
-	}
-
-	public static Plugin getRPG() {
-		if (hasRPG()) {
-			return Bukkit.getServer().getPluginManager().getPlugin("ProjectKorraRPG");
-		}
-		return null;
-	}
-
-	public static Plugin getSpirits() {
-		if (hasSpirits()) {
-			return Bukkit.getServer().getPluginManager().getPlugin("ProjectKorraSpirits");
-		}
-		return null;
 	}
 
 	public static BlockData getLavaData(final int level) {
@@ -921,22 +893,6 @@ public class GeneralMethods {
 		}
 
 		return elements;
-	}
-
-	public static boolean hasItems() {
-		return Bukkit.getServer().getPluginManager().getPlugin("ProjectKorraItems") != null;
-	}
-
-	public static boolean hasProbending() {
-		return Bukkit.getServer().getPluginManager().getPlugin("Probending") != null;
-	}
-
-	public static boolean hasRPG() {
-		return Bukkit.getServer().getPluginManager().getPlugin("ProjectKorraRPG") != null;
-	}
-
-	public static boolean hasSpirits() {
-		return Bukkit.getServer().getPluginManager().getPlugin("ProjectKorraSpirits") != null;
 	}
 
 	public static boolean isArmor(Material mat) {
@@ -1250,25 +1206,6 @@ public class GeneralMethods {
 		f.add("====================");
 		f.add("Version: " + plugin.getDescription().getVersion());
 		f.add("Author: " + plugin.getDescription().getAuthors());
-		final List<String> officialSidePlugins = new ArrayList<>();
-		if (hasRPG()) {
-			officialSidePlugins.add("- ProjectKorra RPG v" + getRPG().getDescription().getVersion());
-		}
-		if (hasItems()) {
-			officialSidePlugins.add("- ProjectKorra Items v" + getItems().getDescription().getVersion());
-		}
-		if (hasSpirits()) {
-			officialSidePlugins.add("- ProjectKorra Spirits v" + getSpirits().getDescription().getVersion());
-		}
-		if (hasProbending()) {
-			officialSidePlugins.add("- Probending v" + getProbending().getDescription().getVersion());
-		}
-		if (!officialSidePlugins.isEmpty()) {
-			f.add("");
-			f.add("Upstream ProjectKorra Side Plugin Information");
-			f.add("====================");
-			f.addAll(officialSidePlugins);
-		}
 
 		f.add("");
 		f.add("Supported Plugins");
@@ -1289,9 +1226,8 @@ public class GeneralMethods {
 		f.add("Plugins Hooking Into Project Seven Havens");
 		f.add("====================");
 
-		final String[] upstreamSidePluginIds = new String[] { "projectkorrarpg", "projectkorraitems", "projectkorraspirits", "probending" };
 		for (final Plugin plugin : Bukkit.getPluginManager().getPlugins()) {
-			if (plugin.getDescription().getDepend().contains("ProjectSevenHavens") && !Arrays.asList(upstreamSidePluginIds).contains(plugin.getName().toLowerCase())) {
+			if (plugin.getDescription().getDepend().contains("ProjectSevenHavens")) {
 				f.add("- " + plugin.getDescription().getName() + " v" + plugin.getDescription().getVersion());
 			}
 		}

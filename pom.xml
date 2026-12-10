@@ -16,13 +16,6 @@
     </license>
   </licenses>
 
-  <developers>
-    <developer>
-      <name>ProjectKorra contributors (upstream)</name>
-      <organization>ProjectKorra</organization>
-    </developer>
-  </developers>
-
 
   <repositories>
     <!-- Optional local repository for historical provided integration APIs. -->
@@ -207,7 +200,7 @@
       <version>2.1.0-SNAPSHOT</version>
       <scope>provided</scope>
       <exclusions>
-        <!-- ProjectKorra does not use this unpublished transitive snapshot. -->
+        <!-- This plugin does not use this unpublished transitive snapshot. -->
         <exclusion>
           <groupId>net.kyori</groupId>
           <artifactId>event-api</artifactId>

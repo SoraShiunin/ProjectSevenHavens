@@ -235,7 +235,7 @@ public class BendingPlayer extends OfflineBendingPlayer {
 	}
 
 	private org.bukkit.NamespacedKey passiveKey(CoreAbility ability) {
-		return new org.bukkit.NamespacedKey("projectkorra", "disabled_passive/" + java.util.HexFormat.of().formatHex(
+		return new org.bukkit.NamespacedKey("projectsevenhavens", "disabled_passive/" + java.util.HexFormat.of().formatHex(
 				ability.getName().getBytes(java.nio.charset.StandardCharsets.UTF_8)));
 	}
 

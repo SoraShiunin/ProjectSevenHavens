@@ -24,7 +24,7 @@ import org.bukkit.persistence.PersistentDataType;
 public class ListCommand extends BendingCommand {
     private static final List<String> TABS = List.of("Combat", "Utility", "Movement", "Combos", "Passives");
     private final YamlConfiguration categories;
-    private final NamespacedKey view = new NamespacedKey("projectkorra", "ability_list");
+    private final NamespacedKey view = new NamespacedKey("projectsevenhavens", "ability_list");
 
     public ListCommand() {
         super("list", "/b list [element] [tab] [page] [catalog|learned]", "Browse abilities by category.", new String[]{"list"});

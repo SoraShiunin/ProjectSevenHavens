@@ -322,7 +322,7 @@ public abstract class FireAbility extends ElementalAbility {
 	}
 
 	public void playFirebendingParticles(final Location loc, final int amount, final double xOffset, final double yOffset, final double zOffset) {
-		final String style = resolveParticleColor(player.getPersistentDataContainer().getOrDefault(new org.bukkit.NamespacedKey("projectkorra", "fire_color"), org.bukkit.persistence.PersistentDataType.STRING, getConfig().getString("Properties.Fire.ParticleColors." + getName(), "")));
+		final String style = resolveParticleColor(player.getPersistentDataContainer().getOrDefault(new org.bukkit.NamespacedKey("projectsevenhavens", "fire_color"), org.bukkit.persistence.PersistentDataType.STRING, getConfig().getString("Properties.Fire.ParticleColors." + getName(), "")));
 		if (style.equalsIgnoreCase("rainbow") || style.matches("#[0-9a-fA-F]{6}")) {
 			int rgb = style.equalsIgnoreCase("rainbow")
 					? java.awt.Color.HSBtoRGB((System.currentTimeMillis() % 3000) / 3000f, .8f, 1f) & 0xFFFFFF

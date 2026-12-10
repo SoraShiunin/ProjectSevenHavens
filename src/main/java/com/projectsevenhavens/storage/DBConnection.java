@@ -1,10 +1,7 @@
 package com.projectsevenhavens.storage;
 
 import java.sql.DatabaseMetaData;
-import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.util.HashMap;
-import java.util.Map;
 
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ProjectSevenHavens;
@@ -40,21 +37,19 @@ public class DBConnection {
 			isOpen = true;
 			ProjectSevenHavens.log.info("Database connection established.");
 
-			convertOldCooldownsTable();
-
-			if (!sql.tableExists("pk_players")) {
-				ProjectSevenHavens.log.info("Creating pk_players table");
-				final String query = "CREATE TABLE `pk_players` (" + "`uuid` varchar(36) NOT NULL," + "`player` varchar(16) NOT NULL," + "`element` varchar(255)," + "`subelement` varchar(255)," + "`permaremoved` varchar(5)," + "`slot1` varchar(255)," + "`slot2` varchar(255)," + "`slot3` varchar(255)," + "`slot4` varchar(255)," + "`slot5` varchar(255)," + "`slot6` varchar(255)," + "`slot7` varchar(255)," + "`slot8` varchar(255)," + "`slot9` varchar(255)," + " PRIMARY KEY (uuid));";
+			if (!sql.tableExists("psh_players")) {
+				ProjectSevenHavens.log.info("Creating psh_players table");
+				final String query = "CREATE TABLE `psh_players` (" + "`uuid` varchar(36) NOT NULL," + "`player` varchar(16) NOT NULL," + "`element` varchar(255)," + "`subelement` varchar(255)," + "`permaremoved` varchar(5)," + "`slot1` varchar(255)," + "`slot2` varchar(255)," + "`slot3` varchar(255)," + "`slot4` varchar(255)," + "`slot5` varchar(255)," + "`slot6` varchar(255)," + "`slot7` varchar(255)," + "`slot8` varchar(255)," + "`slot9` varchar(255)," + " PRIMARY KEY (uuid));";
 				sql.modifyQuerySync(query);
 			} else {
 				try {
 					final DatabaseMetaData md = sql.connection.getMetaData();
-					if (!md.getColumns(null, null, "pk_players", "subelement").next()) {
+					if (!md.getColumns(null, null, "psh_players", "subelement").next()) {
 						ProjectSevenHavens.log.info("Updating Database with subelements...");
 						sql.getConnection().setAutoCommit(false);
-						sql.modifyQuerySync("ALTER TABLE `pk_players` ADD subelement varchar(255);");
+						sql.modifyQuerySync("ALTER TABLE `psh_players` ADD subelement varchar(255);");
 						sql.getConnection().commit();
-						sql.modifyQuerySync("UPDATE pk_players SET subelement = '-';");
+						sql.modifyQuerySync("UPDATE psh_players SET subelement = '-';");
 						sql.getConnection().setAutoCommit(true);
 						ProjectSevenHavens.log.info("Database Updated.");
 					}
@@ -62,29 +57,29 @@ public class DBConnection {
 					e.printStackTrace();
 				}
 			}
-			if (!sql.tableExists("pk_presets")) {
-				ProjectSevenHavens.log.info("Creating pk_presets table");
-				final String query = "CREATE TABLE `pk_presets` (" + "`uuid` varchar(36) NOT NULL," + "`name` varchar(255) NOT NULL," + "`slot1` varchar(255)," + "`slot2` varchar(255)," + "`slot3` varchar(255)," + "`slot4` varchar(255)," + "`slot5` varchar(255)," + "`slot6` varchar(255)," + "`slot7` varchar(255)," + "`slot8` varchar(255)," + "`slot9` varchar(255)," + " PRIMARY KEY (uuid, name));";
+			if (!sql.tableExists("psh_presets")) {
+				ProjectSevenHavens.log.info("Creating psh_presets table");
+				final String query = "CREATE TABLE `psh_presets` (" + "`uuid` varchar(36) NOT NULL," + "`name` varchar(255) NOT NULL," + "`slot1` varchar(255)," + "`slot2` varchar(255)," + "`slot3` varchar(255)," + "`slot4` varchar(255)," + "`slot5` varchar(255)," + "`slot6` varchar(255)," + "`slot7` varchar(255)," + "`slot8` varchar(255)," + "`slot9` varchar(255)," + " PRIMARY KEY (uuid, name));";
 				sql.modifyQuerySync(query);
 			}
-			if (!sql.tableExists("pk_cooldowns")) {
-				ProjectSevenHavens.log.info("Creating pk_cooldowns table");
-				final String query = "CREATE TABLE `pk_cooldowns` (uuid VARCHAR(36) NOT NULL, cooldown VARCHAR(255) NOT NULL, value BIGINT, PRIMARY KEY (uuid, cooldown));";
+			if (!sql.tableExists("psh_cooldowns")) {
+				ProjectSevenHavens.log.info("Creating psh_cooldowns table");
+				final String query = "CREATE TABLE `psh_cooldowns` (uuid VARCHAR(36) NOT NULL, cooldown VARCHAR(255) NOT NULL, value BIGINT, PRIMARY KEY (uuid, cooldown));";
 				sql.modifyQuerySync(query);
 			}
-			if (!sql.tableExists("pk_board")) {
-				ProjectSevenHavens.log.info("Creating pk_board table");
-				final String query = "CREATE TABLE `pk_board` (uuid VARCHAR(36) NOT NULL, enabled BOOLEAN NOT NULL, PRIMARY KEY (uuid));";
+			if (!sql.tableExists("psh_board")) {
+				ProjectSevenHavens.log.info("Creating psh_board table");
+				final String query = "CREATE TABLE `psh_board` (uuid VARCHAR(36) NOT NULL, enabled BOOLEAN NOT NULL, PRIMARY KEY (uuid));";
 				sql.modifyQuerySync(query);
 			}
 			//Table for temp elements
-			if (!sql.tableExists("pk_temp_elements")) {
-				ProjectSevenHavens.log.info("Creating pk_temp_elements table");
-				final String query = "CREATE TABLE `pk_temp_elements` (uuid VARCHAR(36) NOT NULL, element VARCHAR(255) NOT NULL, expiry BIGINT);";
+			if (!sql.tableExists("psh_temp_elements")) {
+				ProjectSevenHavens.log.info("Creating psh_temp_elements table");
+				final String query = "CREATE TABLE `psh_temp_elements` (uuid VARCHAR(36) NOT NULL, element VARCHAR(255) NOT NULL, expiry BIGINT);";
 				sql.modifyQuerySync(query);
 			}
 		} else {
-			sql = new SQLite(ProjectSevenHavens.log, "projectkorra.db", ProjectSevenHavens.plugin.getDataFolder().getAbsolutePath());
+			sql = new SQLite(ProjectSevenHavens.log, "projectsevenhavens.db", ProjectSevenHavens.plugin.getDataFolder().getAbsolutePath());
 			if (((SQLite) sql).open() == null) {
 				ProjectSevenHavens.log.severe("Disabling due to database error");
 				GeneralMethods.stopPlugin();
@@ -92,21 +87,19 @@ public class DBConnection {
 			}
 			isOpen = true;
 
-			convertOldCooldownsTable();
-
-			if (!sql.tableExists("pk_players")) {
-				ProjectSevenHavens.log.info("Creating pk_players table.");
-				final String query = "CREATE TABLE `pk_players` (" + "`uuid` TEXT(36) PRIMARY KEY," + "`player` TEXT(16)," + "`element` TEXT(255)," + "`subelement` TEXT(255)," + "`permaremoved` TEXT(5)," + "`slot1` TEXT(255)," + "`slot2` TEXT(255)," + "`slot3` TEXT(255)," + "`slot4` TEXT(255)," + "`slot5` TEXT(255)," + "`slot6` TEXT(255)," + "`slot7` TEXT(255)," + "`slot8` TEXT(255)," + "`slot9` TEXT(255));";
+			if (!sql.tableExists("psh_players")) {
+				ProjectSevenHavens.log.info("Creating psh_players table.");
+				final String query = "CREATE TABLE `psh_players` (" + "`uuid` TEXT(36) PRIMARY KEY," + "`player` TEXT(16)," + "`element` TEXT(255)," + "`subelement` TEXT(255)," + "`permaremoved` TEXT(5)," + "`slot1` TEXT(255)," + "`slot2` TEXT(255)," + "`slot3` TEXT(255)," + "`slot4` TEXT(255)," + "`slot5` TEXT(255)," + "`slot6` TEXT(255)," + "`slot7` TEXT(255)," + "`slot8` TEXT(255)," + "`slot9` TEXT(255));";
 				sql.modifyQuerySync(query);
 			} else {
 				try {
 					final DatabaseMetaData md = sql.connection.getMetaData();
-					if (!md.getColumns(null, null, "pk_players", "subelement").next()) {
+					if (!md.getColumns(null, null, "psh_players", "subelement").next()) {
 						ProjectSevenHavens.log.info("Updating Database with subelements...");
 						sql.getConnection().setAutoCommit(false);
-						sql.modifyQuerySync("ALTER TABLE `pk_players` ADD subelement TEXT(255);");
+						sql.modifyQuerySync("ALTER TABLE `psh_players` ADD subelement TEXT(255);");
 						sql.getConnection().commit();
-						sql.modifyQuerySync("UPDATE pk_players SET subelement = '-';");
+						sql.modifyQuerySync("UPDATE psh_players SET subelement = '-';");
 						sql.getConnection().setAutoCommit(true);
 						ProjectSevenHavens.log.info("Database Updated.");
 					}
@@ -115,109 +108,30 @@ public class DBConnection {
 					e.printStackTrace();
 				}
 			}
-			if (!sql.tableExists("pk_presets")) {
-				ProjectSevenHavens.log.info("Creating pk_presets table");
-				final String query = "CREATE TABLE `pk_presets` (" + "`uuid` TEXT(36)," + "`name` TEXT(255)," + "`slot1` TEXT(255)," + "`slot2` TEXT(255)," + "`slot3` TEXT(255)," + "`slot4` TEXT(255)," + "`slot5` TEXT(255)," + "`slot6` TEXT(255)," + "`slot7` TEXT(255)," + "`slot8` TEXT(255)," + "`slot9` TEXT(255)," + "PRIMARY KEY (uuid, name));";
+			if (!sql.tableExists("psh_presets")) {
+				ProjectSevenHavens.log.info("Creating psh_presets table");
+				final String query = "CREATE TABLE `psh_presets` (" + "`uuid` TEXT(36)," + "`name` TEXT(255)," + "`slot1` TEXT(255)," + "`slot2` TEXT(255)," + "`slot3` TEXT(255)," + "`slot4` TEXT(255)," + "`slot5` TEXT(255)," + "`slot6` TEXT(255)," + "`slot7` TEXT(255)," + "`slot8` TEXT(255)," + "`slot9` TEXT(255)," + "PRIMARY KEY (uuid, name));";
 				sql.modifyQuerySync(query);
 			}
-			if (!sql.tableExists("pk_cooldowns")) {
-				ProjectSevenHavens.log.info("Creating pk_cooldowns table");
-				final String query = "CREATE TABLE `pk_cooldowns` (uuid TEXT(36) NOT NULL, cooldown TEXT(255) NOT NULL, value BIGINT, PRIMARY KEY (uuid, cooldown));";
+			if (!sql.tableExists("psh_cooldowns")) {
+				ProjectSevenHavens.log.info("Creating psh_cooldowns table");
+				final String query = "CREATE TABLE `psh_cooldowns` (uuid TEXT(36) NOT NULL, cooldown TEXT(255) NOT NULL, value BIGINT, PRIMARY KEY (uuid, cooldown));";
 				sql.modifyQuerySync(query);
 			}
-			if (!sql.tableExists("pk_board")) {
-				ProjectSevenHavens.log.info("Creating pk_board table");
-				final String query = "CREATE TABLE `pk_board` (uuid TEXT(36) NOT NULL, enabled INTEGER NOT NULL, PRIMARY KEY (uuid));";
+			if (!sql.tableExists("psh_board")) {
+				ProjectSevenHavens.log.info("Creating psh_board table");
+				final String query = "CREATE TABLE `psh_board` (uuid TEXT(36) NOT NULL, enabled INTEGER NOT NULL, PRIMARY KEY (uuid));";
 				sql.modifyQuerySync(query);
 			}
 			//Table for temp elements
-			if (!sql.tableExists("pk_temp_elements")) {
-				ProjectSevenHavens.log.info("Creating pk_temp_elements table");
-				final String query = "CREATE TABLE `pk_temp_elements` (uuid TEXT(36) NOT NULL, element TEXT(255) NOT NULL, expiry BIGINT);";
+			if (!sql.tableExists("psh_temp_elements")) {
+				ProjectSevenHavens.log.info("Creating psh_temp_elements table");
+				final String query = "CREATE TABLE `psh_temp_elements` (uuid TEXT(36) NOT NULL, element TEXT(255) NOT NULL, expiry BIGINT);";
 				sql.modifyQuerySync(query);
 			}
 		}
 	}
 
-	/**
-	 * Converts the old cooldowns table to one that doesn't use IDs. IDs are slow and pointless
-	 */
-	private static void convertOldCooldownsTable() {
-		if (DBConnection.sql.tableExists("pk_cooldown_ids")) {
-
-			Map<Integer, String> oldCooldownIDs = new HashMap<>();
-			Map<String, Map<String, Long>> oldTable = new HashMap<>();
-
-			// Get all cooldown ids from the database.
-			try {
-				ResultSet rs = DBConnection.sql.readQuery("SELECT * FROM pk_cooldown_ids");
-				while (rs.next()) {
-					oldCooldownIDs.put(rs.getInt("id"), rs.getString("cooldown_name"));
-				}
-				rs.close();
-			} catch (final SQLException e) {
-				ProjectSevenHavens.log.warning("Failed to get cooldown ids from database.");
-				e.printStackTrace();
-			}
-
-			//Get all player cooldowns from the database
-			try {
-				ResultSet rs = sql.readQuery("SELECT * FROM pk_cooldowns");
-
-				while (rs.next()) {
-					final String uuid = rs.getString("uuid");
-					final int cooldownID = rs.getInt("cooldown_id");
-					final long cooldown = rs.getLong("value");
-
-					// If uuid is not in the oldTable, add it.
-					if (!oldTable.containsKey(uuid)) oldTable.put(uuid, new HashMap<>());
-
-					String cooldownName = oldCooldownIDs.get(cooldownID);
-
-					if (cooldownName == null || cooldownName.equals("")) {
-						ProjectSevenHavens.log.warning("Failed to get cooldown name from database.");
-						continue;
-					}
-
-					oldTable.get(uuid).put(cooldownName, cooldown);
-				}
-
-				rs.close();
-				sql.close();
-
-				ProjectSevenHavens.log.info("Converting old cooldowns to new cooldowns table... The DB will reconnect a few times.");
-
-				sql.open(); // Reconnect to the database.
-
-				// Delete old cooldowns table.
-				sql.modifyQuerySync("DROP TABLE pk_cooldowns");
-				sql.modifyQuerySync("DROP TABLE pk_cooldown_ids");
-
-				sql.close(); // Close the connection again
-				sql.open(); // Reconnect to the database.
-
-				// Create new cooldowns table.
-				String query = "CREATE TABLE `pk_cooldowns` (uuid TEXT(36) NOT NULL, cooldown TEXT(255) NOT NULL, value BIGINT NOT NULL, PRIMARY KEY (uuid, cooldown));";
-				if (sql instanceof MySQL) {
-					query = "CREATE TABLE `pk_cooldowns` (uuid VARCHAR(36) NOT NULL, cooldown VARCHAR(255) NOT NULL, value BIGINT NOT NULL, PRIMARY KEY (uuid, cooldown));";
-				}
-				sql.modifyQuerySync(query);
-
-				// Insert all cooldowns into the new table.
-				for (final String uuid : oldTable.keySet()) {
-					for (final String cooldown : oldTable.get(uuid).keySet()) {
-						final long cooldownTime = oldTable.get(uuid).get(cooldown);
-						DBConnection.sql.modifyQuerySync("INSERT INTO pk_cooldowns (uuid, cooldown, value) VALUES (?, ?, ?)", uuid, cooldown, cooldownTime);
-					}
-				}
-				sql.getConnection().setAutoCommit(true);
-				ProjectSevenHavens.log.info("Finished converting old cooldowns to new cooldowns table!");
-			} catch (final SQLException e) {
-				ProjectSevenHavens.log.warning("Failed to get cooldowns from database.");
-				e.printStackTrace();
-			}
-		}
-	}
 
 	public static boolean isOpen() {
 		return isOpen;

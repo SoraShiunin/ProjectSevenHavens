@@ -78,23 +78,20 @@ public class BendingManager implements Runnable {
 
 				this.times.put(world, to);
 
-				//RPG will handle its own day/night messages, so don't run the built-in ones if RPG exists
-				if (GeneralMethods.getRPG() == null) {
-					for (final Player player : world.getPlayers()) {
-						final BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(player);
-						if (bPlayer == null) continue;
+				for (final Player player : world.getPlayers()) {
+					final BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(player);
+					if (bPlayer == null) continue;
 
-						if (bPlayer.hasElement(Element.WATER) && player.hasPermission("bending.message.daymessage") && to != WorldTimeEvent.Time.NIGHT && from == WorldTimeEvent.Time.NIGHT) {
-							player.sendMessage(Element.WATER.getColor() + getMoonsetMessage());
-						} else if (bPlayer.hasElement(Element.WATER) && player.hasPermission("bending.message.nightmessage") && to == WorldTimeEvent.Time.NIGHT) {
-							player.sendMessage(Element.WATER.getColor() + getMoonriseMessage());
-						}
+					if (bPlayer.hasElement(Element.WATER) && player.hasPermission("bending.message.daymessage") && to != WorldTimeEvent.Time.NIGHT && from == WorldTimeEvent.Time.NIGHT) {
+						player.sendMessage(Element.WATER.getColor() + getMoonsetMessage());
+					} else if (bPlayer.hasElement(Element.WATER) && player.hasPermission("bending.message.nightmessage") && to == WorldTimeEvent.Time.NIGHT) {
+						player.sendMessage(Element.WATER.getColor() + getMoonriseMessage());
+					}
 
-						if (bPlayer.hasElement(Element.FIRE) && player.hasPermission("bending.message.nightmessage") && to != WorldTimeEvent.Time.DAY && from == WorldTimeEvent.Time.DAY) {
-							player.sendMessage(Element.FIRE.getColor() + getSunsetMessage());
-						} else if (bPlayer.hasElement(Element.FIRE) && player.hasPermission("bending.message.daymessage") && to == WorldTimeEvent.Time.DAY) {
-							player.sendMessage(Element.FIRE.getColor() + getSunriseMessage());
-						}
+					if (bPlayer.hasElement(Element.FIRE) && player.hasPermission("bending.message.nightmessage") && to != WorldTimeEvent.Time.DAY && from == WorldTimeEvent.Time.DAY) {
+						player.sendMessage(Element.FIRE.getColor() + getSunsetMessage());
+					} else if (bPlayer.hasElement(Element.FIRE) && player.hasPermission("bending.message.daymessage") && to == WorldTimeEvent.Time.DAY) {
+						player.sendMessage(Element.FIRE.getColor() + getSunriseMessage());
 					}
 				}
 			}

@@ -18,10 +18,10 @@ public final class Stamina {
     private static final Map<UUID, State> STATES = new HashMap<>();
     private static long tick;
     private static final Map<UUID, org.bukkit.boss.BossBar> bars = new HashMap<>();
-    private static final NamespacedKey HIDE_BAR = new NamespacedKey("projectkorra", "hide_stamina_bar");
-    private static final NamespacedKey SAVED_STAMINA = new NamespacedKey("projectkorra", "stamina_remaining");
-    private static final NamespacedKey SAVED_REGENERATION = new NamespacedKey("projectkorra", "stamina_regeneration_at");
-    private static final NamespacedKey SAVED_EXHAUSTION = new NamespacedKey("projectkorra", "stamina_exhaustion_ends");
+    private static final NamespacedKey HIDE_BAR = new NamespacedKey("projectsevenhavens", "hide_stamina_bar");
+    private static final NamespacedKey SAVED_STAMINA = new NamespacedKey("projectsevenhavens", "stamina_remaining");
+    private static final NamespacedKey SAVED_REGENERATION = new NamespacedKey("projectsevenhavens", "stamina_regeneration_at");
+    private static final NamespacedKey SAVED_EXHAUSTION = new NamespacedKey("projectsevenhavens", "stamina_exhaustion_ends");
     private static final String BYPASS_PERMISSION = "bending.stamina.bypass";
 
     public static boolean toggleBar(Player player) {

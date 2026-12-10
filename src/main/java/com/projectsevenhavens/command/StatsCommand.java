@@ -184,7 +184,7 @@ public class StatsCommand extends BendingCommand {
 
 	public List<UUID> pullUUIDs(final Statistic statistic, final Object object) {
 		final Set<UUID> uuids = new HashSet<>();
-		try (ResultSet rs = DBConnection.sql.readQuery("SELECT uuid FROM pk_stats")) {
+		try (ResultSet rs = DBConnection.sql.readQuery("SELECT uuid FROM psh_stats")) {
 			while (rs.next()) {
 				final UUID uuid = UUID.fromString(rs.getString("uuid"));
 				if (object == null) {
