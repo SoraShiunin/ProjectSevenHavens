@@ -62,7 +62,7 @@ public class Shockwave extends EarthAbility {
 	public void fallShockwave() {
 		if (!this.bPlayer.canBendIgnoreCooldowns(this)) {
 			return;
-		} else if (this.player.getFallDistance() < this.threshold || !this.isEarthbendable(this.player.getLocation().clone().subtract(0, 1, 0).getBlock())) {
+		} else if (this.player.getFallDistance() < this.threshold || this.earthSupport(this.player.getLocation()) == null) {
 			return;
 		} else if (this.bPlayer.isOnCooldown("Shockwave")) {
 			return;
@@ -83,7 +83,7 @@ public class Shockwave extends EarthAbility {
 			return;
 		}
 
-		if (System.currentTimeMillis() > this.getStartTime() + this.chargeTime && !this.charged) {
+		if (!this.charged && this.chargeReady()) {
 			this.charged = true;
 		}
 
@@ -95,7 +95,7 @@ public class Shockwave extends EarthAbility {
 				this.remove();
 				return;
 			}
-		} else if (this.charged && player.getTicksLived() % 5 == 0) {
+		} else if (this.charged && this.getRunningTicks() % 5 == 0) {
 			final Location location = this.player.getEyeLocation().add(this.player.getEyeLocation().getDirection());
 			location.getWorld().spawnParticle(Particle.SMOKE, location, 1, 0, 0, 0, 0, null, true);
 		}
@@ -111,24 +111,50 @@ public class Shockwave extends EarthAbility {
 
 	public static void coneShockwave(final Player player) {
 		Shockwave wave = getAbility(player, Shockwave.class);
-		if (wave != null && wave.charged && !wave.released) wave.launch(true);
+		if (wave != null && !wave.released && (wave.charged || wave.chargeReady())) wave.launch(true);
+	}
+
+	private boolean chargeReady() {
+		return this.getRunningTicks() * 50L >= Math.max(0L, this.chargeTime);
+	}
+
+	private Block earthSupport(Location at) {
+		var world = at.getWorld();
+		int x = at.getBlockX(), z = at.getBlockZ();
+		if (!world.isChunkLoaded(x >> 4, z >> 4)) return null;
+		int high = Math.min(at.getBlockY(), world.getMaxHeight() - 2);
+		int low = Math.max(at.getBlockY() - 2, world.getMinHeight());
+		for (int y = high; y >= low; y--) {
+			Block floor = world.getBlockAt(x, y, z);
+			if (floor.isPassable()) {
+				if (floor.isLiquid()) return null;
+				continue;
+			}
+			Block above = world.getBlockAt(x, y + 1, z);
+			return isEarthbendable(floor) && !floor.isLiquid() && above.isPassable() && !above.isLiquid()
+					&& !GeneralMethods.isRegionProtectedFromBuild(this, floor.getLocation().add(.5, .5, .5))
+					? floor : null;
+		}
+		return null;
 	}
 
 	private void launch(boolean cone) {
 		if (released) return;
-		Block source = player.getLocation().subtract(0, 1, 0).getBlock();
-		if (!isEarthbendable(source) || !Stamina.spend(this, false)) {
+		Block source = earthSupport(player.getLocation());
+		if (source == null || !Stamina.spend(this, false)) {
 			remove();
 			return;
 		}
 		released = true;
 		bPlayer.addCooldown(this);
+		boolean moveBlocks = getConfig().getBoolean("Abilities.Earth.Shockwave.MoveTerrain");
 		double angularStep = Math.max(1, 360 / (2 * Math.PI * Math.clamp(range, .1, 128)) - 1);
-		int count = cone ? Math.max(2, (int) Math.ceil(2 * Math.toDegrees(angle) / angularStep) + 1)
-				: (int) Math.ceil(360 / angularStep);
+		int count = moveBlocks
+				? (cone ? Math.max(2, (int) Math.ceil(2 * Math.toDegrees(angle) / angularStep) + 1)
+						: (int) Math.ceil(360 / angularStep))
+				: (cone ? 7 : 32);
 		double facing = Math.toRadians(player.getLocation().getYaw() + 90);
 		Location origin = source.getLocation().add(.5, 1, .5);
-		boolean moveBlocks = getConfig().getBoolean("Abilities.Earth.Shockwave.MoveTerrain");
 		Set<Block> visited = new HashSet<>();
 		var lastHit = new java.util.HashMap<UUID, Long>();
 		for (int i = 0; i < count; i++) {
@@ -159,9 +185,8 @@ public class Shockwave extends EarthAbility {
 		if (waveTick * .5 > Math.min(32, range)) return false;
 		Location at = ray.position();
 		Location next = at.clone().add(ray.heading().clone().multiply(.5));
-		Block ground = next.getBlock();
-		for (int i = 0; i < 2 && ground.isPassable(); i++) ground = ground.getRelative(0, -1, 0);
-		if (!isEarthbendable(ground) || !ground.getRelative(0, 1, 0).isPassable() || ground.isLiquid()) return false;
+		Block ground = earthSupport(next);
+		if (ground == null) return false;
 		next.setY(ground.getY() + 1);
 		if (Math.abs(next.getY() - at.getY()) > 1.1 || GeneralMethods.isRegionProtectedFromBuild(this, next)) return false;
 		Vector step = next.toVector().subtract(at.toVector());
@@ -181,6 +206,7 @@ public class Shockwave extends EarthAbility {
 		}
 		for (var entity : GeneralMethods.getEntitiesAroundPoint(at, 1.2)) {
 			if (!(entity instanceof LivingEntity victim) || entity.equals(player) || hit.contains(entity.getUniqueId())
+					|| Math.abs(entity.getLocation().getY() - at.getY()) >= 1.2
 					|| GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation())
 					|| com.projectsevenhavens.airbending.AirShield.blocksAttack(this, entity.getLocation())) continue;
 			if (entity instanceof Player && (!player.getWorld().getPVP() || com.projectsevenhavens.command.Commands.invincible.contains(entity.getName()))) continue;

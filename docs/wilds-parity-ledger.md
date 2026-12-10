@@ -130,3 +130,9 @@ Scale can permanently grow or shrink ordinary mobs (0.5x to 2x), one step per hi
 
 - AirSpout now shares a single bounded solid-or-water ground sample across each tick and ends when the caster enters a protected location, as in the selected Wilds AirMobility ride. Ground and eye probes stay in loaded chunks and within world height. The punch toggle, jump/sneak height controls, legacy flight fallback, cooldowns and server settings remain. Wilds' custom sprite still uses native particles on PSH.
 - No roster changes, build, test, or deployment.
+
+## Wave 23: existing Shockwave
+
+- The selected Wilds Shockwave uses game-tick charge timing, 32 ring rays or seven cone rays, and hits only targets close to the earth surface vertically. The matching PSH ability now follows that behavior in the native display mode. Ground checks use loaded, permitted earth before stamina is spent and along the wave. Kept configured cone angle, damage, fall threshold, protections and the optional legacy real-terrain emitter.
+- Selected FireWheel already has the growing ring, bounded steer, acceleration and one-hit behavior; keeps native permission and ignition settings. No FireWheel change.
+- No roster changes, build, test, or deployment.
