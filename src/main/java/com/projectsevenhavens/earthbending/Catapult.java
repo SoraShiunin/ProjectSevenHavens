@@ -12,7 +12,6 @@ import org.bukkit.Effect;
 import org.bukkit.Location;
 import org.bukkit.Particle;
 import org.bukkit.block.Block;
-import org.bukkit.block.BlockFace;
 import org.bukkit.block.data.BlockData;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
@@ -32,7 +31,7 @@ public class Catapult extends EarthAbility {
 	private Location target;
 
 	private int stage;
-	private long stageStart;
+	private int stageStart;
 	private boolean charging;
 	private double speed;
 	private Vector up;
@@ -43,8 +42,8 @@ public class Catapult extends EarthAbility {
 	public Catapult(final Player player, final boolean sneak) {
 		super(player);
 		this.setFields();
-		final Block b = player.getLocation().getBlock().getRelative(BlockFace.DOWN, 1);
-		if (!isEarthbendable(b) || b.isLiquid() || b.getState() instanceof org.bukkit.block.TileState) {
+		final Block b = loadedBlock(player.getLocation().subtract(0, 1, 0));
+		if (!usableGround(b)) {
 			return;
 		}
 
@@ -65,30 +64,31 @@ public class Catapult extends EarthAbility {
 		this.cancelWithAngle = getConfig().getBoolean("Abilities.Earth.Catapult.CancelWithAngle");
 		this.speed = Math.max(0, getConfig().getDouble("Abilities.Earth.Catapult.Speed", 1));
 		this.stage = 1;
-		this.stageStart = System.currentTimeMillis();
+		this.stageStart = player.getTicksLived();
 		this.up = new Vector(0, 1, 0);
 	}
 
 	private void moveEarth(final Vector apply, final Vector direction) {
-		for (final Entity entity : GeneralMethods.getEntitiesAroundPoint(this.origin, 2)) {
-			if (entity != player && entity.isValid() && entity.getLocation().distanceSquared(origin) <= 4) {
+		final BoundingBox reach = BoundingBox.of(this.origin, 2, 2, 2);
+		for (final Entity entity : this.origin.getWorld().getNearbyEntities(this.origin, 2, 2, 2)) {
+			if (entity != player && entity.isValid() && reach.overlaps(entity.getBoundingBox())) {
 				if (GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation()) || GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation().add(apply)) || ((entity instanceof Player) && Commands.invincible.contains(((Player) entity).getName()))) {
 					continue;
 				}
 				GeneralMethods.setVelocity(this, entity, apply);
 			}
 		}
-		Block first = origin.clone().subtract(direction).getBlock();
-		if (!isEarthbendable(first)) return;
+		Block first = loadedBlock(origin.clone().subtract(direction));
+		if (!usableGround(first)) return;
 		Location base = first.getLocation();
-		Block front = base.clone().add(direction).getBlock();
-		if (front.equals(first) || !front.isPassable() || front.isLiquid()) return;
+		Block front = loadedBlock(base.clone().add(direction));
+		if (front == null || front.equals(first) || !front.isPassable() || front.isLiquid()) return;
 		var changes = new LinkedHashMap<Block, BlockData>();
 		changes.put(front, first.getBlockData());
 		Block prior = first;
 		for (int i = 1; i < 3; i++) {
-			Block behind = base.clone().subtract(direction.clone().multiply(i)).getBlock();
-			if (behind.equals(prior) || !isEarthbendable(behind)) break;
+			Block behind = loadedBlock(base.clone().subtract(direction.clone().multiply(i)));
+			if (behind == null || behind.equals(prior) || !usableGround(behind)) break;
 			changes.put(prior, behind.getBlockData());
 			prior = behind;
 		}
@@ -118,8 +118,8 @@ public class Catapult extends EarthAbility {
 			return;
 		}
 
-		final Block b = this.player.getLocation().getBlock().getRelative(BlockFace.DOWN, 1);
-		if (!isEarthbendable(b) || b.isLiquid() || b.getState() instanceof org.bukkit.block.TileState) {
+		final Block b = loadedBlock(this.player.getLocation().subtract(0, 1, 0));
+		if (!usableGround(b)) {
 			this.remove();
 			return;
 		}
@@ -130,9 +130,9 @@ public class Catapult extends EarthAbility {
 			if (this.stage == 4 || !this.player.isSneaking()) {
 				this.charging = false;
 			} else {
-				if ((System.currentTimeMillis() - this.stageStart) >= ((Math.max(0, this.stageTimeMult * (this.stage - 1))) * 1000)) {
+				if ((long) player.getTicksLived() - this.stageStart >= Math.ceil(Math.max(0, this.stageTimeMult * (this.stage - 1)) * 20)) {
 					this.stage++;
-					this.stageStart = System.currentTimeMillis();
+					this.stageStart = player.getTicksLived();
 					this.player.getWorld().spawnParticle(Particle.BLOCK, this.player.getLocation(), 15, ThreadLocalRandom.current().nextFloat(), ThreadLocalRandom.current().nextFloat(), ThreadLocalRandom.current().nextFloat(), 0, this.bentBlockData, true);
 					this.player.getWorld().spawnParticle(Particle.BLOCK, this.player.getLocation().add(0, 0.5, 0), 10, ThreadLocalRandom.current().nextFloat(), ThreadLocalRandom.current().nextFloat(), ThreadLocalRandom.current().nextFloat(), 0, this.bentBlockData, true);
 					this.player.getWorld().playEffect(this.player.getLocation(), Effect.GHAST_SHOOT, 0, 10);
@@ -169,6 +169,20 @@ public class Catapult extends EarthAbility {
 		GeneralMethods.setVelocity(this, this.player, apply);
 		this.moveEarth(apply, direction);
 		this.remove();
+	}
+
+	private static Block loadedBlock(final Location location) {
+		final var world = location.getWorld();
+		final int y = location.getBlockY();
+		if (world == null || y < world.getMinHeight() || y >= world.getMaxHeight()
+				|| !world.isChunkLoaded(location.getBlockX() >> 4, location.getBlockZ() >> 4)) return null;
+		return location.getBlock();
+	}
+
+	private boolean usableGround(final Block block) {
+		return block != null && isEarthbendable(block) && !block.isLiquid()
+				&& !(block.getState() instanceof org.bukkit.block.TileState)
+				&& !GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation());
 	}
 
 	private boolean clearLaunch(final Vector velocity) {

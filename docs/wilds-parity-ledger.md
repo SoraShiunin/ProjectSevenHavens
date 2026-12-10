@@ -178,3 +178,9 @@ Scale can permanently grow or shrink ordinary mobs (0.5x to 2x), one step per hi
 
 - Swap's portal starts at eye height and sweeps through loaded terrain. Blocks and applicable shields stop it. The closest eligible contact on the segment is resolved immediately, without a delayed target latch. Existing clear-destination, vehicle/passenger and teleport rollback guards stay. The selected same-bind volley is not in this increment.
 - No roster changes, build, test, or deployment.
+
+## Wave 32: existing Catapult
+
+- Catapult charge stages now run on game ticks while honoring the existing StageTimeMult setting. The launch affects entities whose hitboxes intersect the selected two-block cube. Earth source and chain probes reject out-of-bounds, unloaded or protected terrain. Maintained the native launch sweep, angle, cooldown, terrain restoration and configured costs.
+- The separate sneak-and-punch Swap volley remains excluded as a newly exposed alternate mode. The normal single portal stays ported.
+- No roster changes, build, test, or deployment.
