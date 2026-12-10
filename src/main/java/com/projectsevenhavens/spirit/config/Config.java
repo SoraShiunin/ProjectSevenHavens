@@ -183,6 +183,15 @@ public class Config {
         config.addDefault("Abilities.Spirits.Neutral.Calling.AttackRadius", 22);
         config.addDefault("Abilities.Spirits.Neutral.Calling.AttackYRadius", 9);
         
+        config.addDefault("Language.Abilities.Primal.CallingRift2.Description", "Spend health to open a short-lived primal rift. Its terror attacks eligible targets through your bending. A large rift requires at least three quarters of your maximum health.");
+        config.addDefault("Language.Abilities.Primal.CallingRift2.Instructions", "Punch for a small rift. Start sneaking for the large rift. Either cast must leave at least two health.");
+        config.addDefault("Abilities.Spirits.Primal.CallingRift2.Enabled", true);
+        config.addDefault("Abilities.Spirits.Primal.CallingRift2.Cooldown", 100);
+        config.addDefault("Abilities.Spirits.Primal.CallingRift2.DurationTicks", 320);
+        config.addDefault("Abilities.Spirits.Primal.CallingRift2.Range", 22.0);
+        config.addDefault("Abilities.Spirits.Primal.CallingRift2.HealthCost", 10.0);
+        config.addDefault("Abilities.Spirits.Primal.CallingRift2.SmallDamage", 4.0);
+        config.addDefault("Abilities.Spirits.Primal.CallingRift2.LargeDamage", 8.0);
         config.addDefault("Abilities.Spirits.Primal.CallingRift.Enabled", true);
         config.addDefault("Abilities.Spirits.Primal.CallingRift.Cooldown", 100);
         config.addDefault("Abilities.Spirits.Primal.CallingRift.Duration", 16000);

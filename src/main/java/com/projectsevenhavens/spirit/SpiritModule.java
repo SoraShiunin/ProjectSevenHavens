@@ -84,6 +84,7 @@ public final class SpiritModule {
         manager.registerEvents(new Shackle.RestraintListener(), plugin);
         manager.registerEvents(new Shelter.DamageWatch(), plugin);
         manager.registerEvents(new TetherHealthListener(), plugin);
+        manager.registerEvents(new com.projectsevenhavens.spirit.ability.primal.CallingRift2.Controls(), plugin);
         Bukkit.getScheduler().runTaskTimer(plugin, com.projectsevenhavens.spirit.ability.spirit.combo.TrueConnections::pulse, 4L, 4L);
         if (sizes == null) {
             sizes = new com.projectsevenhavens.spirit.utilities.SpiritSizeLeases(plugin);

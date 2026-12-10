@@ -406,6 +406,7 @@ permissions:
     children:
       bending.command.choose.primal: false
       bending.ability.callingrift: true
+      bending.ability.callingrift2: true
       bending.ability.PrimalLightTether: true
       bending.ability.PrimalDarkTether: true
       bending.ability.Exchange: true
