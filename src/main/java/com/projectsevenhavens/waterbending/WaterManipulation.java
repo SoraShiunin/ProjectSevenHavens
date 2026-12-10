@@ -20,6 +20,7 @@ import org.bukkit.block.data.Levelled;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
+import org.bukkit.util.BoundingBox;
 import org.bukkit.util.Vector;
 
 import com.projectsevenhavens.BendingPlayer;
@@ -229,7 +230,8 @@ public class WaterManipulation extends WaterAbility {
 
 	@Override
 	public void progress() {
-		if (location == null || !location.getWorld().equals(player.getWorld()) || !this.bPlayer.canBendIgnoreBindsCooldowns(this)) {
+		if (location == null || !location.getWorld().equals(player.getWorld()) || !loaded(location)
+				|| !this.bPlayer.canBendIgnoreBindsCooldowns(this)) {
 			this.remove();
 			return;
 		}
@@ -266,16 +268,25 @@ public class WaterManipulation extends WaterAbility {
 				}
 
 				Location previous = this.location.clone();
-                Block block = this.location.getBlock();
+                Block block;
 				if (this.displacing) {
+					block = this.location.getBlock();
 					final Block targetBlock = this.player.getTargetBlock((HashSet<Material>) null, this.dispelRange);
 					direction = GeneralMethods.getDirection(this.location, targetBlock.getLocation()).normalize();
 					if (!this.location.getBlock().equals(targetBlock)) {
 						this.location = this.location.clone().add(direction);
 
+						if (!loaded(this.location)) {
+							this.remove();
+							return;
+						}
 						block = this.location.getBlock();
-						if (block.getLocation().equals(this.sourceBlock.getLocation())) {
+						if (block.equals(this.sourceBlock)) {
 							this.location = this.location.clone().add(direction);
+							if (!loaded(this.location)) {
+								this.remove();
+								return;
+							}
 							block = this.location.getBlock();
 						}
 					}
@@ -284,9 +295,17 @@ public class WaterManipulation extends WaterAbility {
 						playWaterbendingSound(this.location);
 					}
 					this.location = this.location.clone().add(direction);
+					if (!loaded(this.location)) {
+						this.remove();
+						return;
+					}
 					block = this.location.getBlock();
-					if (block.getLocation().equals(this.sourceBlock.getLocation())) {
+					if (block.equals(this.sourceBlock)) {
 						this.location = this.location.clone().add(direction);
+						if (!loaded(this.location)) {
+							this.remove();
+							return;
+						}
 						block = this.location.getBlock();
 					}
 				}
@@ -306,23 +325,21 @@ public class WaterManipulation extends WaterAbility {
 					return;
 				}
 
-				if (!this.displacing) {
-					for (final Entity entity : GeneralMethods.getEntitiesAroundPoint(this.location, this.collisionRadius)) {
-						if (entity instanceof LivingEntity && entity.getEntityId() != this.player.getEntityId()) {
-							Location center = this.location.clone().add(.5, .5, .5);
-                            Vector toTarget = entity.getBoundingBox().getCenter().subtract(center.toVector());
-                            if (RegionProtection.isRegionProtected(this, entity.getLocation()) || !opponent(player, entity)
-                                    || !WaterSpout.clearTravelPath(center, toTarget, .03)) {
-								continue;
-							}
-							final Location location = this.player.getEyeLocation();
-							final Vector vector = location.getDirection();
-							GeneralMethods.setVelocity(this, entity, vector.normalize().multiply(this.knockback));
-
-							DamageHandler.damageEntity(entity, this.damage, this);
-							AirAbility.breakBreathbendingHold(entity);
-							this.progressing = false;
-						}
+				if (!this.displacing && !this.settingUp && this.collisionRadius > 0) {
+					final Location center = this.location.clone().add(.5, .5, .5);
+					final double radius = Math.min(8, this.collisionRadius);
+					final BoundingBox contact = BoundingBox.of(center.toVector(), radius, radius, radius);
+					int visited = 0;
+					for (final Entity entity : center.getWorld().getNearbyEntities(contact)) {
+						if (++visited > 128) break;
+						if (!(entity instanceof LivingEntity) || !opponent(player, entity)
+								|| RegionProtection.isRegionProtected(this, entity.getLocation())) continue;
+						final Vector toTarget = entity.getBoundingBox().getCenter().subtract(center.toVector());
+						if (!WaterSpout.clearTravelPath(center, toTarget, .03)) continue;
+						GeneralMethods.setVelocity(this, entity, this.player.getEyeLocation().getDirection().multiply(this.knockback));
+						DamageHandler.damageEntity(entity, this.damage, this);
+						AirAbility.breakBreathbendingHold(entity);
+						this.progressing = false;
 					}
 				}
 
@@ -557,6 +574,13 @@ public class WaterManipulation extends WaterAbility {
         var team = caster.getScoreboard().getEntryTeam(caster.getName());
         return caster.getWorld().getPVP() && (team == null || !team.hasEntry(other.getName()))
                 && !Commands.invincible.contains(other.getName());
+    }
+
+    private static boolean loaded(Location at) {
+        final var world = at.getWorld();
+        return Double.isFinite(at.getX()) && Double.isFinite(at.getY()) && Double.isFinite(at.getZ())
+                && at.getBlockY() >= world.getMinHeight() && at.getBlockY() < world.getMaxHeight()
+                && world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4);
     }
 
     private static boolean canDeflect(Player caster, WaterManipulation shot) {

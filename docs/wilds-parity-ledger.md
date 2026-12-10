@@ -209,3 +209,8 @@ Scale can permanently grow or shrink ordinary mobs (0.5x to 2x), one step per hi
 
 - AirSuction's original aimed pull now stops at the selected point's one-block arrival zone and cannot sample beyond unloaded terrain or pull through solid cover. The pull uses hitbox contact, ignores non-gameplay display entities, and avoids invalid vectors when momentum cancels. It retains fall-distance relief and extinguishes targets without extinguishing the caster. Existing door-only utility, stamina settings and wall-impact behavior stay.
 - No roster changes, build, test, or deployment.
+
+## Wave 38: existing WaterManipulation
+
+- The original stream checks a bounded hitbox on its damaging flight, not during the initial lift. Each potential target still needs hostile contact, a clear path and permission. Travel stops at unloaded or out-of-height terrain before reading the destination block. Retained existing water sourcing, redirect input, cooldown, damage attribution, recovery and temporary trail mechanics. WaterManipulation2 and NPC adjunct sequences were not added.
+- No roster changes, build, test, or deployment.
