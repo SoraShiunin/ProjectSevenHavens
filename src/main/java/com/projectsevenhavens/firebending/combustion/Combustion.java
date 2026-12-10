@@ -1,0 +1,487 @@
+package com.projectsevenhavens.firebending.combustion;
+
+import com.projectsevenhavens.airbending.AirShield;
+
+import com.projectsevenhavens.attribute.markers.DayNightFactor;
+import org.bukkit.Location;
+import org.bukkit.Particle;
+import org.bukkit.block.Block;
+import org.bukkit.entity.Entity;
+import org.bukkit.entity.LivingEntity;
+import org.bukkit.entity.Player;
+import org.bukkit.util.Vector;
+
+import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.ProjectSevenHavens;
+import com.projectsevenhavens.ability.AirAbility;
+import com.projectsevenhavens.ability.CombustionAbility;
+import com.projectsevenhavens.ability.ElementalAbility;
+import com.projectsevenhavens.ability.util.Collision;
+import com.projectsevenhavens.attribute.Attribute;
+import com.projectsevenhavens.util.DamageHandler;
+import com.projectsevenhavens.region.RegionProtection;
+
+public class Combustion extends CombustionAbility {
+
+	private static final int MAX_TICKS = 10000;
+
+	private boolean breakBlocks;
+	private int ticks;
+	@Attribute(Attribute.COOLDOWN) @DayNightFactor(invert = true)
+	private long cooldown;
+	@Attribute("ExplosivePower") @DayNightFactor
+	private float explosivePower;
+	@Attribute(Attribute.DAMAGE) @DayNightFactor
+	private double damage;
+	@Attribute(Attribute.RADIUS) @DayNightFactor
+	private double radius;
+	@Attribute(Attribute.SPEED) @DayNightFactor
+	private double speed;
+	@Attribute(Attribute.RANGE) @DayNightFactor
+	private double range;
+	private double speedFactor;
+	private Location location;
+	private Location origin;
+	private Vector direction;
+
+	private double particleAngle = Math.PI * 3;
+	private int fuse = -1;
+	private double traveled;
+	private static final String CONFIG = "Abilities.Fire.Combustion.";
+	private static final java.util.Set<String> IMMUTABLE = java.util.Set.of("BEDROCK", "OBSIDIAN", "BARRIER",
+			"REINFORCED_DEEPSLATE", "END_PORTAL_FRAME", "NETHER_PORTAL", "END_PORTAL",
+			"SPAWNER", "TRIAL_SPAWNER", "VAULT", "COMMAND_BLOCK", "CHAIN_COMMAND_BLOCK",
+			"REPEATING_COMMAND_BLOCK", "STRUCTURE_BLOCK", "JIGSAW");
+	private boolean launched;
+	private boolean unstable;
+	private int flightTicks;
+	private Vector launchDirection;
+	private Vector curveStart;
+	private Vector curveControl;
+	private Vector curveEnd;
+	private double curveLength;
+	private double curveProgress;
+
+	private Vector curvePoint(double t) {
+		double u = 1 - t;
+		return curveStart.clone().multiply(u * u).add(curveControl.clone().multiply(2 * t * u)).add(curveEnd.clone().multiply(t * t));
+	}
+
+	private double curveStep(double speed) {
+		if (curveStart == null) {
+			Vector aim = launchDirection.clone();
+			Vector look = player.getEyeLocation().getDirection();
+			Vector axis = aim.clone().crossProduct(look);
+			if (aim.angle(look) <= steering) aim = look;
+			else if (axis.lengthSquared() > .000001) aim.rotateAroundAxis(axis.normalize(), steering);
+			Location cursor = player.getEyeLocation();
+			double limit = Math.clamp(range, 1, 128);
+			for (int i = 0; i < 256; i++) {
+				Location next = cursor.clone().add(aim.clone().multiply(.5));
+				if (next.distance(origin) > limit || RegionProtection.isRegionProtected(this, next)
+						|| cursor.getWorld().rayTraceBlocks(cursor, aim, .5, org.bukkit.FluidCollisionMode.NEVER, true) != null) break;
+				cursor = next;
+				                LivingEntity aimTarget = null;
+                for (Entity entity : cursor.getWorld().getNearbyEntities(cursor, .7, .7, .7)) {
+                    if (entity instanceof LivingEntity target && canAffectTarget(this, target)
+                            && target.getBoundingBox().getCenter().distanceSquared(cursor.toVector()) < .49) {
+                        aimTarget = target;
+                        break;
+                    }
+                }
+                if (aimTarget != null) {
+                    cursor = aimTarget.getBoundingBox().getCenter().toLocation(cursor.getWorld());
+                    break;
+                }
+			}
+			double minimum = Math.clamp(getConfig().getDouble(CONFIG + "MinimumAimRange", 30), 0, limit);
+			curveStart = location.toVector();
+			curveEnd = cursor.distance(origin) < minimum ? origin.toVector().add(aim.multiply(minimum)) : cursor.toVector();
+			curveControl = curveStart.clone().add(launchDirection.clone().multiply(curveStart.distance(curveEnd) * .66));
+			Vector previous = curveStart;
+			for (int i = 1; i <= 16; i++) {
+				Vector point = curvePoint(i / 16.0);
+				curveLength += previous.distance(point);
+				previous = point;
+			}
+			location.getWorld().spawnParticle(Particle.POOF, location, 12, .15, .15, .15, 0);
+		}
+		double t = Math.min(1, curveProgress + speed / Math.max(.01, curveLength));
+		Vector delta = curvePoint(t).subtract(location.toVector());
+		for (int i = 0; i < 12 && delta.length() > speed + .001; i++) {
+			t = (curveProgress + t) / 2;
+			delta = curvePoint(t).subtract(location.toVector());
+		}
+		curveProgress = t;
+		double length = delta.length();
+		if (length > .000001) direction = delta.multiply(1 / length);
+		return length;
+	}
+	private double steering;
+
+	public void destabilize() {
+		if (!launched) unstable = true;
+	}
+
+	public Combustion(final Player player) {
+		super(player);
+
+		if (hasAbility(player, Combustion.class) || !this.bPlayer.canBend(this)) {
+			return;
+		}
+
+		this.ticks = 0;
+		this.breakBlocks = getConfig().getBoolean("Abilities.Fire.Combustion.BreakBlocks");
+		this.explosivePower = (float) getConfig().getDouble("Abilities.Fire.Combustion.ExplosivePower");
+		this.cooldown = getConfig().getLong("Abilities.Fire.Combustion.Cooldown");
+		this.damage = getConfig().getDouble("Abilities.Fire.Combustion.Damage");
+		this.radius = getConfig().getDouble("Abilities.Fire.Combustion.Radius");
+		this.speed = getConfig().getDouble("Abilities.Fire.Combustion.Speed");
+		this.range = getConfig().getDouble("Abilities.Fire.Combustion.Range");
+		this.origin = player.getEyeLocation();
+		this.direction = player.getEyeLocation().getDirection().normalize();
+		this.location = this.origin.clone();
+		
+
+		this.recalculateAttributes();
+
+		if (RegionProtection.isRegionProtected(this, this.origin)) {
+			return;
+		}
+
+		this.start(false);
+	}
+
+	public static void explode(final Player player) {
+		final Combustion combustion = getAbility(player, Combustion.class);
+		if (combustion != null && combustion.launched && getConfig().getBoolean("Abilities.Fire.Combustion.ExplodeOnClick")) {
+			combustion.prime();
+			combustion.location.getWorld().spawnParticle(Particle.POOF, combustion.location, 3, Math.random(), Math.random(), Math.random(), 0, null, true);
+		}
+	}
+
+	/**
+	 * This method was used for the old collision detection system. Please see
+	 * {@link Collision} for the new system.
+	 */
+	@Deprecated
+	public static boolean removeAroundPoint(final Location loc, final double radius) {
+		for (final Combustion combustion : getAbilities(Combustion.class)) {
+			if (combustion.location.getWorld().equals(loc.getWorld())) {
+				if (combustion.location.distanceSquared(loc) <= radius * radius) {
+					explode(combustion.getPlayer());
+					combustion.remove();
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	private void prime() {
+		if (fuse >= 0) return;
+		fuse = 5;
+		location.getWorld().spawnParticle(Particle.FLASH, location, 1);
+
+        smallExplosion();
+    }
+
+    private void smallExplosion() {
+        for (int burst = 0; burst < 5; burst++) playFirebendingParticles(location, 5, .1, .1, .1);
+        location.getWorld().playSound(location, org.bukkit.Sound.ENTITY_FIREWORK_ROCKET_BLAST, 1, 1.2F);
+	}
+
+	private void renderBeam(Vector right, Vector up) {
+		double width = Math.max(0, .2 - .2 * origin.distance(location) / Math.max(.01, range));
+		Vector offset = right.clone().multiply(width * Math.cos(particleAngle)).add(up.clone().multiply(width * Math.sin(particleAngle)));
+		dust(location, org.bukkit.Color.WHITE, .65F, 3);
+		dust(location.clone().add(offset), org.bukkit.Color.GRAY, .5F, 1);
+		dust(location.clone().subtract(offset), org.bukkit.Color.GRAY, .5F, 1);
+		particleAngle += Math.PI / 20;
+		if (particleAngle >= 4 * Math.PI) {
+			particleAngle -= 4 * Math.PI;
+			double size = getConfig().getDouble(CONFIG + "RingSize", 1.45);
+			for (int n = 0; n < 20; n++) {
+				double angle = n * Math.PI / 10;
+				Vector ray = right.clone().multiply(Math.cos(angle)).add(up.clone().multiply(Math.sin(angle))).add(direction.clone().multiply(3)).normalize();
+				location.getWorld().spawnParticle(Particle.CLOUD, location, 0, ray.getX(), ray.getY(), ray.getZ(), .275 * size);
+			}
+			location.getWorld().playSound(location, org.bukkit.Sound.ENTITY_FIREWORK_ROCKET_LAUNCH, .4F, 1);
+		}
+	}
+
+    private boolean clearBeamStep(Location next) {
+        var world = next.getWorld();
+        var box = org.bukkit.util.BoundingBox.of(next.toVector(), .12, .12, .12);
+        for (int x = (int) Math.floor(box.getMinX()); x <= Math.floor(box.getMaxX()); x++) {
+            for (int z = (int) Math.floor(box.getMinZ()); z <= Math.floor(box.getMaxZ()); z++) {
+                if (!world.isChunkLoaded(x >> 4, z >> 4)) return false;
+                for (int y = (int) Math.floor(box.getMinY()); y <= Math.floor(box.getMaxY()); y++) {
+                    if (y < world.getMinHeight() || y >= world.getMaxHeight()) return false;
+                    Block block = world.getBlockAt(x, y, z);
+                    if (!block.isPassable() && block.getBoundingBox().overlaps(box)) return false;
+                }
+            }
+        }
+        return true;
+    }
+	private void dust(Location at, org.bukkit.Color color, float size, int count) {
+		at.getWorld().spawnParticle(Particle.DUST, at, count, 0, 0, 0, 0, new Particle.DustOptions(color, size));
+	}
+
+	private void blast() {
+		playFirebendingParticles(location, 45, .5, .5, .5);
+		location.getWorld().spawnParticle(Particle.EXPLOSION, location, 2, .2, .2, .2);
+		location.getWorld().playSound(location, org.bukkit.Sound.ENTITY_GENERIC_EXPLODE, 1, 1.2F);
+		double reach = Math.clamp(radius, 0, 10);
+		boolean wet = GeneralMethods.getBlocksAroundPoint(location, reach).stream().anyMatch(b -> b.getType() == org.bukkit.Material.WATER);
+		double outer = wet ? Math.clamp(reach + getConfig().getDouble(CONFIG + "WaterExtraRadius", 3.5), reach, 14) : reach;
+		if (wet) {
+			if (getConfig().getBoolean(CONFIG + "WaterParticles", true)) location.getWorld().spawnParticle(Particle.SPLASH, location, 30, outer / 2, outer / 2, outer / 2);
+			location.getWorld().playSound(location, org.bukkit.Sound.BLOCK_FIRE_EXTINGUISH, 1, .7F);
+		}
+        int checked = 0;
+		for (Entity entity : location.getWorld().getNearbyEntities(location, outer + 1, outer + 1, outer + 1)) {
+            if (++checked > 128) break;
+            if (!(entity instanceof LivingEntity target) || !canAffectTarget(this, target)) continue;
+			Location center = target.getLocation().add(0, target.getHeight() / 2, 0);
+			Vector delta = center.toVector().subtract(location.toVector());
+			double length = delta.length();
+			if (RegionProtection.isRegionProtected(this, center) || AirShield.blocksAttack(this, center) || com.projectsevenhavens.firebending.FireShield.isWithinShield(center, player)
+                    || length > outer + target.getWidth() / 2
+					|| length > .001 && location.getWorld().rayTraceBlocks(location, delta.clone().normalize(), length, org.bukkit.FluidCollisionMode.NEVER, true) != null) continue;
+			boolean direct = length <= reach + target.getWidth() / 2;
+			double shock = wet && target.getLocation().getBlock().getType() == org.bukkit.Material.WATER ? getConfig().getDouble(CONFIG + "WaterDamage", 3) : 0;
+			if (!direct && shock <= 0) continue;
+			double before = target.getHealth() + target.getAbsorptionAmount();
+			DamageHandler.damageEntity(target, (direct ? damage : 0) + shock, this);
+			if (direct && before > target.getHealth() + target.getAbsorptionAmount()) {
+				target.setFireTicks(Math.max(target.getFireTicks(), Math.clamp(getConfig().getInt(CONFIG + "FireDuration", 80), 1, 1200)));
+				double push = Math.clamp(getConfig().getDouble(CONFIG + "Push"), 0, 5);
+				if (push > 0 && length > .001) GeneralMethods.setVelocity(this, target, delta.normalize().multiply(push));
+				AirAbility.breakBreathbendingHold(target);
+			}
+		}
+		if (unstable) DamageHandler.damageEntity(player, getConfig().getDouble(CONFIG + "MisfireDamage", 8.5), this);
+		if (breakBlocks && explosivePower > 0) {
+			long restore = 50L * Math.clamp(getConfig().getInt(CONFIG + "RevertTicks", 400), 1, 1200);
+			int changed = 0;
+			for (Block block : GeneralMethods.getBlocksAroundPoint(location, Math.min(6, reach))) {
+				if (changed >= 512) break;
+				if (!block.getType().isSolid() || block.isPassable() || block.isLiquid() || block.getState() instanceof org.bukkit.block.TileState
+						|| block.getState() instanceof org.bukkit.inventory.InventoryHolder || IMMUTABLE.contains(block.getType().name())
+						|| com.projectsevenhavens.util.TempBlock.isTempBlock(block) || RegionProtection.isRegionProtected(this, block.getLocation())) continue;
+				if (getConfig().getBoolean(CONFIG + "Debris", true) && (changed & 1) == 0)
+					location.getWorld().spawnParticle(Particle.BLOCK, block.getLocation().add(.5,.5,.5), 2, .25,.25,.25, 0, block.getBlockData());
+				new com.projectsevenhavens.util.TempBlock(block, org.bukkit.Material.AIR.createBlockData(), restore, this);
+				changed++;
+			}
+		}
+		remove();
+	}
+	@Override
+	public void progress() {
+		if (!this.player.isOnline() || this.player.isDead() || player.getWorld() != location.getWorld()) {
+			this.remove();
+			return;
+		} else if (RegionProtection.isRegionProtected(this, this.location)) {
+			this.remove();
+			return;
+		}
+
+		if (fuse >= 0) {
+			if (--fuse <= 0) blast();
+			else playFirebendingParticles(location, 10, .1, .1, .1);
+			return;
+		}
+		this.ticks++;
+		if (!launched) {
+			int minimum = Math.max(1, getConfig().getInt("Abilities.Fire.Combustion.MinimumCharge", 10));
+			int maximum = Math.max(minimum, getConfig().getInt("Abilities.Fire.Combustion.MaximumCharge", 50));
+			direction = player.getEyeLocation().getDirection();
+			Vector foreheadUp = direction.clone().crossProduct(new Vector(direction.getZ(), 0, -direction.getX()));
+            if (foreheadUp.lengthSquared() < .00001) foreheadUp = new Vector(0, 0, 1);
+            location = player.getEyeLocation().add(direction.clone().multiply(.35))
+                    .add(foreheadUp.normalize().multiply(player.isSneaking() ? .3 : .4));
+			boolean selected = getName().equalsIgnoreCase(bPlayer.getBoundAbilityName());
+			if (ticks % 5 == 0) {
+				location.getWorld().spawnParticle(Particle.SMOKE, location, 1, .02, .02, .02, 0);
+				player.spigot().sendMessage(net.md_5.bungee.api.ChatMessageType.ACTION_BAR,
+						new net.md_5.bungee.api.chat.TextComponent("Combustion: " + Math.min(100, ticks * 100 / maximum) + "%" + (unstable ? " - unstable" : "")));
+			}
+			if (ticks < maximum && (unstable ? selected || ticks < maximum * .75 : selected && player.isSneaking())) return;
+			if (ticks < minimum || RegionProtection.isRegionProtected(this, location)
+					|| !com.projectsevenhavens.ability.util.Stamina.spend(this, false)) { remove(); return; }
+			bPlayer.addCooldown(getName(), cooldown + (unstable ? getConfig().getLong("Abilities.Fire.Combustion.ForfeitCooldown", 15000) : 0));
+			if (unstable) {
+				prime();
+				return;
+			}
+			origin = location.clone();
+			launchDirection = direction.clone();
+			steering = Math.clamp((ticks - minimum) / (double) Math.max(1, maximum - minimum), 0, 1)
+					* Math.clamp(getConfig().getDouble(CONFIG + "MaximumTurn", .05), 0, Math.PI / 2);
+			launched = true;
+			location.getWorld().playSound(location, org.bukkit.Sound.ENTITY_ZOMBIE_INFECT, .4F, 1.5F);
+		}
+		flightTicks++;
+		int delay = getConfig().getInt("Abilities.Fire.Combustion.CurveDelay", 1);
+		boolean classic = getConfig().getBoolean(CONFIG + "ClassicTargeting", true);
+		if (classic && flightTicks >= delay && flightTicks < delay + getConfig().getInt("Abilities.Fire.Combustion.SteeringDuration", 18) && steering > 0) {
+			Vector aim = player.getEyeLocation().getDirection();
+			Vector axis = direction.clone().crossProduct(aim);
+			if (direction.angle(aim) <= steering) direction = aim;
+			else if (axis.lengthSquared() > .000001) direction.rotateAroundAxis(axis.normalize(), steering).normalize();
+		}
+		this.speedFactor = Math.clamp(this.speed / 20, .01, 8);
+		if (!classic && flightTicks >= delay) speedFactor = curveStep(speedFactor);
+		Vector right = Math.abs(direction.getY()) < .99 ? direction.clone().crossProduct(new Vector(0, 1, 0)).normalize() : new Vector(1,0,0);
+		Vector up = right.clone().crossProduct(direction).normalize();
+		for (double advanced = 0; advanced < speedFactor; advanced += .1) {
+			double step = Math.min(.1, speedFactor - advanced);
+			Location next = location.clone().add(direction.clone().multiply(step));
+			if (RegionProtection.isRegionProtected(this, next) || AirShield.blocksAttack(this, next) || com.projectsevenhavens.firebending.FireShield.isWithinShield(next, player)) { remove(); return; }
+			if (!clearBeamStep(next)) { prime(); return; }
+			location = next;
+			traveled += step;
+			renderBeam(right, up);
+			for (Entity target : location.getWorld().getNearbyEntities(location, .7, .7, .7)) {
+				if (target instanceof LivingEntity living && canAffectTarget(this, living)
+                        && living.getBoundingBox().getCenter().distanceSquared(location.toVector()) < Math.pow(.7 + living.getWidth() / 2, 2)) {
+                    prime();
+                    return;
+                }
+			}
+			if (traveled >= Math.min(128, range)) { prime(); return; }
+		}
+		int steeringEnd = delay + getConfig().getInt(CONFIG + "SteeringDuration", 18);
+        if (flightTicks == delay + 1 || flightTicks == steeringEnd + 1) smallExplosion();
+        if (curveProgress >= 1) prime();
+	}
+
+	@Override
+	public String getName() {
+		return "Combustion";
+	}
+
+	@Override
+	public Location getLocation() {
+		if (this.location != null) {
+			return this.location;
+		}
+		return this.origin;
+	}
+
+	@Override
+	public long getCooldown() {
+		return this.cooldown;
+	}
+
+	@Override
+	public boolean isSneakAbility() {
+		return true;
+	}
+
+	@Override
+	public boolean isHarmlessAbility() {
+		return false;
+	}
+
+	@Override
+	public double getCollisionRadius() {
+		return this.getRadius();
+	}
+
+	public boolean isBreakBlocks() {
+		return this.breakBlocks;
+	}
+
+	public void setBreakBlocks(final boolean breakBlocks) {
+		this.breakBlocks = breakBlocks;
+	}
+
+	public int getTicks() {
+		return this.ticks;
+	}
+
+	public void setTicks(final int ticks) {
+		this.ticks = ticks;
+	}
+
+	public float getExplosivePower() {
+		return this.explosivePower;
+	}
+
+	public void setExplosivePower(final float explosivePower) {
+		this.explosivePower = explosivePower;
+	}
+
+	public double getDamage() {
+		return this.damage;
+	}
+
+	public void setDamage(final double damage) {
+		this.damage = damage;
+	}
+
+	public double getRadius() {
+		return this.radius;
+	}
+
+	public void setRadius(final double radius) {
+		this.radius = radius;
+	}
+
+	public double getSpeed() {
+		return this.speed;
+	}
+
+	public void setSpeed(final double speed) {
+		this.speed = speed;
+	}
+
+	public double getRange() {
+		return this.range;
+	}
+
+	public void setRange(final double range) {
+		this.range = range;
+	}
+
+	public double getSpeedFactor() {
+		return this.speedFactor;
+	}
+
+	public void setSpeedFactor(final double speedFactor) {
+		this.speedFactor = speedFactor;
+	}
+
+	public Location getOrigin() {
+		return this.origin;
+	}
+
+	public void setOrigin(final Location origin) {
+		this.origin = origin;
+	}
+
+	public Vector getDirection() {
+		return this.direction;
+	}
+
+	public void setDirection(final Vector direction) {
+		this.direction = direction;
+	}
+
+	public static long getMaxTicks() {
+		return MAX_TICKS;
+	}
+
+	public void setCooldown(final long cooldown) {
+		this.cooldown = cooldown;
+	}
+
+	public void setLocation(final Location location) {
+		this.location = location;
+	}
+
+}

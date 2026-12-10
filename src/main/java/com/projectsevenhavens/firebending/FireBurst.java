@@ -1,0 +1,238 @@
+package com.projectsevenhavens.firebending;
+
+import com.projectsevenhavens.ability.util.Stamina;
+import java.util.ArrayList;
+import java.util.List;
+
+import com.projectsevenhavens.attribute.markers.DayNightFactor;
+import org.bukkit.Location;
+import org.bukkit.block.Block;
+import org.bukkit.entity.Player;
+import org.bukkit.scheduler.BukkitRunnable;
+import org.bukkit.util.Vector;
+
+import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.ProjectSevenHavens;
+import com.projectsevenhavens.Element.SubElement;
+import com.projectsevenhavens.ability.BlueFireAbility;
+import com.projectsevenhavens.ability.FireAbility;
+import com.projectsevenhavens.attribute.Attribute;
+
+public class FireBurst extends FireAbility {
+
+	@Attribute("Charged")
+	private boolean charged;
+	@Attribute(Attribute.DAMAGE) @DayNightFactor
+	private double damage;
+	@Attribute(Attribute.CHARGE_DURATION) @DayNightFactor(invert = true)
+	private long chargeTime;
+	@Attribute(Attribute.RANGE) @DayNightFactor
+	private double range;
+	@Attribute(Attribute.COOLDOWN) @DayNightFactor(invert = true)
+	private long cooldown;
+	private double angleTheta;
+	private double anglePhi;
+	private double particlesPercentage;
+	private ArrayList<FireBlast> blasts;
+
+	public FireBurst(final Player player) {
+		super(player);
+
+		this.charged = false;
+		this.damage = getConfig().getDouble("Abilities.Fire.FireBurst.Damage");
+		this.chargeTime = (long) getConfig().getLong("Abilities.Fire.FireBurst.ChargeTime");
+		this.range = getConfig().getDouble("Abilities.Fire.FireBurst.Range");
+		this.cooldown = getConfig().getLong("Abilities.Fire.FireBurst.Cooldown");
+		this.angleTheta = getConfig().getDouble("Abilities.Fire.FireBurst.AngleTheta");
+		this.anglePhi = getConfig().getDouble("Abilities.Fire.FireBurst.AnglePhi");
+		this.particlesPercentage = getConfig().getDouble("Abilities.Fire.FireBurst.ParticlesPercentage");
+		this.blasts = new ArrayList<>();
+
+		if (!this.bPlayer.canBend(this) || hasAbility(player, FireBurst.class)) {
+			return;
+		}
+
+		this.start(false);
+	}
+
+	public static void coneBurst(final Player player) {
+		final FireBurst burst = getAbility(player, FireBurst.class);
+		if (burst != null && burst.charged) {
+			burst.coneBurst();
+		}
+	}
+
+	private void coneBurst() {
+		launch(true);
+	}
+
+	private void launch(boolean cone) {
+		Location eye = player.getEyeLocation();
+		if (eye.getBlock().isLiquid() || GeneralMethods.isRegionProtectedFromBuild(this, eye) || !Stamina.spend(this, false)) {
+			remove();
+			return;
+		}
+		Vector forward = eye.getDirection();
+		List<Block> safeBlocks = GeneralMethods.getBlocksAroundPoint(player.getLocation(), 2);
+		double thetaStep = Math.clamp(angleTheta, 2, 180);
+		double phiStep = Math.clamp(anglePhi, 2, 180);
+		while (180 / thetaStep * (360 / phiStep) * 2 / Math.PI > 1536) {
+			thetaStep *= 1.1;
+			phiStep *= 1.1;
+		}
+		for (double theta = 0; theta <= 180 && blasts.size() < 2048; theta += thetaStep) {
+			double latitude = Math.toRadians(theta);
+			double sin = Math.sin(latitude);
+			double step = phiStep / Math.max(1e-8, sin);
+			for (double phi = 0; phi < 360 && blasts.size() < 2048; phi += step) {
+				double azimuth = Math.toRadians(phi);
+				Vector direction = new Vector(Math.cos(azimuth) * sin, Math.cos(latitude), Math.sin(azimuth) * sin);
+				if (cone && direction.dot(forward) < Math.cos(Math.toRadians(30)) - 1e-12) continue;
+				FireBlast blast = new FireBlast(eye, direction, player, damage, safeBlocks);
+				if (!blast.isStarted() || blast.isRemoved()) continue;
+				blast.setRange(range);
+				blast.setShowParticles(cone);
+				blasts.add(blast);
+			}
+		}
+		bPlayer.addCooldown(this);
+		remove();
+		if (!cone) handleSmoothParticles();
+	}
+	/**
+	 * To combat the sphere FireBurst lag we are only going to show a certain
+	 * percentage of FireBurst particles at a time per tick. As the bursts
+	 * spread out then we can show more at a time.
+	 */
+	public void handleSmoothParticles() {
+        if (this.particlesPercentage <= 0) return;
+		for (int i = 0; i < this.blasts.size(); i++) {
+			final FireBlast fblast = this.blasts.get(i);
+			final int toggleTime = (int) (i % (100.0 / this.particlesPercentage));
+			new BukkitRunnable() {
+				@Override
+				public void run() {
+					fblast.setShowParticles(true);
+				}
+			}.runTaskLater(ProjectSevenHavens.plugin, toggleTime);
+		}
+	}
+
+	@Override
+	public void progress() {
+		if (!this.bPlayer.canBendIgnoreCooldowns(this)) {
+			this.remove();
+			return;
+		}
+
+		if (System.currentTimeMillis() > this.getStartTime() + this.chargeTime && !this.charged) {
+			this.charged = true;
+		}
+
+		if (!this.player.isSneaking()) {
+			if (this.charged) {
+				this.sphereBurst();
+			} else {
+				this.remove();
+			}
+		} else if (this.charged) {
+			final Location location = this.player.getEyeLocation();
+			location.add(location.getDirection());
+			playFirebendingParticles(location, 1, .01, .01, .01);
+			emitFirebendingLight(location);
+		}
+	}
+
+	private void sphereBurst() {
+		launch(false);
+	}
+	@Override
+	public String getName() {
+		return "FireBurst";
+	}
+
+	@Override
+	public Location getLocation() {
+		return this.player != null ? this.player.getLocation() : null;
+	}
+
+	@Override
+	public long getCooldown() {
+		return this.cooldown;
+	}
+
+	@Override
+	public boolean isSneakAbility() {
+		return true;
+	}
+
+	@Override
+	public boolean isHarmlessAbility() {
+		return false;
+	}
+
+	public boolean isCharged() {
+		return this.charged;
+	}
+
+	public void setCharged(final boolean charged) {
+		this.charged = charged;
+	}
+
+	public double getDamage() {
+		return this.damage;
+	}
+
+	public void setDamage(final int damage) {
+		this.damage = damage;
+	}
+
+	public long getChargeTime() {
+		return this.chargeTime;
+	}
+
+	public void setChargeTime(final long chargeTime) {
+		this.chargeTime = chargeTime;
+	}
+
+	public double getRange() {
+		return this.range;
+	}
+
+	public void setRange(final long range) {
+		this.range = range;
+	}
+
+	public double getAngleTheta() {
+		return this.angleTheta;
+	}
+
+	public void setAngleTheta(final double angleTheta) {
+		this.angleTheta = angleTheta;
+	}
+
+	public double getAnglePhi() {
+		return this.anglePhi;
+	}
+
+	public void setAnglePhi(final double anglePhi) {
+		this.anglePhi = anglePhi;
+	}
+
+	public double getParticlesPercentage() {
+		return this.particlesPercentage;
+	}
+
+	public void setParticlesPercentage(final double particlesPercentage) {
+		this.particlesPercentage = particlesPercentage;
+	}
+
+	public ArrayList<FireBlast> getBlasts() {
+		return this.blasts;
+	}
+
+	public void setCooldown(final long cooldown) {
+		this.cooldown = cooldown;
+	}
+
+}

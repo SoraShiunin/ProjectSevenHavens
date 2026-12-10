@@ -1,0 +1,8 @@
+ProjectKorra source-selection and moving-water behavior adaptations.
+Source: https://github.com/ProjectKorra/ProjectKorra
+Reference commit: 13266ba31edfcdc1ff66ca3682d6622eedc4e6c4
+Copyright ProjectKorra contributors. GNU Lesser General Public License v2.1.
+Modified local files: SourceSelections.java; NativeWaterVisual.java; SourceShot.java; NativeSolidProjectile.java.
+Adapted to Avatar Wilds actor, protection, stamina and crash-safe temporary-terrain services.
+Complete corresponding modified source is maintained in independent-platform/modules.
+License text: META-INF/licenses/ProjectKorra-LGPL-2.1.txt.

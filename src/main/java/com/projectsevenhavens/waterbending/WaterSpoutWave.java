@@ -1,0 +1,777 @@
+package com.projectsevenhavens.waterbending;
+
+import java.util.ArrayList;
+import java.util.Enumeration;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ThreadLocalRandom;
+
+import com.projectsevenhavens.attribute.markers.DayNightFactor;
+import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.Sound;
+import org.bukkit.block.Block;
+import org.bukkit.block.BlockFace;
+import org.bukkit.entity.Entity;
+import org.bukkit.entity.LivingEntity;
+import org.bukkit.entity.Player;
+import org.bukkit.scheduler.BukkitRunnable;
+import org.bukkit.util.Vector;
+
+import com.projectsevenhavens.Element;
+import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.ProjectSevenHavens;
+import com.projectsevenhavens.ability.CoreAbility;
+import com.projectsevenhavens.ability.ElementalAbility;
+import com.projectsevenhavens.ability.WaterAbility;
+import com.projectsevenhavens.attribute.Attribute;
+import com.projectsevenhavens.command.Commands;
+import com.projectsevenhavens.region.RegionProtection;
+import com.projectsevenhavens.util.DamageHandler;
+import com.projectsevenhavens.util.TempBlock;
+import com.projectsevenhavens.waterbending.combo.IceWave;
+
+import com.projectsevenhavens.waterbending.util.WaterSourceVolume;
+
+public class WaterSpoutWave extends WaterAbility {
+
+	public enum AbilityType {
+		CLICK, SHIFT, RELEASE
+	}
+
+	public enum AnimateState {
+		RISE, TOWARD_PLAYER, CIRCLE, SHRINK
+	}
+
+	private static final Map<Block, TempBlock> FROZEN_BLOCKS = new ConcurrentHashMap<>();
+
+	@Attribute(Attribute.RADIUS) @DayNightFactor
+	private double radius;
+	private boolean charging;
+	private boolean iceWave;
+	private final java.util.Set<Block> pendingIceTrail = new java.util.HashSet<>();
+	private int pendingIceSpheres;
+	private boolean iceOnly;
+	private boolean moving;
+	private boolean plant;
+	private boolean collidable;
+	private boolean revertIceSphere;
+	private int progressCounter;
+	private long time;
+	@Attribute(Attribute.COOLDOWN) @DayNightFactor(invert = true)
+	private long cooldown;
+	private long revertSphereTime;
+	@Attribute(Attribute.SELECT_RANGE)
+	private double selectRange;
+	@Attribute(Attribute.SPEED) @DayNightFactor(factor = 1.35F)
+	private double speed;
+	@Attribute(Attribute.CHARGE_DURATION) @DayNightFactor(invert = true)
+	private double chargeTime;
+	@Attribute("Flight" + Attribute.DURATION) @DayNightFactor
+	private double flightDuration;
+	@Attribute("Wave" + Attribute.RADIUS)
+	private double waveRadius;
+	@Attribute("IceSphere" + Attribute.RADIUS) @DayNightFactor
+	private double iceSphereRadius;
+	@Attribute("Thaw" + Attribute.RADIUS)
+	private double thawRadius;
+	@Attribute(Attribute.DAMAGE) @DayNightFactor
+	private double damage;
+	private double animationSpeed;
+	private long trailRevertTime;
+	private AbilityType type;
+	private int rideTicks;
+	private AnimateState animation;
+	private Block sourceBlock;
+	private Vector direction;
+	private Location origin;
+	private Location location;
+	private ArrayList<Entity> affectedEntities;
+	private ArrayList<BukkitRunnable> tasks;
+	private ConcurrentHashMap<Block, TempBlock> affectedBlocks;
+
+	public WaterSpoutWave(final Player player, final AbilityType type) {
+		super(player);
+
+		this.charging = false;
+		this.iceWave = false;
+		this.iceOnly = false;
+		this.collidable = false;
+		this.plant = getConfig().getBoolean("Abilities.Water.WaterSpout.Wave.AllowPlantSource");
+		this.radius = Math.clamp(getConfig().getDouble("Abilities.Water.WaterSpout.Wave.Radius"), 1, 8);
+		this.waveRadius = Math.clamp(getConfig().getDouble("Abilities.Water.WaterSpout.Wave.WaveRadius"), 1, 3);
+		this.thawRadius = getConfig().getDouble("Abilities.Water.IceWave.ThawRadius");
+		this.animationSpeed = Math.clamp(getConfig().getDouble("Abilities.Water.WaterSpout.Wave.AnimationSpeed"), .05, 2);
+		this.selectRange = getConfig().getDouble("Abilities.Water.WaterSpout.Wave.SelectRange");
+		this.speed = getConfig().getDouble("Abilities.Water.WaterSpout.Wave.Speed");
+		this.damage = getConfig().getDouble("Abilities.Water.IceWave.Damage");
+		this.chargeTime = getConfig().getLong("Abilities.Water.WaterSpout.Wave.ChargeTime");
+		this.flightDuration = getConfig().getLong("Abilities.Water.WaterSpout.Wave.FlightDuration");
+		this.cooldown = getConfig().getLong("Abilities.Water.WaterSpout.Wave.Cooldown");
+		this.revertSphereTime = getConfig().getLong("Abilities.Water.IceWave.RevertSphereTime");
+		this.revertIceSphere = getConfig().getBoolean("Abilities.Water.IceWave.RevertSphere");
+		this.iceSphereRadius = getConfig().getDouble("Abilities.Water.IceWave.IceSphereRadius");
+		this.trailRevertTime = getConfig().getLong("Abilities.Water.WaterSpout.Wave.TrailRevertTime");
+		this.affectedBlocks = new ConcurrentHashMap<>();
+		this.affectedEntities = new ArrayList<>();
+		this.tasks = new ArrayList<>();
+
+		if (!this.bPlayer.canBend(this) || bPlayer.isOnCooldown("WaterSpoutWave")) {
+			return;
+		}
+
+		this.time = System.currentTimeMillis();
+		this.type = type;
+
+		if (type == AbilityType.CLICK && CoreAbility.getAbility(player, WaterSpoutWave.class) != null) {
+			final WaterSpoutWave wave = CoreAbility.getAbility(player, WaterSpoutWave.class);
+			if (wave.charging || wave.moving) {
+				this.remove();
+				return;
+			}
+		}
+
+		this.start(false);
+
+		if (type == AbilityType.CLICK && isStarted() && !isRemoved()) {
+			// Need to progress immediately for the WaterSpout check.
+			this.progress();
+		}
+	}
+
+	@Override
+	public void progress() {
+		this.progressCounter++;
+		if (origin != null && !origin.getWorld().equals(player.getWorld()) || !this.bPlayer.canBendIgnoreBindsCooldowns(this)) {
+			this.remove();
+			return;
+		}
+
+		if (CoreAbility.hasAbility(this.player, WaterSpout.class)) {
+			final WaterSpout waterSpout = CoreAbility.getAbility(this.player, WaterSpout.class);
+			waterSpout.remove();
+		}
+
+		if (this.type != AbilityType.RELEASE) {
+			if (!this.player.hasPermission("bending.ability.WaterSpout.Wave")) {
+				this.remove();
+				return;
+			} else if (!this.bPlayer.getBoundAbilityName().equals(this.getName())) {
+				this.remove();
+				return;
+			}
+		}
+
+		if (this.type == AbilityType.CLICK) {
+			if (this.origin == null) {
+				this.removeOldType(this.player, AbilityType.CLICK);
+				this.sourceBlock = getWaterSourceBlock(this.player, this.selectRange, this.plant);
+
+				if (this.sourceBlock == null) {
+					this.remove();
+					return;
+				}
+
+				final Block blockAbove = this.sourceBlock.getRelative(BlockFace.UP);
+				if (!ElementalAbility.isAir(blockAbove.getType()) && !this.isWaterbendable(blockAbove)) {
+					this.remove();
+					return;
+				}
+
+				this.origin = this.sourceBlock.getLocation();
+				if (!this.isWaterbendable(this.sourceBlock) || GeneralMethods.isRegionProtectedFromBuild(this, this.origin)) {
+					this.remove();
+					return;
+				} else if (this.iceOnly && !(this.isIcebendable(this.sourceBlock) || isSnow(this.sourceBlock))) {
+					this.remove();
+					return;
+				}
+			}
+
+			if (this.player.getLocation().distanceSquared(this.origin) > this.selectRange * this.selectRange || !isWaterbendable(this.sourceBlock)
+                    || WaterSourceVolume.isFinite(this, sourceBlock) && !WaterSourceVolume.canDraw(this, sourceBlock, 12)) {
+				this.remove();
+				return;
+			} else if (this.player.isSneaking()) {
+				this.setType(AbilityType.SHIFT);
+				return;
+			}
+			playFocusWaterEffect(this.origin.getBlock());
+		} else if (this.type == AbilityType.SHIFT) {
+			if (this.direction == null) {
+				this.direction = this.player.getEyeLocation().getDirection();
+			}
+			if (!this.charging) {
+				if (!containsType(this.player, AbilityType.SHIFT)) {
+					this.removeOldType(this.player, AbilityType.CLICK);
+					this.remove();
+					return;
+				}
+
+                Block source = this.origin.getBlock();
+                TempBlock borrowed = TempBlock.get(source);
+                if (!isWaterbendable(source) || GeneralMethods.isRegionProtectedFromBuild(this, this.origin)
+                        || borrowed != null && !Torrent.getFrozenBlocks().containsKey(borrowed) && !isBendableWaterTempBlock(borrowed)) {
+                    remove();
+                    return;
+                }
+                boolean finite = WaterSourceVolume.isFinite(this, source);
+                boolean paid = finite ? WaterSourceVolume.draw(this, source, 12,
+                        () -> com.projectsevenhavens.ability.util.Stamina.spend(this, false))
+                        : com.projectsevenhavens.ability.util.Stamina.spend(this, false);
+                if (!paid) {
+                    remove();
+                    return;
+                }
+                this.charging = true;
+                this.time = System.currentTimeMillis();
+                this.animation = AnimateState.RISE;
+                this.location = this.origin.clone().add(.5, .5, .5);
+                if (!finite && (isCauldron(source) || isTransformableBlock(source))) updateSourceBlock(source);
+                if (borrowed != null && Torrent.getFrozenBlocks().containsKey(borrowed)) Torrent.massThaw(borrowed);
+            }
+
+			this.removeOldType(this.player, AbilityType.CLICK);
+			if (!this.player.isSneaking()) {
+				if (System.currentTimeMillis() - this.time > this.chargeTime) {
+					this.setType(AbilityType.RELEASE);
+					this.setAnimation(AnimateState.SHRINK);
+				} else {
+					this.remove();
+				}
+				return;
+			}
+
+            if (this.animation == AnimateState.RISE && this.location != null) {
+                this.revertBlocks();
+                Location next = this.location.clone().add(0, this.animationSpeed, 0);
+                if (!advanceGathering(next)) { remove(); return; }
+                if (this.location.getY() - this.origin.getY() > 2.5) this.animation = AnimateState.TOWARD_PLAYER;
+            } else if (this.animation == AnimateState.TOWARD_PLAYER) {
+                this.revertBlocks();
+                Location eye = player.getEyeLocation();
+                Location aim = GeneralMethods.getTargetedLocation(player, 2, getTransparentMaterials());
+                aim.setY(eye.getY());
+                Vector delta = aim.toVector().subtract(location.toVector());
+                if (delta.lengthSquared() >= 1.7) {
+                    Location next = location.clone().add(delta.normalize().multiply(animationSpeed));
+                    if (!advanceGathering(next)) { remove(); return; }
+                }
+                if (location.distanceSquared(aim) < 1.7) {
+                    animation = AnimateState.CIRCLE;
+                    direction = eye.getDirection().setY(0);
+                    if (direction.lengthSquared() < 1e-8) direction.setZ(1);
+                    direction.normalize();
+                    revertBlocks();
+                }
+            } else if (this.animation == AnimateState.CIRCLE) {
+				this.drawCircle(120, 5);
+			}
+		} else if (this.type == AbilityType.RELEASE) {
+			if (this.animation == AnimateState.SHRINK) {
+				this.radius -= 0.20;
+				this.drawCircle(360, 15);
+
+				if (this.radius < 1) {
+					this.revertBlocks();
+					this.time = System.currentTimeMillis();
+					this.animation = null;
+				}
+			} else {
+				this.moving = true;
+				this.collidable = true;
+				if ((rideTicks >= Math.max(1, Math.round(flightDuration / 50.0))) || this.player.isSneaking()) {
+					this.remove();
+					return;
+				}
+
+				this.player.setFallDistance(0f);
+				double rideDuration = Math.max(1, Math.round(flightDuration / 50.0));
+				double currentSpeed = Math.clamp(speed, 0, 3) * Math.max(0, 1 - rideTicks++ / rideDuration);
+				Vector heading = player.getEyeLocation().getDirection();
+				Vector velocity = heading.clone().multiply(currentSpeed);
+				Location feet = player.getLocation();
+				if (RegionProtection.isRegionProtected(this, feet.clone().add(velocity))
+                        || !WaterSpout.clearTravelPath(player.getEyeLocation(), velocity, .3)
+                        || !WaterSpout.clearTravelPath(feet.clone().add(0, .31, 0), velocity, .25)) {
+                    remove();
+					return;
+				}
+				GeneralMethods.setVelocity(this, player, velocity);
+				if (progressCounter % 2 == 0) {
+					final org.bukkit.Particle particle = iceWave ? org.bukkit.Particle.SNOWFLAKE : org.bukkit.Particle.SPLASH;
+					for (int point = 0; point < 20; point++) {
+						final double angle = rideTicks * .12 + Math.PI * 2 * point / 20;
+						feet.getWorld().spawnParticle(particle, feet.getX() + Math.cos(angle) * waveRadius,
+								feet.getY() + Math.sin(angle * 2) * .1, feet.getZ() + Math.sin(angle) * waveRadius,
+								1, .02, .02, .02, 0);
+					}
+				}
+				for (final Block block : GeneralMethods.getBlocksAroundPoint(this.player.getLocation().add(0, -1, 0), this.waveRadius)) {
+					if (ElementalAbility.isAir(block.getType()) && !RegionProtection.isRegionProtected(this, block.getLocation())) {
+						if (this.iceWave) {
+							this.createBlockDelay(block, Material.ICE, 2L);
+						} else {
+							this.createBlock(block, Material.WATER);
+						}
+					}
+				}
+
+				if (this.iceWave && this.progressCounter % 3 == 0) {
+					for (final Entity entity : GeneralMethods.getEntitiesAroundPoint(this.player.getLocation().add(0, -1, 0), this.waveRadius * 1.5)) {
+						if (entity instanceof LivingEntity living && iceTarget(living) && !this.affectedEntities.contains(entity)
+								&& this.affectedEntities.size() < 128) {
+							this.affectedEntities.add(entity);
+							DamageHandler.damageEntity(entity, this.damage, CoreAbility.getAbility(this.player, IceWave.class));
+							final Player fplayer = this.player;
+							final Entity fent = entity;
+
+							pendingIceSpheres++;
+							new BukkitRunnable() {
+								@Override
+								public void run() {
+									pendingIceSpheres--;
+									if (fplayer.isOnline() && iceTarget((LivingEntity) fent)) {
+										WaterSpoutWave.this.createIceSphere(fplayer, fent, iceSphereRadius);
+									}
+								}
+							}.runTaskLater(ProjectSevenHavens.plugin, 6);
+						}
+					}
+					maintainIceSpheres();
+				}
+			}
+		}
+	}
+
+    @Override
+    public boolean consumesSustainedStamina() {
+        return charging;
+    }
+
+    private boolean advanceGathering(Location next) {
+        Vector difference = next.toVector().subtract(location.toVector());
+        int steps = Math.max(1, (int) Math.ceil(difference.length() / .1));
+        for (int step = 0; step <= steps; step++) {
+            Location point = location.clone().add(difference.clone().multiply((double) step / steps));
+            Block block = point.getBlock();
+            if (RegionProtection.isRegionProtected(this, point)
+                    || !block.isPassable() && !block.equals(sourceBlock)) return false;
+        }
+        location = next;
+        if (next.getBlock().isPassable() && !next.getBlock().isLiquid()) createBlock(next.getBlock(), Material.WATER);
+        return true;
+    }
+
+	public void drawCircle(final double theta, final double increment) {
+		final double rotateSpeed = 45;
+		this.revertBlocks();
+		this.direction = GeneralMethods.rotateXZ(this.direction, rotateSpeed);
+		for (double i = 0; i < theta; i += increment) {
+			final Vector dir = GeneralMethods.rotateXZ(this.direction, i - theta / 2).normalize().multiply(this.radius);
+			dir.setY(0);
+			final Block block = this.player.getEyeLocation().add(dir).getBlock();
+			this.location = block.getLocation();
+			if (ElementalAbility.isAir(block.getType()) && !GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())) {
+				this.createBlock(block, Material.WATER);
+			}
+		}
+	}
+
+	@Override
+	public void remove() {
+		super.remove();
+		if (this.charging) {
+			this.bPlayer.addCooldown("WaterSpoutWave", getCooldown());
+		}
+		this.revertBlocks();
+		for (final BukkitRunnable task : this.tasks) {
+			task.cancel();
+		}
+	}
+
+	public void createBlockDelay(final Block block, final Material mat, final long delay) {
+		if (pendingIceTrail.size() >= 512 || !pendingIceTrail.add(block)) return;
+		var original = block.getBlockData();
+		final BukkitRunnable br = new BukkitRunnable() {
+			@Override
+			public void run() {
+				pendingIceTrail.remove(block);
+				tasks.remove(this);
+				if (!isRemoved() && block.getWorld().equals(player.getWorld()) && block.getBlockData().equals(original)
+						&& block.isPassable() && !block.isLiquid()
+						&& !TempBlock.isTempBlock(block) && !RegionProtection.isRegionProtected(WaterSpoutWave.this, block.getLocation())) {
+					Material material = block.getLocation().distance(player.getLocation()) >= 1.6 ? mat : Material.WATER;
+					if (material != Material.ICE || !occupiedIce(block)) WaterSpoutWave.this.createBlock(block, material);
+				}
+			}
+		};
+		br.runTaskLater(ProjectSevenHavens.plugin, delay);
+		this.tasks.add(br);
+	}
+
+	public void createBlock(final Block block, final Material mat) {
+		if (affectedBlocks.size() >= 128 || affectedBlocks.containsKey(block) || TempBlock.isTempBlock(block)
+				|| !block.isPassable() || block.getState() instanceof org.bukkit.block.TileState
+				|| RegionProtection.isRegionProtected(this, block.getLocation())) return;
+		TempBlock tb = new TempBlock(block, mat.createBlockData(), this.trailRevertTime);
+		tb.setRevertTask(() -> this.affectedBlocks.remove(block, tb));
+		this.affectedBlocks.put(block, tb);
+	}
+
+	public void revertBlocks() {
+		final Enumeration<Block> keys = this.affectedBlocks.keys();
+		while (keys.hasMoreElements()) {
+			final Block block = keys.nextElement();
+			this.affectedBlocks.get(block).revertBlock();
+			this.affectedBlocks.remove(block);
+		}
+	}
+
+    private boolean iceTarget(LivingEntity target) {
+        if (target == player || !target.isValid() || target.isDead() || target.getWorld() != player.getWorld()
+                || RegionProtection.isRegionProtected(this, target.getLocation())) return false;
+        if (!(target instanceof Player other)) return true;
+        var team = player.getScoreboard().getEntryTeam(player.getName());
+        return other.getWorld().getPVP() && (team == null || !team.hasEntry(other.getName()))
+                && !Commands.invincible.contains(other.getName());
+    }
+
+    private boolean occupiedIce(Block block) {
+        Location center = block.getLocation().add(.5, .5, .5);
+        var bounds = org.bukkit.util.BoundingBox.of(block);
+        return center.getWorld().getNearbyEntities(center, .5, .5, .5, entity ->
+                entity instanceof LivingEntity && entity.getBoundingBox().overlaps(bounds)).size() > 0;
+    }
+
+    public boolean maintainIceSpheres() {
+        boolean any = pendingIceSpheres > 0;
+        for (var entry : FROZEN_BLOCKS.entrySet()) {
+            TempBlock ice = entry.getValue();
+            if (ice.getAbility().orElse(null) != this) continue;
+            Block block = entry.getKey();
+            if (TempBlock.get(block) != ice) {
+                FROZEN_BLOCKS.remove(block, ice);
+            } else if (block.getWorld() != player.getWorld()
+                    || block.getLocation().distanceSquared(player.getLocation()) >= thawRadius * thawRadius
+                    || RegionProtection.isRegionProtected(this, block.getLocation())) {
+                ice.revertBlock();
+            } else {
+                any = true;
+            }
+        }
+        return any;
+    }
+
+    public void createIceSphere(Player player, Entity entity, double radius) {
+        double effectiveRadius = Math.clamp(radius, 1, 4);
+        int bound = (int) Math.ceil(effectiveRadius);
+        Block center = entity.getLocation().getBlock();
+        for (int x = -bound; x <= bound; x++) {
+            for (int y = -bound; y <= bound; y++) {
+                for (int z = -bound; z <= bound; z++) {
+                    if (x * x + y * y + z * z > effectiveRadius * effectiveRadius) continue;
+                    Block block = center.getRelative(x, y, z);
+                    Material material = block.getType();
+                    if (FROZEN_BLOCKS.size() >= 1024 || TempBlock.isTempBlock(block) || occupiedIce(block)
+                            || (!material.isAir() && material != Material.WATER && material != Material.ICE)
+                            || RegionProtection.isRegionProtected(this, block.getLocation())) continue;
+                    TempBlock ice = new TempBlock(block, Material.ICE.createBlockData(), this).setCanSuffocate(false);
+                    FROZEN_BLOCKS.put(block, ice);
+                    ice.setRevertTask(() -> FROZEN_BLOCKS.remove(block, ice));
+                    if (revertIceSphere) ice.setRevertTime(Math.max(1,
+                            revertSphereTime + ThreadLocalRandom.current().nextLong(-500, 500)));
+                }
+            }
+        }
+    }
+	public static boolean containsType(final Player player, final AbilityType type) {
+		for (final WaterSpoutWave wave : getAbilities(player, WaterSpoutWave.class)) {
+			if (wave.type.equals(type)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	public void removeOldType(final Player player, final AbilityType type) {
+		for (final WaterSpoutWave wave : getAbilities(player, WaterSpoutWave.class)) {
+			if (wave.type.equals(type) && !wave.equals(this)) {
+				wave.remove();
+			}
+		}
+	}
+
+	public static ArrayList<WaterSpoutWave> getType(final Player player, final AbilityType type) {
+		final ArrayList<WaterSpoutWave> list = new ArrayList<>();
+		for (final WaterSpoutWave wave : getAbilities(player, WaterSpoutWave.class)) {
+			if (wave.type.equals(type)) {
+				list.add(wave);
+			}
+		}
+		return list;
+	}
+
+	public static boolean wasBrokenFor(final Player player, final Block block) {
+		final ArrayList<WaterSpoutWave> waves = getType(player, AbilityType.CLICK);
+		if (!waves.isEmpty()) {
+			final WaterSpoutWave wave = waves.get(0);
+			if (wave.origin == null) {
+				return false;
+			} else if (wave.origin.getBlock().equals(block)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	public static void progressAllCleanup() {
+		for (final Block block : FROZEN_BLOCKS.keySet()) {
+			final TempBlock tb = FROZEN_BLOCKS.get(block);
+			if (block.getType() != Material.ICE) {
+				FROZEN_BLOCKS.remove(block);
+				continue;
+			}
+			if (tb == null || !TempBlock.isTempBlock(block)) {
+				FROZEN_BLOCKS.remove(block);
+				continue;
+			}
+		}
+	}
+
+	public static boolean canThaw(final Block block) {
+		return FROZEN_BLOCKS.containsKey(block);
+	}
+
+	public static void thaw(final Block block) {
+		if (FROZEN_BLOCKS.containsKey(block)) {
+			FROZEN_BLOCKS.get(block).revertBlock();
+			FROZEN_BLOCKS.remove(block);
+		}
+	}
+
+	@Override
+	public Location getLocation() {
+		if (this.location != null) {
+			return this.location;
+		} else {
+			return this.origin;
+		}
+	}
+
+	@Override
+	public String getName() {
+		return "WaterSpout";
+	}
+
+	@Override
+	public Element getElement() {
+		return this.isIceWave() ? Element.ICE : Element.WATER;
+	}
+
+	@Override
+	public long getCooldown() {
+		return this.cooldown;
+	}
+
+	@Override
+	public boolean isSneakAbility() {
+		return this.isIceWave();
+	}
+
+	@Override
+	public boolean isHarmlessAbility() {
+		return false;
+	}
+
+	@Override
+	public boolean isCollidable() {
+		return this.collidable;
+	}
+
+	@Override
+	public double getCollisionRadius() {
+		return this.getRadius();
+	}
+
+	public double getRadius() {
+		return this.radius;
+	}
+
+	public void setRadius(final double radius) {
+		this.radius = radius;
+	}
+
+	public boolean isCharging() {
+		return this.charging;
+	}
+
+	public void setCharging(final boolean charging) {
+		this.charging = charging;
+	}
+
+	public boolean isIceWave() {
+		return this.iceWave;
+	}
+
+	public void setIceWave(final boolean iceWave) {
+		this.iceWave = iceWave;
+	}
+
+	public boolean isIceOnly() {
+		return this.iceOnly;
+	}
+
+	public void setIceOnly(final boolean iceOnly) {
+		this.iceOnly = iceOnly;
+	}
+
+	@Override
+	public Block getSourceBlock() { return this.sourceBlock; }
+
+	@Override
+	public boolean isEnabled() {
+		return getConfig().getBoolean("Abilities.Water.WaterSpout.Wave.Enabled");
+	}
+
+	public boolean isMoving() {
+		return this.moving;
+	}
+
+	public void setMoving(final boolean moving) {
+		this.moving = moving;
+	}
+
+	public int getProgressCounter() {
+		return this.progressCounter;
+	}
+
+	public void setProgressCounter(final int progressCounter) {
+		this.progressCounter = progressCounter;
+	}
+
+	public long getTime() {
+		return this.time;
+	}
+
+	public void setTime(final long time) {
+		this.time = time;
+	}
+
+	public double getSelectRange() {
+		return this.selectRange;
+	}
+
+	public void setSelectRange(final double selectRange) {
+		this.selectRange = selectRange;
+	}
+
+	public double getSpeed() {
+		return this.speed;
+	}
+
+	public void setSpeed(final double speed) {
+		this.speed = speed;
+	}
+
+	public double getChargeTime() {
+		return this.chargeTime;
+	}
+
+	public void setChargeTime(final double chargeTime) {
+		this.chargeTime = chargeTime;
+	}
+
+	public double getFlightDuration() {
+		return this.flightDuration;
+	}
+
+	public void setFlightDuration(final double flightDuration) {
+		this.flightDuration = flightDuration;
+	}
+
+	public double getWaveRadius() {
+		return this.waveRadius;
+	}
+
+	public void setWaveRadius(final double waveRadius) {
+		this.waveRadius = waveRadius;
+	}
+
+	public double getDamage() {
+		return this.damage;
+	}
+
+	public void setDamage(final double damage) {
+		this.damage = damage;
+	}
+
+	public double getAnimationSpeed() {
+		return this.animationSpeed;
+	}
+
+	public void setAnimationSpeed(final double animationSpeed) {
+		this.animationSpeed = animationSpeed;
+	}
+
+	public AbilityType getType() {
+		return this.type;
+	}
+
+	public void setType(final AbilityType type) {
+		this.type = type;
+	}
+
+	public AnimateState getAnimation() {
+		return this.animation;
+	}
+
+	public void setAnimation(final AnimateState animation) {
+		this.animation = animation;
+	}
+
+	public Vector getDirection() {
+		return this.direction;
+	}
+
+	public void setDirection(final Vector direction) {
+		this.direction = direction;
+	}
+
+	public Location getOrigin() {
+		return this.origin;
+	}
+
+	public void setOrigin(final Location origin) {
+		this.origin = origin;
+	}
+
+	public static Map<Block, TempBlock> getFrozenBlocks() {
+		return FROZEN_BLOCKS;
+	}
+
+	public ArrayList<Entity> getAffectedEntities() {
+		return this.affectedEntities;
+	}
+
+	public ArrayList<BukkitRunnable> getTasks() {
+		return this.tasks;
+	}
+
+	public ConcurrentHashMap<Block, TempBlock> getAffectedBlocks() {
+		return this.affectedBlocks;
+	}
+
+	public void setCooldown(final long cooldown) {
+		this.cooldown = cooldown;
+	}
+
+	public void setLocation(final Location location) {
+		this.location = location;
+	}
+
+	@Override
+	public boolean allowBreakPlants() {
+		return false;
+	}
+}

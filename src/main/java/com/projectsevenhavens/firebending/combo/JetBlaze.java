@@ -1,0 +1,144 @@
+package com.projectsevenhavens.firebending.combo;
+
+import java.util.ArrayList;
+
+import com.projectsevenhavens.ability.CoreAbility;
+import com.projectsevenhavens.ability.util.ComboUtil;
+import com.projectsevenhavens.configuration.ConfigManager;
+import org.bukkit.Location;
+import org.bukkit.Particle;
+import org.bukkit.Sound;
+import org.bukkit.entity.LivingEntity;
+import org.bukkit.entity.Player;
+
+import com.projectsevenhavens.ability.ComboAbility;
+import com.projectsevenhavens.ability.FireAbility;
+import com.projectsevenhavens.ability.util.ComboManager.AbilityInformation;
+import com.projectsevenhavens.attribute.Attribute;
+import com.projectsevenhavens.firebending.FireJet;
+
+public class JetBlaze extends FireAbility implements ComboAbility {
+
+	@Attribute(Attribute.COOLDOWN)
+	private long cooldown;
+	@Attribute(Attribute.DAMAGE)
+	private double damage;
+	@Attribute(Attribute.SPEED)
+	private double speed;
+	@Attribute(Attribute.FIRE_TICK)
+	private double fireTicks;
+	private ArrayList<LivingEntity> affectedEntities;
+	private final java.util.Map<java.util.UUID, Integer> lastHit = new java.util.HashMap<>();
+	private int age;
+	@Attribute(Attribute.DURATION)
+	private long duration;
+
+	private FireJet fireJet;
+	public JetBlaze(final Player player) {
+		super(player);
+
+		if (this.bPlayer == null || !this.bPlayer.canBendIgnoreBinds(this)
+				|| CoreAbility.hasAbility(player, JetBlast.class) || CoreAbility.hasAbility(player, JetBlaze.class)) {
+			return;
+		}
+
+		this.affectedEntities = new ArrayList<>();
+
+		this.damage = getConfig().getDouble("Abilities.Fire.JetBlaze.Damage");
+		this.duration = getConfig().getLong("Abilities.Fire.JetBlaze.Duration");
+		this.speed = getConfig().getDouble("Abilities.Fire.JetBlaze.Speed");
+		this.cooldown = getConfig().getLong("Abilities.Fire.JetBlaze.Cooldown");
+		this.fireTicks = getConfig().getDouble("Abilities.Fire.JetBlaze.FireTicks");
+
+		start(false);
+		if (!isStarted() || isRemoved()) return;
+		fireJet = FireJet.claimCombo(this, speed, duration);
+		if (fireJet == null) {
+			remove();
+			return;
+		}
+		player.getWorld().spawnParticle(Particle.EXPLOSION, player.getLocation().add(0, 0.4, 0), 1);
+		player.getWorld().playSound(player.getLocation(), Sound.ENTITY_CREEPER_PRIMED, 1, 0.5F);
+	}
+
+	@Override
+	public Object createNewComboInstance(final Player player) {
+		return new JetBlaze(player);
+	}
+
+	@Override
+	public ArrayList<AbilityInformation> getCombination() {
+		return ComboUtil.generateCombinationFromList(this, ConfigManager.defaultConfig.get().getStringList("Abilities.Fire.JetBlaze.Combination"));
+	}
+
+	@Override
+	public void progress() {
+		if (this.fireJet == null || !this.fireJet.hasCombo(this) || com.projectsevenhavens.GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) {
+			remove();
+			return;
+		}
+
+		final Location feet = this.player.getLocation();
+		final Location tail = feet.clone().subtract(this.player.getEyeLocation().getDirection().multiply(0.5)).add(0, 0.5, 0);
+		playFirebendingParticles(tail, 8, 0.25, 0.25, 0.25);
+		this.age++;
+		feet.getWorld().spawnParticle(Particle.LARGE_SMOKE, tail, 3, 0.25, 0.25, 0.25, 0);
+		for (var entity : feet.getWorld().getNearbyEntities(feet, 2, 2, 2)) {
+			if (!(entity instanceof LivingEntity target) || target.equals(player) || !target.isValid() || target.isDead()
+					|| age - lastHit.getOrDefault(target.getUniqueId(), -10) < 10
+					|| com.projectsevenhavens.GeneralMethods.isRegionProtectedFromBuild(this, target.getLocation())
+					|| !player.hasLineOfSight(target)
+					|| com.projectsevenhavens.firebending.FireShield.isWithinShield(target.getLocation(), player)
+					|| com.projectsevenhavens.airbending.AirShield.blocksAttack(this, target.getLocation())) continue;
+			if (target instanceof Player && (!player.getWorld().getPVP()
+					|| com.projectsevenhavens.command.Commands.invincible.contains(target.getName()))) continue;
+			var team = player.getScoreboard().getEntryTeam(player.getName());
+			if (team != null && team.hasEntry(target instanceof Player ? target.getName() : target.getUniqueId().toString())) continue;
+			double healthBefore = target.getHealth() + target.getAbsorptionAmount();
+			com.projectsevenhavens.util.DamageHandler.damageEntity(target, damage, this);
+			if (target.getHealth() + target.getAbsorptionAmount() >= healthBefore) continue;
+			lastHit.put(target.getUniqueId(), age);
+			if (!affectedEntities.contains(target)) affectedEntities.add(target);
+			target.setFireTicks(Math.max(target.getFireTicks(), Math.clamp((int) (fireTicks * 20), 1, 1200)));
+		}
+	}
+
+	@Override
+	public void remove() {
+		if (isRemoved()) return;
+		if (fireJet != null) {
+			fireJet.releaseCombo(this);
+			bPlayer.addCooldown(getName(), cooldown);
+		}
+		super.remove();
+	}
+
+	@Override
+	public boolean isSneakAbility() {
+		return false;
+	}
+
+	@Override
+	public long getCooldown() {
+		return this.cooldown;
+	}
+
+	@Override
+	public String getName() {
+		return "JetBlaze";
+	}
+
+	@Override
+	public Location getLocation() {
+		return this.player.getLocation();
+	}
+
+	@Override
+	public boolean isHarmlessAbility() {
+		return false;
+	}
+
+	public ArrayList<LivingEntity> getAffectedEntities() {
+		return this.affectedEntities;
+	}
+}

@@ -1,0 +1,394 @@
+# Stamina values use a 1,000-point pool. Regeneration is points per second.
+# Activation is charged once. PerSecond applies only while a cast is sustained.
+# Named actions are additional per-action charges; BreathTick and ControlTick are per tick.
+
+Enabled: true
+ShowBossBar: true
+Maximum: 1000.0
+RegenerationPerSecond: 100.0
+RegenerationDelayTicks: 40
+ExhaustionTicks: 80
+Abilities:
+  Acrobatics:
+    Activation: 0.0
+    PerSecond: 0.0
+  AcrobatStance:
+    Activation: 100.0
+    PerSecond: 0.0
+  Afterglow:
+    Activation: 0.0
+    PerSecond: 0.0
+  Agility:
+    Activation: 20.0
+    PerSecond: 10.0
+  AirBlast:
+    Activation: 16.0
+    PerSecond: 0.0
+  AirBreath:
+    BreathTick: 0.4
+    Activation: 16.0
+    PerSecond: 0.0
+  AirBurst:
+    Activation: 48.0
+    PerSecond: 0.0
+  AirSaturation:
+    Activation: 0.0
+    PerSecond: 0.0
+  AirScooter:
+    Activation: 15.0
+    PerSecond: 5.0
+  AirShield:
+    Activation: 24.0
+    PerSecond: 16.0
+  AirSpout:
+    Activation: 15.0
+    PerSecond: 10.0
+  AirStream:
+    Activation: 60.0
+    PerSecond: 3.0
+  AirSuction:
+    Activation: 16.0
+    PerSecond: 0.0
+  AirSweep:
+    Activation: 60.0
+    PerSecond: 0.0
+  AirSwipe:
+    Activation: 20.0
+    PerSecond: 0.0
+  Alleviate:
+    Activation: 15.0
+    PerSecond: 3.0
+  AvatarState:
+    Activation: 48.0
+    PerSecond: 12.0
+  Awakening:
+    Activation: 36.0
+    PerSecond: 0.0
+  Berserker:
+    Activation: 20.0
+    PerSecond: 0.0
+  Blaze:
+    Activation: 32.0
+    PerSecond: 0.0
+  Bloodbending:
+    AddTarget: 24.0
+    Activation: 0.0
+    PerSecond: 16.0
+  Calling:
+    Activation: 32.0
+    PerSecond: 0.0
+  CallingRift:
+    Activation: 80.0
+    PerSecond: 0.0
+  Catapult:
+    Activation: 30.0
+    PerSecond: 0.0
+  Collapse:
+    Activation: 20.0
+    PerSecond: 0.0
+  Combustion:
+    Activation: 36.0
+    PerSecond: 0.0
+  Corrupt:
+    Activation: 32.0
+    PerSecond: 0.0
+  Corruption:
+    Activation: 80.0
+    PerSecond: 4.0
+  DarkAgility:
+    Activation: 20.0
+    PerSecond: 10.0
+  DarkBeam:
+    Activation: 32.0
+    PerSecond: 16.0
+  DensityShift:
+    Activation: 0.0
+    PerSecond: 0.0
+  EarthArmor:
+    Wall: 64.0
+    Activation: 40.0
+    PerSecond: 0.0
+  EarthBlast:
+    Activation: 24.0
+    PerSecond: 0.0
+  EarthDome:
+    Activation: 24.0
+    PerSecond: 0.0
+  EarthDomeOthers:
+    Activation: 24.0
+    PerSecond: 0.0
+  EarthGrab:
+    Activation: 24.0
+    PerSecond: 4.0
+  EarthPillars:
+    Activation: 24.0
+    PerSecond: 0.0
+  EarthSmash:
+    Throw: 80.0
+    Activation: 50.0
+    PerSecond: 2.0
+  EarthTunnel:
+    Burst: 9.0
+    Activation: 6.0
+    PerSecond: 3.0
+  EnergyVeil:
+    Activation: 0.0
+    PerSecond: 0.0
+  Enlightenment:
+    Activation: 40.0
+    PerSecond: 0.0
+  EphemeralBody:
+    Activation: 0.0
+    PerSecond: 0.0
+  EtherealBody:
+    Activation: 0.0
+    PerSecond: 0.0
+  Exchange:
+    Activation: 12.0
+    PerSecond: 0.0
+  Extraction:
+    Activation: 9.0
+    PerSecond: 0.0
+  FastSwim:
+    Activation: 0.0
+    PerSecond: 0.0
+  FerroControl:
+    Activation: 0.0
+    PerSecond: 0.0
+  FireBlast:
+    Activation: 24.0
+    PerSecond: 0.0
+  FireBurst:
+    Activation: 60.0
+    PerSecond: 0.0
+  FireJet:
+    Activation: 15.0
+    PerSecond: 0.0
+  FireKick:
+    Activation: 24.0
+    PerSecond: 0.0
+  FireManipulation:
+    Activation: 80.0
+    PerSecond: 0.0
+  FireShield:
+    Activation: 16.0
+    PerSecond: 0.0
+  FireSpin:
+    Activation: 30.0
+    PerSecond: 0.0
+  FireWheel:
+    Activation: 30.0
+    PerSecond: 0.0
+  Flight:
+    Activation: 25.0
+    PerSecond: 40.0
+  Float:
+    Activation: 15.0
+    PerSecond: 5.0
+  FrostBreath:
+    Activation: 16.0
+    PerSecond: 0.0
+  GracefulDescent:
+    Activation: 0.0
+    PerSecond: 0.0
+  HealingWaters:
+    Activation: 15.0
+    PerSecond: 9.0
+  HeatControl:
+    Cell: 0.8
+    Activation: 8.0
+    PerSecond: 0.0
+  HighJump:
+    Activation: 20.0
+    FollowUp: 60.0
+    PerSecond: 0.0
+  HydroSink:
+    Activation: 0.0
+    PerSecond: 0.0
+  IceBlast:
+    Activation: 32.0
+    PerSecond: 0.0
+  IceBullet:
+    Shot: 0.75
+    Activation: 24.0
+    PerSecond: 0.0
+  IceSpike:
+    Activation: 24.0
+    PerSecond: 0.0
+  IceWave:
+    Activation: 12.0
+    PerSecond: 0.0
+  Illumination:
+    Activation: 3.0
+    PerSecond: 0.0
+  Immobilize:
+    Activation: 60.0
+    PerSecond: 0.0
+  Infest:
+    Activation: 60.0
+    PerSecond: 0.0
+  Intoxicate:
+    Activation: 32.0
+    PerSecond: 0.0
+  JetBlast:
+    Activation: 21.0
+    PerSecond: 0.0
+  JetBlaze:
+    Activation: 27.0
+    PerSecond: 0.0
+  LavaFlow:
+    Activation: 32.0
+    PerSecond: 0.0
+  Levitation:
+    Activation: 60.0
+    PerSecond: 9.0
+  LightAgility:
+    Activation: 20.0
+    PerSecond: 10.0
+  LightBeam:
+    Activation: 32.0
+    PerSecond: 16.0
+  Lightning:
+    Activation: 48.0
+    PerSecond: 0.0
+  LightShot:
+    Activation: 24.0
+    PerSecond: 0.0
+  MetalClips:
+    Shot: 8.0
+    Crush: 8.0
+    ControlTick: 0.32
+    Activation: 16.0
+    PerSecond: 0.0
+  Nightmare:
+    Activation: 60.0
+    PerSecond: 0.0
+  OctopusForm:
+    Activation: 24.0
+    PerSecond: 8.0
+  Onslaught:
+    Activation: 100.0
+    PerSecond: 0.0
+  Orb:
+    Activation: 32.0
+    PerSecond: 0.0
+  Paint:
+    Activation: 0.0
+    PerSecond: 0.0
+  Pandemonium:
+    Activation: 60.0
+    PerSecond: 0.0
+  Paralyze:
+    Activation: 80.0
+    PerSecond: 0.0
+  Phase:
+    Activation: 60.0
+    PerSecond: 6.0
+  PhaseChange:
+    Activation: 6.0
+    PerSecond: 0.0
+  Possess:
+    Activation: 32.0
+    PerSecond: 4.0
+  Purify:
+    Activation: 24.0
+    PerSecond: 0.0
+  QuickStrike:
+    Activation: 80.0
+    PerSecond: 0.0
+  RadiantCorruption:
+    Activation: 60.0
+    PerSecond: 0.0
+  RaiseEarth:
+    Activation: 20.0
+    PerSecond: 0.0
+  RapidPunch:
+    Activation: 80.0
+    PerSecond: 0.0
+  Rejuvenate:
+    Activation: 60.0
+    PerSecond: 0.0
+  Safeguard:
+    Activation: 80.0
+    PerSecond: 0.0
+  Sanctuary:
+    Activation: 60.0
+    PerSecond: 0.0
+  Shackle:
+    Activation: 80.0
+    PerSecond: 0.0
+  Shadow:
+    Activation: 100.0
+    PerSecond: 0.0
+  Shelter:
+    Activation: 32.0
+    PerSecond: 0.0
+  Shockwave:
+    Activation: 40.0
+    PerSecond: 0.0
+  SinisterAura:
+    Activation: 0.0
+    PerSecond: 0.0
+  Skyrocket:
+    Activation: 24.0
+    PerSecond: 6.0
+  SpiritStruck:
+    Activation: 80.0
+    PerSecond: 0.0
+  SpiritualBody:
+    Activation: 0.0
+    PerSecond: 0.0
+  Strike:
+    Activation: 25.0
+    PerSecond: 0.0
+  Suffocate:
+    Activation: 80.0
+    PerSecond: 12.0
+  Surge:
+    Activation: 28.0
+    PerSecond: 4.0
+  Swap:
+    Activation: 25.0
+    PerSecond: 0.0
+  SwiftKick:
+    Activation: 24.0
+    PerSecond: 0.0
+  Tornado:
+    Activation: 30.0
+    PerSecond: 15.0
+  Torrent:
+    Activation: 36.0
+    PerSecond: 8.0
+  Twister:
+    Activation: 60.0
+    PerSecond: 0.0
+  Vanish:
+    Activation: 30.0
+    PerSecond: 10.0
+  Vortex:
+    Activation: 32.0
+    PerSecond: 4.0
+  WallOfFire:
+    Activation: 20.0
+    PerSecond: 0.0
+  WarriorStance:
+    Activation: 8.0
+    PerSecond: 2.0
+  WaterArms:
+    Activation: 40.0
+    PerSecond: 10.0
+  WaterBubble:
+    Activation: 16.0
+    PerSecond: 4.0
+  WaterManipulation:
+    Activation: 16.0
+    PerSecond: 0.0
+  WaterSpout:
+    Activation: 20.0
+    PerSecond: 20.0
+  Wish:
+    Activation: 60.0
+    PerSecond: 0.0
+  WishfulThinking:
+    Activation: 0.0
+    PerSecond: 0.0

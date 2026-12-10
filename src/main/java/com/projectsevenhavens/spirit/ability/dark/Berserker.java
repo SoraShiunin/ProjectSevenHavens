@@ -1,0 +1,167 @@
+package com.projectsevenhavens.spirit.ability.dark;
+
+import org.bukkit.Location;
+import org.bukkit.Sound;
+import org.bukkit.entity.Player;
+import org.bukkit.potion.PotionEffect;
+import org.bukkit.potion.PotionEffectType;
+import java.util.ArrayList;
+import java.util.List;
+import org.bukkit.Material;
+import org.bukkit.entity.BlockDisplay;
+import org.bukkit.util.Transformation;
+import org.joml.Quaternionf;
+import org.joml.Vector3f;
+
+import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.ability.CoreAbility;
+import com.projectsevenhavens.attribute.Attribute;
+
+import com.projectsevenhavens.spirit.SpiritModule;
+import com.projectsevenhavens.spirit.ability.api.DarkAbility;
+import com.projectsevenhavens.spirit.ability.spirit.combo.Levitation;
+import com.projectsevenhavens.spirit.utilities.Methods;
+
+public class Berserker extends DarkAbility {
+
+    //TODO: Update sounds.
+
+    private Location location;
+
+    @Attribute(Attribute.COOLDOWN)
+    private long cooldown;
+
+    @Attribute("Distance")
+    private double distance;
+    private final List<BlockDisplay> fragments = new ArrayList<>();
+    private int burstAge;
+    private boolean activated;
+
+    public Berserker(Player player) {
+        super(player);
+
+        if (!bPlayer.canBend(this) || CoreAbility.hasAbility(player, Levitation.class)
+                || player.getHealth() < player.getMaxHealth() * .5
+                || GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) {
+            return;
+        }
+
+        setFields();
+        //Even though this is just a dash ability, we do it via start() so that attribute modifiers can work
+        start();
+
+    }
+
+    @Override
+    public String getAbilityType() {
+        return MOBILITY;
+    }
+
+    private void setFields() {
+        this.cooldown = SpiritModule.getConfig().getLong("Abilities.Spirits.DarkSpirit.Berserker.Cooldown");
+        this.distance = SpiritModule.getConfig().getDouble("Abilities.Spirits.DarkSpirit.Berserker.Distance");
+        this.location = player.getLocation();
+    }
+
+    @Override
+    public void progress() {
+        if (!player.isOnline() || player.isDead() || !player.getWorld().equals(location.getWorld())) {
+            remove();
+            return;
+        }
+        if (!activated) {
+            if (!bPlayer.canBend(this) || player.getHealth() < player.getMaxHealth() * .5
+                    || GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) {
+                remove();
+                return;
+            }
+            double sacrifice = player.getHealth() * .99;
+            activated = true;
+            bPlayer.addCooldown(this);
+            player.setHealth(player.getHealth() - sacrifice);
+            int points = (int) Math.floor(sacrifice);
+            int ticks = Math.clamp((long) points * 10, 1, 120000);
+            buff(PotionEffectType.GLOWING, ticks, 0);
+            buff(PotionEffectType.STRENGTH, ticks, points / 10);
+            buff(PotionEffectType.SPEED, ticks, points / 3);
+            buff(PotionEffectType.DOLPHINS_GRACE, ticks, points / 3);
+            buff(PotionEffectType.RESISTANCE, ticks, points / 15);
+            buff(PotionEffectType.ABSORPTION, ticks, points / 15);
+            Methods.playSpiritParticles(player, location, .5, .5, .5, 0, 10);
+            location.getWorld().playSound(location, Sound.ITEM_TRIDENT_RETURN, 1F, .6F);
+            GeneralMethods.setVelocity(this, player, Methods.setVelocity(player, (float) Math.min(5, distance), .2));
+            location = player.getLocation().add(0, 1, 0);
+            int count = Math.min(60, (int) Math.ceil(sacrifice * 1.5));
+            for (int i = 0; i < count; i++) {
+                Material material = i % 2 == 0 ? Material.OBSIDIAN : Material.CRYING_OBSIDIAN;
+                fragments.add(location.getWorld().spawn(location, BlockDisplay.class, display -> {
+                    display.setPersistent(false);
+                    display.setBlock(material.createBlockData());
+                    display.setInterpolationDuration(1);
+                }));
+            }
+        }
+        if (burstAge >= 24) {
+            remove();
+            return;
+        }
+        double radius = .15 + 3 * (1 - Math.exp(-burstAge / 8.0));
+        for (int i = 0; i < fragments.size(); i++) {
+            double y = 1 - 2 * (i + .5) / fragments.size();
+            double horizontal = Math.sqrt(1 - y * y);
+            double angle = i * 2.399963229728653;
+            Vector3f axis = new Vector3f((float) (horizontal * Math.cos(angle)), (float) y, (float) (horizontal * Math.sin(angle)));
+            float size = (float) ((.12 + .06 * (i % 3)) * Math.min(1, (24 - burstAge) / 8.0));
+            BlockDisplay piece = fragments.get(i);
+            piece.setTransformation(new Transformation(new Vector3f(axis).mul((float) radius),
+                    new Quaternionf().rotationAxis((float) (burstAge * .12 + i), axis), new Vector3f(size), new Quaternionf()));
+            piece.setInterpolationDelay(0);
+        }
+        burstAge++;
+    }
+
+    private void buff(PotionEffectType effect, int ticks, int level) {
+        player.addPotionEffect(new PotionEffect(effect, ticks, Math.min(255, level)));
+    }
+
+    @Override
+    public void remove() {
+        fragments.forEach(BlockDisplay::remove);
+        fragments.clear();
+        super.remove();
+    }
+    @Override
+    public long getCooldown() {
+        return cooldown;
+    }
+
+    @Override
+    public Location getLocation() {
+        return player.getLocation();
+    }
+
+    @Override
+    public String getName() {
+        return "Berserker";
+    }
+
+    @Override
+    public boolean isExplosiveAbility() {
+        return false;
+    }
+
+    @Override
+    public boolean isHarmlessAbility() {
+        return true;
+    }
+
+    @Override
+    public boolean isIgniteAbility() {
+        return false;
+    }
+
+    @Override
+    public boolean isSneakAbility() {
+        return false;
+    }
+}

@@ -1,0 +1,5 @@
+name: StaminaRegressionHarness
+main: checks.StaminaCheck
+version: 1
+api-version: 1.21.11
+depend: [ProjectSevenHavens]

@@ -1,0 +1,955 @@
+package com.projectsevenhavens.waterbending;
+
+import com.projectsevenhavens.airbending.AirShield;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import java.util.concurrent.ConcurrentHashMap;
+
+import com.projectsevenhavens.attribute.markers.DayNightFactor;
+import org.apache.commons.lang3.tuple.Pair;
+
+import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.Particle;
+import org.bukkit.Sound;
+import org.bukkit.block.Block;
+import org.bukkit.block.data.BlockData;
+import org.bukkit.block.data.Levelled;
+import org.bukkit.entity.Entity;
+import org.bukkit.entity.LivingEntity;
+import org.bukkit.entity.Player;
+import org.bukkit.util.Vector;
+
+import com.projectsevenhavens.BendingPlayer;
+import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.ability.AirAbility;
+import com.projectsevenhavens.ability.WaterAbility;
+import com.projectsevenhavens.attribute.Attribute;
+import com.projectsevenhavens.avatar.AvatarState;
+import com.projectsevenhavens.command.Commands;
+import com.projectsevenhavens.util.BlockSource;
+import com.projectsevenhavens.util.ClickType;
+import com.projectsevenhavens.util.DamageHandler;
+import com.projectsevenhavens.util.TempBlock;
+import com.projectsevenhavens.waterbending.util.WaterReturn;
+
+import com.projectsevenhavens.ability.util.Stamina;
+import com.projectsevenhavens.waterbending.util.WaterSourceVolume;
+
+public class Torrent extends WaterAbility {
+
+	private static final double CLEANUP_RANGE = 50;
+	private static final Map<TempBlock, Pair<Player, Integer>> FROZEN_BLOCKS = new ConcurrentHashMap<>();
+
+	private boolean sourceSelected;
+	private boolean settingUp;
+	private boolean forming;
+	private boolean formed;
+	private boolean launch;
+	private boolean launching;
+	private boolean freeze;
+    private boolean portable;
+    private boolean returnableWater;
+    private boolean supplied;
+    private boolean recoverOnEnd;
+    private long frozenAt;
+    private Location gatheringPoint;
+    private BlockData selectedData;
+	private boolean revert;
+	private int layer;
+	@Attribute("FreezeRadius")
+	private int maxLayer;
+	private int maxHits;
+	private int hits = 1;
+	private long time;
+	private long interval;
+	@Attribute(Attribute.COOLDOWN) @DayNightFactor(invert = true)
+	private long cooldown;
+	@Attribute(Attribute.DURATION)
+	private long chargeTimeout;
+	private long revertTime;
+	private double startAngle;
+	private double angle;
+	@Attribute(Attribute.RADIUS) @DayNightFactor
+	private double radius;
+	@Attribute(Attribute.KNOCKBACK)
+	private double knockback;
+	@Attribute(Attribute.KNOCKUP)
+	private double knockup;
+	@Attribute(Attribute.DAMAGE) @DayNightFactor
+	private double damage;
+	@Attribute("Successive" + Attribute.DAMAGE) @DayNightFactor
+	private double successiveDamage;
+	@Attribute("Deflect" + Attribute.DAMAGE) @DayNightFactor
+	private double deflectDamage;
+	@Attribute(Attribute.RANGE) @DayNightFactor
+	private double range;
+	@Attribute(Attribute.SELECT_RANGE)
+	private double selectRange;
+	private Block sourceBlock;
+	private TempBlock source;
+	private Location location;
+	private ArrayList<TempBlock> blocks;
+	private ArrayList<TempBlock> launchedBlocks;
+	private ArrayList<Entity> hurtEntities;
+    private record TorrentHit(long time, int count) {}
+    private final Map<java.util.UUID, TorrentHit> trainHits = new HashMap<>();
+
+	public Torrent(final Player player) {
+		super(player);
+
+		this.layer = 0;
+		this.startAngle = 0;
+		this.maxLayer = Math.clamp(getConfig().getInt("Abilities.Water.Torrent.MaxLayer"), 1, 6);
+		this.knockback = getConfig().getDouble("Abilities.Water.Torrent.Knockback");
+		this.angle = getConfig().getDouble("Abilities.Water.Torrent.Angle");
+		this.radius = getConfig().getDouble("Abilities.Water.Torrent.Radius");
+		this.knockup = getConfig().getDouble("Abilities.Water.Torrent.Knockup");
+		this.interval = getConfig().getLong("Abilities.Water.Torrent.Interval");
+		this.damage = getConfig().getDouble("Abilities.Water.Torrent.InitialDamage");
+		this.successiveDamage = getConfig().getDouble("Abilities.Water.Torrent.SuccessiveDamage");
+		this.maxHits = getConfig().getInt("Abilities.Water.Torrent.MaxHits");
+		this.deflectDamage = getConfig().getDouble("Abilities.Water.Torrent.DeflectDamage");
+		this.range = getConfig().getDouble("Abilities.Water.Torrent.Range");
+		this.selectRange = getConfig().getDouble("Abilities.Water.Torrent.SelectRange");
+		this.cooldown = getConfig().getLong("Abilities.Water.Torrent.Cooldown");
+		this.chargeTimeout = getConfig().getLong("Abilities.Water.Torrent.ChargeTimeout");
+		this.revert = getConfig().getBoolean("Abilities.Water.Torrent.Revert");
+		this.revertTime = getConfig().getLong("Abilities.Water.Torrent.RevertTime");
+		this.blocks = new ArrayList<>();
+		this.launchedBlocks = new ArrayList<>();
+		this.hurtEntities = new ArrayList<>();
+        final Torrent oldTorrent = getAbilities(player, Torrent.class).stream().filter(cast -> cast.frozenAt == 0).findFirst().orElse(null);
+		if (oldTorrent != null) {
+			if (!oldTorrent.sourceSelected) {
+				if (oldTorrent.formed || oldTorrent.launching) {
+                    oldTorrent.use();
+                    this.bPlayer.addCooldown("Torrent", oldTorrent.cooldown);
+                }
+				return;
+			} else {
+				oldTorrent.remove();
+			}
+		}
+
+		if (this.bPlayer.isOnCooldown("Torrent")) {
+			return;
+		}
+
+
+		this.time = System.currentTimeMillis();
+		this.recalculateAttributes(); // Recalculate attributes to account for night factor
+		this.sourceBlock = BlockSource.getWaterSourceBlock(player, selectRange, ClickType.LEFT_CLICK, true, true, bPlayer.canPlantbend());
+        if (sourceBlock != null && WaterSourceVolume.canDraw(this, sourceBlock, 8)) {
+            selectedData = sourceBlock.getBlockData();
+            gatheringPoint = sourceBlock.getLocation().add(.5, .5, .5);
+        } else if (WaterReturn.hasPortableWater(player) || WaterSourceVolume.hasRecovered(this)) {
+            sourceBlock = null;
+            portable = true;
+            gatheringPoint = player.getEyeLocation().add(player.getEyeLocation().getDirection());
+        } else {
+            return;
+        }
+        sourceSelected = true;
+        start(false);
+    }
+
+    private boolean sourceAvailable() {
+        if (portable) return WaterReturn.hasPortableWater(player) || WaterSourceVolume.hasRecovered(this);
+        return sourceBlock != null && sourceBlock.getWorld().equals(player.getWorld())
+                && sourceBlock.getBlockData().equals(selectedData)
+                && sourceBlock.getLocation().distanceSquared(player.getLocation()) <= selectRange * selectRange
+                && WaterSourceVolume.canDraw(this, sourceBlock, 8);
+    }
+
+    private boolean commitSource() {
+        if (!sourceAvailable()) return false;
+        if (!portable) {
+            TempBlock selected = TempBlock.get(sourceBlock);
+            if (!WaterSourceVolume.draw(this, sourceBlock, 8, () -> Stamina.spend(this, false))) return false;
+            if (selected != null && FROZEN_BLOCKS.containsKey(selected)) massThaw(selected);
+            return true;
+        }
+        if (WaterSourceVolume.hasRecovered(this)) {
+            returnableWater = WaterSourceVolume.useRecovered(this, () -> Stamina.spend(this, false));
+        } else {
+            returnableWater = Stamina.spend(this, false) && WaterReturn.consumePortableWater(player);
+        }
+        return returnableWater;
+    }
+
+    private void growFreeze() {
+        if (layer >= maxLayer) return;
+        int radius = ++layer;
+        for (Block block : GeneralMethods.getBlocksAroundPoint(location, radius)) {
+            if (block.getType() == Material.ICE || TempBlock.isTempBlock(block) || !block.isPassable()
+                    || block.getState() instanceof org.bukkit.block.TileState
+                    || block.getLocation().add(.5, .5, .5).distanceSquared(player.getLocation()) < 2.25
+                    || GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())) continue;
+            Location center = block.getLocation().add(.5, .5, .5);
+            if (!center.getWorld().getNearbyEntities(center, .5, .5, .5,
+                    entity -> entity instanceof LivingEntity).isEmpty()) continue;
+            TempBlock ice = new TempBlock(block, Material.ICE.createBlockData(), this).setCanSuffocate(false);
+            FROZEN_BLOCKS.put(ice, Pair.of(player, getId()));
+            ice.setRevertTask(() -> FROZEN_BLOCKS.remove(ice));
+        }
+    }
+
+    private boolean detachFreeze(Location impact) {
+        var phase = getAbility("PhaseChange");
+        if (phase == null || !bPlayer.canBendIgnoreBindsCooldowns(phase)) return false;
+        launchedBlocks.forEach(TempBlock::revertBlock);
+        launchedBlocks.clear();
+        clearRing();
+        launching = false;
+        location = impact;
+        frozenAt = System.currentTimeMillis();
+        growFreeze();
+        playIcebendingSound(impact);
+        return true;
+    }
+
+    @Override
+    public boolean consumesSustainedStamina() {
+        return launching && frozenAt == 0;
+    }
+
+    @Override
+    public void progress() {
+        if (frozenAt != 0) {
+            if (location.getWorld() != player.getWorld() || !bPlayer.canBendIgnoreBindsCooldowns(this)
+                    || revert && System.currentTimeMillis() - frozenAt >= Math.max(50, revertTime)) {
+                remove();
+                return;
+            }
+            if (layer < maxLayer && getRunningTicks() % 2 == 0) growFreeze();
+            FROZEN_BLOCKS.entrySet().stream().filter(entry -> entry.getValue().getRight() == getId()
+                    && GeneralMethods.isRegionProtectedFromBuild(this, entry.getKey().getLocation()))
+                    .map(Map.Entry::getKey).toList().forEach(Torrent::thaw);
+            if (layer == maxLayer && FROZEN_BLOCKS.values().stream().noneMatch(entry -> entry.getRight() == getId())) remove();
+            return;
+        }
+        if (!this.bPlayer.canBendIgnoreCooldowns(this)) {
+			this.remove();
+			return;
+		}
+
+		if (this.chargeTimeout > 0 && System.currentTimeMillis() > this.getStartTime() + this.chargeTimeout) {
+			this.remove();
+			return;
+		}
+
+		if (System.currentTimeMillis() > this.time + this.interval) {
+			this.time = System.currentTimeMillis();
+
+			if (sourceSelected) {
+                if (!sourceAvailable() || !bPlayer.getBoundAbilityName().equalsIgnoreCase(getName())) { remove(); return; }
+                if (!player.isSneaking()) {
+                    if (sourceBlock != null) playFocusWaterEffect(sourceBlock);
+                    return;
+                }
+                sourceSelected = false;
+                settingUp = true;
+                location = gatheringPoint;
+            }
+
+            if (settingUp) {
+                if (!player.isSneaking() || !sourceAvailable() || gatheringPoint.getWorld() != player.getWorld()) {
+                    remove();
+                    return;
+                }
+                Location eye = player.getEyeLocation();
+                double angle = eye.getDirection().angle(new Vector(1, 0, 0));
+                Location setup = eye.clone().add(radius * Math.cos(angle), 0, radius * Math.sin(angle));
+                if (gatheringPoint.distanceSquared(setup) > range * range) { remove(); return; }
+                Location target = setup.clone();
+                if (gatheringPoint.getBlockY() != setup.getBlockY()) target.setX(gatheringPoint.getX());
+                if (gatheringPoint.getBlockY() != setup.getBlockY()) target.setZ(gatheringPoint.getZ());
+                Vector step = target.toVector().subtract(gatheringPoint.toVector());
+                if (step.lengthSquared() > 1) step.normalize();
+                Location next = gatheringPoint.clone().add(step);
+                int samples = Math.max(1, (int) Math.ceil(step.length() / .1));
+                for (int i = 0; i <= samples; i++) {
+                    Location point = gatheringPoint.clone().add(step.clone().multiply((double) i / samples));
+                    if (GeneralMethods.isRegionProtectedFromBuild(this, point)
+                            || !point.getBlock().equals(sourceBlock) && !point.getBlock().isPassable()) {
+                        remove();
+                        return;
+                    }
+                }
+                gatheringPoint = next;
+                location = next;
+                next.getWorld().spawnParticle(Particle.SPLASH, next, 4, .16, .16, .16, 0);
+                if (next.distanceSquared(setup) <= 1) {
+                    if (!commitSource()) { remove(); return; }
+                    supplied = true;
+                    settingUp = false;
+                    forming = true;
+                }
+            }
+
+            if (this.forming && !this.player.isSneaking()) {
+				this.location = this.player.getEyeLocation().add(this.radius, 0, 0);
+				this.remove();
+				return;
+			}
+
+			if (this.forming || this.formed) {
+				if ((new Random()).nextInt(4) == 0) {
+					playWaterbendingSound(this.location);
+				}
+				for (double theta = this.startAngle; theta < this.angle + this.startAngle; theta += 20) {
+					final Location loc = this.player.getEyeLocation();
+					final double phi = Math.toRadians(theta);
+					final double dx = Math.cos(phi) * this.radius;
+					final double dy = 0;
+					final double dz = Math.sin(phi) * this.radius;
+					loc.add(dx, dy, dz);
+					if (isWater(loc.getBlock()) && GeneralMethods.isAdjacentToThreeOrMoreSources(loc.getBlock())) {
+						loc.getWorld().spawnParticle(Particle.BUBBLE, loc.getBlock().getLocation().clone().add(.5, .5, .5), 5, Math.random(), Math.random(), Math.random(), 0, null, true);
+					}
+					loc.subtract(dx, dy, dz);
+				}
+				if (this.angle < 220) {
+					this.angle += 20;
+				} else {
+					this.forming = false;
+					this.formed = true;
+				}
+
+				this.formRing();
+				if (this.blocks.isEmpty()) {
+					this.remove();
+					return;
+				}
+
+			}
+
+			if (this.formed && !this.player.isSneaking() && !this.launch) {
+				TorrentWave wave = new TorrentWave(player, player.getEyeLocation(), radius, returnableWater);
+                if (wave.isStarted()) returnableWater = false;
+				this.remove();
+				return;
+			}
+
+			if (this.launch && this.formed) {
+				this.launching = true;
+				this.launch = false;
+				this.formed = false;
+				if (!this.launch()) {
+					this.remove();
+					return;
+				}
+			}
+
+			if (this.launching) {
+				if (!this.player.isSneaking()) {
+					this.remove();
+					return;
+				}
+				if (!this.launch()) {
+					this.remove();
+					return;
+				}
+			}
+		}
+	}
+
+	private boolean launch() {
+		if (this.launchedBlocks.isEmpty() && this.blocks.isEmpty()) {
+			return false;
+		}
+
+		if (this.launchedBlocks.isEmpty()) {
+			this.clearRing();
+			final Location loc = this.player.getEyeLocation();
+			final ArrayList<Block> doneBlocks = new ArrayList<Block>();
+			for (double theta = this.startAngle; theta < this.angle + this.startAngle; theta += 20) {
+				final double phi = Math.toRadians(theta);
+				final double dx = Math.cos(phi) * this.radius;
+				final double dy = 0;
+				final double dz = Math.sin(phi) * this.radius;
+				final Location blockloc = loc.clone().add(dx, dy, dz);
+
+				if (Math.abs(theta - this.startAngle) < 10) {
+					this.location = blockloc.clone();
+				}
+
+				final Block block = blockloc.getBlock();
+				if (!doneBlocks.contains(block) && !GeneralMethods.isRegionProtectedFromBuild(this, blockloc)) {
+					if (isTransparent(this.player, block) && !TempBlock.isTempBlock(block)) {
+						this.launchedBlocks.add(new TempBlock(block, Material.WATER));
+						doneBlocks.add(block);
+					} else if (!isTransparent(this.player, block)) {
+						break;
+					}
+				}
+			}
+			if (this.launchedBlocks.isEmpty()) {
+				return false;
+			} else {
+				return true;
+			}
+		}
+
+		Entity target = GeneralMethods.getTargetedEntity(player, range, hurtEntities);
+        Location aim = target instanceof LivingEntity living && opponent(living) && player.hasLineOfSight(living)
+                ? living.getLocation() : GeneralMethods.getTargetedLocation(player, range);
+        Vector step = aim.toVector().subtract(location.toVector());
+        if (step.lengthSquared() > 0) step.normalize();
+        Location next = location.clone().add(step);
+        if (GeneralMethods.isRegionProtectedFromBuild(this, next) || AirShield.blocksAttack(this, location, next)) return false;
+        boolean impact = location.distanceSquared(player.getLocation()) >= range * range
+                || location.distanceSquared(aim) <= 1 || !WaterSpout.clearTravelPath(location, step, .1);
+        if (impact && freeze && detachFreeze(location)) return true;
+
+        var updated = new ArrayList<TempBlock>();
+        if (!impact) {
+            Block head = next.getBlock();
+            Block previous = launchedBlocks.getFirst().getBlock();
+            if (head.equals(previous)) {
+                next.add(step);
+                head = next.getBlock();
+                if (GeneralMethods.isRegionProtectedFromBuild(this, next) || AirShield.blocksAttack(this, location, next)
+                        || !WaterSpout.clearTravelPath(location, next.toVector().subtract(location.toVector()), .1)) return false;
+            }
+            if (!TempBlock.isTempBlock(head) && head.isPassable()) {
+                updated.add(new TempBlock(head, Material.WATER.createBlockData(), this).setBendableSource(false));
+                location = next;
+            }
+        }
+        launchedBlocks.removeLast().revertBlock();
+        updated.addAll(launchedBlocks);
+        launchedBlocks.clear();
+        launchedBlocks.addAll(updated);
+        if (updated.isEmpty()) {
+            recoverOnEnd = supplied;
+            return false;
+        }
+        var touched = new java.util.HashSet<java.util.UUID>();
+        for (int i = 0; i < updated.size(); i++) {
+            Location center = updated.get(i).getLocation().add(.5, .5, .5);
+            Vector direction = i == 0 ? step : updated.get(i - 1).getLocation().toVector().subtract(updated.get(i).getLocation().toVector());
+            if (direction.lengthSquared() > 0) direction.normalize();
+            for (Entity entity : GeneralMethods.getEntitiesAroundPoint(center, 1.5)) {
+                if (!(entity instanceof LivingEntity living) || !opponent(living) || touched.contains(entity.getUniqueId())) continue;
+                if (!WaterSpout.clearTravelPath(center, living.getBoundingBox().getCenter().subtract(center.toVector()), .1)) continue;
+                touched.add(entity.getUniqueId());
+                affect(entity, direction.clone());
+            }
+        }
+        return true;
+    }
+
+    private boolean opponent(LivingEntity victim) {
+        if (victim == player || !victim.isValid() || victim.isDead()
+                || GeneralMethods.isRegionProtectedFromBuild(this, victim.getLocation())) return false;
+        if (!(victim instanceof Player target)) return true;
+        var team = player.getScoreboard().getEntryTeam(player.getName());
+        return player.getWorld().getPVP() && !Commands.invincible.contains(target.getName())
+                && (team == null || !team.hasEntry(target.getName()));
+    }
+
+    private void formRing() {
+		this.clearRing();
+		this.startAngle += 30;
+
+		final Location loc = this.player.getEyeLocation();
+		final ArrayList<Block> doneBlocks = new ArrayList<Block>();
+		final ArrayList<Entity> affectedEntities = new ArrayList<Entity>();
+		final List<Entity> entities = GeneralMethods.getEntitiesAroundPoint(loc, this.radius + 2);
+
+		for (double theta = this.startAngle; theta < this.angle + this.startAngle; theta += 20) {
+			final double phi = Math.toRadians(theta);
+			final double dx = Math.cos(phi) * this.radius;
+			final double dy = 0;
+			final double dz = Math.sin(phi) * this.radius;
+			final Location blockLoc = loc.clone().add(dx, dy, dz);
+			final Block block = blockLoc.getBlock();
+			if (!doneBlocks.contains(block)) {
+				if (isTransparent(this.player, block) && !TempBlock.isTempBlock(block) && !GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())) {
+					this.blocks.add(new TempBlock(block, Material.WATER));
+					doneBlocks.add(block);
+					for (final Entity entity : entities) {
+						if (entity.getWorld() != blockLoc.getWorld()) {
+							continue;
+						}
+						if (!affectedEntities.contains(entity) && entity.getLocation().distanceSquared(blockLoc) <= 1.5 * 1.5) {
+							this.deflect(entity);
+						}
+					}
+				}
+			}
+		}
+	}
+
+	private void clearRing() {
+		for (final TempBlock block : this.blocks) {
+			block.revertBlock();
+		}
+		this.blocks.clear();
+	}
+
+	@Override
+	public void remove() {
+		super.remove();
+		this.clearRing();
+		for (final TempBlock block : this.launchedBlocks) {
+			block.revertBlock();
+		}
+
+		this.launchedBlocks.clear();
+		if (this.source != null) {
+			this.source.revertBlock();
+		}
+
+		if (frozenAt != 0) {
+            FROZEN_BLOCKS.entrySet().stream().filter(entry -> entry.getValue().getRight() == getId())
+                    .map(Map.Entry::getKey).toList().forEach(Torrent::thaw);
+        }
+        if (recoverOnEnd) returnWater(location);
+    }
+
+    private void returnWater(final Location location) {
+        if (!returnableWater || location == null || !location.getWorld().equals(player.getWorld())
+                || GeneralMethods.isRegionProtectedFromBuild(this, location)) return;
+        if (player.getInventory().contains(Material.GLASS_BOTTLE)) {
+            returnableWater = false;
+            new WaterReturn(player, location.getBlock());
+        } else {
+            WaterSourceVolume.recover(this, () -> {
+                if (!returnableWater) return false;
+                returnableWater = false;
+                return true;
+            });
+        }
+    }
+
+    public static void create(final Player player) {
+        if (!hasAbility(player, Torrent.class) && WaterReturn.hasPortableWater(player)) new Torrent(player);
+    }
+
+    private void use() {
+		this.launch = true;
+		if (this.launching) {
+			this.freeze = true;
+		}
+	}
+
+	private void deflect(final Entity entity) {
+		if (entity.getEntityId() == this.player.getEntityId()) {
+			return;
+		}
+		if (GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation()) || ((entity instanceof Player) && Commands.invincible.contains(((Player) entity).getName()))) {
+			return;
+		}
+		double x, z, vx, vz, mag;
+		double angle = 50;
+		angle = Math.toRadians(angle);
+
+		x = entity.getLocation().getX() - this.player.getLocation().getX();
+		z = entity.getLocation().getZ() - this.player.getLocation().getZ();
+
+		mag = Math.sqrt(x * x + z * z);
+
+		vx = (x * Math.cos(angle) - z * Math.sin(angle)) / mag;
+		vz = (x * Math.sin(angle) + z * Math.cos(angle)) / mag;
+
+		final Vector vec = new Vector(vx, 0, vz).normalize().multiply(this.knockback);
+		final Vector velocity = entity.getVelocity();
+
+		if (this.bPlayer.isAvatarState()) {
+			velocity.setX(AvatarState.getValue(vec.getX()));
+			velocity.setZ(AvatarState.getValue(vec.getZ()));
+		} else {
+			velocity.setX(vec.getX());
+			velocity.setZ(vec.getY());
+		}
+
+		GeneralMethods.setVelocity(this, entity, velocity);
+		entity.setFallDistance(0);
+		if (entity instanceof LivingEntity) {
+			DamageHandler.damageEntity(entity, this.deflectDamage, this);
+			AirAbility.breakBreathbendingHold(entity);
+		}
+	}
+
+	private void affect(final Entity entity, final Vector direction) {
+		if (entity.getEntityId() == this.player.getEntityId()) {
+			return;
+		}
+		if (GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation()) || (entity instanceof Player && Commands.invincible.contains(((Player) entity).getName()))) {
+			return;
+		}
+		if (direction.getY() > this.knockup) {
+			direction.setY(this.knockup);
+		}
+		if (!this.freeze) {
+			GeneralMethods.setVelocity(this, entity, direction.multiply(this.knockback));
+		}
+        if (!(entity instanceof LivingEntity living)) return;
+        long now = System.currentTimeMillis();
+        TorrentHit previous = trainHits.get(entity.getUniqueId());
+        int count = previous == null ? 0 : previous.count();
+        long hitInterval = Math.max(50, getConfig().getLong("Abilities.Water.Torrent.HitInterval", 1000));
+        if (count >= this.maxHits || previous != null && now - previous.time() < hitInterval) return;
+        living.setNoDamageTicks(0);
+        DamageHandler.damageEntity(entity, count == 0 ? this.damage : this.successiveDamage, this);
+        trainHits.put(entity.getUniqueId(), new TorrentHit(now, count + 1));
+        AirAbility.breakBreathbendingHold(entity);
+    }
+
+	public static void progressAllCleanup() {
+		for (final TempBlock block : FROZEN_BLOCKS.keySet()) {
+			final Player player = FROZEN_BLOCKS.get(block).getLeft();
+			final BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(player);
+			if (bPlayer == null) {
+				FROZEN_BLOCKS.remove(block);
+				continue;
+			} else if (block.getBlock().getType() != Material.ICE) {
+				FROZEN_BLOCKS.remove(block);
+				continue;
+			} else if (!player.isOnline()) {
+				thaw(block);
+				continue;
+			} else if (block.getBlock().getWorld() != player.getWorld()) {
+				thaw(block);
+				continue;
+			} else if (block.getLocation().distanceSquared(player.getLocation()) > CLEANUP_RANGE * CLEANUP_RANGE || !bPlayer.canBendIgnoreBindsCooldowns(getAbility("Torrent"))) {
+				thaw(block);
+			}
+		}
+	}
+
+	public static void thaw(final Block block) {
+		if (TempBlock.isTempBlock(block)) {
+			final TempBlock tblock = TempBlock.get(block);
+			if (FROZEN_BLOCKS.containsKey(tblock)) {
+				thaw(tblock);
+			}
+		}
+	}
+
+	public static void thaw(final TempBlock block) {
+		block.revertBlock();
+		FROZEN_BLOCKS.remove(block);
+	}
+
+	/**
+	 * Thaws the entire mass of ice created by a torrent that the given block is
+	 * part of
+	 *
+	 * @param origin part of the ice mass created by a torrent
+	 */
+	public static void massThaw(final TempBlock origin) {
+		if (FROZEN_BLOCKS.containsKey(origin)) {
+			final Player creator = FROZEN_BLOCKS.get(origin).getLeft();
+			final int id = FROZEN_BLOCKS.get(origin).getRight();
+
+			for (final TempBlock tb : FROZEN_BLOCKS.keySet()) {
+				if (tb.equals(origin)) {
+					continue;
+				}
+
+				final Player check = FROZEN_BLOCKS.get(tb).getLeft();
+				final int id2 = FROZEN_BLOCKS.get(tb).getRight();
+				if (creator.equals(check) && id == id2) {
+					thaw(tb);
+				}
+			}
+
+			thaw(origin);
+		}
+	}
+
+	public static boolean canThaw(final Block block) {
+		if (TempBlock.isTempBlock(block)) {
+			final TempBlock tblock = TempBlock.get(block);
+			return !FROZEN_BLOCKS.containsKey(tblock);
+		}
+		return true;
+	}
+
+	public static void removeCleanup() {
+		for (final TempBlock block : FROZEN_BLOCKS.keySet()) {
+			thaw(block);
+		}
+	}
+
+	public static boolean wasBrokenFor(final Player player, final Block block) {
+		final Torrent torrent = getAbility(player, Torrent.class);
+		if (torrent != null) {
+			if (torrent.sourceBlock == null) {
+				return false;
+			}
+			if (torrent.sourceBlock.equals(block)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	@Override
+	public String getName() {
+		return "Torrent";
+	}
+
+	@Override
+	public Location getLocation() {
+		return this.location;
+	}
+
+	@Override
+	public long getCooldown() {
+		return this.cooldown;
+	}
+
+	@Override
+	public boolean isSneakAbility() {
+		return true;
+	}
+
+	@Override
+	public boolean isHarmlessAbility() {
+		return false;
+	}
+
+	@Override
+	public boolean isCollidable() {
+		return this.forming || this.formed || this.launch || this.launching;
+	}
+
+	@Override
+	public boolean allowBreakPlants() {
+		return false;
+	}
+
+	@Override
+	public List<Location> getLocations() {
+		final ArrayList<Location> locations = new ArrayList<>();
+		for (final TempBlock tblock : this.blocks) {
+			locations.add(tblock.getLocation());
+		}
+		for (final TempBlock tblock : this.launchedBlocks) {
+			locations.add(tblock.getLocation());
+		}
+		return locations;
+	}
+
+	public boolean isSourceSelected() {
+		return this.sourceSelected;
+	}
+
+	public void setSourceSelected(final boolean sourceSelected) {
+		this.sourceSelected = sourceSelected;
+	}
+
+	public boolean isSettingUp() {
+		return this.settingUp;
+	}
+
+	public void setSettingUp(final boolean settingUp) {
+		this.settingUp = settingUp;
+	}
+
+	public boolean isForming() {
+		return this.forming;
+	}
+
+	public void setForming(final boolean forming) {
+		this.forming = forming;
+	}
+
+	public boolean isFormed() {
+		return this.formed;
+	}
+
+	public void setFormed(final boolean formed) {
+		this.formed = formed;
+	}
+
+	public boolean isLaunch() {
+		return this.launch;
+	}
+
+	public void setLaunch(final boolean launch) {
+		this.launch = launch;
+	}
+
+	public boolean isLaunching() {
+		return this.launching;
+	}
+
+	public void setLaunching(final boolean launching) {
+		this.launching = launching;
+	}
+
+	public boolean isFreeze() {
+		return this.freeze;
+	}
+
+	public void setFreeze(final boolean freeze) {
+		this.freeze = freeze;
+	}
+
+	public int getLayer() {
+		return this.layer;
+	}
+
+	public void setLayer(final int layer) {
+		this.layer = layer;
+	}
+
+	public int getMaxLayer() {
+		return this.maxLayer;
+	}
+
+	public void setMaxLayer(final int maxLayer) {
+		this.maxLayer = maxLayer;
+	}
+
+	public long getTime() {
+		return this.time;
+	}
+
+	public void setTime(final long time) {
+		this.time = time;
+	}
+
+	public long getInterval() {
+		return this.interval;
+	}
+
+	public void setInterval(final long interval) {
+		this.interval = interval;
+	}
+
+	public double getStartAngle() {
+		return this.startAngle;
+	}
+
+	public void setStartAngle(final double startAngle) {
+		this.startAngle = startAngle;
+	}
+
+	public double getAngle() {
+		return this.angle;
+	}
+
+	public void setAngle(final double angle) {
+		this.angle = angle;
+	}
+
+	public double getRadius() {
+		return this.radius;
+	}
+
+	public void setRadius(final double radius) {
+		this.radius = radius;
+	}
+
+	public double getPush() {
+		return this.knockback;
+	}
+
+	public void setPush(final double push) {
+		this.knockback = push;
+	}
+
+	public double getMaxUpwardForce() {
+		return this.knockup;
+	}
+
+	public void setMaxUpwardForce(final double maxUpwardForce) {
+		this.knockup = maxUpwardForce;
+	}
+
+	public double getDamage() {
+		return this.damage;
+	}
+
+	public void setDamage(final double damage) {
+		this.damage = damage;
+	}
+
+	public double getDeflectDamage() {
+		return this.deflectDamage;
+	}
+
+	public void setDeflectDamage(final double deflectDamage) {
+		this.deflectDamage = deflectDamage;
+	}
+
+	public double getRange() {
+		return this.range;
+	}
+
+	public void setRange(final double range) {
+		this.range = range;
+	}
+
+	public double getSelectRange() {
+		return this.selectRange;
+	}
+
+	public void setSelectRange(final double selectRange) {
+		this.selectRange = selectRange;
+	}
+
+	@Override
+	public Block getSourceBlock() {
+		return this.sourceBlock;
+	}
+
+	public void setSourceBlock(final Block sourceBlock) {
+		this.sourceBlock = sourceBlock;
+	}
+
+	public TempBlock getSource() {
+		return this.source;
+	}
+
+	public void setSource(final TempBlock source) {
+		this.source = source;
+	}
+
+	public ArrayList<TempBlock> getBlocks() {
+		return this.blocks;
+	}
+
+	public void setBlocks(final ArrayList<TempBlock> blocks) {
+		this.blocks = blocks;
+	}
+
+	public static double getCleanupRange() {
+		return CLEANUP_RANGE;
+	}
+
+	public static Map<TempBlock, Player> getFrozenBlocks() {
+		final Map<TempBlock, Player> blocks = new HashMap<>();
+		for (final TempBlock tb : FROZEN_BLOCKS.keySet()) {
+			blocks.put(tb, FROZEN_BLOCKS.get(tb).getLeft());
+		}
+		return blocks;
+	}
+
+	public ArrayList<TempBlock> getLaunchedBlocks() {
+		return this.launchedBlocks;
+	}
+
+	public ArrayList<Entity> getHurtEntities() {
+		return this.hurtEntities;
+	}
+
+	public void setCooldown(final long cooldown) {
+		this.cooldown = cooldown;
+	}
+
+	public void setLocation(final Location location) {
+		this.location = location;
+	}
+}

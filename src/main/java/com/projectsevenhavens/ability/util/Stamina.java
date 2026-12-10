@@ -1,0 +1,222 @@
+package com.projectsevenhavens.ability.util;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
+
+import org.bukkit.Bukkit;
+import org.bukkit.NamespacedKey;
+import org.bukkit.configuration.file.FileConfiguration;
+import org.bukkit.entity.Player;
+import org.bukkit.persistence.PersistentDataType;
+
+import com.projectsevenhavens.ability.CoreAbility;
+import com.projectsevenhavens.ability.PassiveAbility;
+import com.projectsevenhavens.configuration.ConfigManager;
+
+public final class Stamina {
+    private static final Map<UUID, State> STATES = new HashMap<>();
+    private static long tick;
+    private static final Map<UUID, org.bukkit.boss.BossBar> bars = new HashMap<>();
+    private static final NamespacedKey HIDE_BAR = new NamespacedKey("projectkorra", "hide_stamina_bar");
+    private static final NamespacedKey SAVED_STAMINA = new NamespacedKey("projectkorra", "stamina_remaining");
+    private static final NamespacedKey SAVED_REGENERATION = new NamespacedKey("projectkorra", "stamina_regeneration_at");
+    private static final NamespacedKey SAVED_EXHAUSTION = new NamespacedKey("projectkorra", "stamina_exhaustion_ends");
+    private static final String BYPASS_PERMISSION = "bending.stamina.bypass";
+
+    public static boolean toggleBar(Player player) {
+        var data = player.getPersistentDataContainer();
+        boolean show = data.has(HIDE_BAR, org.bukkit.persistence.PersistentDataType.BYTE);
+        if (show) data.remove(HIDE_BAR);
+        else data.set(HIDE_BAR, org.bukkit.persistence.PersistentDataType.BYTE, (byte) 1);
+        return show;
+    }
+
+    private static boolean wantsBar(Player player) {
+        return !player.getPersistentDataContainer().has(HIDE_BAR, org.bukkit.persistence.PersistentDataType.BYTE);
+    }
+
+    public static void clear() {
+        bars.values().forEach(org.bukkit.boss.BossBar::removeAll);
+        bars.clear();
+        STATES.clear();
+    }
+
+    public static void shutdown() {
+        Bukkit.getOnlinePlayers().forEach(Stamina::leave);
+        clear();
+    }
+
+    public static void leave(Player player) {
+        UUID id = player.getUniqueId();
+        State state = STATES.remove(id);
+        var bar = bars.remove(id);
+        if (bar != null) bar.removeAll();
+        if (state == null || !enabled()) return;
+        var data = player.getPersistentDataContainer();
+        long now = System.currentTimeMillis();
+        data.set(SAVED_STAMINA, PersistentDataType.DOUBLE, state.remaining);
+        data.set(SAVED_REGENERATION, PersistentDataType.LONG, deadline(now, state.recoverAt));
+        data.set(SAVED_EXHAUSTION, PersistentDataType.LONG, deadline(now, state.exhaustedUntil));
+    }
+
+    private static long deadline(long now, long until) {
+        long left = Math.max(0, until - tick);
+        return now + Math.min(left, (Long.MAX_VALUE - now) / 50) * 50;
+    }
+
+    private static long ticksUntil(long deadline, long now) {
+        return deadline <= now ? tick : tick + 1 + (deadline - now - 1) / 50;
+    }
+
+    private static State state(Player player) {
+        UUID id = player.getUniqueId();
+        State state = STATES.get(id);
+        if (state != null || !enabled()) return state;
+        var data = player.getPersistentDataContainer();
+        Double saved = data.get(SAVED_STAMINA, PersistentDataType.DOUBLE);
+        if (saved == null) return null;
+        long restoreAt = data.getOrDefault(SAVED_REGENERATION, PersistentDataType.LONG, 0L);
+        long exhaustedUntil = data.getOrDefault(SAVED_EXHAUSTION, PersistentDataType.LONG, 0L);
+        data.remove(SAVED_STAMINA);
+        data.remove(SAVED_REGENERATION);
+        data.remove(SAVED_EXHAUSTION);
+        long now = System.currentTimeMillis();
+        double elapsed = Math.max(0, now - Math.max(restoreAt, exhaustedUntil)) / 1000.0;
+        state = new State();
+        state.remaining = Double.isFinite(saved)
+                ? Math.clamp(saved + elapsed * amount("RegenerationPerSecond"), 0, maximum()) : maximum();
+        state.recoverAt = ticksUntil(restoreAt, now);
+        state.exhaustedUntil = ticksUntil(exhaustedUntil, now);
+        STATES.put(id, state);
+        return state;
+    }
+
+    private static void updateBars() {
+        boolean visible = ConfigManager.staminaConfig.get().getBoolean("ShowBossBar");
+        bars.entrySet().removeIf(entry -> {
+            Player player = Bukkit.getPlayer(entry.getKey());
+            if (visible && player != null && wantsBar(player)) return false;
+            entry.getValue().removeAll();
+            return true;
+        });
+        if (!visible) return;
+        for (Player player : Bukkit.getOnlinePlayers()) {
+            if (!wantsBar(player)) continue;
+            var bar = bars.computeIfAbsent(player.getUniqueId(), id -> Bukkit.createBossBar("", org.bukkit.boss.BarColor.GREEN, org.bukkit.boss.BarStyle.SOLID));
+            if (!bar.getPlayers().contains(player)) bar.addPlayer(player);
+            double current = remaining(player);
+            double target = current / maximum();
+            double delta = target - bar.getProgress();
+            bar.setProgress(target == 0 || Math.abs(delta) < .001 ? target : bar.getProgress() + delta * .4);
+            String title = "Stamina: " + (int)Math.ceil(current) + " / " + (int)Math.ceil(maximum());
+            if (exhausted(player)) title += String.format(java.util.Locale.ROOT, " · Exhausted %.1fs", (STATES.get(player.getUniqueId()).exhaustedUntil - tick) / 20.0);
+            if (!title.equals(bar.getTitle())) bar.setTitle(title);
+        }
+    }
+
+    private Stamina() {}
+
+    private static final class State {
+        double remaining = maximum();
+        long recoverAt;
+        long exhaustedUntil;
+    }
+
+    public static boolean enabled() {
+        return ConfigManager.staminaConfig.get().getBoolean("Enabled");
+    }
+
+    public static double maximum() {
+        return Math.max(1, amount("Maximum"));
+    }
+
+    public static double remaining(Player player) {
+        State state = state(player);
+        return state == null ? maximum() : Math.min(state.remaining, maximum());
+    }
+
+    public static boolean exhausted(Player player) {
+        if (player == null || !enabled() || player.hasPermission(BYPASS_PERMISSION)) return false;
+        State state = state(player);
+        return state != null && state.exhaustedUntil > tick;
+    }
+
+    public static boolean spend(CoreAbility ability, boolean sustaining) {
+        return spend(ability, sustaining ? "PerSecond" : "Activation", sustaining ? 20 : 1);
+    }
+
+    public static boolean spendForAction(CoreAbility ability, String action) {
+        return spend(ability, action, 1);
+    }
+
+    private static boolean spend(CoreAbility ability, String costKey, int divisor) {
+        Player player = ability.getPlayer();
+        if (player == null || !enabled() || ability instanceof PassiveAbility || ability.isHiddenAbility()
+                || player.hasPermission(BYPASS_PERMISSION)) return true;
+        return spend(player, amount("Abilities." + ability.getName() + "." + costKey) / divisor);
+    }
+
+    public static boolean spendCombo(Player player, String combo) {
+        return !enabled() || player.hasPermission(BYPASS_PERMISSION)
+                || spend(player, amount("Abilities." + combo + ".Activation"));
+    }
+
+    private static boolean spend(Player player, double cost) {
+        if (exhausted(player)) return false;
+        if (cost == 0) {
+            return true;
+        }
+        State state = STATES.computeIfAbsent(player.getUniqueId(), id -> new State());
+        state.remaining = Math.min(state.remaining, maximum());
+        FileConfiguration config = ConfigManager.staminaConfig.get();
+        if (state.remaining + 1e-9 < cost) {
+            state.remaining = 0;
+            state.exhaustedUntil = tick + Math.clamp(config.getLong("ExhaustionTicks"), 1, Integer.MAX_VALUE);
+            state.recoverAt = state.exhaustedUntil;
+            int duration = (int) Math.clamp(state.exhaustedUntil - tick, 0, Integer.MAX_VALUE);
+            if (duration > 0) {
+                for (var effect : java.util.List.of(org.bukkit.potion.PotionEffectType.SLOWNESS,
+                        org.bukkit.potion.PotionEffectType.MINING_FATIGUE)) {
+                    player.addPotionEffect(new org.bukkit.potion.PotionEffect(effect, duration, 9, false, false, true));
+                }
+                if (player.getGameMode() != org.bukkit.GameMode.CREATIVE && player.getGameMode() != org.bukkit.GameMode.SPECTATOR) {
+                    player.setFlying(false);
+                    player.setAllowFlight(false);
+                }
+            }
+            player.sendMessage(ConfigManager.languageConfig.get().getString("Stamina.Exhausted", "Not enough stamina."));
+            return false;
+        }
+        state.remaining = Math.max(0, state.remaining - cost);
+        state.recoverAt = Math.max(state.recoverAt, tick + Math.clamp(config.getLong("RegenerationDelayTicks"), 0, Integer.MAX_VALUE));
+        return true;
+    }
+
+    public static void tick() {
+        tick++;
+        if (!enabled()) {
+            clear();
+            return;
+        }
+        double maximum = maximum();
+        double regeneration = amount("RegenerationPerSecond") / 20;
+        long delay = Math.clamp(ConfigManager.staminaConfig.get().getLong("RegenerationDelayTicks"), 0, Integer.MAX_VALUE);
+        for (Player player : Bukkit.getOnlinePlayers()) {
+            State state = state(player);
+            if (state == null) continue;
+            if (player.isSprinting()) state.recoverAt = Math.max(state.recoverAt, tick + delay);
+            if (tick >= state.recoverAt && tick >= state.exhaustedUntil && !player.isDead()) {
+                state.remaining = Math.min(maximum, state.remaining + regeneration);
+            }
+            if (state.remaining >= maximum && tick >= state.exhaustedUntil && tick >= state.recoverAt) {
+                STATES.remove(player.getUniqueId());
+            }
+        }
+        updateBars();
+    }
+    private static double amount(String path) {
+        double value = ConfigManager.staminaConfig.get().getDouble(path);
+        return Double.isFinite(value) ? Math.max(0, value) : 0;
+    }
+}

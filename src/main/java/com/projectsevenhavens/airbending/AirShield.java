@@ -1,0 +1,349 @@
+package com.projectsevenhavens.airbending;
+
+import java.util.HashMap;
+import java.util.Set;
+
+import com.projectsevenhavens.configuration.ConfigManager;
+import com.projectsevenhavens.region.RegionProtection;
+import org.bukkit.Effect;
+import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.block.Block;
+import org.bukkit.entity.Entity;
+import org.bukkit.entity.Player;
+import org.bukkit.util.Vector;
+
+import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.ability.AirAbility;
+import com.projectsevenhavens.ability.CoreAbility;
+
+import com.projectsevenhavens.ability.util.Collision;
+import com.projectsevenhavens.attribute.Attribute;
+import com.projectsevenhavens.avatar.AvatarState;
+import com.projectsevenhavens.command.Commands;
+
+public class AirShield extends AirAbility {
+    private static final Set<String> PROJECTILES = Set.of("ARROW", "SPECTRAL_ARROW", "SNOWBALL", "EGG",
+            "SMALL_FIREBALL", "FIREBALL", "DRAGON_FIREBALL", "WIND_CHARGE", "BREEZE_WIND_CHARGE", "TRIDENT");
+
+	@Attribute(Attribute.AVATAR_STATE_TOGGLE)
+	private boolean isToggledByAvatarState;
+	@Attribute("Max" + Attribute.RADIUS)
+	private double maxRadius;
+	@Attribute("Initial" + Attribute.RADIUS)
+	private double initialRadius;
+	private double radius;
+	@Attribute(Attribute.SPEED)
+	private double speed;
+	@Attribute(Attribute.KNOCKBACK)
+	private double pushFactor;
+	private int streams;
+	private int particles;
+	@Attribute(Attribute.COOLDOWN)
+	private long cooldown;
+	@Attribute(Attribute.DURATION)
+	private long duration;
+	private int fireCursor;
+	private int shieldTicks;
+	private double expansionSpeed;
+	private HashMap<Integer, Integer> angles;
+	private boolean dynamicCooldown;
+
+	public AirShield(final Player player) {
+		super(player);
+
+		this.maxRadius = Math.clamp(getConfig().getDouble("Abilities.Air.AirShield.MaxRadius"), .25, 12);
+		this.initialRadius = Math.clamp(getConfig().getDouble("Abilities.Air.AirShield.InitialRadius"), .25, this.maxRadius);
+		this.isToggledByAvatarState = ConfigManager.avatarStateConfig.get().getBoolean("Abilities.Air.AirShield.IsToggle");
+		this.radius = this.initialRadius;
+		this.cooldown = getConfig().getLong("Abilities.Air.AirShield.Cooldown");
+		this.duration = getConfig().getLong("Abilities.Air.AirShield.Duration");
+		this.speed = getConfig().getDouble("Abilities.Air.AirShield.Speed");
+		this.pushFactor = getConfig().getDouble("Abilities.Air.AirShield.Push");
+		this.streams = Math.clamp(getConfig().getInt("Abilities.Air.AirShield.Streams"), 1, 12);
+		this.particles = Math.clamp(getConfig().getInt("Abilities.Air.AirShield.Particles"), 1, 64);
+		this.dynamicCooldown = getConfig().getBoolean("Abilities.Air.AirShield.DynamicCooldown"); //any unused duration from shield is removed from the cooldown
+		if (this.duration == 0) {
+			this.dynamicCooldown = false;
+		}
+		this.expansionSpeed = Math.clamp(getConfig().getDouble("Abilities.Air.AirShield.ExpansionSpeed", .3), 0, 1);
+		this.angles = new HashMap<>();
+
+		if (this.bPlayer.isAvatarState() && hasAbility(player, AirShield.class) && this.isToggledByAvatarState) {
+			getAbility(player, AirShield.class).remove();
+			return;
+		}
+
+		if (hasAbility(player, AirShield.class) || !this.bPlayer.canBend(this)
+                || player.getEyeLocation().getBlock().isLiquid()) {
+			return;
+		}
+
+		int angle = 0;
+		final int di = Math.max(1, (int) (this.maxRadius * 2 / this.streams));
+		for (int i = -(int) this.maxRadius + di; i < (int) this.maxRadius; i += di) {
+			this.angles.put(i, angle);
+			angle += 90;
+			if (angle == 360) {
+				angle = 0;
+			}
+		}
+
+		this.start();
+	}
+
+    /** Compatibility entry point for callers that only need the shield volume. */
+    @Deprecated
+    public static boolean isWithinShield(Location location) {
+        for (AirShield shield : getAbilities(AirShield.class)) {
+            if (shield.contains(location)) return true;
+        }
+        return false;
+    }
+
+    /** Attack probes in collidable beams and contact effects respect the live shield radius. */
+    public static boolean blocksAttack(CoreAbility attack, Location contact) {
+        for (AirShield shield : getAbilities(AirShield.class)) {
+            if (shield.getPlayer() != attack.getPlayer() && shield.contains(contact)
+                    && !RegionProtection.isRegionProtected(attack, contact)) return true;
+        }
+        return false;
+    }
+
+    /** Segment check for streams whose head can cross a small shield in a single tick. */
+    public static boolean blocksAttack(CoreAbility attack, Location from, Location to) {
+        if (from.getWorld() != to.getWorld()) return false;
+        Vector delta = to.toVector().subtract(from.toVector());
+        double lengthSquared = delta.lengthSquared();
+        if (lengthSquared < .000001) return blocksAttack(attack, to);
+        for (AirShield shield : getAbilities(AirShield.class)) {
+            if (shield.getPlayer() == attack.getPlayer() || shield.getPlayer().getWorld() != to.getWorld()) continue;
+            Vector offset = shield.getPlayer().getLocation().toVector().subtract(from.toVector());
+            double t = Math.clamp(offset.dot(delta) / lengthSquared, 0, 1);
+            Location contact = from.clone().add(delta.clone().multiply(t));
+            if (shield.contains(contact) && !RegionProtection.isRegionProtected(attack, contact)) return true;
+        }
+        return false;
+    }
+
+    private boolean contains(Location location) {
+        return !isRemoved() && !player.isDead() && player.isOnline() && player.getWorld() == location.getWorld()
+                && player.getLocation().distanceSquared(location) <= radius * radius
+                && !RegionProtection.isRegionProtected(this, player.getLocation())
+                && !RegionProtection.isRegionProtected(this, location);
+    }
+	@Override
+	public void progress() {
+		// AvatarState can use AirShield even when AirShield is not in the bound slot.
+		if (this.player.getEyeLocation().getBlock().isLiquid()
+                || RegionProtection.isRegionProtected(this, player.getLocation())) {
+			this.remove();
+			return;
+		} else if (!this.bPlayer.isAvatarState() || !this.isToggledByAvatarState) {
+			if (!this.player.isSneaking() || !this.bPlayer.canBend(this)) {
+				if (this.dynamicCooldown) {
+					Long reducedCooldown = this.cooldown - (this.duration - (System.currentTimeMillis() - this.getStartTime()));
+					if (reducedCooldown < 0L) {
+						reducedCooldown = 0L;
+					}
+					this.bPlayer.addCooldown(this, reducedCooldown);
+				} else {
+					this.bPlayer.addCooldown(this);
+				}
+				this.remove();
+				return;
+			} else if (this.duration != 0) {
+				if (this.getStartTime() + this.duration <= System.currentTimeMillis()) {
+					this.bPlayer.addCooldown(this);
+					this.remove();
+					return;
+				}
+			}
+
+		} else if (!this.bPlayer.canBendIgnoreBinds(this)) {
+			this.remove();
+			return;
+		}
+		this.rotateShield();
+	}
+
+	private void rotateShield() {
+		final Location origin = this.player.getLocation();
+		int considered = 0;
+        for (final Entity entity : origin.getWorld().getNearbyEntities(origin, radius + 1, radius + 1, radius + 1)) {
+            if (++considered > 128) break;
+			if (entity == player || entity.getBoundingBox().getCenter().distanceSquared(origin.toVector()) > radius * radius
+                    || (!(entity instanceof org.bukkit.entity.LivingEntity)
+                    && (!(entity instanceof org.bukkit.entity.Projectile) || !PROJECTILES.contains(entity.getType().name())))) continue;
+			if (entity instanceof org.bukkit.entity.LivingEntity living
+                    && (living instanceof org.bukkit.entity.ArmorStand || living.hasMetadata("BendingImmunity")
+                    || !AirWallImpact.allowed(this, living))) continue;
+            if (entity instanceof org.bukkit.entity.Projectile projectile) {
+                if (projectile.getShooter() == player) continue;
+                if (projectile.getShooter() instanceof Player shooter && !AirWallImpact.allowed(this, shooter)) continue;
+            }
+            if (RegionProtection.isRegionProtected(this.player, entity.getLocation(), "AirShield")) {
+				continue;
+			}
+			if (origin.distanceSquared(entity.getLocation()) > 4) {
+				double x, z, vx, vz, mag;
+				double angle = 50;
+				angle = Math.toRadians(angle);
+
+				x = entity.getLocation().getX() - origin.getX();
+				z = entity.getLocation().getZ() - origin.getZ();
+
+				mag = Math.hypot(x, z);
+				if (mag < 1e-8) continue;
+
+				vx = (x * Math.cos(angle) - z * Math.sin(angle)) / mag;
+				vz = (x * Math.sin(angle) + z * Math.cos(angle)) / mag;
+
+				final Vector velocity = entity.getVelocity().clone();
+
+				velocity.setX(vx);
+				velocity.setZ(vz);
+
+				if (entity instanceof Player) {
+					if (Commands.invincible.contains(((Player) entity).getName())) {
+						continue;
+					}
+				}
+
+				velocity.multiply(Math.clamp(this.pushFactor, 0, 4));
+				GeneralMethods.setVelocity(this, entity, velocity);
+				entity.setFallDistance(0);
+			}
+		}
+
+		int extent = (int) Math.ceil(Math.clamp(radius, 0, 12));
+		int width = 2 * extent + 1;
+		int total = width * width * width;
+		for (int sample = 0; sample < Math.min(total, 128); sample++) {
+			int index = Math.floorMod(fireCursor++, total);
+			int x = index % width - extent;
+			int y = index / width % width - extent;
+			int z = index / (width * width) - extent;
+			if (x*x + y*y + z*z > radius * radius) continue;
+			Block block = origin.getBlock().getRelative(x, y, z);
+			if ((block.getType() == Material.FIRE || block.getType() == Material.SOUL_FIRE)
+                    && !RegionProtection.isRegionProtected(this, block.getLocation())) {
+				block.setType(Material.AIR);
+				block.getWorld().playEffect(block.getLocation(), Effect.EXTINGUISH, 0);
+			}
+		}
+
+		if (++shieldTicks % 10 == 0 && getConfig().getBoolean("Properties.Air.PlaySound")) {
+			origin.getWorld().playSound(origin, org.bukkit.Sound.ENTITY_BREEZE_IDLE_AIR, .5f, 1f);
+		}
+		final Set<Integer> keys = this.angles.keySet();
+		for (final int i : keys) {
+			double x, y, z;
+			final double factor = this.radius / this.maxRadius;
+			double angle = this.angles.get(i);
+			angle = Math.toRadians(angle);
+			y = origin.getY() + factor * i;
+			final double f = Math.sqrt(Math.max(0, 1 - (i / this.maxRadius) * (i / this.maxRadius)));
+
+			x = origin.getX() + this.radius * Math.cos(angle) * f;
+			z = origin.getZ() + this.radius * Math.sin(angle) * f;
+
+			final Location effect = new Location(origin.getWorld(), x, y, z);
+			if (!GeneralMethods.isRegionProtectedFromBuild(this, effect)) {
+				playAirbendingParticles(effect, this.particles);
+				
+			}
+
+			this.angles.put(i, this.angles.get(i) + (int) (this.speed));
+		}
+
+		if (this.radius < this.maxRadius) {
+			this.radius = Math.min(this.maxRadius, this.radius + expansionSpeed);
+		}
+		if (this.radius > this.maxRadius) {
+			this.radius = this.maxRadius;
+		}
+	}
+
+	@Override
+	public String getName() {
+		return "AirShield";
+	}
+
+	@Override
+	public Location getLocation() {
+		return this.player != null ? this.player.getLocation() : null;
+	}
+
+	@Override
+	public long getCooldown() {
+		return this.cooldown;
+	}
+
+	@Override
+	public boolean isSneakAbility() {
+		return true;
+	}
+
+	@Override
+	public boolean isHarmlessAbility() {
+		return false;
+	}
+
+	@Override
+	public double getCollisionRadius() {
+		return this.getRadius();
+	}
+
+	public boolean isToggledByAvatarState() {
+		return this.isToggledByAvatarState;
+	}
+
+	public void setToggledByAvatarState(final boolean isToggledByAvatarState) {
+		this.isToggledByAvatarState = isToggledByAvatarState;
+	}
+
+	public double getMaxRadius() {
+		return this.maxRadius;
+	}
+
+	public void setMaxRadius(final double maxRadius) {
+		this.maxRadius = maxRadius;
+	}
+
+	public double getRadius() {
+		return this.radius;
+	}
+
+	public void setRadius(final double radius) {
+		this.radius = radius;
+	}
+
+	public double getSpeed() {
+		return this.speed;
+	}
+
+	public void setSpeed(final double speed) {
+		this.speed = speed;
+	}
+
+	public int getStreams() {
+		return this.streams;
+	}
+
+	public void setStreams(final int streams) {
+		this.streams = streams;
+	}
+
+	public int getParticles() {
+		return this.particles;
+	}
+
+	public void setParticles(final int particles) {
+		this.particles = particles;
+	}
+
+	public HashMap<Integer, Integer> getAngles() {
+		return this.angles;
+	}
+}

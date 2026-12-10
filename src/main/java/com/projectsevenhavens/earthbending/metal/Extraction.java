@@ -1,0 +1,265 @@
+package com.projectsevenhavens.earthbending.metal;
+
+import java.util.concurrent.ThreadLocalRandom;
+
+import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.block.Block;
+import org.bukkit.entity.Entity;
+import org.bukkit.entity.EntityType;
+import org.bukkit.entity.Player;
+import org.bukkit.inventory.ItemStack;
+
+import com.projectsevenhavens.ProjectSevenHavens;
+import com.projectsevenhavens.ability.util.Stamina;
+import com.projectsevenhavens.ability.MetalAbility;
+import com.projectsevenhavens.attribute.Attribute;
+import com.projectsevenhavens.region.RegionProtection;
+import com.projectsevenhavens.util.DamageHandler;
+import com.projectsevenhavens.util.TempBlock;
+
+public class Extraction extends MetalAbility {
+
+	private static ExtractionJournal journal;
+
+	public static void initializeRecovery() {
+		try {
+			journal = new ExtractionJournal(ProjectSevenHavens.plugin);
+		} catch (java.io.IOException failure) {
+			journal = null;
+			ProjectSevenHavens.plugin.getLogger().severe("Extraction disabled until its journal can be read: " + failure.getMessage());
+		}
+	}
+
+	public static java.util.List<String> recovery(org.bukkit.command.CommandSender sender, java.util.List<String> args)
+			throws java.io.IOException {
+		if (journal == null) throw new java.io.IOException("The Extraction journal is unavailable.");
+		return journal.review(sender, args);
+	}
+
+	public static boolean isSourceFenced(Location location) {
+		return journal != null && location != null && location.getWorld().isChunkLoaded(location.getBlockX() >> 4, location.getBlockZ() >> 4)
+				&& journal.fenced(location.getBlock());
+	}
+
+	@Attribute("DoubleChance")
+	private double doubleChance;
+	@Attribute("TripleChance")
+	private double tripleChance;
+	@Attribute(Attribute.SELECT_RANGE)
+	private int selectRange;
+	@Attribute(Attribute.COOLDOWN)
+	private long cooldown;
+	private int ironGolemDrops;
+	private double ironGolemDamage;
+	private Block originBlock;
+
+	public Extraction(final Player player) {
+		super(player);
+
+		this.doubleChance = getConfig().getDouble("Abilities.Earth.Extraction.DoubleLootChance");
+		this.tripleChance = getConfig().getDouble("Abilities.Earth.Extraction.TripleLootChance");
+		this.cooldown = getConfig().getLong("Abilities.Earth.Extraction.Cooldown");
+		this.selectRange = getConfig().getInt("Abilities.Earth.Extraction.SelectRange");
+		this.ironGolemDrops = getConfig().getInt("Abilities.Earth.Extraction.IronGolem.Drops");
+		this.ironGolemDamage = getConfig().getDouble("Abilities.Earth.Extraction.IronGolem.Damage");
+
+		if (this.bPlayer == null || !this.bPlayer.canBend(this)) {
+			return;
+		}
+
+		this.start(false);
+	}
+
+	private ItemStack[] planReward(ItemStack reward) {
+        var inventory = player.getInventory();
+        ItemStack[] contents = inventory.getStorageContents();
+        int remaining = reward.getAmount();
+        int max = Math.min(inventory.getMaxStackSize(), reward.getMaxStackSize());
+        for (int i = 0; i < contents.length && remaining > 0; i++) {
+            ItemStack slot = contents[i];
+            if (slot == null || !slot.isSimilar(reward)) continue;
+            int add = Math.min(remaining, Math.max(0, max - slot.getAmount()));
+            if (add == 0) continue;
+            contents[i] = slot.clone();
+            contents[i].setAmount(slot.getAmount() + add);
+            remaining -= add;
+        }
+        for (int i = 0; i < contents.length && remaining > 0; i++) {
+            if (contents[i] != null && !contents[i].getType().isAir()) continue;
+            int add = Math.min(remaining, max);
+            contents[i] = reward.clone();
+            contents[i].setAmount(add);
+            remaining -= add;
+        }
+        return remaining == 0 ? contents : null;
+    }
+
+    private int getAmount() {
+		return getAmount(1);
+	}
+
+	private int getAmount(int max) {
+		final ThreadLocalRandom rand = ThreadLocalRandom.current();
+		int chanceMultiplier = rand.nextDouble() * 100 <= Math.clamp(this.tripleChance, 0, 100) ? 2 : (rand.nextDouble() * 100 <= Math.clamp(this.doubleChance, 0, 100) ? 1 : 0);
+		int min = chanceMultiplier * max + 1;
+		return rand.nextInt(max) + min;
+	}
+
+	@Override
+	public String getName() {
+		return "Extraction";
+	}
+
+	@Override
+	public void progress() {
+		try {
+			extract();
+		} finally {
+			remove();
+		}
+	}
+
+	private void extract() {
+		if (journal == null || !player.isOnline() || player.isDead() || !bPlayer.canBend(this) || !journal.ready(player)) return;
+		Material type;
+		ItemStack item;
+
+		Location eye = player.getEyeLocation();
+		var hit = player.getWorld().rayTrace(eye, eye.getDirection(), Math.clamp(selectRange, 1, 24),
+				org.bukkit.FluidCollisionMode.NEVER, true, .2, entity -> entity.getType() == EntityType.IRON_GOLEM);
+		if (hit == null) return;
+		if (hit.getHitEntity() instanceof org.bukkit.entity.IronGolem golem) {
+			ItemStack reward = new ItemStack(Material.IRON_NUGGET, Math.clamp(ironGolemDrops, 1, 64));
+			final var team = player.getScoreboard().getEntryTeam(player.getName());
+			if (golem.isDead() || (team != null && team.hasEntry(golem.getUniqueId().toString()))
+					|| !player.hasLineOfSight(golem) || RegionProtection.isRegionProtected(this, golem.getLocation())
+					|| ironGolemDamage <= 0) return;
+			ItemStack[] rewardSlots = planReward(reward);
+			if (rewardSlots == null || !journal.golem(player, golem, rewardSlots, () -> Stamina.spend(this, false),
+					() -> DamageHandler.damageEntity(golem, ironGolemDamage, this))) return;
+			golem.getWorld().playSound(golem.getLocation(), org.bukkit.Sound.ENTITY_IRON_GOLEM_HURT, 1, 1);
+			bPlayer.addCooldown(this);
+			return;
+		}
+		originBlock = hit.getHitBlock();
+		if (originBlock == null || !journal.available(originBlock) || TempBlock.isTempBlock(originBlock)
+				|| getMovedEarth().containsKey(originBlock) || RegionProtection.isRegionProtected(this, originBlock.getLocation())) return;
+		Material original = originBlock.getType();
+		switch (this.originBlock.getType()) {
+		case IRON_ORE:
+			type = Material.STONE;
+			item = new ItemStack(Material.RAW_IRON, this.getAmount(2));
+			break;
+		case DEEPSLATE_IRON_ORE:
+			type = Material.DEEPSLATE;
+			item = new ItemStack(Material.RAW_IRON, this.getAmount(2));
+			break;
+		case GOLD_ORE:
+			type = Material.STONE;
+			item = new ItemStack(Material.RAW_GOLD, this.getAmount(2));
+			break;
+		case DEEPSLATE_GOLD_ORE:
+			type = Material.DEEPSLATE;
+			item = new ItemStack(Material.RAW_GOLD, this.getAmount(2));
+			break;
+		case NETHER_QUARTZ_ORE:
+			type = Material.NETHERRACK;
+			item = new ItemStack(Material.QUARTZ, this.getAmount());
+			break;
+		case NETHER_GOLD_ORE:
+			type = Material.NETHERRACK;
+			item = new ItemStack(Material.GOLD_NUGGET, this.getAmount(6));
+			break;
+		case GILDED_BLACKSTONE:
+			type = Material.BLACKSTONE;
+			item = new ItemStack(Material.GOLD_NUGGET, this.getAmount(5));
+			break;
+		case COPPER_ORE:
+			type = Material.STONE;
+			item = new ItemStack(Material.RAW_COPPER, this.getAmount(2));
+			break;
+		case DEEPSLATE_COPPER_ORE:
+			type = Material.DEEPSLATE;
+			item = new ItemStack(Material.RAW_COPPER, this.getAmount(2));
+			break;
+		default:
+			return;
+		}
+
+		if (planReward(item) == null) return;
+		var permission = new org.bukkit.event.block.BlockBreakEvent(originBlock, player);
+		permission.setDropItems(false);
+		permission.setExpToDrop(0);
+		org.bukkit.Bukkit.getPluginManager().callEvent(permission);
+		ItemStack[] contents = planReward(item);
+		if (permission.isCancelled() || originBlock.getType() != original || TempBlock.isTempBlock(originBlock)
+				|| getMovedEarth().containsKey(originBlock) || RegionProtection.isRegionProtected(this, originBlock.getLocation())
+				|| contents == null || !journal.ore(player, originBlock, type, contents, () -> Stamina.spend(this, false))) return;
+
+		originBlock.getWorld().playSound(originBlock.getLocation(), org.bukkit.Sound.ENTITY_IRON_GOLEM_HURT, 1, 1);
+		this.bPlayer.addCooldown(this);
+	}
+
+	@Override
+	public Location getLocation() {
+		if (this.originBlock != null) {
+			return this.originBlock.getLocation();
+		} else if (this.player != null) {
+			return this.player.getLocation();
+		}
+		return null;
+	}
+
+	@Override
+	public long getCooldown() {
+		return this.cooldown;
+	}
+
+	@Override
+	public boolean isSneakAbility() {
+		return true;
+	}
+
+	@Override
+	public boolean isHarmlessAbility() {
+		return false;
+	}
+
+	public double getDoubleChance() {
+		return this.doubleChance;
+	}
+
+	public void setDoubleChance(final int doubleChance) {
+		this.doubleChance = doubleChance;
+	}
+
+	public double getTripleChance() {
+		return this.tripleChance;
+	}
+
+	public void setTripleChance(final int tripleChance) {
+		this.tripleChance = tripleChance;
+	}
+
+	public int getSelectRange() {
+		return this.selectRange;
+	}
+
+	public void setSelectRange(final int selectRange) {
+		this.selectRange = selectRange;
+	}
+
+	public Block getOriginBlock() {
+		return this.originBlock;
+	}
+
+	public void setOriginBlock(final Block originBlock) {
+		this.originBlock = originBlock;
+	}
+
+	public void setCooldown(final long cooldown) {
+		this.cooldown = cooldown;
+	}
+
+}

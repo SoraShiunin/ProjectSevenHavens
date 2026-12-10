@@ -1,0 +1,300 @@
+package com.projectsevenhavens.firebending;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.UUID;
+
+import com.projectsevenhavens.attribute.Attribute;
+import com.projectsevenhavens.attribute.markers.DayNightFactor;
+import org.bukkit.Location;
+
+import org.bukkit.block.Block;
+import org.bukkit.entity.Entity;
+import org.bukkit.entity.LivingEntity;
+import org.bukkit.entity.Player;
+import org.bukkit.util.Vector;
+
+import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.ability.FireAbility;
+import com.projectsevenhavens.util.DamageHandler;
+
+public class FireManipulation extends FireAbility {
+
+	public enum FireManipulationType {
+		SHIFT, CLICK;
+	}
+
+	// Configurable variables.
+	@Attribute("Stream" + Attribute.COOLDOWN) @DayNightFactor(invert = true)
+	private long streamCooldown;
+	@Attribute("Stream" + Attribute.RANGE) @DayNightFactor
+	private double streamRange;
+	@Attribute("Stream" + Attribute.DAMAGE) @DayNightFactor
+	private double streamDamage;
+	@Attribute("Stream" + Attribute.SPEED) @DayNightFactor
+	private double streamSpeed;
+	private int streamParticles;
+	private boolean streamSneaking = true;
+	private long streamRemoveTime = 0;
+	private Vector streamSneakDirection;
+
+	@Attribute("Shield" + Attribute.COOLDOWN) @DayNightFactor(invert = true)
+	private long shieldCooldown;
+	@Attribute("Shield" + Attribute.RANGE) @DayNightFactor
+	private double shieldRange;
+	@Attribute("Shield" + Attribute.DAMAGE) @DayNightFactor
+	private double shieldDamage;
+	private int shieldParticles;
+	@Attribute("Shield" + Attribute.DURATION) @DayNightFactor
+	private long maxDuration;
+    private int formTicks;
+    private int minimumDamageTicks;
+
+	// Instance related variables.
+	private FireManipulationType fireManipulationType;
+
+	private boolean firing;
+	private boolean charging;
+	private final Map<Location, Long> points = new LinkedHashMap<>();
+	private final Map<UUID, Long> hits = new HashMap<>();
+	private boolean committed;
+	private Location shotPoint;
+	private Location origin;
+	private Location focalPoint;
+
+	public FireManipulation(final Player player, final FireManipulationType fireManipulationType) {
+		super(player);
+		if (fireManipulationType != FireManipulationType.SHIFT || hasAbility(player, FireManipulation.class) || !this.bPlayer.canBend(this)) {
+			return;
+		}
+
+		this.fireManipulationType = fireManipulationType;
+		this.setFields();
+		this.start(false);
+	}
+
+	public void setFields() {
+		if (this.fireManipulationType == FireManipulationType.SHIFT) {
+			this.streamCooldown = getConfig().getLong("Abilities.Fire.FireManipulation.Stream.Cooldown");
+			this.streamRange = getConfig().getDouble("Abilities.Fire.FireManipulation.Stream.Range");
+			this.streamDamage = getConfig().getDouble("Abilities.Fire.FireManipulation.Stream.Damage");
+			this.streamSpeed = getConfig().getDouble("Abilities.Fire.FireManipulation.Stream.Speed");
+			this.streamParticles = getConfig().getInt("Abilities.Fire.FireManipulation.Stream.Particles");
+
+			this.shieldCooldown = getConfig().getLong("Abilities.Fire.FireManipulation.Shield.Cooldown");
+			this.shieldRange = getConfig().getDouble("Abilities.Fire.FireManipulation.Shield.Range");
+			this.shieldDamage = getConfig().getDouble("Abilities.Fire.FireManipulation.Shield.Damage");
+			this.shieldParticles = getConfig().getInt("Abilities.Fire.FireManipulation.Shield.Particles");
+			this.maxDuration = getConfig().getLong("Abilities.Fire.FireManipulation.Shield.MaxDuration");
+			this.formTicks = Math.clamp(getConfig().getInt("Abilities.Fire.FireManipulation.Shield.FormTicks", 30), 1, 1200);
+			this.minimumDamageTicks = Math.clamp(getConfig().getInt("Abilities.Fire.FireManipulation.Shield.MinimumDamageTicks", 20), 20, 1200);
+		}
+	}
+
+	public void click() {
+		if (!committed || firing || charging || points.isEmpty() || getRunningTicks() <= formTicks) return;
+		Location aim = aimedPoint(Math.clamp(shieldRange, 1, 8) * 2);
+		if (aim == null) return;
+		charging = true;
+		focalPoint = aim;
+		origin = player.getLocation();
+	}
+
+	@Override
+	public void progress() {
+		if (!bPlayer.canBend(this) || getRunningTicks() > 1200) {
+			remove();
+			return;
+		}
+		if (firing) {
+			progressStream();
+		} else if (!player.isSneaking()) {
+			remove();
+		} else if (charging) {
+			gather();
+		} else {
+			drawShield();
+		}
+	}
+
+	private Location aimedPoint(double range) {
+		Location eye = player.getEyeLocation();
+		Location previous = eye;
+		Vector direction = eye.getDirection();
+		for (double distance = .25; distance <= range; distance += .25) {
+			Location next = eye.clone().add(direction.clone().multiply(distance));
+			if (!clear(previous, next, .05)) break;
+			previous = next;
+		}
+		return previous.distanceSquared(eye) >= .25 ? previous : null;
+	}
+
+	private void drawShield() {
+		long now = System.currentTimeMillis();
+		if (now - getStartTime() > maxDuration) {
+			remove();
+			return;
+		}
+		Location eye = player.getEyeLocation();
+		points.entrySet().removeIf(entry -> now - entry.getValue() > 1500
+				|| !entry.getKey().getWorld().equals(eye.getWorld()) || entry.getKey().distanceSquared(eye) > 400
+				|| GeneralMethods.isRegionProtectedFromBuild(this, entry.getKey()));
+		Location aim = aimedPoint(Math.clamp(shieldRange, 1, 8));
+		if (aim != null) {
+			if (!committed && !com.projectsevenhavens.ability.util.Stamina.spend(this, false)) {
+				remove();
+				return;
+			}
+			committed = true;
+			if (points.size() == 30 && !points.containsKey(aim)) points.remove(points.keySet().iterator().next());
+			points.put(aim, now);
+		}
+		for (Location point : points.keySet()) {
+			render(point, 12, .25);
+			affect(point, 1.2, shieldDamage);
+		}
+	}
+
+	private void gather() {
+        if (!focalPoint.getWorld().equals(player.getWorld())) { remove(); return; }
+		boolean gathered = true;
+		Map<Location, Long> moved = new LinkedHashMap<>();
+		for (var entry : points.entrySet()) {
+			Location point = entry.getKey();
+			Location next = point.clone().add(focalPoint.toVector().subtract(point.toVector())
+					.multiply(Math.clamp(streamSpeed / 5, .01, .8)));
+			if (!clear(point, next, .08)) {
+				remove();
+				return;
+			}
+			moved.put(next, entry.getValue());
+			render(next, Math.clamp(shieldParticles, 1, 16), .25);
+			gathered &= next.distanceSquared(focalPoint) <= 1;
+		}
+		points.clear();
+		if (gathered) {
+			shotPoint = focalPoint.clone();
+			firing = true;
+		} else {
+			points.putAll(moved);
+		}
+	}
+
+	private void progressStream() {
+		if (streamSneaking && !player.isSneaking()) {
+			streamSneaking = false;
+			streamRemoveTime = System.currentTimeMillis();
+			streamSneakDirection = player.getEyeLocation().getDirection();
+		}
+		if (!streamSneaking && System.currentTimeMillis() - streamRemoveTime > 1000
+				|| !shotPoint.getWorld().equals(player.getWorld())) {
+			remove();
+			return;
+		}
+		Vector direction = streamSneaking ? player.getEyeLocation().getDirection() : streamSneakDirection;
+		Location next = shotPoint.clone().add(direction.clone().multiply(Math.clamp(streamSpeed, .05, 4)));
+		if (next.distanceSquared(origin) > streamRange * streamRange || !clear(shotPoint, next, .1)
+				|| com.projectsevenhavens.airbending.AirShield.blocksAttack(this, next) || FireShield.isWithinShield(next, player)) {
+			remove();
+			return;
+		}
+		shotPoint = next;
+		render(shotPoint, Math.clamp(streamParticles, 1, 100), .5);
+		affect(shotPoint, 2, streamDamage);
+	}
+
+	private void render(Location point, int count, double spread) {
+		playFirebendingParticles(point, count, spread, spread, spread);
+		emitFirebendingLight(point);
+		if (getRunningTicks() % 8 == 0) playFirebendingSound(point);
+	}
+
+	private void affect(Location point, double radius, double damage) {
+		if (getRunningTicks() >= minimumDamageTicks) {
+			for (Entity entity : point.getWorld().getNearbyEntities(point, radius, radius, radius)) {
+				if (!(entity instanceof LivingEntity living) || !canAffectTarget(this, living)
+						|| getRunningTicks() - hits.getOrDefault(living.getUniqueId(), -10L) < 10) continue;
+				Location center = living.getLocation().add(0, living.getHeight() / 2, 0);
+				if (!clear(point, center, .05) || com.projectsevenhavens.airbending.AirShield.blocksAttack(this, center) || FireShield.isWithinShield(center, player)) continue;
+				double healthBefore = living.getHealth() + living.getAbsorptionAmount();
+				DamageHandler.damageEntity(living, damage, this);
+				if (living.getHealth() + living.getAbsorptionAmount() < healthBefore) hits.put(living.getUniqueId(), getRunningTicks());
+			}
+		}
+		for (Block block : GeneralMethods.getBlocksAroundPoint(point, radius)) dryContactedBlock(block, point, this);
+	}
+
+	private boolean clear(Location from, Location to, double width) {
+		if (!from.getWorld().equals(to.getWorld()) || GeneralMethods.isRegionProtectedFromBuild(this, to)) return false;
+		Vector delta = to.toVector().subtract(from.toVector());
+		var world = from.getWorld();
+		int steps = (int) Math.ceil(delta.length() / .2);
+		for (int step = 1; step <= steps; step++) {
+			Vector sample = from.toVector().add(delta.clone().multiply(step / (double) steps));
+			var box = org.bukkit.util.BoundingBox.of(sample, width, width, width);
+			for (int x = (int) Math.floor(box.getMinX()); x <= Math.floor(box.getMaxX()); x++) {
+				for (int z = (int) Math.floor(box.getMinZ()); z <= Math.floor(box.getMaxZ()); z++) {
+					if (!world.isChunkLoaded(x >> 4, z >> 4)) return false;
+					for (int y = (int) Math.floor(box.getMinY()); y <= Math.floor(box.getMaxY()); y++) {
+						if (y < world.getMinHeight() || y >= world.getMaxHeight()) return false;
+						Block block = world.getBlockAt(x, y, z);
+						if (!block.isPassable() && block.getBoundingBox().overlaps(box)) return false;
+					}
+				}
+			}
+		}
+		return true;
+	}
+	@Override
+	public void remove() {
+		if (committed && !isRemoved()) bPlayer.addCooldown(this, charging || firing ? streamCooldown : shieldCooldown);
+		super.remove();
+	}
+
+	@Override
+	public boolean isSneakAbility() {
+		return true;
+	}
+
+	@Override
+	public boolean isHarmlessAbility() {
+		return false;
+	}
+
+	@Override
+	public long getCooldown() {
+		return 0;
+	}
+
+	@Override
+	public String getName() {
+		return "FireManipulation";
+	}
+
+	@Override
+	public Location getLocation() {
+		return shotPoint != null ? shotPoint : focalPoint != null ? focalPoint : player == null ? null : player.getEyeLocation();
+	}
+
+	@Override
+	public List<Location> getLocations() {
+		final List<Location> locations = new ArrayList<>();
+		if (this.points != null) {
+			locations.addAll(this.points.keySet());
+            if (shotPoint != null) locations.add(shotPoint);
+		}
+		return locations;
+	}
+
+	public FireManipulationType getFireManipulationType() {
+		return this.fireManipulationType;
+	}
+
+	@Override
+	public double getCollisionRadius() {
+		return 0.4;
+	}
+}

@@ -1,0 +1,80 @@
+package com.projectsevenhavens.airbending;
+
+import java.util.Collection;
+import org.bukkit.Bukkit;
+import org.bukkit.Material;
+import org.bukkit.Sound;
+import org.bukkit.Tag;
+import org.bukkit.block.Block;
+import org.bukkit.block.data.Bisected;
+import org.bukkit.block.data.type.Door;
+import org.bukkit.block.data.type.Switch;
+import org.bukkit.block.data.type.TrapDoor;
+import org.bukkit.event.block.BlockRedstoneEvent;
+import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.ProjectSevenHavens;
+import com.projectsevenhavens.ability.CoreAbility;
+import com.projectsevenhavens.util.TempBlock;
+
+/** Applies a gust's interaction once to each native block mechanism. */
+final class AirMechanisms {
+    private AirMechanisms() {}
+
+    static void activate(CoreAbility ability, Block block, Collection<Block> touched, boolean doors, boolean levers, boolean buttons) {
+        if (touched.contains(block) || !canEdit(ability, block)) return;
+        var data = block.getBlockData();
+        if (doors && data instanceof Door door && Tag.WOODEN_DOORS.isTagged(block.getType())) {
+            int offset = door.getHalf() == Bisected.Half.TOP ? -1 : 1;
+            Block other = block.getRelative(0, offset, 0);
+            if (!canEdit(ability, other) || other.getType() != block.getType()
+                    || !(other.getBlockData() instanceof Door half) || half.getHalf() == door.getHalf()
+                    || half.getFacing() != door.getFacing() || half.getHinge() != door.getHinge()
+                    || half.isOpen() != door.isOpen()) return;
+            boolean open = !door.isOpen();
+            door.setOpen(open);
+            half.setOpen(open);
+            block.setBlockData(door, false);
+            other.setBlockData(half, false);
+            touched.add(block);
+            touched.add(other);
+            block.getWorld().playSound(block.getLocation(), open ? Sound.BLOCK_WOODEN_DOOR_OPEN : Sound.BLOCK_WOODEN_DOOR_CLOSE, .5f, 1);
+            return;
+        }
+        if (doors && data instanceof TrapDoor trap && Tag.WOODEN_TRAPDOORS.isTagged(block.getType())) {
+            trap.setOpen(!trap.isOpen());
+            block.setBlockData(trap);
+            touched.add(block);
+            block.getWorld().playSound(block.getLocation(), trap.isOpen() ? Sound.BLOCK_WOODEN_TRAPDOOR_OPEN : Sound.BLOCK_WOODEN_TRAPDOOR_CLOSE, .5f, 1);
+            return;
+        }
+        if (!(data instanceof Switch control)) return;
+        boolean button = Tag.BUTTONS.isTagged(block.getType());
+        if (button ? !buttons || control.isPowered() : !levers || block.getType() != Material.LEVER) return;
+        boolean powered = !control.isPowered();
+        if (!redstone(block, control, powered) || !canEdit(ability, block)) return;
+        control.setPowered(powered);
+        block.setBlockData(control);
+        touched.add(block);
+        boolean stone = block.getType() == Material.STONE_BUTTON || block.getType() == Material.POLISHED_BLACKSTONE_BUTTON;
+        Sound start = button ? stone ? Sound.BLOCK_STONE_BUTTON_CLICK_ON : Sound.BLOCK_WOODEN_BUTTON_CLICK_ON : Sound.BLOCK_LEVER_CLICK;
+        block.getWorld().playSound(block.getLocation(), start, .5f, 1);
+        if (!button) return;
+        Bukkit.getScheduler().runTaskLater(ProjectSevenHavens.plugin, () -> {
+            if (!block.getWorld().isChunkLoaded(block.getX() >> 4, block.getZ() >> 4)
+                    || TempBlock.isTempBlock(block) || !block.getBlockData().equals(control) || !redstone(block, control, false)) return;
+            control.setPowered(false);
+            block.setBlockData(control);
+            block.getWorld().playSound(block.getLocation(), stone ? Sound.BLOCK_STONE_BUTTON_CLICK_OFF : Sound.BLOCK_WOODEN_BUTTON_CLICK_OFF, .5f, 1);
+        }, stone ? 20 : 30);
+    }
+
+    private static boolean redstone(Block block, Switch data, boolean powered) {
+        var event = new BlockRedstoneEvent(block, data.isPowered() ? 15 : 0, powered ? 15 : 0);
+        Bukkit.getPluginManager().callEvent(event);
+        return (event.getNewCurrent() > 0) == powered && block.getBlockData().equals(data);
+    }
+
+    private static boolean canEdit(CoreAbility ability, Block block) {
+        return !TempBlock.isTempBlock(block) && !GeneralMethods.isRegionProtectedFromBuild(ability, block.getLocation());
+    }
+}

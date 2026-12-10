@@ -1,0 +1,419 @@
+package com.projectsevenhavens.airbending;
+
+import com.projectsevenhavens.ability.util.Stamina;
+import java.util.ArrayList;
+import java.util.List;
+
+import org.bukkit.Location;
+import org.bukkit.entity.Entity;
+import org.bukkit.entity.Player;
+import org.bukkit.scheduler.BukkitRunnable;
+import org.bukkit.util.Vector;
+
+import com.projectsevenhavens.ProjectSevenHavens;
+import com.projectsevenhavens.ability.AirAbility;
+import com.projectsevenhavens.attribute.Attribute;
+
+public class AirBurst extends AirAbility {
+
+	private boolean isCharged;
+	private Location waveOrigin;
+	private Vector waveAim;
+	private boolean waveCone;
+	private double waveRadius;
+	private final java.util.Set<java.util.UUID> waveHits = new java.util.HashSet<>();
+	private final java.util.Set<org.bukkit.block.Block> cooled = new java.util.HashSet<>();
+	private boolean isFallBurst;
+	private int sneakParticles;
+	private float playerFallDistance;
+	@Attribute(Attribute.CHARGE_DURATION)
+	private long chargeTime;
+	@Attribute(Attribute.COOLDOWN)
+	private long cooldown;
+	private double fallThreshold;
+	@Attribute(Attribute.KNOCKBACK)
+	private double pushFactor;
+	@Attribute(Attribute.DAMAGE)
+	private double damage;
+	private double blastAngleTheta;
+	private double blastAnglePhi;
+	private double particlePercentage;
+	private ArrayList<AirBlast> blasts;
+	private ArrayList<Entity> affectedEntities;
+
+	public AirBurst(final Player player, final boolean isFallBurst) {
+		super(player);
+		if (this.bPlayer.isOnCooldown(this)) {
+			this.remove();
+			return;
+		}
+		if (hasAbility(player, AirBurst.class)) {
+			if (!getAbility(player, AirBurst.class).isCharged()) {
+				return;
+			}
+		}
+
+		this.isFallBurst = isFallBurst;
+		this.isCharged = false;
+		this.playerFallDistance = player.getFallDistance();
+		this.chargeTime = getConfig().getLong("Abilities.Air.AirBurst.ChargeTime");
+		this.cooldown = getConfig().getLong("Abilities.Air.AirBurst.Cooldown");
+		this.fallThreshold = getConfig().getDouble("Abilities.Air.AirBurst.FallThreshold");
+		this.pushFactor = getConfig().getDouble("Abilities.Air.AirBurst.PushFactor");
+		this.damage = getConfig().getDouble("Abilities.Air.AirBurst.Damage");
+		this.blastAnglePhi = getConfig().getDouble("Abilities.Air.AirBurst.AnglePhi");
+		this.blastAngleTheta = getConfig().getDouble("Abilities.Air.AirBurst.AngleTheta");
+		this.sneakParticles = getConfig().getInt("Abilities.Air.AirBurst.SneakParticles");
+		this.particlePercentage = getConfig().getDouble("Abilities.Air.AirBurst.ParticlePercentage");
+		this.blasts = new ArrayList<>();
+		this.affectedEntities = new ArrayList<>();
+
+		this.start(false);
+	}
+
+	@Override
+	public void progress() {
+		if (waveOrigin != null) {
+			progressWave();
+			return;
+		}
+		if (!this.bPlayer.canBend(this)) {
+			this.remove();
+			return;
+		}
+
+		if (this.isFallBurst && useWave()) {
+			if (playerFallDistance >= fallThreshold) launchWave(false);
+			else remove();
+			return;
+		}
+		if (this.isFallBurst) {
+			if (this.playerFallDistance >= this.fallThreshold && Stamina.spend(this, false)) {
+				this.fallBurst();
+				this.bPlayer.addCooldown(this);
+			}
+			this.remove();
+			return;
+		}
+
+		if (System.currentTimeMillis() > this.getStartTime() + this.chargeTime && !this.isCharged) {
+			this.isCharged = true;
+		}
+
+		if (!this.player.isSneaking()) {
+			if (this.isCharged && useWave()) {
+				launchWave(false);
+				return;
+			}
+			if (this.isCharged && Stamina.spend(this, false)) {
+				this.bPlayer.addCooldown(this);
+				this.sphereBurst();
+				this.remove();
+				return;
+			} else {
+				this.remove();
+				return;
+			}
+		} else if (this.isCharged) {
+			final Location location = this.player.getEyeLocation();
+			playAirbendingParticles(location, this.sneakParticles);
+		}
+	}
+
+	private boolean useWave() {
+		return getConfig().getBoolean("Abilities.Air.AirBurst.ExpandingWave", true);
+	}
+
+	private void launchWave(boolean cone) {
+		Location origin = player.getLocation().add(0, 1, 0);
+		if (com.projectsevenhavens.region.RegionProtection.isRegionProtected(this, origin)
+				|| !Stamina.spend(this, false)) {
+			remove();
+			return;
+		}
+		waveOrigin = origin;
+		waveAim = player.getEyeLocation().getDirection();
+		waveCone = cone;
+		bPlayer.addCooldown(this);
+		if (getConfig().getBoolean("Properties.Air.PlaySound"))
+			origin.getWorld().playSound(origin, org.bukkit.Sound.ENTITY_BREEZE_SHOOT, .8f, .8f);
+	}
+
+	private boolean reachable(Location point) {
+		Vector offset = point.toVector().subtract(waveOrigin.toVector());
+		double distance = offset.length();
+		if (distance < .001 || waveCone && offset.dot(waveAim) < .5 * distance) return false;
+		if (com.projectsevenhavens.region.RegionProtection.isRegionProtected(this, point)) return false;
+		return waveOrigin.getWorld().rayTraceBlocks(waveOrigin, offset.multiply(1 / distance), distance,
+				org.bukkit.FluidCollisionMode.NEVER, true) == null;
+	}
+
+	private void progressWave() {
+		if (player.getWorld() != waveOrigin.getWorld() || com.projectsevenhavens.region.RegionProtection.isRegionProtected(this, waveOrigin)) {
+			remove();
+			return;
+		}
+		double maximum = Math.clamp(getConfig().getDouble("Abilities.Air.AirBurst.WaveRadius", 8), .5, 24);
+		double previous = waveRadius;
+		waveRadius = Math.min(maximum, previous + Math.clamp(getConfig().getDouble("Abilities.Air.AirBurst.ExpansionSpeed", .8), .1, 3));
+		for (int i = 0; i < 96; i++) {
+			double y = 1 - 2 * (i + .5) / 96;
+			double horizontal = Math.sqrt(1 - y * y);
+			double theta = i * Math.PI * (3 - Math.sqrt(5));
+			Location at = waveOrigin.clone().add(waveRadius * horizontal * Math.cos(theta), waveRadius * y, waveRadius * horizontal * Math.sin(theta));
+			if (!reachable(at)) continue;
+			if ((i & 1) == 0) at.getWorld().spawnParticle(org.bukkit.Particle.CLOUD, at, 1, .06, .06, .06, 0);
+			var block = at.getBlock();
+			if (com.projectsevenhavens.ability.FireAbility.isFire(block.getType())) block.setType(org.bukkit.Material.AIR);
+			else if (block.getType() == org.bukkit.Material.LAVA && block.getBlockData() instanceof org.bukkit.block.data.Levelled level
+					&& cooled.size() < 256 && !com.projectsevenhavens.util.TempBlock.isTempBlock(block) && cooled.add(block))
+				new com.projectsevenhavens.util.TempBlock(block, level.getLevel() == 0 ? org.bukkit.Material.OBSIDIAN : org.bukkit.Material.COBBLESTONE).setRevertTime(4000);
+		}
+		for (Entity entity : com.projectsevenhavens.GeneralMethods.getEntitiesAroundPoint(waveOrigin, waveRadius + 2)) {
+			if (!(entity instanceof org.bukkit.entity.LivingEntity living) || entity == player || waveHits.contains(entity.getUniqueId())) continue;
+			if (!AirWallImpact.allowed(this, living)) continue;
+            if (entity instanceof Player other && (com.projectsevenhavens.command.Commands.invincible.contains(other.getName())
+					|| !player.canSee(other))) continue;
+			Location center = entity.getBoundingBox().getCenter().toLocation(waveOrigin.getWorld());
+			double distance = center.distance(waveOrigin);
+			if (distance > waveRadius + entity.getWidth() / 2 || distance < previous - 1.5 || AirShield.blocksAttack(this, center) || !reachable(center)) continue;
+			waveHits.add(entity.getUniqueId());
+			if (damage > 0) com.projectsevenhavens.util.DamageHandler.damageEntity(living, damage, this);
+			Vector push = center.toVector().subtract(waveOrigin.toVector());
+            if (push.lengthSquared() < .000001) push.setY(1);
+            push.normalize().multiply(pushFactor);
+			com.projectsevenhavens.GeneralMethods.setVelocity(this, entity, push);
+			if (entity.getFireTicks() > 0) entity.setFireTicks(0);
+		}
+		if (waveRadius >= maximum) remove();
+	}
+
+	private void fallBurst() {
+		if (this.bPlayer.isOnCooldown("AirBurst")) {
+			return;
+		}
+
+		final Location location = this.player.getLocation();
+		double x, y, z;
+		final double r = 1;
+
+		for (double theta = 75; theta < 105; theta += this.blastAngleTheta) {
+			final double dphi = this.blastAnglePhi / Math.sin(Math.toRadians(theta));
+			for (double phi = 0; phi < 360; phi += dphi) {
+				final double rphi = Math.toRadians(phi);
+				final double rtheta = Math.toRadians(theta);
+
+				x = r * Math.cos(rphi) * Math.sin(rtheta);
+				y = r * Math.sin(rphi) * Math.sin(rtheta);
+				z = r * Math.cos(rtheta);
+
+				final Vector direction = new Vector(x, z, y);
+				final AirBlast blast = new AirBlast(this.player, location, direction.normalize(), this.pushFactor, this);
+				blast.setDamage(this.damage);
+			}
+		}
+	}
+
+	public static void coneBurst(final Player player) {
+		if (hasAbility(player, AirBurst.class)) {
+			final AirBurst airBurst = getAbility(player, AirBurst.class);
+			if (airBurst.isCharged && airBurst.waveOrigin == null) {
+				if (airBurst.useWave()) {
+					airBurst.launchWave(true);
+					return;
+				}
+				if (!Stamina.spend(airBurst, false)) {
+					airBurst.remove();
+					return;
+				}
+				airBurst.bPlayer.addCooldown(airBurst);
+				airBurst.startConeBurst();
+				airBurst.remove();
+			}
+		}
+	}
+
+	private void startConeBurst() {
+		if (this.isCharged) {
+			final Location location = this.player.getEyeLocation();
+			final Vector vector = location.getDirection();
+			final double angle = Math.toRadians(30);
+			double x, y, z;
+			final double r = 1;
+
+			for (double theta = 0; theta <= 180; theta += this.blastAngleTheta) {
+				final double dphi = this.blastAnglePhi / Math.sin(Math.toRadians(theta));
+				for (double phi = 0; phi < 360; phi += dphi) {
+					final double rphi = Math.toRadians(phi);
+					final double rtheta = Math.toRadians(theta);
+
+					x = r * Math.cos(rphi) * Math.sin(rtheta);
+					y = r * Math.sin(rphi) * Math.sin(rtheta);
+					z = r * Math.cos(rtheta);
+
+					final Vector direction = new Vector(x, z, y);
+					if (direction.angle(vector) <= angle) {
+						final AirBlast blast = new AirBlast(this.player, location, direction.normalize(), this.pushFactor, this);
+						blast.setDamage(this.damage);
+					}
+				}
+			}
+		}
+	}
+
+	public void handleSmoothParticles() {
+		for (int i = 0; i < this.blasts.size(); i++) {
+			final AirBlast blast = this.blasts.get(i);
+			int toggleTime = 0;
+
+			if (i % 4 != 0) {
+				toggleTime = (int) (i % (100 / this.particlePercentage)) + 3;
+			}
+			new BukkitRunnable() {
+				@Override
+				public void run() {
+					blast.setShowParticles(true);
+				}
+			}.runTaskLater(ProjectSevenHavens.plugin, toggleTime);
+		}
+	}
+
+	private void sphereBurst() {
+		if (this.isCharged) {
+			final Location location = this.player.getEyeLocation();
+			double x, y, z;
+			final double r = 1;
+
+			for (double theta = 0; theta <= 180; theta += this.blastAngleTheta) {
+				final double dphi = this.blastAnglePhi / Math.sin(Math.toRadians(theta));
+
+				for (double phi = 0; phi < 360; phi += dphi) {
+					final double rphi = Math.toRadians(phi);
+					final double rtheta = Math.toRadians(theta);
+
+					x = r * Math.cos(rphi) * Math.sin(rtheta);
+					y = r * Math.sin(rphi) * Math.sin(rtheta);
+					z = r * Math.cos(rtheta);
+
+					final Vector direction = new Vector(x, z, y);
+					final AirBlast blast = new AirBlast(this.player, location, direction.normalize(), this.pushFactor, this);
+
+					blast.setDamage(this.damage);
+					blast.setShowParticles(false);
+					this.blasts.add(blast);
+				}
+			}
+		}
+		this.handleSmoothParticles();
+	}
+
+	@Override
+	public String getName() {
+		return "AirBurst";
+	}
+
+	@Override
+	public Location getLocation() {
+		return this.player != null ? this.player.getLocation() : null;
+	}
+
+	@Override
+	public long getCooldown() {
+		return this.cooldown;
+	}
+
+	@Override
+	public boolean isSneakAbility() {
+		return true;
+	}
+
+	@Override
+	public boolean isHarmlessAbility() {
+		return false;
+	}
+
+	@Override
+	public List<Location> getLocations() {
+		final ArrayList<Location> locations = new ArrayList<>();
+		for (final AirBlast blast : this.blasts) {
+			locations.add(blast.getLocation());
+		}
+		return locations;
+	}
+
+	public void addAffectedEntity(final Entity entity) {
+		this.affectedEntities.add(entity);
+	}
+
+	public boolean isAffectedEntity(final Entity entity) {
+		return this.affectedEntities.contains(entity);
+	}
+
+	public long getChargeTime() {
+		return this.chargeTime;
+	}
+
+	public void setChargeTime(final long chargeTime) {
+		this.chargeTime = chargeTime;
+	}
+
+	public double getFallThreshold() {
+		return this.fallThreshold;
+	}
+
+	public void setFallThreshold(final double fallThreshold) {
+		this.fallThreshold = fallThreshold;
+	}
+
+	public double getPushFactor() {
+		return this.pushFactor;
+	}
+
+	public void setPushFactor(final double pushFactor) {
+		this.pushFactor = pushFactor;
+	}
+
+	public double getDamage() {
+		return this.damage;
+	}
+
+	public void setDamage(final double damage) {
+		this.damage = damage;
+	}
+
+	public double getBlastAngleTheta() {
+		return this.blastAngleTheta;
+	}
+
+	public void setBlastAngleTheta(final double blastAngleTheta) {
+		this.blastAngleTheta = blastAngleTheta;
+	}
+
+	public double getBlastAnglePhi() {
+		return this.blastAnglePhi;
+	}
+
+	public void setBlastAnglePhi(final double blastAnglePhi) {
+		this.blastAnglePhi = blastAnglePhi;
+	}
+
+	public boolean isCharged() {
+		return this.isCharged;
+	}
+
+	public void setCharged(final boolean isCharged) {
+		this.isCharged = isCharged;
+	}
+
+	public boolean isFallBurst() {
+		return this.isFallBurst;
+	}
+
+	public void setFallBurst(final boolean isFallBurst) {
+		this.isFallBurst = isFallBurst;
+	}
+
+	public ArrayList<AirBlast> getBlasts() {
+		return this.blasts;
+	}
+}

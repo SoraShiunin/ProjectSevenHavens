@@ -1,0 +1,31 @@
+name: New ability idea
+description: Pitch an elemental or spirit ability, passive, or combo.
+title: "[Ability]: "
+body:
+  - type: input
+    id: identity
+    attributes:
+      label: Ability name and category
+      description: Include the element or spirit alignment and whether it is an active, passive, or combo.
+      placeholder: "Example: Tide Step / Water / movement ability"
+    validations:
+      required: true
+  - type: textarea
+    id: mechanics
+    attributes:
+      label: How does it play?
+      description: Describe the inputs, the effect, and any terrain, target, or resource requirements.
+    validations:
+      required: true
+  - type: textarea
+    id: balance
+    attributes:
+      label: Balance and counterplay
+      description: What can opponents do? Suggest costs, cooldowns, range, or limits. Rough ideas are fine.
+    validations:
+      required: true
+  - type: textarea
+    id: feel
+    attributes:
+      label: Visuals, sounds, and inspiration
+      description: Describe how players can recognize the move. Link references if useful.

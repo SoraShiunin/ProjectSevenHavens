@@ -1,0 +1,609 @@
+package com.projectsevenhavens.airbending;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Map;
+import java.util.Random;
+import java.util.concurrent.ConcurrentHashMap;
+
+import com.projectsevenhavens.region.RegionProtection;
+import org.bukkit.Effect;
+import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.Sound;
+import org.bukkit.Tag;
+import org.bukkit.block.Block;
+import org.bukkit.block.data.Levelled;
+import org.bukkit.block.data.Lightable;
+import org.bukkit.entity.Entity;
+import org.bukkit.entity.LivingEntity;
+import org.bukkit.entity.Player;
+import org.bukkit.util.Vector;
+
+import com.projectsevenhavens.BendingPlayer;
+import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.ProjectSevenHavens;
+import com.projectsevenhavens.ability.AirAbility;
+import com.projectsevenhavens.ability.FireAbility;
+import com.projectsevenhavens.ability.util.Collision;
+import com.projectsevenhavens.attribute.Attribute;
+import com.projectsevenhavens.command.Commands;
+import com.projectsevenhavens.earthbending.lava.LavaFlow;
+import com.projectsevenhavens.util.DamageHandler;
+import com.projectsevenhavens.util.TempBlock;
+
+public class AirBlast extends AirAbility {
+
+	private static final int MAX_TICKS = 10000;
+	private record Selection(Location location, long expires) {}
+    private static final Map<Player, Selection> ORIGINS = new ConcurrentHashMap<>();
+	public static final Material[] DOORS = Tag.WOODEN_DOORS.getValues().toArray(new Material[0]);
+	public static final Material[] TDOORS = Tag.WOODEN_TRAPDOORS.getValues().toArray(new Material[0]);
+	public static final Material[] BUTTONS = Tag.BUTTONS.getValues().toArray(new Material[0]);
+
+	private boolean canFlickLevers;
+	private boolean canOpenDoors;
+	private boolean canPressButtons;
+	private boolean canCoolLava;
+	private boolean isFromOtherOrigin;
+	private boolean showParticles;
+	private int ticks;
+	private int particles;
+	@Attribute(Attribute.COOLDOWN)
+	private long cooldown;
+	private double speedFactor;
+	@Attribute(Attribute.RANGE)
+	private double range;
+	@Attribute(Attribute.SELF_PUSH)
+	private double pushFactor;
+	@Attribute(Attribute.KNOCKBACK)
+	private double pushFactorForOthers;
+	@Attribute(Attribute.DAMAGE)
+	private double damage;
+	@Attribute(Attribute.SPEED)
+	private double speed;
+	@Attribute(Attribute.RADIUS)
+	private double radius;
+	private Location location;
+	private Location origin;
+	private Vector direction;
+	private AirBurst source;
+	private Random random;
+	private ArrayList<Block> affectedLevers;
+	private ArrayList<Entity> affectedEntities;
+
+	public AirBlast(final Player player) {
+		super(player);
+		if (this.bPlayer == null || !this.bPlayer.canBend(this)) {
+			return;
+		} else if (player.getEyeLocation().getBlock().isLiquid()) {
+			return;
+		}
+
+		this.setFields();
+
+		Selection selection = ORIGINS.remove(player);
+        Location eye = player.getEyeLocation();
+        if (selection != null && isSelectionValid(player, selection)) {
+            this.isFromOtherOrigin = true;
+            this.origin = selection.location().clone();
+            Location target = aimed(player, this.range);
+            this.direction = target.toVector().subtract(this.origin.toVector());
+        } else {
+            this.origin = eye;
+            this.direction = eye.getDirection();
+        }
+        if (this.direction.lengthSquared() < .000001 || RegionProtection.isRegionProtected(player, this.origin, getName())) return;
+        this.direction.normalize();
+        if(!Double.isFinite(this.direction.getX()) || !Double.isFinite(this.direction.getY()) || !Double.isFinite(this.direction.getZ())) {
+			return;
+		}
+		this.location = this.origin.clone();
+		this.start();
+        if (isStarted()) this.bPlayer.addCooldown(this);
+	}
+
+	public AirBlast(final Player player, final Location location, final Vector direction, final double modifiedPushFactor, final AirBurst burst) {
+		super(player);
+		if (location.getBlock().isLiquid()) {
+			return;
+		}
+		this.source = burst;
+		this.origin = location.clone();
+		this.direction = direction.clone();
+		this.location = location.clone();
+
+		this.setFields();
+
+		this.affectedLevers = new ArrayList<>();
+		this.affectedEntities = new ArrayList<>();
+
+		// prevent the airburst related airblasts from triggering doors/levers/buttons.
+		this.canOpenDoors = false;
+		this.canPressButtons = false;
+		this.canFlickLevers = false;
+
+		if (this.bPlayer.isAvatarState()) {
+			this.pushFactor = getConfig().getDouble("Abilities.Avatar.AvatarState.Air.AirBlast.Push.Self");
+			this.pushFactorForOthers = getConfig().getDouble("Abilities.Avatar.AvatarState.Air.AirBlast.Push.Entities");
+		}
+
+		this.pushFactor *= modifiedPushFactor;
+
+		this.start(burst == null);
+	}
+
+	private void setFields() {
+		this.particles = getConfig().getInt("Abilities.Air.AirBlast.Particles");
+		this.cooldown = getConfig().getLong("Abilities.Air.AirBlast.Cooldown");
+		this.range = Math.clamp(getConfig().getDouble("Abilities.Air.AirBlast.Range"), .25, 128);
+		this.speed = getConfig().getDouble("Abilities.Air.AirBlast.Speed");
+		this.radius = Math.clamp(getConfig().getDouble("Abilities.Air.AirBlast.Radius"), .05, 3);
+        this.damage = getConfig().getDouble("Abilities.Air.AirBlast.Damage", 0);
+		this.pushFactor = getConfig().getDouble("Abilities.Air.AirBlast.Push.Self");
+		this.pushFactorForOthers = getConfig().getDouble("Abilities.Air.AirBlast.Push.Entities");
+		this.canFlickLevers = getConfig().getBoolean("Abilities.Air.AirBlast.CanFlickLevers");
+		this.canOpenDoors = getConfig().getBoolean("Abilities.Air.AirBlast.CanOpenDoors");
+		this.canPressButtons = getConfig().getBoolean("Abilities.Air.AirBlast.CanPressButtons");
+		this.canCoolLava = getConfig().getBoolean("Abilities.Air.AirBlast.CanCoolLava");
+
+		this.isFromOtherOrigin = false;
+		this.showParticles = true;
+		this.random = new Random();
+		this.affectedLevers = new ArrayList<>();
+		this.affectedEntities = new ArrayList<>();
+	}
+
+	private static boolean isSelectionValid(Player player, Selection selection) {
+        Location origin = selection.location();
+        BendingPlayer bender = BendingPlayer.getBendingPlayer(player);
+        return selection.expires() > System.currentTimeMillis() && bender != null && player.isOnline() && !player.isDead()
+                && origin.getWorld() == player.getWorld() && origin.distanceSquared(player.getEyeLocation()) <= Math.pow(getSelectRange(), 2)
+                && bender.canBendIgnoreCooldowns(getAbility("AirBlast")) && !RegionProtection.isRegionProtected(player, origin, "AirBlast");
+    }
+
+    static Location aimed(Player player, double range) {
+        Location eye = player.getEyeLocation();
+        Vector direction = eye.getDirection();
+        double distance = Math.clamp(range, .25, 128);
+        var hit = player.getWorld().rayTraceBlocks(eye, direction, distance, org.bukkit.FluidCollisionMode.ALWAYS, true);
+        if (hit != null) distance = Math.max(0, hit.getHitPosition().distance(eye.toVector()) - .05);
+        return eye.add(direction.multiply(distance));
+    }
+
+    public static void progressOrigins() {
+        for (var entry : ORIGINS.entrySet()) {
+            if (isSelectionValid(entry.getKey(), entry.getValue())) {
+                playAirbendingParticles(entry.getValue().location(), getSelectParticles(), .275F, .275F, .275F);
+            } else {
+                ORIGINS.remove(entry.getKey(), entry.getValue());
+            }
+        }
+    }
+
+    public static void setOrigin(final Player player) {
+        Location location = aimed(player, getSelectRange());
+        if (location.getBlock().isLiquid() || !location.getBlock().isPassable()
+                || RegionProtection.isRegionProtected(player, location, "AirBlast")) return;
+        ORIGINS.put(player, new Selection(location, System.currentTimeMillis() + 30000L));
+    }
+
+    private void advanceLocation() {
+		if (this.showParticles) {
+			playAirbendingParticles(this.location, this.particles, 0.275F, 0.275F, 0.275F);
+		}
+		if (this.random.nextInt(4) == 0) {
+			playAirbendingSound(this.location);
+		}
+
+		int samples = Math.max(1, (int) Math.ceil(speedFactor / .2));
+        for (int i = 0; i < samples; i++) {
+            Location next = this.location.clone().add(this.direction.clone().multiply(speedFactor / samples));
+            if (!checkLocation(next.getBlock())) return;
+            if (next.getWorld().rayTraceBlocks(this.location, this.direction, speedFactor / samples,
+                    org.bukkit.FluidCollisionMode.NEVER, true) != null) { remove(); return; }
+            this.location = next;
+        }
+    }
+
+    public boolean checkLocation(Block block) {
+		if (GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation()) || GeneralMethods.checkDiagonalWall(block.getLocation(), this.direction)) {
+			this.remove();
+			return false;
+		}
+
+		if (block.isLiquid()) {
+            if (block.getType() == Material.LAVA && this.canCoolLava) {
+                if (LavaFlow.isLavaFlowBlock(block)) LavaFlow.removeBlock(block);
+                else if (!TempBlock.isTempBlock(block) && block.getBlockData() instanceof Levelled level) {
+                    new TempBlock(block, level.getLevel() == 0 ? Material.OBSIDIAN : Material.COBBLESTONE)
+                            .setRevertTime(coolingMillis());
+                }
+            }
+            remove();
+            return false;
+        }
+        if (!this.affectedLevers.contains(block) && !processBlock(block.getLocation())) {
+            if (FireAbility.isFire(block.getType()) || block.getType().isAir()) return true;
+            remove();
+            return false;
+        }
+        if (!block.isPassable() && !this.affectedLevers.contains(block)) {
+            remove();
+            return false;
+        }
+        return true;
+    }
+
+    private long coolingMillis() {
+		return 50L * Math.clamp(getConfig().getInt("Abilities.Air.AirBlast.CoolingTicks", 60), 1, 1200);
+	}
+
+	private void affect(final Entity entity) {
+		if (entity instanceof Player) {
+			if (Commands.invincible.contains(((Player) entity).getName())) {
+				return;
+			}
+		}
+			
+		final boolean isUser = entity.getUniqueId().equals(this.player.getUniqueId());
+		double knockback = Math.clamp(this.pushFactorForOthers, 0, 6);
+
+		if (isUser) {
+			if (isFromOtherOrigin) {
+				knockback = Math.clamp(this.pushFactor, 0, 6);
+			} else {
+				return;
+			}
+		}
+
+		
+
+		final Vector push = this.direction.clone();
+
+		if (this.location.getWorld().equals(this.origin.getWorld())) {
+			knockback *= 1 - this.location.distance(this.origin) / (2 * this.range);
+		}
+		
+		if (GeneralMethods.isSolid(entity.getLocation().add(0, -0.5, 0).getBlock()) && source == null) {
+			knockback *= 0.85;
+		}
+		
+		push.normalize().multiply(knockback);
+		
+		if (Math.abs(entity.getVelocity().dot(push)) > knockback && entity.getVelocity().angle(push) > Math.PI / 3) {
+			push.normalize().add(entity.getVelocity()).multiply(knockback);
+		}
+		GeneralMethods.setVelocity(this, entity, push);
+		
+		if (entity instanceof LivingEntity victim && !isUser) AirWallImpact.track(this, victim, push, 0);
+
+        if (this.damage > 0 && entity instanceof LivingEntity && !entity.equals(this.player) && !this.affectedEntities.contains(entity)) {
+			if (this.source != null) {
+				DamageHandler.damageEntity(entity, this.damage, this.source);
+			} else {
+				DamageHandler.damageEntity(entity, this.damage, this);
+			}
+			
+			this.affectedEntities.add(entity);
+		}
+
+		if (entity.getFireTicks() > 0) {
+			entity.getWorld().playEffect(entity.getLocation(), Effect.EXTINGUISH, 0);
+		}
+
+		entity.setFireTicks(0);
+		breakBreathbendingHold(entity);
+	}
+
+	@Override
+	public void progress() {
+		if (this.player.isDead() || !this.player.isOnline()) {
+			this.remove();
+			return;
+		} else if (GeneralMethods.isRegionProtectedFromBuild(this, this.location)) {
+			this.remove();
+			return;
+		}
+
+		this.speedFactor = Math.clamp(this.speed * (ProjectSevenHavens.time_step / 1000.0), .05, 8);
+		this.ticks++;
+
+		if (this.ticks > MAX_TICKS) {
+			this.remove();
+			return;
+		}
+
+		for (Block nearby : GeneralMethods.getBlocksAroundPoint(this.location, this.radius)) {
+            if (FireAbility.isFire(nearby.getType()) && !RegionProtection.isRegionProtected(this, nearby.getLocation())) {
+                Location cell = nearby.getLocation().add(.5, .5, .5);
+                Vector trace = cell.toVector().subtract(this.location.toVector());
+                if (trace.lengthSquared() < .000001 || cell.getWorld().rayTraceBlocks(this.location, trace, trace.length(),
+                        org.bukkit.FluidCollisionMode.NEVER, true) == null) processBlock(cell);
+            }
+        }
+
+        /*
+		 * If a player presses shift and AirBlasts straight down then the
+		 * AirBlast's location gets messed up and reading the distance returns
+		 * Double.NaN. If we don't remove this instance then the AirBlast will
+		 * never be removed.
+		 */
+		double dist = 0;
+		if (this.location.getWorld().equals(this.origin.getWorld())) {
+			dist = this.location.distance(this.origin);
+		}
+		if (Double.isNaN(dist) || dist > this.range) {
+			this.remove();
+			return;
+		}
+
+		for (final Entity entity : GeneralMethods.getEntitiesAroundPoint(this.location, this.radius)) {
+			if (GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation()) || ((entity instanceof Player) && Commands.invincible.contains(((Player) entity).getName()))) {
+				continue;
+			}
+			if (entity instanceof LivingEntity living && !AirWallImpact.allowed(this, living)) continue;
+            Vector path = entity.getBoundingBox().getCenter().subtract(this.location.toVector());
+            if (path.lengthSquared() > .000001 && this.location.getWorld().rayTraceBlocks(this.location, path,
+                    path.length(), org.bukkit.FluidCollisionMode.NEVER, true) != null) continue;
+            this.affect(entity);
+		}
+
+		this.advanceLocation();
+		return;
+	}
+
+	/**
+	 * Process all blocks that should be modified for the selected location
+	 * @param location The location of the block
+	 * @return False if the ability should be removed
+	 */
+	private boolean processBlock(Location location) {
+		Block testblock = location.getBlock();
+		if (GeneralMethods.isRegionProtectedFromBuild(this, location)) {
+			return false;
+		} else if (FireAbility.isFire(testblock.getType())) {
+			if (TempBlock.isTempBlock(testblock)) {
+				TempBlock.removeBlock(testblock);
+			} else {
+				testblock.setType(Material.AIR);
+			}
+			
+			testblock.getWorld().playEffect(testblock.getLocation(), Effect.EXTINGUISH, 0);
+			return true;
+		} else if (this.affectedLevers.contains(testblock)) {
+			return false;
+		}
+
+		AirMechanisms.activate(this, testblock, affectedLevers, canOpenDoors, canFlickLevers, canPressButtons);
+        if (testblock.getType().toString().contains("CANDLE") || testblock.getType().toString().contains("CAMPFIRE") || testblock.getType() == Material.REDSTONE_WALL_TORCH) {
+			if (testblock.getBlockData() instanceof Lightable) {
+				final Lightable lightable = (Lightable) testblock.getBlockData();
+				if (lightable.isLit()) {
+					lightable.setLit(false);
+					testblock.setBlockData(lightable);
+					testblock.getWorld().playEffect(testblock.getLocation(), Effect.EXTINGUISH, 0);
+				}
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * This method was used for the old collision detection system. Please see
+	 * {@link Collision} for the new system.
+	 */
+	@Deprecated
+	public static boolean removeAirBlastsAroundPoint(final Location location, final double radius) {
+		boolean removed = false;
+		for (final AirBlast airBlast : getAbilities(AirBlast.class)) {
+			final Location airBlastlocation = airBlast.location;
+			if (location.getWorld() == airBlastlocation.getWorld()) {
+				if (location.distanceSquared(airBlastlocation) <= radius * radius) {
+					airBlast.remove();
+				}
+				removed = true;
+			}
+		}
+		return removed;
+	}
+
+	@Override
+	public String getName() {
+		return "AirBlast";
+	}
+
+	@Override
+	public Location getLocation() {
+		return this.location;
+	}
+
+	@Override
+	public long getCooldown() {
+		return this.cooldown;
+	}
+
+	@Override
+	public boolean isSneakAbility() {
+		return true;
+	}
+
+	@Override
+	public boolean isHarmlessAbility() {
+		return false;
+	}
+
+	@Override
+	public double getCollisionRadius() {
+		return this.getRadius();
+	}
+
+	public Location getOrigin() {
+		return this.origin;
+	}
+
+	public void setOrigin(final Location origin) {
+		this.origin = origin;
+	}
+
+	public Vector getDirection() {
+		return this.direction;
+	}
+
+	public void setDirection(final Vector direction) {
+		this.direction = direction;
+	}
+
+	public int getTicks() {
+		return this.ticks;
+	}
+
+	public void setTicks(final int ticks) {
+		this.ticks = ticks;
+	}
+
+	public double getSpeedFactor() {
+		return this.speedFactor;
+	}
+
+	public void setSpeedFactor(final double speedFactor) {
+		this.speedFactor = speedFactor;
+	}
+
+	public double getRange() {
+		return this.range;
+	}
+
+	public void setRange(final double range) {
+		this.range = range;
+	}
+
+	public double getPushFactor() {
+		return this.pushFactor;
+	}
+
+	public void setPushFactor(final double pushFactor) {
+		this.pushFactor = pushFactor;
+	}
+
+	public double getPushFactorForOthers() {
+		return this.pushFactorForOthers;
+	}
+
+	public void setPushFactorForOthers(final double pushFactorForOthers) {
+		this.pushFactorForOthers = pushFactorForOthers;
+	}
+
+	public double getDamage() {
+		return this.damage;
+	}
+
+	public void setDamage(final double damage) {
+		this.damage = damage;
+	}
+
+	public double getSpeed() {
+		return this.speed;
+	}
+
+	public void setSpeed(final double speed) {
+		this.speed = speed;
+	}
+
+	public double getRadius() {
+		return this.radius;
+	}
+
+	public void setRadius(final double radius) {
+		this.radius = radius;
+	}
+
+	public boolean isCanFlickLevers() {
+		return this.canFlickLevers;
+	}
+
+	public void setCanFlickLevers(final boolean canFlickLevers) {
+		this.canFlickLevers = canFlickLevers;
+	}
+
+	public boolean isCanOpenDoors() {
+		return this.canOpenDoors;
+	}
+
+	public void setCanOpenDoors(final boolean canOpenDoors) {
+		this.canOpenDoors = canOpenDoors;
+	}
+
+	public boolean isCanPressButtons() {
+		return this.canPressButtons;
+	}
+
+	public void setCanPressButtons(final boolean canPressButtons) {
+		this.canPressButtons = canPressButtons;
+	}
+
+	public boolean isCanCoolLava() {
+		return this.canCoolLava;
+	}
+
+	public void setCanCoolLava(final boolean canCoolLava) {
+		this.canCoolLava = canCoolLava;
+	}
+
+	public boolean isFromOtherOrigin() {
+		return this.isFromOtherOrigin;
+	}
+
+	public void setFromOtherOrigin(final boolean isFromOtherOrigin) {
+		this.isFromOtherOrigin = isFromOtherOrigin;
+	}
+
+	public boolean isShowParticles() {
+		return this.showParticles;
+	}
+
+	public void setShowParticles(final boolean showParticles) {
+		this.showParticles = showParticles;
+	}
+
+	public AirBurst getSource() {
+		return this.source;
+	}
+
+	public void setSource(final AirBurst source) {
+		this.source = source;
+	}
+
+	public ArrayList<Block> getAffectedLevers() {
+		return this.affectedLevers;
+	}
+
+	public ArrayList<Entity> getAffectedEntities() {
+		return this.affectedEntities;
+	}
+
+	public void setLocation(final Location location) {
+		this.location = location;
+	}
+
+	public void setCooldown(final long cooldown) {
+		this.cooldown = cooldown;
+	}
+
+	public int getParticles() {
+		return this.particles;
+	}
+
+	public void setParticles(final int particles) {
+		this.particles = particles;
+	}
+
+	public static int getSelectParticles() {
+		return getConfig().getInt("Abilities.Air.AirBlast.SelectParticles");
+	}
+
+	public static double getSelectRange() {
+		return Math.clamp(getConfig().getDouble("Abilities.Air.AirBlast.SelectRange"), .5, 64);
+	}
+
+}

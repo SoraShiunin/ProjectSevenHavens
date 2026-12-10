@@ -1,0 +1,21 @@
+# Exact prior stock defaults from a clean generation by ProjectKorra-modules.jar.
+# Archive SHA-256: C5B128FDA350729F19EBCF1E6A6AE96E7CD355F099486622B1B9F6F59CD077E0
+# Baseline applies only to avatarstate.yml.
+
+AvatarState:
+  Cooldown: 7200000
+  Duration: 480000
+  GlowEnabled: false
+  PlaySound: true
+  ShowParticles: true
+  Sound:
+    Pitch: 1.5
+    Sound: block.beacon.activate
+    Volume: 1
+LowHealth:
+  Enabled: true
+PotionEffects:
+  Fire_Resistance: 3
+  Regeneration: 4
+  Resistance: 3
+  Speed: 3

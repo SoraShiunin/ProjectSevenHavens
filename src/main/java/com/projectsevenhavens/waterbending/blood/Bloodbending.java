@@ -1,0 +1,495 @@
+package com.projectsevenhavens.waterbending.blood;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+
+import com.projectsevenhavens.Element;
+import com.projectsevenhavens.attribute.markers.DayNightFactor;
+import com.projectsevenhavens.configuration.ConfigManager;
+import com.projectsevenhavens.region.RegionProtection;
+import com.projectsevenhavens.util.ChatUtil;
+import org.bukkit.Location;
+import org.bukkit.entity.ArmorStand;
+import org.bukkit.entity.Creature;
+import org.bukkit.entity.Entity;
+import org.bukkit.entity.EntityType;
+import org.bukkit.entity.LivingEntity;
+import org.bukkit.entity.Player;
+import org.bukkit.potion.PotionEffect;
+import org.bukkit.potion.PotionEffectType;
+import org.bukkit.util.Vector;
+
+import com.projectsevenhavens.BendingPlayer;
+import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.ability.AirAbility;
+import com.projectsevenhavens.ability.BloodAbility;
+import com.projectsevenhavens.attribute.Attribute;
+import com.projectsevenhavens.object.HorizontalVelocityTracker;
+import com.projectsevenhavens.util.DamageHandler;
+import com.projectsevenhavens.util.TempPotionEffect;
+
+public class Bloodbending extends BloodAbility {
+
+	private static final Map<Entity, Player> TARGETED_ENTITIES = new ConcurrentHashMap<Entity, Player>();
+	private static final Set<EntityType> BLOODLESS_ENTITIES = bloodless();
+
+	private boolean canOnlyBeUsedAtNight;
+	@Attribute("CanBeUsedOnUndeadMobs")
+	private boolean canBeUsedOnUndeadMobs;
+	private boolean onlyUsableDuringMoon;
+	@Attribute("CanBloodbendOtherBloodbenders")
+	private boolean canBloodbendOtherBloodbenders;
+	@Attribute(Attribute.RANGE) @DayNightFactor
+	private double range;
+	@Attribute(Attribute.DURATION) @DayNightFactor
+	private long duration;
+	@Attribute(Attribute.COOLDOWN) @DayNightFactor(invert = true)
+	private long cooldown;
+	@Attribute(Attribute.KNOCKBACK) @DayNightFactor
+	private double knockback;
+	private Entity target;
+	private Vector vector;
+	private final java.util.Map<Entity, Vector> movement = new java.util.HashMap<>();
+	private String actionBarMessage;
+
+	public Bloodbending(final Player player) {
+		super(player);
+
+		final Bloodbending ability = getAbility(player, Bloodbending.class);
+		if (ability != null) {
+			ability.remove();
+			return;
+		}
+
+		this.canOnlyBeUsedAtNight = getConfig().getBoolean("Abilities.Water.Bloodbending.CanOnlyBeUsedAtNight");
+		this.canBeUsedOnUndeadMobs = getConfig().getBoolean("Abilities.Water.Bloodbending.CanBeUsedOnUndeadMobs");
+		this.onlyUsableDuringMoon = getConfig().getBoolean("Abilities.Water.Bloodbending.CanOnlyBeUsedDuringFullMoon");
+		this.canBloodbendOtherBloodbenders = getConfig().getBoolean("Abilities.Water.Bloodbending.CanBloodbendOtherBloodbenders");
+		this.range = getConfig().getDouble("Abilities.Water.Bloodbending.Range");
+		this.duration = getConfig().getInt("Abilities.Water.Bloodbending.Duration");
+		this.cooldown = getConfig().getLong("Abilities.Water.Bloodbending.Cooldown");
+		this.knockback = getConfig().getDouble("Abilities.Water.Bloodbending.Knockback");
+		this.actionBarMessage = ChatUtil.color(ConfigManager.languageConfig.get().getString("Abilities.Water.Bloodbending.ActionBarMessage", "* Bloodbent *"));
+		this.vector = new Vector(0, 0, 0);
+
+		if (this.canOnlyBeUsedAtNight && !isNight(player.getWorld()) && !this.bPlayer.canBloodbendAtAnytime()) {
+			return;
+		} else if (this.onlyUsableDuringMoon && !isFullMoon(player.getWorld()) && !this.bPlayer.canBloodbendAtAnytime()) {
+			return;
+		} else if (!this.bPlayer.canBend(this) && !this.bPlayer.isAvatarState()) {
+			return;
+		}
+
+		this.recalculateAttributes(); //We call this so the range is updated based on the modifiers
+
+		if (this.bPlayer.isAvatarState()) {
+			for (final Entity entity : GeneralMethods.getEntitiesAroundPoint(player.getLocation(), this.range)) {
+				if (entity instanceof LivingEntity) {
+					if (entity == player || TARGETED_ENTITIES.containsKey(entity) || RegionProtection.isRegionProtected(this, entity.getLocation()) || BLOODLESS_ENTITIES.contains(entity.getType())) {
+						continue;
+					}
+					if (entity instanceof Player) {
+						final Player enemyPlayer = (Player) entity;
+						final BendingPlayer enemyBPlayer = BendingPlayer.getBendingPlayer(enemyPlayer);
+						if (enemyBPlayer == null || RegionProtection.isRegionProtected(this, entity.getLocation()) || enemyBPlayer.isAvatarState() || entity.getEntityId() == player.getEntityId() || enemyBPlayer.canBendIgnoreBindsCooldowns(this)) {
+							continue;
+						}
+					}
+					DamageHandler.damageEntity(entity, 0, this);
+					AirAbility.breakBreathbendingHold(entity);
+					TARGETED_ENTITIES.put(entity, player);
+					this.target = entity;
+				}
+			}
+		}
+		this.start();
+	}
+
+	@Override
+	public double applyModifiers(double value) {
+		return canOnlyBeUsedAtNight ? value : super.applyModifiers(value);
+	}
+
+	@Override
+	public long applyInverseModifiers(long value) {
+		return canOnlyBeUsedAtNight ? value : super.applyInverseModifiers(value);
+	}
+
+	public static void launch(final Player player) {
+		final Bloodbending bloodbending = getAbility(player, Bloodbending.class);
+		if (bloodbending != null) {
+			Location eye = player.getEyeLocation();
+            var hit = eye.getWorld().rayTraceEntities(eye, eye.getDirection(), Math.clamp(bloodbending.range, 0, 64),
+                    .45, entity -> bloodbending.eligible(entity) && !TARGETED_ENTITIES.containsKey(entity));
+            Entity aimed = hit == null ? null : hit.getHitEntity();
+			if (aimed instanceof LivingEntity && !TARGETED_ENTITIES.containsKey(aimed) && !bloodbending.bPlayer.isAvatarState()) {
+				bloodbending.addTarget(aimed);
+			} else {
+				bloodbending.launch();
+			}
+		}
+	}
+
+	private boolean eligible(Entity entity) {
+		if (!(entity instanceof LivingEntity) || entity == player || entity instanceof ArmorStand
+				|| BLOODLESS_ENTITIES.contains(entity.getType()) || entity.isDead() || !entity.isValid()
+				|| entity.getWorld() != player.getWorld() || RegionProtection.isRegionProtected(this, entity.getLocation())
+				|| (!canBeUsedOnUndeadMobs && GeneralMethods.isUndead(entity))) return false;
+		if (entity instanceof Player other) {
+			BendingPlayer bp = BendingPlayer.getBendingPlayer(other);
+			var team = player.getScoreboard().getEntryTeam(player.getName());
+            return player.getWorld().getPVP() && (team == null || !team.hasEntry(other.getName()))
+                    && !com.projectsevenhavens.command.Commands.invincible.contains(other.getName())
+                    && bp != null && bp.canBeBloodbent() && !bp.isAvatarState()
+					&& (canBloodbendOtherBloodbenders || !bp.canBloodbend() && !bp.canBloodbendAtAnytime());
+		}
+		return true;
+	}
+
+	private void addTarget(Entity entity) {
+		if (!player.isSneaking() || !bPlayer.canBendIgnoreCooldowns(this) || !eligible(entity) || !player.hasLineOfSight(entity)
+				|| player.getLocation().distanceSquared(entity.getLocation()) > range * range
+                || TARGETED_ENTITIES.containsKey(entity) || TARGETED_ENTITIES.values().stream().filter(player::equals).count()
+						>= Math.clamp(getConfig().getInt("Abilities.Water.Bloodbending.MaxTargets", 8), 1, 8)) return;
+		if (!com.projectsevenhavens.ability.util.Stamina.spendForAction(this, "AddTarget")) return;
+		HorizontalVelocityTracker.remove(entity);
+		TARGETED_ENTITIES.put(entity, player);
+		this.target = entity;
+		AirAbility.breakBreathbendingHold(entity);
+	}
+
+	private void launch() {
+		final Location location = this.player.getLocation();
+		for (final Entity entity : TARGETED_ENTITIES.keySet()) {
+			if (TARGETED_ENTITIES.get(entity) != player || !eligible(entity)) continue;
+			final Location target = entity.getLocation().clone();
+			Vector vector = new Vector(0, 0, 0);
+			if (location.getWorld().equals(target.getWorld())) {
+				vector = GeneralMethods.getDirection(location, GeneralMethods.getTargetedLocation(this.player, location.distance(target)));
+			}
+			vector.normalize();
+			GeneralMethods.setVelocity(this, entity, vector.multiply(this.knockback));
+			new HorizontalVelocityTracker(entity, this.player, 200, this);
+		}
+		this.remove();
+	}
+
+	@Override
+	public void progress() {
+		final PotionEffect effect = new PotionEffect(PotionEffectType.SLOWNESS, 60, 1);
+
+		if (!this.player.isSneaking()) {
+			this.remove();
+			return;
+		} else if (this.duration > 0 && System.currentTimeMillis() - this.getStartTime() > this.duration) {
+			this.remove();
+			return;
+		}
+
+		if (!this.canBeUsedOnUndeadMobs) {
+			for (final Entity entity : TARGETED_ENTITIES.keySet()) {
+				if (TARGETED_ENTITIES.get(entity) == player && GeneralMethods.isUndead(entity)) {
+					TARGETED_ENTITIES.remove(entity);
+				}
+			}
+		}
+
+		if (this.onlyUsableDuringMoon && !isFullMoon(this.player.getWorld()) && !this.bPlayer.canBloodbendAtAnytime()) {
+			this.remove();
+			return;
+		} else if (this.canOnlyBeUsedAtNight && !isNight(this.player.getWorld()) && !this.bPlayer.canBloodbendAtAnytime()) {
+			this.remove();
+			return;
+		} else if (!this.bPlayer.canBendIgnoreCooldowns(this)) {
+			this.remove();
+			return;
+		}
+
+		if (this.bPlayer.isAvatarState()) {
+			final ArrayList<Entity> entities = new ArrayList<>();
+
+			for (final Entity entity : GeneralMethods.getEntitiesAroundPoint(this.player.getLocation(), this.range)) {
+				if (RegionProtection.isRegionProtected(this, entity.getLocation())) {
+					continue;
+				} else if (!(entity instanceof LivingEntity)) {
+					continue;
+				} else if (entity instanceof Player) {
+					final BendingPlayer targetBPlayer = BendingPlayer.getBendingPlayer((Player) entity);
+					if (targetBPlayer != null) {
+						if (!targetBPlayer.canBeBloodbent() || entity.getEntityId() == this.player.getEntityId() || targetBPlayer.isAvatarState()) {
+							continue;
+						}
+					}
+				}
+
+				if (BLOODLESS_ENTITIES.contains(entity.getType()) || TARGETED_ENTITIES.containsKey(entity) && TARGETED_ENTITIES.get(entity) != player) continue;
+				entities.add(entity);
+				if (!TARGETED_ENTITIES.containsKey(entity) && !BLOODLESS_ENTITIES.contains(entity.getType())) {
+					DamageHandler.damageEntity(entity, 0, this);
+					TARGETED_ENTITIES.put(entity, this.player);
+				}
+
+				if (this.player.getWorld() != entity.getLocation().getWorld()) {
+					TARGETED_ENTITIES.remove(entity);
+					continue;
+				}
+                GeneralMethods.setVelocity(this, entity, this.vector);
+                new TempPotionEffect((LivingEntity) entity, effect);
+                entity.setFallDistance(0);
+                if (entity instanceof Creature) {
+                    ((Creature) entity).setTarget(null);
+                }
+                if (entity instanceof Player) {
+                    ChatUtil.sendActionBar(Element.BLOOD.getColor() + this.actionBarMessage, (Player) entity);
+                }
+                AirAbility.breakBreathbendingHold(entity);
+            }
+
+			for (final Entity entity : TARGETED_ENTITIES.keySet()) {
+				if (!entities.contains(entity) && TARGETED_ENTITIES.get(entity) == this.player) {
+					TARGETED_ENTITIES.remove(entity);
+				}
+			}
+		} else {
+			var group = new ArrayList<Entity>();
+            for (Entity entity : TARGETED_ENTITIES.keySet()) {
+                if (TARGETED_ENTITIES.get(entity) != player) continue;
+                if (!eligible(entity) || player.getLocation().distanceSquared(entity.getLocation()) > range * range) {
+                    TARGETED_ENTITIES.remove(entity);
+                    movement.remove(entity);
+                    continue;
+                }
+                group.add(entity);
+            }
+            if (group.isEmpty()) return;
+            group.sort(java.util.Comparator.comparing(Entity::getUniqueId));
+            double spacing = group.stream().mapToDouble(entity -> entity.getWidth() + .25).reduce(1.25, Math::max);
+            Vector aim = player.getEyeLocation().getDirection();
+            var offsets = formation(group.size(), spacing, aim);
+            double spread = offsets.stream().mapToDouble(Vector::length).max().orElse(0);
+            double distance = Math.min(6, Math.max(1, range - spread - 1.7));
+            Location center = player.getEyeLocation();
+            for (double step = .2; step <= distance; step += .2) {
+                Location next = player.getEyeLocation().add(aim.clone().multiply(step));
+                if (!next.getBlock().isPassable() || RegionProtection.isRegionProtected(this, next)) break;
+                center = next;
+            }
+            for (int i = 0; i < group.size(); i++) {
+                Entity entity = group.get(i);
+                Location desired = center.clone().add(offsets.get(i));
+                if (RegionProtection.isRegionProtected(this, desired)) {
+                    TARGETED_ENTITIES.remove(entity);
+                    movement.remove(entity);
+                    continue;
+                }
+                Vector delta = desired.toVector().subtract(entity.getLocation().toVector());
+                double error = delta.length();
+                vector = error > .12 ? delta.multiply(Math.min(.5, error * .35) / error) : new Vector();
+                if (entity.hasGravity()) vector.setY(vector.getY() + .0784);
+                movement.put(entity, vector.clone());
+                GeneralMethods.setVelocity(this, entity, vector);
+                new TempPotionEffect((LivingEntity) entity, effect);
+                entity.setFallDistance(0);
+                if (entity instanceof Creature creature) creature.setTarget(null);
+                if (entity instanceof Player held) ChatUtil.sendActionBar(Element.BLOOD.getColor() + actionBarMessage, held);
+                AirAbility.breakBreathbendingHold(entity);
+            }
+		}
+	}
+	
+    @Override
+    public boolean consumesSustainedStamina() {
+        return TARGETED_ENTITIES.containsValue(player);
+    }
+
+    private static List<Vector> formation(int count, double spacing, Vector aim) {
+        int columns = (int) Math.ceil(Math.sqrt(count));
+        int rows = count / columns;
+        int remaining = count % columns;
+        double meanColumn = (rows * columns * (columns - 1) / 2d + remaining * (remaining - 1) / 2d) / count;
+        double meanRow = (columns * rows * (rows - 1) / 2d + rows * remaining) / count;
+        Vector forward = aim.clone().setY(0);
+        if (forward.lengthSquared() < 1e-8) forward.setZ(1);
+        forward.normalize();
+        Vector side = new Vector(forward.getZ(), 0, -forward.getX());
+        var offsets = new ArrayList<Vector>(count);
+        for (int index = 0; index < count; index++) {
+            offsets.add(side.clone().multiply((index % columns - meanColumn) * spacing)
+                    .add(forward.clone().multiply((index / columns - meanRow) * spacing)));
+        }
+        return offsets;
+    }
+
+	private static void loadFromConfig(Set<EntityType> set) {
+		for (String s : getConfig().getStringList("Abilities.Water.Bloodbending.Bloodless")) {
+			try {
+				EntityType type = EntityType.valueOf(s);
+				if (type != null) {
+					set.add(type);
+				}
+			} catch (Exception e) {
+				e.printStackTrace();
+			}
+		}
+	}
+	
+	private static Set<EntityType> bloodless() {
+		Set<EntityType> set = new HashSet<>();
+		loadFromConfig(set);
+		return set;
+	}
+	
+	public static void loadBloodlessFromConfig() {
+		BLOODLESS_ENTITIES.clear();
+		loadFromConfig(BLOODLESS_ENTITIES);
+	}
+
+	@Override
+	public void remove() {
+		if (isStarted() && target != null) bPlayer.addCooldown(this);
+		for (final Entity e : TARGETED_ENTITIES.keySet()) {
+			if (TARGETED_ENTITIES.get(e) == this.player) {
+				TARGETED_ENTITIES.remove(e);
+			}
+		}
+
+		super.remove();
+	}
+
+	public static boolean isBloodbent(final Entity entity) {
+		return entity != null && TARGETED_ENTITIES.containsKey(entity);
+	}
+
+	public static Location getBloodbendingLocation(final Entity entity) {
+		return entity != null ? TARGETED_ENTITIES.get(entity).getLocation() : null;
+	}
+
+	public static Vector getBloodbendingVector(final Entity entity) {
+		if (!TARGETED_ENTITIES.containsKey(entity)) {
+			return null;
+		}
+
+		final Bloodbending bb = getAbility(TARGETED_ENTITIES.get(entity), Bloodbending.class);
+		return bb == null ? null : bb.movement.getOrDefault(entity, bb.vector);
+	}
+
+	public static BendingPlayer getBloodbender(final Entity entity) {
+		if (!TARGETED_ENTITIES.containsKey(entity)) {
+			return null;
+		}
+
+		final Bloodbending bb = getAbility(TARGETED_ENTITIES.get(entity), Bloodbending.class);
+		return bb.getBendingPlayer();
+	}
+	
+	public static Iterable<EntityType> getBloodlessEntities() {
+		return BLOODLESS_ENTITIES;
+	}
+
+	@Override
+	public String getName() {
+		return "Bloodbending";
+	}
+
+	@Override
+	public Location getLocation() {
+		if (this.target != null) {
+			return this.target.getLocation();
+		}
+		return this.player != null ? this.player.getLocation() : null;
+	}
+
+	@Override
+	public long getCooldown() {
+		return this.cooldown;
+	}
+
+	@Override
+	public boolean isSneakAbility() {
+		return true;
+	}
+
+	@Override
+	public boolean isHarmlessAbility() {
+		return false;
+	}
+
+	@Override
+	public List<Location> getLocations() {
+		// for collision purposes we only care about the player's location.
+		final ArrayList<Location> locations = new ArrayList<>();
+		if (this.player != null) {
+			locations.add(this.player.getLocation());
+		}
+		return locations;
+	}
+
+	public boolean isCanOnlyBeUsedAtNight() {
+		return this.canOnlyBeUsedAtNight;
+	}
+
+	public void setCanOnlyBeUsedAtNight(final boolean canOnlyBeUsedAtNight) {
+		this.canOnlyBeUsedAtNight = canOnlyBeUsedAtNight;
+	}
+
+	public boolean isCanBeUsedOnUndeadMobs() {
+		return this.canBeUsedOnUndeadMobs;
+	}
+
+	public void setCanBeUsedOnUndeadMobs(final boolean canBeUsedOnUndeadMobs) {
+		this.canBeUsedOnUndeadMobs = canBeUsedOnUndeadMobs;
+	}
+
+	public boolean isOnlyUsableDuringMoon() {
+		return this.onlyUsableDuringMoon;
+	}
+
+	public void setOnlyUsableDuringMoon(final boolean onlyUsableDuringMoon) {
+		this.onlyUsableDuringMoon = onlyUsableDuringMoon;
+	}
+
+	public boolean isCanBloodbendOtherBloodbenders() {
+		return this.canBloodbendOtherBloodbenders;
+	}
+
+	public void setCanBloodbendOtherBloodbenders(final boolean canBloodbendOtherBloodbenders) {
+		this.canBloodbendOtherBloodbenders = canBloodbendOtherBloodbenders;
+	}
+
+	public double getRange() {
+		return this.range;
+	}
+
+	public void setRange(final double range) {
+		this.range = range;
+	}
+
+	public long getDuration() {
+		return this.duration;
+	}
+
+	public void setDuration(final long duration) {
+		this.duration = duration;
+	}
+
+	public double getKnockback() {
+		return this.knockback;
+	}
+
+	public void setKnockback(final double knockback) {
+		this.knockback = knockback;
+	}
+
+	public Entity getTarget() {
+		return this.target;
+	}
+
+	public void setCooldown(final long cooldown) {
+		this.cooldown = cooldown;
+	}
+
+}

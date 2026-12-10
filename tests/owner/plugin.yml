@@ -1,0 +1,5 @@
+name: OwnerSettingsRegressionHarness
+main: checks.OwnerSettingsCheck
+version: 1
+api-version: 1.21.11
+depend: [ProjectSevenHavens]

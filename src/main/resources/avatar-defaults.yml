@@ -1,0 +1,18 @@
+# Reference defaults for the existing ability in avatarstate.yml.
+AvatarState.Cooldown: 7200000
+AvatarState.Duration: 480000
+AvatarState.ScaleCooldownByDuration: false
+AvatarState.ReferenceAttributeScaling: true
+AvatarState.PlaySound: true
+AvatarState.ShowParticles: true
+AvatarState.GlowEnabled: false
+AvatarState.Sound.Sound: 'block.beacon.activate'
+AvatarState.Sound.Volume: 1.0
+AvatarState.Sound.Pitch: 1.5
+
+# These legacy options remain configurable. The reference AvatarState is a manual toggle.
+LowHealth.Enabled: false
+PotionEffects.Regeneration: 0
+PotionEffects.Speed: 0
+PotionEffects.Resistance: 0
+PotionEffects.Fire_Resistance: 0

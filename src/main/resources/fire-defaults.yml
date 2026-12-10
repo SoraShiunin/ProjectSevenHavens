@@ -1,0 +1,199 @@
+# Existing ProjectKorra fire abilities, using their native configuration units.
+Abilities.Fire.Blaze.Enabled: true
+Abilities.Fire.Blaze.Arc: 16
+Abilities.Fire.Blaze.ArcStep: 2.0
+Abilities.Fire.Blaze.FireDuration: 400
+Abilities.Fire.Blaze.Range: 11.0
+Abilities.Fire.Blaze.Speed: 50
+Abilities.Fire.Blaze.Cooldown: 500
+Abilities.Fire.Blaze.Ring.Range: 7.0
+Abilities.Fire.Blaze.Ring.Angle: 10.0
+Abilities.Fire.Blaze.Ring.Cooldown: 500
+
+Abilities.Fire.Combustion.Enabled: true
+Abilities.Fire.Combustion.Cooldown: 2000
+Abilities.Fire.Combustion.MinimumCharge: 10
+Abilities.Fire.Combustion.MaximumCharge: 50
+Abilities.Fire.Combustion.ClassicTargeting: true
+Abilities.Fire.Combustion.MinimumAimRange: 30.0
+Abilities.Fire.Combustion.CurveDelay: 1
+Abilities.Fire.Combustion.SteeringDuration: 18
+Abilities.Fire.Combustion.MaximumTurn: 0.05
+Abilities.Fire.Combustion.MisfireDamage: 8.5
+Abilities.Fire.Combustion.ForfeitCooldown: 15000
+Abilities.Fire.Combustion.Range: 50.0
+Abilities.Fire.Combustion.Speed: 50.0
+Abilities.Fire.Combustion.Radius: 4.0
+Abilities.Fire.Combustion.Damage: 8.5
+Abilities.Fire.Combustion.WaterDamage: 3.0
+Abilities.Fire.Combustion.WaterExtraRadius: 3.5
+Abilities.Fire.Combustion.FireDuration: 80
+Abilities.Fire.Combustion.Push: 0.0
+Abilities.Fire.Combustion.BreakBlocks: true
+Abilities.Fire.Combustion.ExplosivePower: 1.0
+Abilities.Fire.Combustion.RingSize: 1.45
+Abilities.Fire.Combustion.ExplodeOnClick: false
+Abilities.Fire.Combustion.WaterParticles: true
+Abilities.Fire.Combustion.Debris: true
+Abilities.Fire.Combustion.RevertTicks: 400
+
+Abilities.Fire.FireBlast.Enabled: true
+Abilities.Fire.FireBlast.Range: 20.0
+Abilities.Fire.FireBlast.Speed: 20.0
+Abilities.Fire.FireBlast.CollisionRadius: 0.8
+Abilities.Fire.FireBlast.Damage: 3.0
+Abilities.Fire.FireBlast.Knockback: 0.3
+Abilities.Fire.FireBlast.FireTicks: 1.0
+Abilities.Fire.FireBlast.FlameParticleRadius: 0.175
+Abilities.Fire.FireBlast.FurnaceHeatTicks: 800
+Abilities.Fire.FireBlast.Cooldown: 500
+Abilities.Fire.FireBlast.Charged.ChargeTime: 1000
+Abilities.Fire.FireBlast.Charged.Range: 45.0
+Abilities.Fire.FireBlast.Charged.CollisionRadius: 1.0
+Abilities.Fire.FireBlast.Charged.Speed: 2.0
+Abilities.Fire.FireBlast.Charged.Cooldown: 50
+Abilities.Fire.FireBlast.Charged.FireTicks: 5.0
+Abilities.Fire.FireBlast.Charged.DamageRadius: 3.0
+Abilities.Fire.FireBlast.Charged.MinimumDamage: 2.0
+Abilities.Fire.FireBlast.Charged.MaximumDamage: 4.0
+Abilities.Fire.FireBlast.Charged.DamageBlocks: false
+
+Abilities.Fire.FireBurst.Enabled: true
+Abilities.Fire.FireBurst.ChargeTime: 1100
+Abilities.Fire.FireBurst.Damage: 7.0
+Abilities.Fire.FireBurst.Range: 8.0
+Abilities.Fire.FireBurst.Speed: 20.0
+Abilities.Fire.FireBurst.CollisionRadius: 0.8
+Abilities.Fire.FireBurst.Knockback: 0.3
+Abilities.Fire.FireBurst.FireTicks: 1.0
+Abilities.Fire.FireBurst.FlameParticleRadius: 0.175
+Abilities.Fire.FireBurst.AnglePhi: 10.0
+Abilities.Fire.FireBurst.AngleTheta: 10.0
+Abilities.Fire.FireBurst.ParticlesPercentage: 5.0
+Abilities.Fire.FireBurst.Ignite: true
+Abilities.Fire.FireBurst.FurnaceHeatTicks: 800
+Abilities.Fire.FireBurst.Cooldown: 5000
+
+Abilities.Fire.FireJet.Enabled: true
+Abilities.Fire.FireJet.Speed: 0.5
+Abilities.Fire.FireJet.Duration: 1200
+Abilities.Fire.FireJet.ShowGliding: false
+Abilities.Fire.FireJet.Cooldown: 0
+
+Abilities.Fire.FireKick.Enabled: true
+Abilities.Fire.FireKick.Range: 6.0
+Abilities.Fire.FireKick.Speed: 2.0
+Abilities.Fire.FireKick.Damage: 4.0
+Abilities.Fire.FireKick.Cooldown: 1000
+Abilities.Fire.FireKick.Combination: ["FireBlast:LEFT_CLICK", "FireBlast:LEFT_CLICK", "FireBlast:SNEAK_DOWN", "FireBlast:LEFT_CLICK"]
+
+Abilities.Fire.FireManipulation.Enabled: true
+Abilities.Fire.FireManipulation.Stream.Range: 50.0
+Abilities.Fire.FireManipulation.Stream.Damage: 3.0
+Abilities.Fire.FireManipulation.Stream.Speed: 0.5
+Abilities.Fire.FireManipulation.Stream.Particles: 50
+Abilities.Fire.FireManipulation.Stream.Cooldown: 3000
+Abilities.Fire.FireManipulation.Shield.Range: 5.0
+Abilities.Fire.FireManipulation.Shield.Damage: 1.0
+Abilities.Fire.FireManipulation.Shield.Particles: 3
+Abilities.Fire.FireManipulation.Shield.MaxDuration: 10000
+Abilities.Fire.FireManipulation.Shield.Cooldown: 2000
+Abilities.Fire.FireManipulation.Shield.MinimumDamageTicks: 20
+Abilities.Fire.FireManipulation.Shield.FormTicks: 30
+
+Abilities.Fire.FireShield.Enabled: true
+Abilities.Fire.FireShield.Disc.Radius: 2.0
+Abilities.Fire.FireShield.Disc.Duration: 1000
+Abilities.Fire.FireShield.Disc.FireTicks: 2.0
+Abilities.Fire.FireShield.Disc.Cooldown: 500
+Abilities.Fire.FireShield.Shield.Radius: 3.0
+Abilities.Fire.FireShield.Shield.Duration: 1000
+Abilities.Fire.FireShield.Shield.FireTicks: 2.0
+Abilities.Fire.FireShield.Shield.Cooldown: 500
+
+Abilities.Fire.FireSpin.Enabled: true
+Abilities.Fire.FireSpin.Range: 6.0
+Abilities.Fire.FireSpin.Speed: 0.6
+Abilities.Fire.FireSpin.Damage: 4.0
+Abilities.Fire.FireSpin.Knockback: 1.5
+Abilities.Fire.FireSpin.Cooldown: 1800
+Abilities.Fire.FireSpin.Combination: ["FireBlast:LEFT_CLICK", "FireBlast:LEFT_CLICK", "FireShield:LEFT_CLICK", "FireShield:SNEAK_DOWN", "FireShield:SNEAK_UP"]
+
+Abilities.Fire.FireWheel.Enabled: true
+Abilities.Fire.FireWheel.Range: 30.0
+Abilities.Fire.FireWheel.Height: 2
+Abilities.Fire.FireWheel.Speed: 0.6
+Abilities.Fire.FireWheel.Damage: 6.0
+Abilities.Fire.FireWheel.FireTicks: 6.0
+Abilities.Fire.FireWheel.Cooldown: 1000
+Abilities.Fire.FireWheel.Combination: ["FireShield:SNEAK_DOWN", "FireShield:RIGHT_CLICK", "FireShield:RIGHT_CLICK", "Blaze:SNEAK_UP"]
+
+Abilities.Fire.HeatControl.Enabled: true
+Abilities.Fire.HeatControl.Cook.Interval: 1000
+Abilities.Fire.HeatControl.Extinguish.Radius: 6.0
+Abilities.Fire.HeatControl.Extinguish.Cooldown: 500
+Abilities.Fire.HeatControl.Melt.Range: 2.0
+Abilities.Fire.HeatControl.Melt.Radius: 2.0
+Abilities.Fire.HeatControl.Melt.RevertTime: 300000
+Abilities.Fire.HeatControl.Solidify.Range: 3.0
+Abilities.Fire.HeatControl.Solidify.MaxRadius: 3.0
+Abilities.Fire.HeatControl.Solidify.Revert: true
+Abilities.Fire.HeatControl.Solidify.RevertTime: 12000
+
+Abilities.Fire.Illumination.Enabled: true
+Abilities.Fire.Illumination.Passive: false
+Abilities.Fire.Illumination.Duration: 120000
+Abilities.Fire.Illumination.Cooldown: 500
+Abilities.Fire.Illumination.LightThreshold: 12
+Abilities.Fire.Illumination.LightLevel: 15
+
+Abilities.Fire.JetBlast.Enabled: true
+Abilities.Fire.JetBlast.Speed: 1.2
+Abilities.Fire.JetBlast.Duration: 5000
+Abilities.Fire.JetBlast.Cooldown: 0
+Abilities.Fire.JetBlast.Combination: ["FireJet:SNEAK_DOWN", "FireJet:SNEAK_UP", "FireJet:SNEAK_DOWN", "FireJet:SNEAK_UP", "FireShield:SNEAK_DOWN", "FireShield:SNEAK_UP", "FireJet:LEFT_CLICK"]
+
+Abilities.Fire.JetBlaze.Enabled: true
+Abilities.Fire.JetBlaze.Speed: 1.1
+Abilities.Fire.JetBlaze.Duration: 5000
+Abilities.Fire.JetBlaze.Damage: 3.0
+Abilities.Fire.JetBlaze.FireTicks: 2.5
+Abilities.Fire.JetBlaze.Cooldown: 0
+Abilities.Fire.JetBlaze.Combination: ["FireJet:SNEAK_DOWN", "FireJet:SNEAK_UP", "FireJet:SNEAK_DOWN", "FireJet:SNEAK_UP", "Blaze:SNEAK_DOWN", "Blaze:SNEAK_UP", "FireJet:LEFT_CLICK"]
+
+Abilities.Fire.Lightning.Enabled: true
+Abilities.Fire.Lightning.ChargeTime: 1900
+Abilities.Fire.Lightning.Range: 25.0
+Abilities.Fire.Lightning.MaxArcAngle: 2.0
+Abilities.Fire.Lightning.SubArcChance: 0.02
+Abilities.Fire.Lightning.ChainArcChance: 1.0
+Abilities.Fire.Lightning.WaterArcs: 7
+Abilities.Fire.Lightning.WaterArcRange: 7.0
+Abilities.Fire.Lightning.MaxCopperArcs: 4
+Abilities.Fire.Lightning.TransformMobs: true
+Abilities.Fire.Lightning.AllowOnFireJet: true
+Abilities.Fire.Lightning.Damage: 10.0
+Abilities.Fire.Lightning.StunDuration: 20.0
+Abilities.Fire.Lightning.StunChance: 1.0
+Abilities.Fire.Lightning.SelfHitWater: true
+Abilities.Fire.Lightning.SelfHitClose: true
+Abilities.Fire.Lightning.ChargeCreeper: true
+Abilities.Fire.Lightning.ChainLightningRods: true
+Abilities.Fire.Lightning.ArcOnIce: true
+Abilities.Fire.Lightning.ArcOnCopper: true
+Abilities.Fire.Lightning.ChainArcRange: 4.0
+Abilities.Fire.Lightning.MaxChainArcs: 5
+Abilities.Fire.Lightning.ConductivityRange: 12.0
+Abilities.Fire.Lightning.Cooldown: 7000
+
+Abilities.Fire.WallOfFire.Enabled: true
+Abilities.Fire.WallOfFire.Range: 2.0
+Abilities.Fire.WallOfFire.Width: 3.0
+Abilities.Fire.WallOfFire.Height: 1.0
+Abilities.Fire.WallOfFire.Duration: 900
+Abilities.Fire.WallOfFire.Damage: 1.0
+Abilities.Fire.WallOfFire.FireTicks: 1.0
+Abilities.Fire.WallOfFire.Interval: 100
+Abilities.Fire.WallOfFire.DamageInterval: 0
+Abilities.Fire.WallOfFire.MaxAngle: 50.0
+Abilities.Fire.WallOfFire.Cooldown: 2000

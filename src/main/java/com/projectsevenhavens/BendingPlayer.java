@@ -1,0 +1,983 @@
+package com.projectsevenhavens;
+
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.Map;
+import java.util.Map.Entry;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.stream.Collectors;
+
+import com.projectsevenhavens.ability.PassiveAbility;
+import com.projectsevenhavens.ability.StanceAbility;
+import com.projectsevenhavens.board.BendingBoard;
+import com.projectsevenhavens.command.CooldownCommand;
+import com.projectsevenhavens.event.PlayerChangeElementEvent;
+import com.projectsevenhavens.event.PlayerChangeSubElementEvent;
+import com.projectsevenhavens.event.PlayerStanceChangeEvent;
+import com.projectsevenhavens.firebending.passive.FirePassive;
+import com.projectsevenhavens.hooks.CanBendHook;
+import com.projectsevenhavens.hooks.CanBindHook;
+import com.projectsevenhavens.object.Preset;
+import com.projectsevenhavens.region.RegionProtection;
+import com.projectsevenhavens.util.ChatUtil;
+import net.md_5.bungee.api.ChatColor;
+
+import org.apache.commons.lang3.tuple.ImmutablePair;
+import org.bukkit.Bukkit;
+import org.bukkit.GameMode;
+import org.bukkit.OfflinePlayer;
+import org.bukkit.World;
+import org.bukkit.configuration.file.FileConfiguration;
+import org.bukkit.entity.Player;
+
+import com.projectsevenhavens.Element.SubElement;
+import com.projectsevenhavens.Element.MultiSubElement;
+import com.projectsevenhavens.ability.AvatarAbility;
+import com.projectsevenhavens.ability.ChiAbility;
+import com.projectsevenhavens.ability.CoreAbility;
+import com.projectsevenhavens.ability.util.PassiveManager;
+import com.projectsevenhavens.avatar.AvatarState;
+import com.projectsevenhavens.board.BendingBoardManager;
+import com.projectsevenhavens.command.Commands;
+import com.projectsevenhavens.configuration.ConfigManager;
+import com.projectsevenhavens.earthbending.metal.MetalClips;
+import com.projectsevenhavens.event.PlayerCooldownChangeEvent;
+import com.projectsevenhavens.event.PlayerCooldownChangeEvent.Result;
+import com.projectsevenhavens.util.Cooldown;
+import com.projectsevenhavens.waterbending.blood.Bloodbending;
+import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.scheduler.BukkitRunnable;
+import org.jetbrains.annotations.NotNull;
+
+/**
+ * Class that presents a player and stores all bending information about the
+ * player.
+ */
+public class BendingPlayer extends OfflineBendingPlayer {
+
+	protected static Map<JavaPlugin, CanBendHook> BEND_HOOKS = new HashMap<>();
+	protected static Map<JavaPlugin, CanBindHook> BIND_HOOKS = new HashMap<>();
+	static Set<String> DISABLED_WORLDS = new HashSet<>();
+
+	private long slowTime;
+	private final Player player;
+	private StanceAbility stance;
+
+	protected boolean tremorSense;
+	protected boolean illumination;
+	protected boolean chiBlocked;
+
+	public BendingPlayer(OfflineBendingPlayer player) {
+		super(player);
+
+		this.player = Bukkit.getPlayer(player.uuid);
+		this.tremorSense = true;
+		this.illumination = true;
+		this.chiBlocked = false;
+	}
+
+	public BendingPlayer(Player player) {
+		super(player);
+
+		this.player = player;
+		this.tremorSense = true;
+		this.illumination = true;
+		this.chiBlocked = false;
+	}
+
+	/**
+	 * Adds an ability to the cooldowns map while firing a
+	 * {@link PlayerCooldownChangeEvent}.
+	 *
+	 * @param ability Name of the ability
+	 * @param cooldown The cooldown time
+	 * @param database If the value should be saved to the database
+	 */
+	@Override
+	public void addCooldown(final String ability, final long cooldown, final boolean database) {
+		if (cooldown <= 0) {
+			return;
+		}
+
+		final PlayerCooldownChangeEvent event = new PlayerCooldownChangeEvent(this.player, ability, cooldown, Result.ADDED);
+		Bukkit.getPluginManager().callEvent(event);
+
+		if (!event.isCancelled()) {
+			this.cooldowns.put(ability, new Cooldown(event.getCooldown() + System.currentTimeMillis(), database));
+
+			if (ability.equalsIgnoreCase(this.getBoundAbilityName())) {
+				ChatUtil.displayMovePreview(this.player);
+			}
+			
+			BendingBoardManager.updateBoard(this.player, ability, true, 0);
+			CooldownCommand.addCooldownType(ability);
+		}
+	}
+
+	/**
+	 * @deprecated This method does not have any current functionality and will always return an empty map.
+	 */
+	@Deprecated(since = "1.13.0", forRemoval = true)
+	public Map<String, Cooldown> loadCooldowns() {
+		return new ConcurrentHashMap<>();
+	}
+
+	/**
+	 * Checks to see if a Player is effected by BloodBending.
+	 *
+	 * @return true If {@link #isChiBlocked()} is true <br />
+	 *         false If player is BloodBender and Bending is toggled on, or if
+	 *         player is in AvatarState
+	 */
+	public boolean canBeBloodbent() {
+		if (this.isAvatarState()) {
+			return this.isChiBlocked();
+		}
+
+		return !this.canBendIgnoreBindsCooldowns(CoreAbility.getAbility("Bloodbending")) || !this.isToggled();
+	}
+
+	public boolean canBend(final CoreAbility ability) {
+		return this.canBend(ability, false, false);
+	}
+
+	private boolean canBend(final CoreAbility ability, final boolean ignoreBinds, final boolean ignoreCooldowns) {
+		if (ability == null || com.projectsevenhavens.ability.util.Stamina.exhausted(player)) {
+			return false;
+		}
+		// Loop through all hooks and test them
+		for (JavaPlugin plugin : BEND_HOOKS.keySet()) {
+			CanBendHook hook = BEND_HOOKS.get(plugin);
+			try {
+				Optional<Boolean> result = hook.canBend(this, ability, ignoreBinds, ignoreCooldowns);
+				if (result.isPresent()) return result.get(); //If the hook didn't return
+			} catch (Exception e) {
+				ProjectSevenHavens.log.severe("An error occurred while running CanBendHook registered by " + plugin.getName() + ".");
+				e.printStackTrace();
+			}
+		}
+
+		if (this.player.isDead() || this.player.getGameMode() == GameMode.SPECTATOR) {
+			return false;
+		} else if (Commands.isToggledForAll || !this.isToggled() || !this.isElementToggled(ability.getElement())) {
+			return false;
+		} else if (!this.canBind(ability)) {
+			return false;
+		} else if (ability.getPlayer() != null && ability.getLocation() != null && !this.player.getWorld().equals(ability.getLocation().getWorld())) {
+			return false;
+		} else if (!ignoreCooldowns && this.isOnCooldown(ability.getName())) {
+			return false;
+		} else if (!ignoreBinds && (!ability.getName().equals(this.getBoundAbilityName()))) {
+			return false;
+		} else if (!canBendInWorld()) {
+			return false;
+		}
+
+		if (!ignoreCooldowns && this.cooldowns.containsKey(ability.getName())) {
+			if (this.cooldowns.get(ability.getName()).getCooldown() + ConfigManager.ownerSettings().getLong("Properties.GlobalCooldown") >= System.currentTimeMillis()) {
+				return false;
+			}
+
+			this.cooldowns.remove(ability.getName());
+		}
+
+		if (this.isChiBlocked() || this.isParalyzed() || (this.isBloodbent() && !ability.getName().equalsIgnoreCase("AvatarState")) || this.isControlledByMetalClips()) {
+			return false;
+		}
+		return !RegionProtection.isRegionProtected(this.player, player.getLocation(), ability);
+    }
+
+	public boolean canBendIgnoreBinds(final CoreAbility ability) {
+		return this.canBend(ability, true, false);
+	}
+
+	public boolean canBendIgnoreBindsCooldowns(final CoreAbility ability) {
+		return this.canBend(ability, true, true);
+	}
+
+	public boolean canBendIgnoreCooldowns(final CoreAbility ability) {
+		return this.canBend(ability, false, true);
+	}
+
+	public boolean canBendPassive(final CoreAbility ability) {
+		if (ability instanceof com.projectsevenhavens.ability.PassiveAbility && com.projectsevenhavens.ability.util.Stamina.enabled() && com.projectsevenhavens.ability.util.Stamina.exhausted(player)) return false;
+		if (ability == null || !individualPassiveEnabled(ability) || !this.isPassiveToggled(ability.getElement()) || !this.isToggledPassives()) {
+			return false; // If the passive is disabled.
+		}
+		final Element element = ability.getElement();
+		if (Commands.isToggledForAll && ConfigManager.defaultConfig.get().getBoolean("Properties.TogglePassivesWithAllBending")) {
+			return false;
+		}
+
+		if (element == null || this.player == null) {
+			return false;
+		} else if (!this.player.hasPermission("bending." + element.getName() + ".passive")) {
+			return false;
+		} else if (!this.player.hasPermission("bending.ability." + ability.getName())) {
+			return false;
+		} else if (!this.hasElement(element)) {
+			return false;
+		} else if (!this.canBendInWorld()) {
+			return false;
+		} else return this.player.getGameMode() != GameMode.SPECTATOR;
+	}
+
+	public boolean individualPassiveEnabled(final CoreAbility ability) {
+		return !player.getPersistentDataContainer().has(passiveKey(ability), org.bukkit.persistence.PersistentDataType.BYTE);
+	}
+
+	private org.bukkit.NamespacedKey passiveKey(CoreAbility ability) {
+		return new org.bukkit.NamespacedKey("projectkorra", "disabled_passive/" + java.util.HexFormat.of().formatHex(
+				ability.getName().getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+	}
+
+	public void setIndividualPassive(CoreAbility ability, boolean enabled) {
+		if (enabled) {
+			player.getPersistentDataContainer().remove(passiveKey(ability));
+			com.projectsevenhavens.ability.util.PassiveManager.registerPassives(player);
+		} else {
+			player.getPersistentDataContainer().set(passiveKey(ability), org.bukkit.persistence.PersistentDataType.BYTE, (byte)1);
+			for (CoreAbility instance : java.util.List.copyOf(CoreAbility.getAbilities(player, ability.getClass()))) instance.remove();
+		}
+	}
+
+	public boolean canUsePassive(final CoreAbility ability) {
+		if (ability instanceof com.projectsevenhavens.ability.PassiveAbility && com.projectsevenhavens.ability.util.Stamina.enabled() && com.projectsevenhavens.ability.util.Stamina.exhausted(player)) return false;
+		if (ability != null && !individualPassiveEnabled(ability)) return false;
+		if (ability == null || !ability.isEnabled()) {
+			return false;
+		}
+		final Element element = ability.getElement();
+		if ((!this.isToggled() && ConfigManager.defaultConfig.get().getBoolean("Properties.TogglePassivesWithAllBending")) || !this.isElementToggled(element) || !this.isPassiveToggled(element) || !this.isToggledPassives()) {
+			return false;
+		} else if (this.isChiBlocked() || this.isParalyzed() || this.isBloodbent()) {
+			return false;
+		} else if (this.isOnCooldown(ability)) {
+			return false;
+		} else return !RegionProtection.isRegionProtected(this.player, this.player.getLocation(), ability);
+	}
+
+	public boolean canCurrentlyBendWithWeapons() {
+        if (this.getBoundAbility() == null) {
+            return false;
+        }
+        final boolean hasWeapon = GeneralMethods.isWeapon(this.player.getInventory().getItemInMainHand().getType());
+        final boolean noWeaponElement = GeneralMethods.getElementsWithNoWeaponBending().contains(this.getBoundAbility().getElement());
+		return !hasWeapon || !noWeaponElement;
+    }
+
+	/**
+	 * Checks to see if {@link BendingPlayer} can be slowed.
+	 *
+	 * @return true If player can be slowed
+	 */
+	public boolean canBeSlowed() {
+		return (System.currentTimeMillis() > this.slowTime);
+	}
+
+	/**
+	 * Check if the {@link BendingPlayer} can bend in the world they are in
+	 */
+	public boolean canBendInWorld() {
+		return !DISABLED_WORLDS.contains(this.player.getWorld().getName());
+	}
+
+	/**
+	 * Check if the {@link BendingPlayer} can bind the provided {@link CoreAbility}
+	 * @param ability The {@link CoreAbility} to check
+	 * @return True if they can bind it
+	 */
+	public boolean canBind(final CoreAbility ability) {
+		//Loop through all hooks and test them
+		for (JavaPlugin plugin : BIND_HOOKS.keySet()) {
+			CanBindHook hook = BIND_HOOKS.get(plugin);
+			try {
+				Optional<Boolean> result = hook.canBind(this, ability);
+				if (result.isPresent()) return result.get(); //If the hook didn't return
+			} catch (Exception e) {
+				ProjectSevenHavens.log.severe("An error occurred while running CanBindHook registered by " + plugin.getName() + ".");
+				e.printStackTrace();
+			}
+		}
+
+		if (ability == null || !this.player.isOnline() || !ability.isEnabled()) {
+			return false;
+		} else if (!this.player.hasPermission("bending.ability." + ability.getName())) {
+			return false;
+		} else if (!this.hasElement(ability.getElement()) && !(ability instanceof AvatarAbility avatarAbility && !avatarAbility.requireAvatar())) {
+			return false;
+		} else if (ability.getElement() instanceof SubElement subElement) {
+            if (subElement instanceof MultiSubElement multiSubElement) {
+				for (Element parent : multiSubElement.getParentElements()) {
+					if (!this.hasElement(parent)) return false;
+				}
+			} else if (!this.hasElement(subElement.getParentElement())) {
+				return false;
+			}
+			return this.hasSubElement(subElement);
+		}
+		return true;
+	}
+
+	@Override
+	public boolean canBloodbendAtAnytime() {
+		return this.canBloodbend() && this.player.hasPermission("bending.water.bloodbending.anytime");
+	}
+
+	/**
+	 * Gets a BendingPlayer instance for the provided player
+	 * @param oPlayer The player
+	 * @return The BendingPlayer instance
+	 */
+	public static BendingPlayer getBendingPlayer(@NotNull final OfflinePlayer oPlayer) {
+		return OfflineBendingPlayer.ONLINE_PLAYERS.get(oPlayer.getUniqueId());
+	}
+
+	/**
+	 * Gets a OfflineBendingPlayer instance for the provided player
+	 * @param oPlayer The player
+	 * @return The OfflineBendingPlayer instance
+	 */
+	public static OfflineBendingPlayer getCachedOffline(@NotNull final OfflinePlayer oPlayer) {
+		return OfflineBendingPlayer.PLAYERS.get(oPlayer.getUniqueId());
+	}
+
+	/**
+	 * Gets an offline BendingPlayer instance for the provided player. If the instance is
+	 * not already cached, it will load it from the database.
+	 * @param oPlayer The offline player
+	 * @return A CompletedFuture of the OfflineBendingPlayer instance
+	 */
+	public static CompletableFuture<OfflineBendingPlayer> getOrLoadOfflineAsync(@NotNull final OfflinePlayer oPlayer) {
+		return OfflineBendingPlayer.loadAsync(oPlayer.getUniqueId(), false);
+	}
+
+	/**
+	 * Gets an offline BendingPlayer instance for the provided player. If the instance is
+	 * not already cached, it will load it from the database. Note: This will do it on the
+	 * main thread!
+	 * @param oPlayer The offline player
+	 * @return The OfflineBendingPlayer instance
+	 */
+	public static OfflineBendingPlayer getOrLoadOffline(@NotNull final OfflinePlayer oPlayer) {
+		try {
+			return getOrLoadOfflineAsync(oPlayer).get();
+		} catch (ExecutionException | InterruptedException e) {
+			e.printStackTrace();
+			return null;
+		}
+	}
+
+	/**
+	 * Gets a BendingPlayer instance for the provided player
+	 * @param player The player
+	 * @return The BendingPlayer instance
+	 */
+	public static BendingPlayer getBendingPlayer(@NotNull final Player player) {
+		return getBendingPlayer((OfflinePlayer)player);
+	}
+
+	/**
+	 * Attempts to get a {@link BendingPlayer} from specified player name. this
+	 * method tries to get a {@link Player} object and gets the uuid and then
+	 * calls {@link #getBendingPlayer(OfflinePlayer)}
+	 *
+	 * @param playerName The name of the Player
+	 * @return The BendingPlayer object if {@link BendingPlayer#PLAYERS}
+	 *         contains the player name, <b>NOTE: This will always return null for offline players</b>
+	 *
+	 * @see #getBendingPlayer(OfflinePlayer)
+	 */
+	public static BendingPlayer getBendingPlayer(final String playerName) {
+		if (playerName == null) {
+			return null;
+		}
+		Player player = Bukkit.getPlayer(playerName);
+		return player == null ? null : getBendingPlayer(player);
+	}
+
+	/**
+	 * Attempts to get a {@link OfflineBendingPlayer} from specified player name. this
+	 * method tries to get a {@link Player} object and gets the uuid and then
+	 * calls {@link #getBendingPlayer(OfflinePlayer)}
+	 *
+	 * @param playerName The name of the Player
+	 * @return The OfflineBendingPlayer object if {@link BendingPlayer#PLAYERS}
+	 *         contains the player name
+	 *
+	 * @see #getBendingPlayer(OfflinePlayer)
+	 */
+	public static OfflineBendingPlayer getOfflineBendingPlayer(final String playerName) {
+		return playerName != null ? getBendingPlayer(Bukkit.getOfflinePlayer(playerName)) : null;
+	}
+
+	private static FileConfiguration getConfig() {
+		return ConfigManager.getConfig();
+	}
+
+	@Override
+	public void uncache() throws IllegalStateException {
+		throw new IllegalStateException("Cannot uncache an online BendingPlayer!");
+	}
+
+	@Override
+	public void uncacheAfter(long time) throws IllegalStateException {
+		throw new IllegalStateException("Cannot uncache an online BendingPlayer!");
+	}
+
+	@Override
+	public int getCurrentSlot() {
+		return this.player.getInventory().getHeldItemSlot();
+	}
+
+	/**
+	 * Gets the bukkit Player this {@link BendingPlayer} is wrapping.
+	 *
+	 * @return Player object this BendingPlayer is wrapping.
+	 */
+	public Player getPlayer() {
+		return this.player;
+	}
+
+	/**
+	 * Gets the map of {@link BendingPlayer}s.
+	 *
+	 * @return {@link #ONLINE_PLAYERS}
+	 */
+	public static Map<UUID, BendingPlayer> getPlayers() {
+		return OfflineBendingPlayer.ONLINE_PLAYERS;
+	}
+
+	/**
+	 * Gets the map of {@link OfflineBendingPlayer}s.
+	 *
+	 * @return {@link #PLAYERS}
+	 */
+	public static Map<UUID, OfflineBendingPlayer> getOfflinePlayers() {
+		return OfflineBendingPlayer.PLAYERS;
+	}
+
+	/**
+	 * Registers a new {@link CanBendHook} for the specified plugin. The hook changes the {@link #canBend(CoreAbility)} method
+	 * @param plugin The plugin registering the hook
+	 * @param hook The hook to register
+	 */
+	public static void registerCanBendHook(@NotNull JavaPlugin plugin, @NotNull CanBendHook hook) {
+		BEND_HOOKS.put(plugin, hook);
+	}
+
+	/**
+	 * Registers a new {@link CanBindHook} for the specified plugin. The hook changes the {@link #canBind(CoreAbility)} method
+	 * @param plugin The plugin registering the hook
+	 * @param hook The hook to register
+	 */
+	public static void registerCanBindHook(@NotNull JavaPlugin plugin, @NotNull CanBindHook hook) {
+		BIND_HOOKS.put(plugin, hook);
+	}
+
+	/**
+	 * Gets the {@link ChiAbility Chi stance} the player is in
+	 *
+	 * @return The player's stance object
+	 */
+	public StanceAbility getStance() {
+		return this.stance;
+	}
+
+	/**
+	 * Returns whether the player has permission to bend the subelement
+	 *
+	 * @param sub The SubElement
+	 */
+	public boolean hasSubElementPermission(final SubElement sub) {
+		if (sub == null) {
+			return false;
+		}
+
+		if (sub instanceof MultiSubElement multiSubElement) {
+			for (Element parent : multiSubElement.getParentElements()) {
+				if (this.player.hasPermission("bending." + parent.getName().toLowerCase() + "." + sub.getName().toLowerCase() + sub.getType().getBending())) {
+					return true;
+				}
+			}
+			return false;
+		}
+
+		return this.player.hasPermission("bending." + sub.getParentElement().getName().toLowerCase() + "." + sub.getName().toLowerCase() + sub.getType().getBending());
+	}
+
+	public boolean isAvatarState() {
+		return CoreAbility.hasAbility(this.player, AvatarState.class);
+	}
+
+	public boolean isBloodbent() {
+		return Bloodbending.isBloodbent(this.player);
+	}
+
+	public boolean isControlledByMetalClips() {
+		return MetalClips.isControlled(this.player);
+	}
+
+	/**
+	 * Checks to see if a specific ability is on cooldown.
+	 *
+	 * @param ability The ability name to check
+	 * @return true if the cooldown map contains the ability
+	 */
+	@Override
+	public boolean isOnCooldown(final String ability) {
+		Cooldown cooldown = this.cooldowns.get(ability);
+		return cooldown != null && System.currentTimeMillis() < cooldown.getCooldown();
+	}
+
+	public boolean isParalyzed() {
+		return this.player.hasMetadata("movement:stop");
+	}
+
+	/**
+	 * Checks to see if the {@link BendingPlayer} is chi blocked.
+	 *
+	 * @return true If the player is chi blocked
+	 */
+	public boolean isChiBlocked() {
+		return this.chiBlocked;
+	}
+
+	/**
+	 * Sets the {@link BendingPlayer}'s chi blocked to false.
+	 */
+	public void unblockChi() {
+		this.chiBlocked = false;
+	}
+
+	/**
+	 * Sets chiBlocked to true.
+	 */
+	public void blockChi() {
+		if (this.isAvatarState() && !ConfigManager.avatarStateConfig.get().getBoolean("AvatarState.CanBeChiblocked")) return;
+
+		this.chiBlocked = true;
+	}
+
+	/**
+	 * Checks if the {@link BendingPlayer} can be chiblocked. Will return false if they are already chiblocked
+	 */
+	public boolean canBeChiblocked() {
+		return (!this.isAvatarState() || ConfigManager.avatarStateConfig.get().getBoolean("AvatarState.CanBeChiblocked")) && !this.isChiBlocked();
+	}
+
+	/**
+	 * Checks if the {@link BendingPlayer} is tremor sensing.
+	 *
+	 * @return true if player is tremor sensing
+	 */
+	public boolean isTremorSensing() {
+		return this.tremorSense;
+	}
+
+	/**
+	 * Checks if the {@link BendingPlayer} is using illumination.
+	 *
+	 * @return true if player is using illumination
+	 */
+	public boolean isIlluminating() {
+		return this.illumination;
+	}
+
+	/**
+	 * Check if bending is disabled in the provided world
+	 * @param world The world to check
+	 * @return True if bending is disabled in the world
+	 */
+	public static boolean isWorldDisabled(World world) {
+		return DISABLED_WORLDS.contains(world.getName());
+	}
+
+	/**
+	 * Removes the cooldown of an ability.
+	 *
+	 * @param ability The ability's cooldown to remove
+	 */
+	@Override
+	public void removeCooldown(final String ability) {
+		final PlayerCooldownChangeEvent event = new PlayerCooldownChangeEvent(this.player, ability, 0, Result.REMOVED);
+		Bukkit.getPluginManager().callEvent(event);
+		if (!event.isCancelled()) {
+			this.cooldowns.remove(ability);
+			if (ability.equalsIgnoreCase(this.getBoundAbilityName())) {
+				ChatUtil.displayMovePreview(this.player);
+			}
+			BendingBoardManager.updateBoard(this.player, ability, false, 0);
+		}
+	}
+
+	/**
+	 * Removes all cooldowns that have expired.
+	 *
+	 * We cannot call the {@link #removeCooldown(String)} method here because it
+	 * would cause a ConcurrentModificationException. That's why we have to copy
+	 * most of the method here so the event is still called, but we remove from
+	 * the iterator instead of the map like we do in {@link #removeCooldown(String)}
+	 */
+	@Override
+	protected void removeOldCooldowns() {
+		Iterator<Entry<String, Cooldown>> iterator = this.cooldowns.entrySet().iterator();
+		while (iterator.hasNext()) {
+			Map.Entry<String, Cooldown> entry = iterator.next();
+			String ability = entry.getKey();
+            if (System.currentTimeMillis() < entry.getValue().getCooldown()) {
+                continue;
+            }
+
+            final PlayerCooldownChangeEvent event = new PlayerCooldownChangeEvent(this.player, ability, 0, Result.REMOVED);
+            Bukkit.getPluginManager().callEvent(event);
+            if (!event.isCancelled()) {
+                iterator.remove();
+                if (ability.equalsIgnoreCase(this.getBoundAbilityName())) {
+                    ChatUtil.displayMovePreview(this.player);
+                }
+                BendingBoardManager.updateBoard(this.player, ability, false, 0);
+            }
+        }
+	}
+
+	/**
+	 * Sets the player's {@link StanceAbility stance}
+	 * Also update any previews
+	 *
+	 * @param stance The player's new stance object
+	 */
+	public void setStance(final StanceAbility stance) {
+		final String oldStance = (this.stance == null) ? "" : this.stance.getStanceName();
+		final String newStance = (stance == null) ? "" : stance.getStanceName();
+		final PlayerStanceChangeEvent event = new PlayerStanceChangeEvent(this.player, oldStance, newStance);
+		Bukkit.getPluginManager().callEvent(event);
+
+		if (!event.isCancelled()) {
+			this.stance = stance;
+			ChatUtil.displayMovePreview(this.player);
+		}
+	}
+
+	/**
+	 * Slow the {@link BendingPlayer} for a certain amount of time.
+	 *
+	 * @param cooldown The amount of time to slow.
+	 */
+	public void slow(final long cooldown) {
+		this.slowTime = System.currentTimeMillis() + cooldown;
+	}
+
+	/**
+	 * Toggles the {@link BendingPlayer}'s bending.
+	 */
+	@Override
+	public void toggleBending() {
+		this.toggled = !this.toggled;
+		PassiveManager.registerPassives(this.player);
+	}
+
+	@Override
+	public void toggleAllPassives() {
+		this.allPassivesToggled = !this.allPassivesToggled;
+		PassiveManager.registerPassives(this.player);
+	}
+
+	@Override
+	public void toggleElement(@NotNull final Element element) {
+		super.toggleElement(element);
+		PassiveManager.registerPassives(this.player);
+	}
+
+	@Override
+	public void togglePassive(@NotNull final Element element) {
+		super.togglePassive(element);
+		PassiveManager.registerPassives(this.player);
+	}
+
+	/**
+	 * Recalculate temporary elements the player has. This will remove any that have expired, as well as send
+	 * the player a message about them
+	 * @param wasOffline Whether the player was previously offline. E.g. they just logged in
+	 */
+	public void recalculateTempElements(boolean wasOffline) {
+		String expired = ConfigManager.languageConfig.get().getString("Commands.Temp.Expired" + (wasOffline ? "Offline" : ""));
+		String expiredAvatar = ConfigManager.languageConfig.get().getString("Commands.Temp.ExpiredAvatar" + (wasOffline ? "Offline" : ""));
+
+		Iterator<SubElement> subIterator = this.tempSubElements.keySet().iterator();
+		SubElement subElement;
+		while (subIterator.hasNext() && (subElement = subIterator.next()) != null) {
+			long time = tempSubElements.get(subElement);
+			if (time == -1L || System.currentTimeMillis() < time) {
+				// If time is -1, the subelement expiry is connected to the parent element, so skip it as it is handled bellow
+				continue;
+			}
+
+			PlayerChangeSubElementEvent subEvent = new PlayerChangeSubElementEvent(null, this.player, subElement, PlayerChangeSubElementEvent.Result.TEMP_EXPIRE);
+			Bukkit.getPluginManager().callEvent(subEvent);
+			if (subEvent.isCancelled()) {
+				continue;
+			}
+
+			ChatUtil.sendBrandingMessage(player, ChatUtil.color(ChatColor.YELLOW + expired
+					.replace("{element}", subElement.getColor() + subElement.getName())
+					.replace("{bending}", subElement.getType().getBending())
+					.replace("{bender}", subElement.getType().getBender())
+					.replace("{bend}", subElement.getType().getBend())));
+			subIterator.remove();
+		}
+
+		Iterator<Element> elementIterator = tempElements.keySet().iterator();
+		Element element;
+		while (elementIterator.hasNext() && (element = elementIterator.next()) != null) {
+			long time = tempElements.get(element);
+			if (System.currentTimeMillis() < time) {
+				continue;
+			}
+
+            PlayerChangeElementEvent event = new PlayerChangeElementEvent(null, this.player, element, PlayerChangeElementEvent.Result.TEMP_EXPIRE);
+            Bukkit.getPluginManager().callEvent(event);
+            if (event.isCancelled()) {
+                continue;
+            }
+
+			String message = element == Element.AVATAR ? expiredAvatar : expired;
+            ChatUtil.sendBrandingMessage(player, ChatUtil.color(ChatColor.YELLOW + message
+                    .replace("{element}", element.getColor() + element.getName())
+                    .replace("{bending}", element.getType().getBending())
+                    .replace("{bender}", element.getType().getBender())
+                    .replace("{bend}", element.getType().getBend())));
+            elementIterator.remove();
+
+            if (element == Element.AVATAR) {
+                //Remove all subelements if the player loses Avatar
+
+                Iterator<SubElement> subIterator1 = this.tempSubElements.keySet().iterator();
+                SubElement s1;
+                while (subIterator1.hasNext() && (s1 = subIterator1.next()) != null) {
+                    //Only remove if the subelement is connected to the parent element's time
+                    if (this.tempSubElements.get(s1) != -1L || !s1.getParentElement().isAvatarElement() || this.hasTempElement(s1.getParentElement())) continue;
+
+					PlayerChangeSubElementEvent subEvent = new PlayerChangeSubElementEvent(null, this.player, s1, PlayerChangeSubElementEvent.Result.TEMP_PARENT_EXPIRE);
+					Bukkit.getPluginManager().callEvent(subEvent);
+					if (!subEvent.isCancelled()) {
+						subIterator1.remove();
+					}
+                }
+            } else {
+                //Remove all subelements if the player loses the element
+                Iterator<SubElement> subIterator1 = this.tempSubElements.keySet().iterator();
+                SubElement s1;
+                while (subIterator1.hasNext() && (s1 = subIterator1.next()) != null) {
+					//Only remove if the subelement is connected to the parent element's time
+                    if (this.tempSubElements.get(s1) != -1L || this.hasElement(s1.getParentElement())) continue;
+
+					PlayerChangeSubElementEvent subEvent = new PlayerChangeSubElementEvent(null, this.player, s1, PlayerChangeSubElementEvent.Result.TEMP_PARENT_EXPIRE);
+					Bukkit.getServer().getPluginManager().callEvent(subEvent);
+					if (!subEvent.isCancelled()) {
+						subIterator1.remove();
+					}
+                }
+            }
+        }
+
+		if (this.tempElements.size() > 0 || this.tempSubElements.size() > 0) {
+			Map<Element, Long> tempMap = new HashMap<>(this.tempElements);
+			tempMap.putAll(this.tempSubElements);
+			Optional<Long> shortestTime = tempMap.values().stream().filter(l -> l >= System.currentTimeMillis()).min(Comparator.comparingLong(Long::longValue));
+
+			if (shortestTime.isEmpty()) {
+				ProjectSevenHavens.log.severe("Failed to find the shortest time for " + this.player.getName() + "'s temp elements!");
+				this.removeUnusableAbilities();
+
+				saveTempElements();
+				return;
+			}
+
+			long shortestTimeLong = shortestTime.get();
+
+			TEMP_ELEMENTS.removeIf(pair -> pair.getLeft().getUniqueId().equals(this.getUUID()));
+			TEMP_ELEMENTS.add(new ImmutablePair<>(player, shortestTimeLong));
+		}
+
+		this.removeUnusableAbilities();
+
+		saveTempElements();
+	}
+
+	public void removeUnusableAbilities() {
+		// Remove all active instances of abilities that will become unusable.
+		// We need to do this prior to filtering binds in case the player has a MultiAbility running.
+		for (final CoreAbility coreAbility : CoreAbility.getAbilities()) {
+			final CoreAbility playerAbility = CoreAbility.getAbility(this.player, coreAbility.getClass());
+			if (playerAbility != null) {
+				if (playerAbility instanceof PassiveAbility && PassiveManager.hasPassive(this.player, playerAbility)) {
+					// The player will be able to keep using the given PassiveAbility.
+					continue;
+				} else if (this.canBend(playerAbility)) {
+					// The player will still be able to use this given Ability, do not end it.
+					continue;
+				}
+				playerAbility.remove();
+			}
+		}
+
+		// Remove all bound abilities that will become unusable.
+		final HashMap<Integer, String> slots = this.getAbilities();
+		final HashMap<Integer, String> finalAbilities = new HashMap<>();
+		for (final int i : slots.keySet()) {
+			if (this.canBind(CoreAbility.getAbility(slots.get(i)))) {
+				// The player will still be able to use this given Ability, do not remove it from their binds.
+				finalAbilities.put(i, slots.get(i));
+			}
+		}
+		this.setAbilities(finalAbilities);
+	}
+
+	/**
+	 * Do all the stuff we need to after the BendingPlayer instance is loaded
+	 */
+	protected void postLoad() {
+		if (!this.toggled) {
+			ChatUtil.sendBrandingMessage(this.player, ChatColor.YELLOW + ConfigManager.languageConfig.get().getString("Command.Toggle.Reminder"));
+		}
+
+		Preset.loadPresets(this.player);
+
+		final boolean chatEnabled = ConfigManager.languageConfig.get().getBoolean("Chat.Enable");
+
+		String prefix = ChatColor.WHITE + ChatColor.translateAlternateColorCodes('&', ConfigManager.languageConfig.get().getString("Chat.Prefixes.Nonbender", "")) + " ";
+		if (this.player.hasPermission("bending.avatar") || (this.hasElement(Element.AIR) && this.hasElement(Element.EARTH) && this.hasElement(Element.FIRE) && this.hasElement(Element.WATER))) {
+			prefix = Element.AVATAR.getPrefix();
+		} else if (this.getElements().size() > 0) {
+			Element element = this.getElements().get(0);
+			prefix = element.getPrefix();
+		}
+
+		if (chatEnabled) {
+			this.player.setDisplayName(this.player.getName());
+			this.player.setDisplayName(prefix + ChatColor.RESET + this.player.getDisplayName());
+		}
+
+		// Handle the AirSpout/WaterSpout login glitches.
+		if (this.player.getGameMode() != GameMode.CREATIVE) {
+			final HashMap<Integer, String> bound = this.getAbilities();
+			for (final String str : bound.values()) {
+				if (str.equalsIgnoreCase("AirSpout") || str.equalsIgnoreCase("WaterSpout") || str.equalsIgnoreCase("SandSpout")) {
+					final Player fplayer = this.player;
+					new BukkitRunnable() {
+						@Override
+						public void run() {
+							fplayer.setFlying(false);
+							fplayer.setAllowFlight(false);
+						}
+					}.runTaskLater(ProjectSevenHavens.plugin, 2);
+					break;
+				}
+			}
+		}
+
+		this.removeUnusableAbilities();
+		this.fixSubelements(); //Grant all subelements for an element if they have 0 subs for that element (that they are allowed)
+		this.removeOldCooldowns();
+		this.recalculateTempElements(true); //Remove all temp elements that have expired and send messages about them
+		PassiveManager.registerPassives(this.player);
+		FirePassive.handle(player);
+
+		//Show the bending board 1 tick later. We do it 1 tick later because postLoad() is called BEFORE the player is loaded into the map,
+		//and the board needs to see the player in the map to initialize
+		Bukkit.getScheduler().runTaskLater(ProjectSevenHavens.plugin, () -> {
+			BendingBoardManager.getBoard(this.player).ifPresent(BendingBoard::show);
+			//Hide the board if they spawn in a world with bending disabled
+			BendingBoardManager.changeWorld(this.player);
+		}, 1L);
+	}
+
+	@Override
+	public void setCurrentSlot(int slot) {
+		this.player.getInventory().setHeldItemSlot(slot % 9);
+	}
+
+	/**
+	 * Toggles the {@link BendingPlayer}'s tremor sensing.
+	 */
+	public void toggleTremorSense() {
+		this.tremorSense = !this.tremorSense;
+	}
+
+	/**
+	 * Toggles the {@link BendingPlayer}'s illumination.
+	 */
+	public void toggleIllumination() {
+		this.illumination = !this.illumination;
+	}
+
+	/**
+	 * Gives all subelements a player doesn't have when they log in.
+	 */
+	public void fixSubelements() {
+		boolean save = false;
+		for (Element element : this.elements) {
+			long currentSubs = this.subelements.stream().filter(sub -> sub.getParentElement() == element).count();
+			if (currentSubs > 0) continue;
+			for (SubElement sub : Element.getSubElements(element)) {
+				if (this.hasSubElementPermission(sub)) {
+					this.addSubElement(sub);
+					save = true;
+				}
+			}
+		}
+
+		Map<Element, Long> newSubs = new HashMap<>();
+
+		for (Element tempElement : this.tempElements.keySet()) {
+			if (tempElement instanceof SubElement) continue; //Ignore subelements, we are only fixing the parent elements' subs
+			long expireTime = this.tempElements.get(tempElement);
+
+			if (expireTime < System.currentTimeMillis()) { //If it still hasn't expired
+				long currentSubs = this.tempElements.keySet().stream()
+						.filter(SubElement.class::isInstance)
+						.map(SubElement.class::cast)
+						.filter(sub -> sub.childOf(tempElement))
+						.count();
+
+				if (currentSubs > 0) continue;
+
+				if (tempElement == Element.AVATAR) { //If they are avatar, add all subs to tempelements
+					Set<Element> tempElements = Arrays.stream(Element.getAllElements()).filter(Element::isAvatarElement).collect(Collectors.toSet());
+
+					for (Element element : tempElements) {
+						for (SubElement sub : Element.getSubElements(element)) {
+							if (this.hasSubElementPermission(sub) && !this.getSubElements().contains(sub)) {
+								newSubs.put(sub, -1L); //Set the expiry to -1 to indicate that the time is linked to the parent element
+								save = true;
+							}
+						}
+					}
+
+					continue;
+				}
+
+				for (SubElement sub : Element.getSubElements(tempElement)) {
+					if (this.hasSubElementPermission(sub) && !this.hasSubElement(sub)) {
+						newSubs.put(sub, -1L); //Set the expiry to -1 to indicate that the time is linked to the parent element
+						save = true;
+					}
+				}
+			}
+		}
+
+		if (save) {
+			this.tempElements.putAll(newSubs); //Adds the new temp subs that should be assigned
+			this.saveSubElements();
+		}
+	}
+}

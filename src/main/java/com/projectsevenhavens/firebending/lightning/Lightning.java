@@ -1,0 +1,1226 @@
+package com.projectsevenhavens.firebending.lightning;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
+
+import org.bukkit.Bukkit;
+import org.bukkit.Chunk;
+import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.Particle;
+import org.bukkit.Sound;
+import org.bukkit.block.Block;
+import org.bukkit.entity.Creeper;
+import org.bukkit.entity.Entity;
+import org.bukkit.entity.EntityType;
+import org.bukkit.entity.LivingEntity;
+import org.bukkit.entity.MushroomCow;
+import org.bukkit.entity.Player;
+import org.bukkit.event.entity.CreeperPowerEvent;
+import org.bukkit.event.entity.EntityTransformEvent;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.scheduler.BukkitRunnable;
+import org.bukkit.util.Vector;
+
+import com.projectsevenhavens.BendingPlayer;
+import com.projectsevenhavens.Element;
+import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.ability.CoreAbility;
+import com.projectsevenhavens.ability.LightningAbility;
+import com.projectsevenhavens.ability.util.Collision;
+import com.projectsevenhavens.ability.util.Stamina;
+import com.projectsevenhavens.airbending.AirShield;
+import com.projectsevenhavens.attribute.Attribute;
+import com.projectsevenhavens.attribute.markers.DayNightFactor;
+import com.projectsevenhavens.firebending.FireJet;
+import com.projectsevenhavens.region.RegionProtection;
+import com.projectsevenhavens.util.ChatUtil;
+import com.projectsevenhavens.util.DamageHandler;
+import com.projectsevenhavens.util.FootRestraint;
+
+public class Lightning extends LightningAbility {
+
+	public enum State {
+		START, STRIKE, MAINBOLT, CHAIN
+	}
+
+	private static final int POINT_GENERATION = 5;
+
+	@Attribute("Charged")
+	private boolean charged;
+	private boolean hitWater;
+	private boolean hitIce;
+	private boolean hitCopper;
+	private boolean selfHitWater;
+	private boolean selfHitClose;
+	private boolean allowOnFireJet;
+	private boolean transformMobs;
+	private boolean chargeCreeper;
+	private boolean chainLightningRods;
+	@Attribute("ArcOnIce")
+	private boolean arcOnIce;
+	@Attribute("ArcOnCopper")
+	private boolean arcOnCopper;
+	private int waterArcs;
+	@Attribute("MaxCopperArcs")
+	private int maxCopperArcs;
+	@Attribute(Attribute.RANGE) @DayNightFactor
+	private double range;
+	@Attribute(Attribute.CHARGE_DURATION) @DayNightFactor(invert = true)
+	private double chargeTime;
+	@Attribute("SubArcChance")
+	private double subArcChance;
+	@Attribute(Attribute.DAMAGE) @DayNightFactor
+	private double damage;
+	@Attribute("MaxChainArcs")
+	private double maxChainArcs;
+	@Attribute("Chain" + Attribute.RANGE) @DayNightFactor
+	private double chainRange;
+	@Attribute("WaterArc" + Attribute.RANGE) @DayNightFactor
+	private double waterArcRange;
+	@Attribute("Conductivity" + Attribute.RANGE) @DayNightFactor
+	private double conductivityRange;
+	@Attribute("ChainArcChance")
+	private double chainArcChance;
+	@Attribute("StunChance")
+	private double stunChance;
+	@Attribute("Stun" + Attribute.DURATION)
+	private double stunDuration;
+	@Attribute("MaxArcAngle")
+	private double maxArcAngle;
+	private double particleRotation;
+	@Attribute(Attribute.COOLDOWN) @DayNightFactor(invert = true)
+	private long cooldown;
+	private State state;
+	private Location origin;
+	private Location destination;
+	private ArrayList<Entity> affectedEntities;
+	private ArrayList<Arc> arcs;
+	private ArrayList<BukkitRunnable> tasks;
+	private ArrayList<Location> locations;
+	private static final double TRAVEL_SPEED = 1.5;
+	private static final int MAX_ARCS = 32;
+	private static final int MAX_SAMPLES = 4096;
+	private static final int VISUAL_FRAMES = 6;
+	private static final int ROD_TICKS = 8;
+	private final ArrayList<Sample> samples = new ArrayList<>();
+	private final Set<UUID> struck = new HashSet<>();
+	private final Set<Block> visitedConductors = new HashSet<>();
+	private final Set<Block> visitedWater = new HashSet<>();
+	private final Map<Block, Long> rods = new HashMap<>();
+	private final List<TimedHold> holds = new ArrayList<>();
+	private final LightningVisual visual = new LightningVisual(this);
+	private boolean committed;
+	private int queuedArcs;
+	private int bodyChains;
+
+	private record Sample(Arc arc, Location at, long due) {}
+	private record TimedHold(LivingEntity target, FootRestraint hold, long expires) {}
+
+	public Lightning(final Player player) {
+		super(player);
+
+		if (bPlayer == null || !bPlayer.canBend(this)
+				|| getAbilities(player, Lightning.class).stream().anyMatch(active -> active.state == State.START)) return;
+
+		this.charged = false;
+		this.hitWater = false;
+		this.hitIce = false;
+		this.hitCopper = false;
+		this.state = State.START;
+		this.affectedEntities = new ArrayList<>();
+		this.arcs = new ArrayList<>();
+		this.tasks = new ArrayList<>();
+		this.locations = new ArrayList<>();
+
+		this.selfHitWater = getConfig().getBoolean("Abilities.Fire.Lightning.SelfHitWater");
+		this.selfHitClose = getConfig().getBoolean("Abilities.Fire.Lightning.SelfHitClose");
+		this.arcOnIce = getConfig().getBoolean("Abilities.Fire.Lightning.ArcOnIce");
+		this.arcOnCopper = getConfig().getBoolean("Abilities.Fire.Lightning.ArcOnCopper");
+		this.range = getConfig().getDouble("Abilities.Fire.Lightning.Range");
+		this.damage = getConfig().getDouble("Abilities.Fire.Lightning.Damage");
+		this.maxArcAngle = getConfig().getDouble("Abilities.Fire.Lightning.MaxArcAngle");
+		this.subArcChance = getConfig().getDouble("Abilities.Fire.Lightning.SubArcChance");
+		this.chainRange = getConfig().getDouble("Abilities.Fire.Lightning.ChainArcRange");
+		this.chainArcChance = getConfig().getDouble("Abilities.Fire.Lightning.ChainArcChance");
+		this.waterArcRange = getConfig().getDouble("Abilities.Fire.Lightning.WaterArcRange");
+		this.conductivityRange = getConfig().getDouble("Abilities.Fire.Lightning.ConductivityRange");
+		this.stunChance = getConfig().getDouble("Abilities.Fire.Lightning.StunChance");
+		this.stunDuration = getConfig().getDouble("Abilities.Fire.Lightning.StunDuration");
+		this.maxChainArcs = getConfig().getInt("Abilities.Fire.Lightning.MaxChainArcs");
+		this.waterArcs = getConfig().getInt("Abilities.Fire.Lightning.WaterArcs");
+		this.maxCopperArcs = getConfig().getInt("Abilities.Fire.Lightning.MaxCopperArcs");
+		this.chargeTime = getConfig().getLong("Abilities.Fire.Lightning.ChargeTime");
+		this.cooldown = getConfig().getLong("Abilities.Fire.Lightning.Cooldown");
+		this.allowOnFireJet = getConfig().getBoolean("Abilities.Fire.Lightning.AllowOnFireJet");
+		this.transformMobs = getConfig().getBoolean("Abilities.Fire.Lightning.TransformMobs");
+		this.chargeCreeper = getConfig().getBoolean("Abilities.Fire.Lightning.ChargeCreeper");
+		this.chainLightningRods = getConfig().getBoolean("Abilities.Fire.Lightning.ChainLightningRods");
+		this.start(false);
+	}
+
+	/**
+	 * Damages an entity, and may cause paralysis depending on the config.
+	 *
+	 * @param target the living entity that is being damaged
+	 */
+	public void electrocute(final LivingEntity target) {
+		damageTarget(target);
+	}
+
+	private boolean damageTarget(LivingEntity target) {
+		if (!target.equals(player) && (!opponent(target) || AirShield.blocksAttack(this, target.getLocation()))) return false;
+		playLightningbendingSound(target.getLocation());
+		playLightningbendingSound(player.getLocation());
+		playLightningbendingHitSound(target.getLocation());
+		playLightningbendingHitSound(player.getLocation());
+		double before = target.getHealth() + target.getAbsorptionAmount();
+		DamageHandler.damageEntity(target, damage, this);
+		if (!target.isDead() && target.getHealth() + target.getAbsorptionAmount() >= before) return false;
+		if (target.isDead()) return true;
+		if (target instanceof Player victim) {
+			BendingPlayer bending = BendingPlayer.getBendingPlayer(victim);
+			if (bending != null && bending.isAvatarState()) return true;
+		}
+		long ticks = Math.clamp((long) stunDuration, 0, 200);
+		if (ticks > 0 && !target.hasMetadata("BendingImmunity")
+				&& ThreadLocalRandom.current().nextDouble() < Math.clamp(stunChance, 0, 1)) {
+			FootRestraint hold = FootRestraint.apply(target, () -> {});
+			if (hold != null) holds.add(new TimedHold(target, hold, getCurrentTick() + ticks));
+		}
+		return true;
+	}
+
+	private boolean opponent(LivingEntity target) {
+		if (!canAffectTarget(this, target) || target.hasMetadata("BendingImmunity")) return false;
+		return !(target instanceof Player victim) || (victim.getGameMode() != org.bukkit.GameMode.CREATIVE
+				&& victim.getGameMode() != org.bukkit.GameMode.SPECTATOR);
+	}
+
+	boolean allowed(Location at) {
+		var world = at.getWorld();
+		return world == player.getWorld() && at.getY() >= world.getMinHeight() && at.getY() < world.getMaxHeight()
+				&& world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4)
+				&& !RegionProtection.isRegionProtected(this, at);
+	}
+
+	private boolean canTravel(Block block) {
+		return isIce(block) ? arcOnIce : block.isPassable() || block.isLiquid();
+	}
+
+	private boolean commit() {
+		if (!committed) committed = Stamina.spend(this, false);
+		return committed;
+	}
+
+	private boolean receive(Location at) {
+		if (state != State.START || !player.isSneaking() || !bPlayer.canBend(this)
+				|| !allowed(at) || player.getEyeLocation().distanceSquared(at) > 2.5 * 2.5
+				|| blockedLine(at, player.getEyeLocation()) || !commit()) return false;
+		charged = true;
+		return true;
+	}
+
+	private boolean blockedLine(Location from, Location to) {
+		Vector delta = to.toVector().subtract(from.toVector());
+		double distance = delta.length();
+		return distance > .001 && from.getWorld().rayTraceBlocks(from, delta.normalize(), distance,
+				org.bukkit.FluidCollisionMode.NEVER, true) != null;
+	}
+
+	@Override
+	public void progress() {
+		if (!player.isOnline() || player.isDead() || (!allowOnFireJet && CoreAbility.hasAbility(player, FireJet.class))
+				|| (state == State.START ? !bPlayer.canBend(this) : !bPlayer.canBendIgnoreBindsCooldowns(this))
+				|| (origin != null && origin.getWorld() != player.getWorld())) {
+			remove();
+			return;
+		}
+
+		visual.begin();
+		try {
+			retireEffects();
+			locations.clear();
+			arcs.clear();
+			if (state == State.START) {
+				progressCharge();
+				return;
+			}
+			progressBolt();
+			if (samples.isEmpty() && rods.isEmpty() && holds.isEmpty() && tasks.isEmpty()) remove();
+		} finally {
+			visual.end();
+		}
+	}
+
+	private void progressCharge() {
+		long age = getRunningTicks();
+		if (age > 1200) {
+			remove();
+			return;
+		}
+		charged |= age >= Math.ceil(chargeTime / 50);
+		if (!player.isSneaking()) {
+			if (!charged || !commit()) {
+				remove();
+				return;
+			}
+			launch();
+			return;
+		}
+		Location at;
+		if (charged) {
+			at = player.getEyeLocation().add(player.getEyeLocation().getDirection().multiply(1.2)).add(0, .3, 0);
+		} else {
+			double horizontal = particleRotation * Math.PI / 20;
+			double vertical = particleRotation * Math.PI / 50;
+			at = player.getLocation().add(Math.cos(horizontal), 1 + Math.cos(vertical), Math.sin(horizontal));
+			particleRotation++;
+		}
+		if (allowed(at)) {
+			visual.spark(at, getCurrentTick());
+			emitFirebendingLight(at);
+			if (ThreadLocalRandom.current().nextDouble() < .2) playLightningbendingChargingSound(at);
+		}
+	}
+
+	private void launch() {
+		state = State.STRIKE;
+		bPlayer.addCooldown(this);
+		origin = player.getEyeLocation();
+		destination = selectDestination(origin);
+		origin.getWorld().playSound(origin, Sound.ENTITY_LIGHTNING_BOLT_THUNDER, .6F, 1.6F);
+		origin.getWorld().playSound(origin, Sound.ENTITY_LIGHTNING_BOLT_IMPACT, .7F, 1.3F);
+		queueArc(origin, destination, getCurrentTick() + 2, null, 0);
+	}
+
+	private Location selectDestination(Location start) {
+		Vector aim = start.getDirection();
+		double length = Math.clamp(range, 0, 128);
+		Location last = start.clone();
+		for (double distance = .25; distance <= length + .25; distance += .25) {
+			Location next = start.clone().add(aim.clone().multiply(Math.min(distance, length)));
+			if (!allowed(next) || AirShield.blocksAttack(this, next)) break;
+			last = next;
+			LivingEntity target = null;
+			double bestDistance = Double.POSITIVE_INFINITY;
+			for (Entity entity : next.getWorld().getNearbyEntities(next, .7, .7, .7)) {
+				if (!(entity instanceof LivingEntity living) || !opponent(living)) continue;
+				double squared = living.getBoundingBox().getCenter().distanceSquared(next.toVector());
+				if (squared < bestDistance) {
+					target = living;
+					bestDistance = squared;
+				}
+			}
+			if (target != null) return target.getLocation();
+			if (next.getBlock().getType().isSolid() || next.getBlock().isLiquid() || isLightningRod(next.getBlock())) break;
+			if (distance >= length) break;
+		}
+		Block block = last.getBlock();
+		if (!isCopper(block) && !isLightningRod(block)) {
+			Block nearRod = GeneralMethods.getBlocksAroundPoint(center(block), 1.25).stream()
+					.filter(this::isLightningRod).filter(rod -> allowed(center(rod)))
+					.min(Comparator.comparingDouble(rod -> center(rod).distanceSquared(center(block)))).orElse(null);
+			if (nearRod != null) return center(nearRod);
+		}
+		return isCopper(block) || isLightningRod(block) ? center(block) : last;
+	}
+
+	private void queueArc(Location from, Location to, long start, Block conductor, int depth) {
+		if (queuedArcs >= MAX_ARCS || samples.size() >= MAX_SAMPLES || from.getWorld() != to.getWorld()) return;
+		double length = from.distance(to);
+		if (length < .01 || length > 128) return;
+
+		Arc arc = new Arc(from, to);
+		arc.conductor = conductor;
+		queuedArcs++;
+		Vector delta = to.toVector().subtract(from.toVector());
+		Vector direction = delta.clone().normalize();
+		Vector right = LightningVisual.right(direction);
+		int knots = Math.clamp((int) Math.ceil(length / 2), 1, 64);
+		ThreadLocalRandom random = ThreadLocalRandom.current();
+		List<Location> points = new ArrayList<>(knots + 1);
+		points.add(from);
+		for (int index = 1; index < knots; index++) {
+			points.add(from.clone().add(delta.clone().multiply((double) index / knots))
+					.add(right.clone().multiply((random.nextDouble() - .5) * .6))
+					.add(0, (random.nextDouble() - .5) * .4, 0));
+		}
+		points.add(to);
+
+		double traveled = 0;
+		long[] knotTime = new long[points.size()];
+		for (int index = 1; index < points.size(); index++) {
+			Location first = points.get(index - 1);
+			Vector segment = points.get(index).toVector().subtract(first.toVector());
+			double size = segment.length();
+			knotTime[index - 1] = start + (long) Math.floor(traveled / TRAVEL_SPEED);
+			int steps = (int) Math.ceil(size / .15);
+			for (int step = 0; step < steps && samples.size() < MAX_SAMPLES; step++) {
+				double fraction = (double) step / steps;
+				long due = start + (long) Math.floor((traveled + fraction * size) / TRAVEL_SPEED);
+				samples.add(new Sample(arc, first.clone().add(segment.clone().multiply(fraction)), due));
+			}
+			traveled += size;
+		}
+		knotTime[points.size() - 1] = start + (long) Math.floor(traveled / TRAVEL_SPEED);
+		if (samples.size() < MAX_SAMPLES) samples.add(new Sample(arc, to.clone(), knotTime[points.size() - 1]));
+
+		if (depth >= 3) return;
+		double chance = Math.clamp(subArcChance, 0, 1) / Math.pow(2, depth);
+		double branchRange = Math.min(64, range / Math.pow(2, depth + 1));
+		for (int index = 0; index < points.size() && queuedArcs < MAX_ARCS; index++) {
+			if (random.nextDouble() < chance) {
+				double angle = Math.toRadians((random.nextDouble() - .5) * maxArcAngle * 2);
+				Vector branch = direction.clone().rotateAroundY(angle).multiply(random.nextDouble() * branchRange + branchRange / 3);
+				queueArc(points.get(index), points.get(index).clone().add(branch), knotTime[index], null, depth + 1);
+			}
+		}
+	}
+
+	private void progressBolt() {
+		long now = getCurrentTick();
+		Map<Arc, Location> strokeStarts = new HashMap<>();
+		Map<Arc, Location> strokeEnds = new HashMap<>();
+		Set<Arc> activeFronts = new HashSet<>();
+		for (Sample sample : List.copyOf(samples)) {
+			if (sample.arc().cancelled || sample.due() > now || now >= sample.due() + VISUAL_FRAMES) continue;
+			Location at = sample.at();
+			Location previousContact = strokeEnds.get(sample.arc());
+			if (!allowed(at) || (previousContact == null ? AirShield.blocksAttack(this, at)
+					: AirShield.blocksAttack(this, previousContact, at))) {
+				sample.arc().cancel();
+				continue;
+			}
+			Location previous = strokeStarts.putIfAbsent(sample.arc(), at);
+			if (previous != null && previous.distanceSquared(at) >= .55 * .55) {
+				visual.line(previous, at, now);
+				strokeStarts.put(sample.arc(), at);
+			}
+			strokeEnds.put(sample.arc(), at);
+
+			if (sample.due() == now) {
+				if (activeFronts.add(sample.arc())) {
+					sample.arc().points.clear();
+					arcs.add(sample.arc());
+				}
+				sample.arc().points.add(at);
+				locations.add(at);
+				contact(sample);
+			}
+		}
+		strokeEnds.forEach((arc, end) -> {
+			Location start = strokeStarts.get(arc);
+			if (start.distanceSquared(end) >= .015 * .015) visual.line(start, end, now);
+		});
+		samples.removeIf(sample -> sample.arc().cancelled || now >= sample.due() + VISUAL_FRAMES);
+	}
+
+	private void contact(Sample sample) {
+		Location at = sample.at();
+		Block block = at.getBlock();
+		if (redirect(at)) {
+			for (Sample other : samples) other.arc().cancel();
+			return;
+		}
+		if (!(canTravel(block) || isCopper(block) || isLightningRod(block))) {
+			if (selfHitClose && player.getLocation().distanceSquared(at) < 9) hitSelf();
+			sample.arc().cancel();
+			return;
+		}
+		if (isLightningRod(block)) {
+			powerRods(block);
+			if (rodIsGrounded(block)) {
+				sample.arc().cancel();
+				return;
+			}
+			if (sample.arc().conductor == null || block.equals(sample.arc().conductor)) {
+				conduct(block);
+				sample.arc().cancel();
+				return;
+			}
+		}
+		if ((!hitWater && isWater(block) || arcOnIce && isIce(block)) && visitedWater.add(block)) {
+			hitWater = true;
+			hitIce |= isIce(block);
+			branchThroughWater(at);
+		} else if (arcOnCopper && isCopper(block)
+				&& (sample.arc().conductor == null && !hitCopper || block.equals(sample.arc().conductor))) {
+			hitCopper = true;
+			checkConductedSelfHit(at);
+			conduct(block);
+			sample.arc().cancel();
+			return;
+		}
+
+		for (Entity entity : at.getWorld().getNearbyEntities(at, 2.5, 2.5, 2.5)) {
+			if (!(entity instanceof LivingEntity target) || !opponent(target)
+					|| target.getBoundingBox().getCenter().distanceSquared(at.toVector()) > 2.5 * 2.5
+					|| affectedEntities.contains(target) || !struck.add(target.getUniqueId())) continue;
+			affectedEntities.add(target);
+			if (damageTarget(target)) {
+				if (!target.isDead()) transformMobs(target);
+				chainFrom(target);
+			}
+		}
+		checkConductedSelfHit(at);
+	}
+
+	private void checkConductedSelfHit(Location at) {
+		if (selfHitWater && (hitIce || hitCopper || hitWater && isWater(player.getLocation().getBlock()))
+				&& player.getLocation().distanceSquared(at) <= 2.5 * 2.5) hitSelf();
+	}
+
+	private boolean redirect(Location at) {
+		return at.getWorld().getNearbyEntities(at, 2.5, 2.5, 2.5).stream()
+				.filter(entity -> entity instanceof Player candidate && !candidate.equals(player) && candidate.isSneaking())
+				.map(Player.class::cast)
+				.sorted(Comparator.comparingDouble(candidate -> candidate.getEyeLocation().distanceSquared(at)))
+				.flatMap(candidate -> getAbilities(candidate, Lightning.class).stream())
+				.anyMatch(receiver -> receiver.receive(at));
+	}
+
+	private void hitSelf() {
+		if (!struck.add(player.getUniqueId())) return;
+		affectedEntities.add(player);
+		damageTarget(player);
+	}
+
+	private void branchThroughWater(Location hit) {
+		ThreadLocalRandom random = ThreadLocalRandom.current();
+		for (int index = 0; index < Math.clamp(waterArcs, 0, 12) && queuedArcs < MAX_ARCS; index++) {
+			Location from = hit.clone().add((random.nextDouble() - .5) * 2, 0, (random.nextDouble() - .5) * 2);
+			Location to = from.clone().add((random.nextDouble() - .5) * waterArcRange,
+					random.nextDouble() - .7, (random.nextDouble() - .5) * waterArcRange);
+			queueArc(from, to, getCurrentTick() + 1, null, 3);
+		}
+	}
+
+	private void chainFrom(LivingEntity target) {
+		if (bodyChains >= Math.clamp(maxChainArcs, 0, 12)
+				|| ThreadLocalRandom.current().nextDouble() >= Math.clamp(chainArcChance, 0, 1)) return;
+		double range = Math.clamp(chainRange, 0, 16);
+		Location hit = target.getLocation();
+		LivingEntity next = hit.getWorld().getNearbyEntities(hit, range, range, range).stream()
+				.filter(entity -> entity instanceof LivingEntity living && opponent(living)
+						&& !struck.contains(living.getUniqueId()) && living.getLocation().distanceSquared(hit) <= range * range)
+				.map(LivingEntity.class::cast)
+				.min(Comparator.comparingDouble(entity -> entity.getLocation().distanceSquared(hit))).orElse(null);
+		if (next != null) {
+			bodyChains++;
+			queueArc(hit.add(0, 1, 0), next.getLocation().add(0, 1, 0), getCurrentTick() + 2, null, 0);
+		}
+	}
+
+	private void conduct(Block start) {
+		int maximum = Math.clamp(maxCopperArcs, 0, 12);
+		if (visitedConductors.size() >= maximum || !visitedConductors.add(start)) return;
+		state = State.CHAIN;
+		double radius = Math.clamp(conductivityRange, 0, 16);
+		int extent = (int) Math.ceil(radius);
+		List<Block> candidates = new ArrayList<>();
+		for (int x = -extent; x <= extent; x++) {
+			for (int z = -extent; z <= extent; z++) {
+				if (!start.getWorld().isChunkLoaded((start.getX() + x) >> 4, (start.getZ() + z) >> 4)) continue;
+				for (int y = -extent; y <= extent; y++) {
+					if (x * x + y * y + z * z > radius * radius || start.getY() + y < start.getWorld().getMinHeight()
+							|| start.getY() + y >= start.getWorld().getMaxHeight()) continue;
+					Block next = start.getRelative(x, y, z);
+					if ((isLightningRod(next) || arcOnCopper && isCopper(next)) && !visitedConductors.contains(next)
+							&& allowed(center(next))) candidates.add(next);
+				}
+			}
+		}
+		candidates.sort(Comparator.comparingInt((Block target) -> isLightningRod(target) ? 0 : 1)
+				.thenComparingDouble(target -> center(start).distanceSquared(center(target))));
+		for (Block candidate : candidates) {
+			Location from = start.getLocation().add(.5, .65, .5);
+			Location to = candidate.getLocation().add(.5, .8, .5);
+			if (clearConductorRoute(start, candidate, from, to)) {
+				queueArc(from, to, getCurrentTick() + 1, candidate, 3);
+				return;
+			}
+		}
+	}
+
+	private boolean clearConductorRoute(Block start, Block end, Location from, Location to) {
+		Vector segment = to.toVector().subtract(from.toVector());
+		int steps = (int) Math.ceil(segment.length() / .2);
+		for (int index = 1; index < steps; index++) {
+			Location at = from.clone().add(segment.clone().multiply((double) index / steps));
+			if (!allowed(at)) return false;
+			Block block = at.getBlock();
+			if (!block.equals(start) && !block.equals(end) && !canTravel(block)) return false;
+		}
+		return true;
+	}
+
+	private void powerRods(Block block) {
+		for (int index = 0; index < (chainLightningRods ? 64 : 1); index++) {
+			Block next = block.getRelative(0, -index, 0);
+			Location center = center(next);
+			if (!allowed(center) || !isLightningRod(next)) return;
+			if (!rods.containsKey(next) && LightningRodPulses.acquire(this, next)) {
+				rods.put(next, getCurrentTick() + ROD_TICKS);
+				next.getWorld().spawnParticle(Particle.ELECTRIC_SPARK, center, 6, .125, .125, .125, .05);
+			}
+		}
+	}
+
+	private boolean rodIsGrounded(Block block) {
+		for (int index = 1; index <= 64 && block.getY() - index >= block.getWorld().getMinHeight(); index++) {
+			Block down = block.getRelative(0, -index, 0);
+			if (!isLightningRod(down)) return GeneralMethods.isSolid(down);
+		}
+		return true;
+	}
+
+	private void retireEffects() {
+		long now = getCurrentTick();
+		for (Map.Entry<Block, Long> entry : List.copyOf(rods.entrySet())) {
+			if (entry.getValue() <= now || !allowed(center(entry.getKey()))) {
+				rods.remove(entry.getKey());
+				LightningRodPulses.release(this, entry.getKey());
+			}
+		}
+		holds.removeIf(effect -> {
+			LivingEntity target = effect.target();
+			if (effect.expires() > now && (target.equals(player) || opponent(target)) && effect.hold().progress()) {
+				if (target instanceof Player victim) ChatUtil.sendActionBar(Element.LIGHTNING.getColor() + "* Electrocuted *", victim);
+				return false;
+			}
+			effect.hold().close();
+			return true;
+		});
+	}
+
+	public static void unloadRodPulses(Chunk chunk) {
+		LightningRodPulses.unload(chunk);
+	}
+
+	private boolean isCopper(Block block) {
+		return block.getType().name().contains("COPPER");
+	}
+
+	private boolean isLightningRod(Block block) {
+		return block.getType() == Material.LIGHTNING_ROD;
+	}
+
+	private static Location center(Block block) {
+		return block.getLocation().add(.5, .5, .5);
+	}
+
+	private void transformMobs(LivingEntity entity) {
+		if (!opponent(entity) || !entity.getPersistentDataContainer().getKeys().isEmpty()) return;
+		if (entity instanceof Creeper creeper && chargeCreeper && !creeper.isPowered()) {
+			CreeperPowerEvent event = new CreeperPowerEvent(creeper, CreeperPowerEvent.PowerCause.SET_ON);
+			Bukkit.getPluginManager().callEvent(event);
+			if (!event.isCancelled() && opponent(creeper)) creeper.setPowered(true);
+		}
+		if (!transformMobs) return;
+		switch (entity.getType()) {
+			case MOOSHROOM -> {
+				MushroomCow cow = (MushroomCow) entity;
+				cow.setVariant(cow.getVariant() == MushroomCow.Variant.RED ? MushroomCow.Variant.BROWN : MushroomCow.Variant.RED);
+			}
+			case VILLAGER, PIG -> {
+				EntityType type = entity.getType() == EntityType.PIG ? EntityType.ZOMBIFIED_PIGLIN : EntityType.WITCH;
+				Entity replacement = entity.getWorld().spawnEntity(entity.getLocation(), type);
+				EntityTransformEvent event = new EntityTransformEvent(entity, List.of(replacement),
+						EntityTransformEvent.TransformReason.LIGHTNING);
+				Bukkit.getPluginManager().callEvent(event);
+				if (event.isCancelled() || !replacement.isValid() || !opponent(entity)) {
+					replacement.remove();
+				} else {
+					replacement.setCustomName(entity.getCustomName());
+					entity.remove();
+				}
+			}
+			case TURTLE -> {
+				entity.getWorld().dropItem(entity.getLocation(), new ItemStack(Material.BOWL, 1));
+				entity.setHealth(0);
+			}
+			default -> { }
+		}
+	}
+
+	@Override
+	public void handleCollision(Collision collision) {
+		if (!collision.isRemovingFirst()) return;
+		Location at = collision.getLocationFirst();
+		if (at == null) {
+			remove();
+			return;
+		}
+		for (Arc arc : arcs) {
+			if (arc.points.stream().anyMatch(point -> point.getWorld() == at.getWorld() && point.distanceSquared(at) < .01)) {
+				arc.cancel();
+			}
+		}
+	}
+
+	public void removeWithTasks() {
+		remove();
+	}
+
+	@Override
+	public void remove() {
+		if (isRemoved()) return;
+		for (BukkitRunnable task : List.copyOf(tasks)) {
+			try {
+				task.cancel();
+			} catch (IllegalStateException ignored) {
+				// Addons can attach a task before scheduling it.
+			}
+		}
+		tasks.clear();
+		samples.clear();
+		arcs.clear();
+		locations.clear();
+		for (Block rod : List.copyOf(rods.keySet())) LightningRodPulses.release(this, rod);
+		rods.clear();
+		for (TimedHold hold : holds) hold.hold().close();
+		holds.clear();
+		visual.close();
+		super.remove();
+	}
+
+	/**
+	 * Represents a Lightning Arc Point particle animation. This basically just
+	 * holds a location and counts the amount of times that a particle has been
+	 * animated.
+	 **/
+	public class AnimationLocation {
+		private Location location;
+		private int animationCounter;
+
+
+		public AnimationLocation(final Location loc, final int animationCounter) {
+			this.location = loc;
+			this.animationCounter = animationCounter;
+		}
+
+		public int getAnimCounter() {
+			return this.animationCounter;
+		}
+
+		public Location getLocation() {
+			return this.location;
+		}
+
+		public void setAnimationCounter(final int animationCounter) {
+			this.animationCounter = animationCounter;
+		}
+
+		public void setLocation(final Location location) {
+			this.location = location;
+		}
+	}
+
+	/**
+	 * An Arc represents a Lightning arc for the specific ability. These Arcs
+	 * contain a list of Particles that are used to display the entire arc. Arcs
+	 * can also generate a list of subarcs that chain off of their own instance.
+	 **/
+	public class Arc {
+        private boolean cancelled;
+        private Block conductor;
+		private int animationCounter;
+
+		private Vector direction;
+		private final ArrayList<Location> points;
+		private final ArrayList<AnimationLocation> animationLocations;
+		private final ArrayList<LightningParticle> particles;
+		private final ArrayList<Arc> subArcs;
+
+		public Arc(final Location startPoint, final Location endPoint) {
+			this.points = new ArrayList<>();
+			this.points.add(startPoint.clone());
+			this.points.add(endPoint.clone());
+			this.direction = GeneralMethods.getDirection(startPoint, endPoint);
+			this.particles = new ArrayList<>();
+			this.subArcs = new ArrayList<>();
+			this.animationLocations = new ArrayList<>();
+			this.animationCounter = 0;
+		}
+
+		/**
+		 * Stops this Arc from further animating or doing damage.
+		 */
+		public void cancel() {
+			cancelled = true;
+			for (LightningParticle particle : List.copyOf(particles)) particle.cancel();
+			for (Arc subArc : subArcs) subArc.cancel();
+		}
+
+		/**
+		 * Randomly generates subarcs off of this arc.
+		 *
+		 * @param chance The chance that an arc will be generated for each
+		 *            specific point in the arc. Note: if you generate a lot of
+		 *            points then chance will need to be lowered.
+		 * @param range The length of each subarc.
+		 *
+		 **/
+		public ArrayList<Arc> generateArcs(final double chance, final double range, final double maxArcAngle) {
+			final ArrayList<Arc> arcs = new ArrayList<>();
+
+			for (int i = 0; i < this.animationLocations.size(); i++) {
+				if (ThreadLocalRandom.current().nextDouble() < chance) {
+					final Location loc = this.animationLocations.get(i).getLocation();
+					final double angle = (ThreadLocalRandom.current().nextDouble() - 0.5) * maxArcAngle * 2;
+					final Vector dir = GeneralMethods.rotateXZ(this.direction.clone(), angle);
+					final double randRange = (ThreadLocalRandom.current().nextDouble() * range) + (range / 3.0);
+
+					final Location loc2 = loc.clone().add(dir.normalize().multiply(randRange));
+					final Arc arc = new Arc(loc, loc2);
+
+					this.subArcs.add(arc);
+					arc.setAnimationCounter(this.animationLocations.get(i).getAnimCounter());
+					arc.generatePoints(POINT_GENERATION);
+					arcs.add(arc);
+					arcs.addAll(arc.generateArcs(chance / 2.0, range / 2.0, maxArcAngle));
+				}
+			}
+			return arcs;
+		}
+
+		/**
+		 * Runs an arc generation algorithm by first creating two points, the
+		 * starting point and the ending point. Next, it creates a point in the
+		 * middle that has an offset relative to the beginning and end points.
+		 * Now that the arc is split into 3 points, we continue this processes
+		 * by generating middle points in the two halfs of this arc. This
+		 * process continues the amount of times specified.
+		 *
+		 * @param times The amount of times that the arc will be split in half
+		 *            causes O(n^2) complexity
+		 **/
+		public void generatePoints(final int times) {
+			for (int i = 0; i < times; i++) {
+				for (int j = 0; j < this.points.size() - 1; j += 2) {
+					final Location loc1 = this.points.get(j);
+					final Location loc2 = this.points.get(j + 1);
+					double adjac = 0;
+					if (loc1.getWorld().equals(loc2.getWorld())) {
+						adjac = loc1.distance(loc2) / 2;
+					}
+
+					double angle = (ThreadLocalRandom.current().nextDouble() - 0.5) * Lightning.this.maxArcAngle;
+
+					angle += angle >= 0 ? 10 : -10;
+
+					final double radians = Math.toRadians(angle);
+					final double hypot = adjac / Math.cos(radians);
+					final Vector dir = GeneralMethods.rotateXZ(this.direction.clone(), angle);
+					final Location newLoc = loc1.clone().add(dir.normalize().multiply(hypot));
+
+					newLoc.add(0, (ThreadLocalRandom.current().nextDouble() - 0.5) / 2.0, 0);
+					this.points.add(j + 1, newLoc);
+				}
+			}
+			for (int i = 0; i < this.points.size(); i++) {
+				this.animationLocations.add(new AnimationLocation(this.points.get(i), this.animationCounter));
+				this.animationCounter++;
+			}
+		}
+
+		public int getAnimationCounter() {
+			return this.animationCounter;
+		}
+
+		public void setAnimationCounter(final int animationCounter) {
+			this.animationCounter = animationCounter;
+		}
+
+		public Vector getDirection() {
+			return this.direction;
+		}
+
+		public void setDirection(final Vector direction) {
+			this.direction = direction;
+		}
+
+		public ArrayList<Location> getPoints() {
+			return this.points;
+		}
+
+		public ArrayList<AnimationLocation> getAnimationLocations() {
+			return this.animationLocations;
+		}
+
+		public ArrayList<LightningParticle> getParticles() {
+			return this.particles;
+		}
+
+		public ArrayList<Arc> getSubArcs() {
+			return this.subArcs;
+		}
+
+	}
+
+	/**
+	 * A Runnable Particle that continuously displays itself until it reaches a
+	 * certain time limit.
+	 *
+	 * These LightningParticles do the actual checking for player collision and
+	 * handle damaging any entities. These Runnables also check to see if they
+	 * reach water, in which case they will generate subarcs to branch out.
+	 **/
+	public class LightningParticle extends BukkitRunnable {
+		private boolean selfHitWater;
+		private int count = 0;
+		private int waterArcs;
+		private Arc arc;
+		private Location location;
+
+		public LightningParticle(final Arc arc, final Location location, final boolean selfHitWater, final int waterArcs) {
+			this.arc = arc;
+			this.location = location;
+			this.selfHitWater = selfHitWater;
+			this.waterArcs = waterArcs;
+			arc.particles.add(this);
+		}
+
+		/** Cancels this Runnable **/
+		@Override
+		public void cancel() {
+			try {
+				super.cancel();
+			} catch (IllegalStateException ignored) {
+				// A legacy particle can be cancelled before it is scheduled.
+			}
+			arc.particles.remove(this);
+			Lightning.this.tasks.remove(this);
+		}
+
+		@Override
+		public void run() {
+			if (isRemoved() || arc.cancelled || !allowed(location) || count >= VISUAL_FRAMES) {
+				cancel();
+				return;
+			}
+			if (count++ == 0) contact(new Sample(arc, location, getCurrentTick()));
+			playLightningbendingParticle(location, 0F, 0F, 0F);
+		}
+
+		public boolean isSelfHitWater() {
+			return this.selfHitWater;
+		}
+
+		public void setSelfHitWater(final boolean selfHitWater) {
+			this.selfHitWater = selfHitWater;
+		}
+
+		public int getCount() {
+			return this.count;
+		}
+
+		public void setCount(final int count) {
+			this.count = count;
+		}
+
+		public int getWaterArcs() {
+			return this.waterArcs;
+		}
+
+		public void setWaterArcs(final int waterArcs) {
+			this.waterArcs = waterArcs;
+		}
+
+		public Arc getArc() {
+			return this.arc;
+		}
+
+		public void setArc(final Arc arc) {
+			this.arc = arc;
+		}
+
+		public Location getLocation() {
+			return this.location;
+		}
+
+		public void setLocation(final Location location) {
+			this.location = location;
+		}
+	}
+
+	@Override
+	public String getName() {
+		return "Lightning";
+	}
+
+	@Override
+	public Location getLocation() {
+		return origin != null ? origin : player == null ? null : player.getLocation();
+	}
+
+	@Override
+	public long getCooldown() {
+		return this.cooldown;
+	}
+
+	@Override
+	public boolean isSneakAbility() {
+		return true;
+	}
+
+	@Override
+	public boolean isHarmlessAbility() {
+		return false;
+	}
+
+	@Override
+	public boolean isCollidable() {
+		return locations != null && !locations.isEmpty();
+	}
+
+	@Override
+	public List<Location> getLocations() {
+		return this.locations;
+	}
+
+	public boolean isCharged() {
+		return this.charged;
+	}
+
+	public void setCharged(final boolean charged) {
+		this.charged = charged;
+	}
+
+	public boolean isHitWater() {
+		return this.hitWater;
+	}
+
+	public void setHitWater(final boolean hitWater) {
+		this.hitWater = hitWater;
+	}
+
+	public boolean isHitIce() {
+		return this.hitIce;
+	}
+
+	public void setHitIce(final boolean hitIce) {
+		this.hitIce = hitIce;
+	}
+	
+	public boolean isHitCopper() {
+		return this.hitCopper;
+	}
+	
+	public void setHitCopper(final boolean hitCopper) {
+		this.hitCopper = hitCopper;
+	}
+	
+	public boolean isTransformMobs() {
+		return this.transformMobs;
+	}
+	
+	public void setTransformMobs(final boolean transformMobs) {
+		this.transformMobs = transformMobs;
+	}
+	
+	public boolean isChargeCreeper() {
+		return this.chargeCreeper;
+	}
+	
+	public void setChargeCreeper(final boolean chargeCreeper) {
+		this.chargeCreeper = chargeCreeper;
+	}
+	
+	public boolean isChainLightningRods() {
+		return this.chainLightningRods;
+	}
+	
+	public void setChainLightningRods(final boolean chainLightningRods) {
+		this.chainLightningRods = chainLightningRods;
+	}
+
+	public boolean isSelfHitWater() {
+		return this.selfHitWater;
+	}
+
+	public void setSelfHitWater(final boolean selfHitWater) {
+		this.selfHitWater = selfHitWater;
+	}
+
+	public boolean isSelfHitClose() {
+		return this.selfHitClose;
+	}
+
+	public void setSelfHitClose(final boolean selfHitClose) {
+		this.selfHitClose = selfHitClose;
+	}
+
+	public boolean isArcOnIce() {
+		return this.arcOnIce;
+	}
+
+	public void setArcOnIce(final boolean arcOnIce) {
+		this.arcOnIce = arcOnIce;
+	}
+	
+	public boolean isArcOnCopper() {
+		return this.arcOnCopper;
+	}
+	
+	public void setArcOnCopper(final boolean arcOnCopper) {
+		this.arcOnCopper = arcOnCopper;
+	}
+
+	public int getWaterArcs() {
+		return this.waterArcs;
+	}
+
+	public void setWaterArcs(final int waterArcs) {
+		this.waterArcs = waterArcs;
+	}
+
+	public double getRange() {
+		return this.range;
+	}
+
+	public void setRange(final double range) {
+		this.range = range;
+	}
+
+	public double getChargeTime() {
+		return this.chargeTime;
+	}
+
+	public void setChargeTime(final double chargeTime) {
+		this.chargeTime = chargeTime;
+	}
+
+	public double getSubArcChance() {
+		return this.subArcChance;
+	}
+
+	public void setSubArcChance(final double subArcChance) {
+		this.subArcChance = subArcChance;
+	}
+
+	public double getDamage() {
+		return this.damage;
+	}
+
+	public void setDamage(final double damage) {
+		this.damage = damage;
+	}
+
+	public double getMaxChainArcs() {
+		return this.maxChainArcs;
+	}
+
+	public void setMaxChainArcs(final double maxChainArcs) {
+		this.maxChainArcs = maxChainArcs;
+	}
+
+	public double getChainRange() {
+		return this.chainRange;
+	}
+
+	public void setChainRange(final double chainRange) {
+		this.chainRange = chainRange;
+	}
+
+	public double getWaterArcRange() {
+		return this.waterArcRange;
+	}
+
+	public void setWaterArcRange(final double waterArcRange) {
+		this.waterArcRange = waterArcRange;
+	}
+
+	public double getChainArcChance() {
+		return this.chainArcChance;
+	}
+
+	public void setChainArcChance(final double chainArcChance) {
+		this.chainArcChance = chainArcChance;
+	}
+
+	public double getStunChance() {
+		return this.stunChance;
+	}
+
+	public void setStunChance(final double stunChance) {
+		this.stunChance = stunChance;
+	}
+
+	public double getStunDuration() {
+		return this.stunDuration;
+	}
+
+	public void setStunDuration(final double stunDuration) {
+		this.stunDuration = stunDuration;
+	}
+
+	public double getMaxArcAngle() {
+		return this.maxArcAngle;
+	}
+
+	public void setMaxArcAngle(final double maxArcAngle) {
+		this.maxArcAngle = maxArcAngle;
+	}
+
+	public double getParticleRotation() {
+		return this.particleRotation;
+	}
+
+	public void setParticleRotation(final double particleRotation) {
+		this.particleRotation = particleRotation;
+	}
+
+	public State getState() {
+		return this.state;
+	}
+
+	public void setState(final State state) {
+		this.state = state;
+	}
+
+	public Location getOrigin() {
+		return origin != null ? origin : player == null ? null : player.getLocation();
+	}
+
+	public void setOrigin(final Location origin) {
+		this.origin = origin;
+	}
+
+	public Location getDestination() {
+		return this.destination;
+	}
+
+	public void setDestination(final Location destination) {
+		this.destination = destination;
+	}
+
+	public static int getPointGeneration() {
+		return POINT_GENERATION;
+	}
+
+	public ArrayList<Entity> getAffectedEntities() {
+		return this.affectedEntities;
+	}
+
+	public ArrayList<Arc> getArcs() {
+		return this.arcs;
+	}
+
+	public ArrayList<BukkitRunnable> getTasks() {
+		return this.tasks;
+	}
+
+	public void setCooldown(final long cooldown) {
+		this.cooldown = cooldown;
+	}
+
+}

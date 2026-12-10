@@ -1,0 +1,9 @@
+ProjectKorra behavior adaptations.
+Source: https://github.com/ProjectKorra/ProjectKorra
+Copyright ProjectKorra contributors. GNU Lesser General Public License v2.1.
+Locally adapted source: OriginalBlaze.java, OriginalFireBurst.java, OriginalFireTerrain.java.
+Adapted to Avatar Wilds actors, scoped protection, stamina and exact-restoring terrain services.
+Retained server tuning takes precedence over upstream defaults.
+Corresponding modified source remains under independent-platform/modules; reference source under projectkorra-particle-fix and projectkorra-native-actors.
+License text: META-INF/licenses/ProjectKorra-LGPL-2.1.txt.
+Other addon behavior references are recorded per ability in original-parity-restoration-20261109/all-abilities.json; this notice does not assign ProjectKorra licensing to unrelated addons.

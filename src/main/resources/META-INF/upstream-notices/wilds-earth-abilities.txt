@@ -1,0 +1,14 @@
+ProjectKorra maintained behavior adaptations and material palette.
+Source: https://github.com/ProjectKorra/ProjectKorra
+Copyright ProjectKorra contributors. GNU Lesser General Public License v2.1.
+OriginalEarthArmorSession.java and EarthArmorPalette.java adapt the maintained
+EarthArmor/EarthArmorFusion behavior to owned actors, protection, equipment and exact-restoring terrain.
+OriginalCatapultSession.java also adapts the maintained Catapult staging and earth-chain behavior.
+Original maintained source is retained in projectkorra-particle-fix/core/src.
+Corresponding modified source is maintained in independent-platform/modules.
+License: META-INF/licenses/ProjectKorra-LGPL-2.1.txt.
+This notice does not assign this license to unrelated addon implementations.
+
+OriginalEarthColumns.java and OriginalEarthDome.java adapt the maintained RaiseEarth,
+RaiseEarthWall, Collapse, CollapseWall, EarthDome and EarthDomeOthers behavior from the
+same ProjectKorra source tree. Native actor/protection/restoration integration remains owned.

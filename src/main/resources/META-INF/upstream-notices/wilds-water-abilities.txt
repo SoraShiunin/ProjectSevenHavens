@@ -1,0 +1,13 @@
+ProjectKorra water behavior adaptations.
+Source: https://github.com/ProjectKorra/ProjectKorra
+Copyright ProjectKorra contributors. GNU Lesser General Public License v2.1.
+Locally adapted water classes: WaterBubbleSession.java, OriginalOctopusSession.java,
+SurgeSession.java, SurgeTerrain.java and WaterSpoutSession.java. Their original maintained sources are retained
+under projectkorra-particle-fix/core/src and include local owner-requested modifications.
+Adapted to Avatar Wilds actors, protection, stamina and exact-restoring terrain leases.
+Corresponding modified source is maintained in independent-platform/modules.
+License text: META-INF/licenses/ProjectKorra-LGPL-2.1.txt.
+
+Additional behavior-reference sources are recorded per ability in
+original-parity-restoration-20261109/all-abilities.json. This notice does not assign
+ProjectKorra's license to unrelated addon sources.

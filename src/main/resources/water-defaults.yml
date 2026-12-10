@@ -1,0 +1,219 @@
+# Water module defaults for existing abilities. Timed ProjectKorra keys use milliseconds
+# unless the existing key represents potion ticks or a rate.
+Abilities.Water.Passive.FastSwim.Enabled: true
+Abilities.Water.Passive.FastSwim.Cooldown: 0
+Abilities.Water.Passive.FastSwim.Duration: 0
+Abilities.Water.Passive.FastSwim.SpeedFactor: 0.95
+Abilities.Water.Passive.FastSwim.AllowWaterArms: true
+Abilities.Water.Passive.Hydrosink.Enabled: true
+
+Abilities.Water.Bloodbending.MaxTargets: 8
+Abilities.Water.Bloodbending.Range: 7
+Abilities.Water.Bloodbending.Duration: 60000
+Abilities.Water.Bloodbending.Cooldown: 100
+Abilities.Water.Bloodbending.Bloodless:
+  - SKELETON
+  - IRON_GOLEM
+  - SNOW_GOLEM
+  - BLAZE
+  - MAGMA_CUBE
+  - SHULKER
+  - SKELETON_HORSE
+  - WITHER_SKELETON
+  - STRAY
+  - BOGGED
+  - WITHER
+  - ZOMBIE
+  - ZOMBIE_HORSE
+  - ZOMBIE_VILLAGER
+  - ZOMBIFIED_PIGLIN
+  - HUSK
+  - DROWNED
+  - PHANTOM
+
+Abilities.Water.FrostBreath.BreathDuration: 2000
+Abilities.Water.FrostBreath.Cooldown: 2000
+Abilities.Water.FrostBreath.Range: 3
+Abilities.Water.FrostBreath.Particle.ParticleCount: 3
+Abilities.Water.FrostBreath.Particle.ParticleExpansion: 0.5
+Abilities.Water.FrostBreath.FrostEffect.Enabled: true
+Abilities.Water.FrostBreath.FrostEffect.Damage: 0
+Abilities.Water.FrostBreath.Snow.Enabled: true
+Abilities.Water.FrostBreath.Snow.IntervalTicks: 32
+Abilities.Water.FrostBreath.Snow.Lasting: true
+Abilities.Water.FrostBreath.Snow.Duration: 10000
+Abilities.Water.FrostBreath.SlowTicks: 80
+Abilities.Water.FrostBreath.Ice.Enabled: true
+Abilities.Water.FrostBreath.Ice.Damage: false
+Abilities.Water.FrostBreath.Ice.BlockDuration: 1000
+Abilities.Water.FrostBreath.Ice.BreathTimeRequiredToFreeze: 0
+
+Abilities.Water.HealingWaters.Range: 6
+Abilities.Water.HealingWaters.ChargeTime: 300
+Abilities.Water.HealingWaters.Interval: 500
+Abilities.Water.HealingWaters.Cooldown: 1000
+Abilities.Water.HealingWaters.Duration: 5000
+Abilities.Water.HealingWaters.PotionPotency: 0
+
+Abilities.Water.IceBlast.SelectRange: 16
+Abilities.Water.IceBlast.Range: 40
+Abilities.Water.IceBlast.Speed: 1.0
+Abilities.Water.IceBlast.Interval: 50
+Abilities.Water.IceBlast.CollisionRadius: 1.5
+Abilities.Water.IceBlast.Damage: 9
+Abilities.Water.IceBlast.Push: 0.1
+Abilities.Water.IceBlast.Cooldown: 800
+Abilities.Water.IceBlast.AllowSnow: true
+
+Abilities.Water.IceBullet.Damage: 3
+Abilities.Water.IceBullet.Radius: 2.5
+Abilities.Water.IceBullet.Range: 25
+Abilities.Water.IceBullet.Speed: 1.5
+Abilities.Water.IceBullet.MaxShots: 25
+Abilities.Water.IceBullet.AnimationSpeed: 2
+Abilities.Water.IceBullet.ShootTime: 5000
+Abilities.Water.IceBullet.Cooldown: 5000
+Abilities.Water.IceBullet.ShotCooldown: 100
+
+Abilities.Water.IceSpike.Cooldown: 1000
+Abilities.Water.IceSpike.Damage: 7
+Abilities.Water.IceSpike.Range: 20
+Abilities.Water.IceSpike.Push: 2
+Abilities.Water.IceSpike.Height: 6
+Abilities.Water.IceSpike.Speed: 20
+Abilities.Water.IceSpike.SlowPower: 0
+Abilities.Water.IceSpike.SlowDuration: 30
+Abilities.Water.IceSpike.Blast.Range: 20
+Abilities.Water.IceSpike.Blast.Damage: 4
+Abilities.Water.IceSpike.Blast.CollisionRadius: 1.0
+Abilities.Water.IceSpike.Blast.DeflectRange: 3
+Abilities.Water.IceSpike.Blast.Cooldown: 1000
+Abilities.Water.IceSpike.Blast.SlowPotency: 4
+Abilities.Water.IceSpike.Blast.SlowDuration: 60
+Abilities.Water.IceSpike.Blast.Interval: 50
+
+Abilities.Water.IceWave.Damage: 3
+Abilities.Water.IceWave.Cooldown: 50
+Abilities.Water.IceWave.ThawRadius: 10
+Abilities.Water.IceWave.RevertSphere: true
+Abilities.Water.IceWave.IceSphereRadius: 2.5
+Abilities.Water.IceWave.RevertSphereTime: 1500
+
+Abilities.Water.OctopusForm.Range: 10
+Abilities.Water.OctopusForm.AttackRange: 3.5
+Abilities.Water.OctopusForm.Radius: 3
+Abilities.Water.OctopusForm.Damage: 3.5
+Abilities.Water.OctopusForm.Knockback: 0.1
+Abilities.Water.OctopusForm.Cooldown: 0
+
+Abilities.Water.PhaseChange.Range: 7
+Abilities.Water.PhaseChange.Freeze.Cooldown: 100
+Abilities.Water.PhaseChange.Freeze.Radius: 2
+Abilities.Water.PhaseChange.Freeze.Depth: 2
+Abilities.Water.PhaseChange.Freeze.ControlRadius: 25
+Abilities.Water.PhaseChange.Melt.Cooldown: 100
+Abilities.Water.PhaseChange.Melt.Speed: 16.0
+Abilities.Water.PhaseChange.Melt.Radius: 7
+Abilities.Water.PhaseChange.Melt.AllowFlow: true
+
+Abilities.Water.Surge.Wall.Range: 5
+Abilities.Water.Surge.Wall.SelectRange: 5
+Abilities.Water.Surge.Wall.Radius: 4
+Abilities.Water.Surge.Wall.Cooldown: 0
+Abilities.Water.Surge.Wall.Duration: 0
+Abilities.Water.Surge.Wall.Interval: 50
+Abilities.Water.Surge.Wall.SolidifyLava.Duration: 36000
+Abilities.Water.Surge.Wave.Radius: 2
+Abilities.Water.Surge.Wave.Range: 24
+Abilities.Water.Surge.Wave.SelectRange: 16
+Abilities.Water.Surge.Wave.Knockback: 0.5
+Abilities.Water.Surge.Wave.Knockup: 0.5
+Abilities.Water.Surge.Wave.MaxFreezeRadius: 3
+Abilities.Water.Surge.Wave.Cooldown: 500
+Abilities.Water.Surge.Wave.Interval: 50
+Abilities.Water.Surge.Wave.SolidifyLava.Duration: 36000
+Abilities.Water.Surge.Wave.IceRevertTime: 1800
+
+Abilities.Water.Torrent.HitInterval: 1000
+Abilities.Water.Torrent.Range: 35
+Abilities.Water.Torrent.SelectRange: 17
+Abilities.Water.Torrent.InitialDamage: 4
+Abilities.Water.Torrent.DeflectDamage: 2
+Abilities.Water.Torrent.SuccessiveDamage: 5
+Abilities.Water.Torrent.MaxLayer: 2
+Abilities.Water.Torrent.MaxHits: 30
+Abilities.Water.Torrent.Knockback: 0.7
+Abilities.Water.Torrent.Angle: 40
+Abilities.Water.Torrent.Radius: 3
+Abilities.Water.Torrent.Knockup: 0.7
+Abilities.Water.Torrent.Interval: 50
+Abilities.Water.Torrent.Cooldown: 0
+Abilities.Water.Torrent.ChargeTimeout: 0
+Abilities.Water.Torrent.Revert: true
+Abilities.Water.Torrent.RevertTime: 600000
+Abilities.Water.Torrent.Wave.Radius: 6
+Abilities.Water.Torrent.Wave.Knockback: 1.5
+Abilities.Water.Torrent.Wave.Height: 7
+Abilities.Water.Torrent.Wave.GrowSpeed: 2.0
+Abilities.Water.Torrent.Wave.Interval: 50
+Abilities.Water.Torrent.Wave.Cooldown: 1500
+
+Abilities.Water.WaterArms.Arms.InitialLength: 4
+Abilities.Water.WaterArms.Arms.SourceGrabRange: 12
+Abilities.Water.WaterArms.Arms.MaxAttacks: 10
+Abilities.Water.WaterArms.Arms.MaxAlternateUsage: 50
+Abilities.Water.WaterArms.Arms.MaxIceShots: 8
+Abilities.Water.WaterArms.Arms.Cooldown: 2000
+Abilities.Water.WaterArms.Arms.Lightning.Enabled: true
+Abilities.Water.WaterArms.Arms.Lightning.Damage: 15.0
+Abilities.Water.WaterArms.Arms.Cooldowns.UsageCooldown.Enabled: false
+Abilities.Water.WaterArms.Arms.Cooldowns.UsageCooldown.Pull: 200
+Abilities.Water.WaterArms.Arms.Cooldowns.UsageCooldown.Punch: 200
+Abilities.Water.WaterArms.Arms.Cooldowns.UsageCooldown.Grapple: 200
+Abilities.Water.WaterArms.Arms.Cooldowns.UsageCooldown.Grab: 200
+Abilities.Water.WaterArms.Arms.Cooldowns.UsageCooldown.Freeze: 200
+Abilities.Water.WaterArms.Arms.Cooldowns.UsageCooldown.Spear: 200
+Abilities.Water.WaterArms.Whip.MaxLength: 12
+Abilities.Water.WaterArms.Whip.MaxLengthWeak: 8
+Abilities.Water.WaterArms.Whip.Pull.Multiplier: 0.15
+Abilities.Water.WaterArms.Whip.Punch.Damage: 2.0
+Abilities.Water.WaterArms.Whip.Punch.MaxLength: 8
+Abilities.Water.WaterArms.Whip.Grab.Duration: 5000
+Abilities.Water.WaterArms.Whip.Cling.Speed: 0.2
+Abilities.Water.WaterArms.Freeze.Range: 20
+Abilities.Water.WaterArms.Freeze.Damage: 1.5
+Abilities.Water.WaterArms.Spear.Range: 22
+Abilities.Water.WaterArms.Spear.Damage: 2.0
+Abilities.Water.WaterArms.Spear.DamageEnabled: true
+Abilities.Water.WaterArms.Spear.SphereRadius: 2
+Abilities.Water.WaterArms.Spear.Duration: 2000
+
+Abilities.Water.WaterBubble.Cooldown.Shift: 0
+Abilities.Water.WaterBubble.Cooldown.Click: 0
+Abilities.Water.WaterBubble.Radius: 4.0
+Abilities.Water.WaterBubble.Speed: 0.5
+Abilities.Water.WaterBubble.ClickDuration: 120000
+Abilities.Water.WaterBubble.MustStartAboveWater: false
+
+Abilities.Water.WaterManipulation.Damage: 1.5
+Abilities.Water.WaterManipulation.Range: 25
+Abilities.Water.WaterManipulation.SelectRange: 16
+Abilities.Water.WaterManipulation.CollisionRadius: 1.0
+Abilities.Water.WaterManipulation.DeflectRange: 3
+Abilities.Water.WaterManipulation.Speed: 20
+Abilities.Water.WaterManipulation.Knockback: 0.1
+Abilities.Water.WaterManipulation.Cooldown: 500
+
+Abilities.Water.WaterSpout.Cooldown: 0
+Abilities.Water.WaterSpout.Height: 7
+Abilities.Water.WaterSpout.BlockSpiral: true
+Abilities.Water.WaterSpout.Particles: false
+Abilities.Water.WaterSpout.SpoutHop.Power: 0.85
+Abilities.Water.WaterSpout.Wave.Radius: 2.0
+Abilities.Water.WaterSpout.Wave.WaveRadius: 1.0
+Abilities.Water.WaterSpout.Wave.SelectRange: 8
+Abilities.Water.WaterSpout.Wave.AnimationSpeed: 1.0
+Abilities.Water.WaterSpout.Wave.ChargeTime: 0
+Abilities.Water.WaterSpout.Wave.FlightDuration: 1200
+Abilities.Water.WaterSpout.Wave.Speed: 2.0
+Abilities.Water.WaterSpout.Wave.TrailRevertTime: 1000

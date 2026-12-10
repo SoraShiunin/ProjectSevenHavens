@@ -1,0 +1,11 @@
+ProjectSevenHavens
+
+Contains adapted ProjectKorra code and mechanics.
+Copyright ProjectKorra contributors.
+The ProjectKorra-derived portions referenced by the local bending modules retain
+their GNU Lesser General Public License v2.1 notice. See
+META-INF/licenses/ProjectKorra-LGPL-2.1.txt.
+
+Contains adapted Spirits code and mechanics.
+Credits: Numin, StrangeOne101, Darkermoon, Pride, and Spirits contributors.
+Original source credits and notices remain with the corresponding local code.

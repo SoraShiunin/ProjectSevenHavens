@@ -1,0 +1,284 @@
+package com.projectsevenhavens.waterbending.ice;
+
+import com.projectsevenhavens.airbending.AirShield;
+
+import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.ProjectSevenHavens;
+import com.projectsevenhavens.ability.CoreAbility;
+import com.projectsevenhavens.ability.IceAbility;
+import com.projectsevenhavens.ability.SubAbility;
+import com.projectsevenhavens.ability.util.Collision;
+import com.projectsevenhavens.attribute.Attribute;
+import com.projectsevenhavens.attribute.markers.DayNightFactor;
+import com.projectsevenhavens.configuration.ConfigManager;
+import com.projectsevenhavens.util.DamageHandler;
+import com.projectsevenhavens.util.TempBlock;
+import org.bukkit.*;
+import org.bukkit.block.Block;
+import org.bukkit.entity.Entity;
+import org.bukkit.entity.LivingEntity;
+import org.bukkit.entity.Player;
+import org.bukkit.util.BoundingBox;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Random;
+
+public class FrostBreath extends IceAbility implements SubAbility {
+
+    /* General config variables */
+    @Attribute(Attribute.COOLDOWN)
+    @DayNightFactor(invert = true)
+    private long cooldown;
+    @Attribute(Attribute.DURATION)
+    @DayNightFactor
+    private long breathDuration;
+    @Attribute(Attribute.RANGE)
+    @DayNightFactor
+    private double range;
+
+    /* Frost effect config */
+    private double frostDamage;
+    private boolean frostEffect;
+
+    /* Ice tempblocks config */
+    private boolean iceBlocks;
+    @Attribute("IceDuration")
+    @DayNightFactor
+    private long iceDuration;
+    private boolean iceDamage;
+    long timeRequired;
+
+    /* Visuals config */
+    private int particleCount;
+    @Attribute(Attribute.WIDTH)
+    @DayNightFactor
+    private double particleExpansion;
+
+    /* Snow tempblocks config */
+    private boolean snow;
+    private boolean bendableSnow;
+    private long snowDuration;
+
+    /* Non-config variables */
+    Location abilLoc;
+    List<String> biomeList = new ArrayList<>();
+    private final HashMap<Block, TempBlock> frozen = new HashMap<>();
+    private final java.util.Set<Block> frozenWater = new java.util.HashSet<>();
+    private int age;
+    private int lastSnow;
+    HashMap<Entity, Long> breathTime = new HashMap<Entity, Long>();
+
+    public FrostBreath(Player player) {
+        super(player);
+
+        if (bPlayer.canBend(this) && !hasAbility(player, FrostBreath.class)) {
+            setFields();
+            if(!biomeList.contains(player.getEyeLocation().getBlock().getBiome().toString().toUpperCase())){
+
+                start();
+            }
+        }
+    }
+
+    private void setFields() {
+        /* Unspecified general config values */
+        breathDuration = ConfigManager.getConfig().getLong("Abilities.Water.FrostBreath.BreathDuration");
+        cooldown = ConfigManager.getConfig().getLong("Abilities.Water.FrostBreath.Cooldown");
+        range = ConfigManager.getConfig().getDouble("Abilities.Water.FrostBreath.Range");
+
+        /* Particle config values */
+        particleCount = ConfigManager.getConfig().getInt("Abilities.Water.FrostBreath.Particle.ParticleCount");
+        particleExpansion = ConfigManager.getConfig().getDouble("Abilities.Water.FrostBreath.Particle.ParticleExpansion");
+
+        /* Frost effect config values */
+        frostDamage = ConfigManager.getConfig().getDouble("Abilities.Water.FrostBreath.FrostEffect.Damage");
+        frostEffect = ConfigManager.getConfig().getBoolean("Abilities.Water.FrostBreath.FrostEffect.Enabled");
+
+        /* Snow config */
+        snow = ConfigManager.getConfig().getBoolean("Abilities.Water.FrostBreath.Snow.Enabled");
+        bendableSnow = ConfigManager.getConfig().getBoolean("Abilities.Water.FrostBreath.Snow.Bendable");
+        snowDuration = ConfigManager.getConfig().getLong("Abilities.Water.FrostBreath.Snow.Duration");
+
+        /* Ice Tempblocks Config */
+        iceBlocks = ConfigManager.getConfig().getBoolean("Abilities.Water.FrostBreath.Ice.Enabled");
+        iceDuration = ConfigManager.getConfig().getLong("Abilities.Water.FrostBreath.Ice.BlockDuration");
+        iceDamage = ConfigManager.getConfig().getBoolean("Abilities.Water.FrostBreath.Ice.Damage");
+        timeRequired = ConfigManager.getConfig().getLong("Abilities.Water.FrostBreath.Ice.BreathTimeRequiredToFreeze");
+
+
+        for (String s : ConfigManager.getConfig().getStringList("Abilities.Water.FrostBreath.DisallowedBiomes")) {
+            biomeList.add(s);
+        }
+    }
+
+    private boolean clear(Location from, Location to) {
+        org.bukkit.util.Vector offset = to.toVector().subtract(from.toVector());
+        int steps = Math.max(1, (int) Math.ceil(offset.length() / .15));
+        Location at = from.clone();
+        offset.multiply(1.0 / steps);
+        for (int i = 0; i < steps; i++) {
+            Block block = at.add(offset).getBlock();
+            if (!block.isPassable() && (!frozen.containsKey(block) || TempBlock.get(block) != frozen.get(block))) {
+                BoundingBox sample = BoundingBox.of(at.toVector(), .03, .03, .03);
+                if (block.getBoundingBox().overlaps(sample)) return false;
+            }
+        }
+        return true;
+    }
+
+    private boolean occupied(Block block) {
+        Location center = block.getLocation().add(.5, .5, .5);
+        return !center.getWorld().getNearbyEntities(center, .5, .5, .5, entity -> entity instanceof LivingEntity).isEmpty();
+    }
+
+    private void freeze(Block block, long duration, boolean water) {
+        if (GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation()) || block.getState() instanceof org.bukkit.block.TileState) return;
+        TempBlock old = frozen.get(block);
+        if (old != null) {
+            if (TempBlock.get(block) == old) old.setRevertTime(Math.max(1, duration));
+            return;
+        }
+        if (frozen.size() >= 512 || TempBlock.isTempBlock(block) || !block.isPassable()) return;
+        TempBlock ice = new TempBlock(block, Material.ICE.createBlockData(), Math.max(1, duration), this);
+        ice.setCanSuffocate(!water && iceDamage);
+        ice.setBendableSource(water);
+        frozen.put(block, ice);
+        if (water) frozenWater.add(block);
+    }
+
+    private void cage(LivingEntity target) {
+        Block feet = target.getLocation().getBlock();
+        for (int x = -1; x <= 1; x++) for (int y = -1; y <= 2; y++) for (int z = -1; z <= 1; z++) {
+            if (y == 2 ? x != 0 || z != 0 : x != 0 && y != 0 && z != 0) continue;
+            Block block = feet.getRelative(x,y,z);
+            if (!occupied(block)) freeze(block, iceDuration, false);
+        }
+    }
+
+    private void ground(Location point) {
+        for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++) for (int z = -1; z <= 1; z++) {
+            if (x * x + y * y + z * z >= 4) continue;
+            Block block = point.getBlock().getRelative(x,y,z);
+            if (block.getType() == Material.WATER || frozenWater.contains(block)) {
+                freeze(block, snowDuration, true);
+                continue;
+            }
+            if (!snow || age - lastSnow < getConfig().getInt("Abilities.Water.FrostBreath.Snow.IntervalTicks", 32)
+                    || TempBlock.isTempBlock(block) || GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())
+                    || !block.getType().isAir() && block.getType() != Material.SNOW || occupied(block)) continue;
+            Block below = block.getRelative(0,-1,0);
+            if (!below.getType().isSolid() || isIce(below) || below.getType() == Material.LAVA) continue;
+            var layer = block.getBlockData() instanceof org.bukkit.block.data.type.Snow existing
+                    ? existing : (org.bukkit.block.data.type.Snow) Material.SNOW.createBlockData();
+            if (block.getType() == Material.SNOW) {
+                if (layer.getLayers() >= layer.getMaximumLayers()) continue;
+                layer.setLayers(layer.getLayers() + 1);
+            }
+            if (getConfig().getBoolean("Abilities.Water.FrostBreath.Snow.Lasting", true)) block.setBlockData(layer);
+            else new TempBlock(block, layer, snowDuration, this).setBendableSource(bendableSnow);
+            lastSnow = age;
+        }
+    }
+
+    private boolean hostile(LivingEntity target) {
+        if (target == player || !target.isValid() || target.isDead()) return false;
+        if (!(target instanceof Player other)) return true;
+        var team = player.getScoreboard().getEntryTeam(player.getName());
+        return other.getWorld().getPVP() && (team == null || !team.hasEntry(other.getName()))
+                && !com.projectsevenhavens.command.Commands.invincible.contains(other.getName());
+    }
+    private void breathe() {
+        Location eye = player.getEyeLocation(), previous = eye;
+        var hit = new java.util.HashSet<Entity>();
+        for (int distance = 1; distance <= Math.min(range, 16); distance++) {
+            Location point = eye.clone().add(eye.getDirection().multiply(distance));
+            if (GeneralMethods.isRegionProtectedFromBuild(this, point) || AirShield.blocksAttack(this, previous, point) || !clear(previous, point)) break;
+            previous = point;
+            abilLoc = point;
+            for (Entity entity : GeneralMethods.getEntitiesAroundPoint(point, 1.5 + distance * .01)) {
+                if (!(entity instanceof LivingEntity living) || !hostile(living) || hit.contains(living)
+                        || GeneralMethods.isRegionProtectedFromBuild(this, living.getLocation())
+                        || !clear(point, living.getLocation().add(0, living.getHeight() / 2, 0))) continue;
+                hit.add(living);
+                if (iceBlocks && age >= timeRequired / 50) cage(living);
+                if (frostEffect) {
+                    living.addPotionEffect(new org.bukkit.potion.PotionEffect(org.bukkit.potion.PotionEffectType.SLOWNESS,
+                            Math.clamp(getConfig().getInt("Abilities.Water.FrostBreath.SlowTicks", 80), 1, 12000), 5));
+                    if (breathTime.getOrDefault(living, -10L) + 10 <= age) {
+                        living.setFreezeTicks(Math.max(139, living.getFreezeTicks()));
+                        breathTime.put(living, (long) age);
+                        if (frostDamage > 0) DamageHandler.damageEntity(living, frostDamage, this);
+                    }
+                }
+                living.setFireTicks(0);
+            }
+            ground(point);
+            double spread = Math.max(0, particleExpansion);
+            point.getWorld().spawnParticle(Particle.SNOWFLAKE, point, particleCount, spread, spread, spread, 0);
+            for (int color : new int[]{0xdcdcdc, 0x9696ff})
+                point.getWorld().spawnParticle(Particle.DUST, point, 1, 0, 0, 0, 0,
+                        new Particle.DustOptions(Color.fromRGB(color), color == 0xdcdcdc ? .6F : .7F));
+        }
+    }
+    @Override
+    public void progress() {
+        if (!player.isSneaking() || !player.isOnline() || !bPlayer.canBend(this) || breathDuration + getStartTime() < System.currentTimeMillis()) {
+            remove();
+            bPlayer.addCooldown(this);
+            return;
+        }
+
+        age++;
+        frozen.entrySet().removeIf(entry -> TempBlock.get(entry.getKey()) != entry.getValue());
+        frozenWater.retainAll(frozen.keySet());
+        breathe();
+    }
+
+    @Override
+    public boolean isSneakAbility() {
+        return true;
+    }
+
+    @Override
+    public boolean isEnabled() {
+        return ConfigManager.getConfig().getBoolean("Abilities.Water.FrostBreath.Enabled");
+    }
+
+
+    @Override
+    public boolean isHarmlessAbility() {
+        return false;
+    }
+
+    @Override
+    public long getCooldown() {
+        return cooldown;
+    }
+
+    @Override
+    public String getName() {
+        return "FrostBreath";
+    }
+
+    @Override
+    public Location getLocation() {
+        if (this.abilLoc != null) {
+            return this.abilLoc;
+        } else {
+            return null;
+        }
+    }
+
+    @Override
+    public String getDescription() {
+        return ConfigManager.languageConfig.get().getString("Abilities.Water.FrostBreath.Description");
+    }
+
+    @Override
+    public String getInstructions() {
+        return ConfigManager.languageConfig.get().getString("Abilities.Water.FrostBreath.Instructions");
+    }
+
+}

@@ -1,0 +1,159 @@
+package com.projectsevenhavens.spirit.ability.darkspirit.passive;
+
+import java.util.ArrayList;
+
+import org.bukkit.Particle;
+import org.bukkit.Location;
+import org.bukkit.configuration.file.FileConfiguration;
+import org.bukkit.entity.Entity;
+import org.bukkit.entity.LivingEntity;
+import org.bukkit.entity.Player;
+import org.bukkit.potion.PotionEffect;
+import org.bukkit.potion.PotionEffectType;
+
+import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.ability.PassiveAbility;
+import com.projectsevenhavens.configuration.ConfigManager;
+
+import com.projectsevenhavens.spirit.utilities.Methods;
+import com.projectsevenhavens.spirit.SpiritElement;
+import com.projectsevenhavens.spirit.SpiritModule;
+import com.projectsevenhavens.spirit.ability.api.DarkAbility;
+import com.projectsevenhavens.spirit.ability.api.SpiritAbility;
+
+public class SinisterAura extends DarkAbility implements PassiveAbility {
+	
+	private static String path = "Abilities.Spirits.DarkSpirit.Passive.SinisterAura.";
+	FileConfiguration config = SpiritModule.getConfig();
+	
+	private ArrayList<Location> locations = new ArrayList<Location>();
+	
+	private long cooldown;
+	private int power;
+	private int duration;
+	private double range;
+	private Location origin;
+	
+	private double size;
+	private int rotation;
+
+	public SinisterAura(Player player) {
+		super(player);
+		
+		if (!bPlayer.hasElement(SpiritElement.DARK)) {
+			return;
+		}
+		
+		cooldown = config.getLong(path + "Cooldown");
+		power = Math.clamp(config.getInt(path + "EffectAmplifier"), 0, 15);
+		origin = player.getLocation();
+		range = Math.clamp(config.getDouble(path + "Range"), .1, 12);
+		
+		duration = (int) Math.clamp(config.getDouble(path + "EffectDuration") * 20, 1, 1200);
+		
+		boolean enabled = config.getBoolean("Abilities.Spirits.DarkSpirit.Passive.SinisterAura.Enabled");
+		
+		if (enabled) {
+			start();
+		}
+	}
+    
+	@Override
+	public long getCooldown() {
+		return cooldown;
+	}
+
+	@Override
+	public Location getLocation() {
+		return null;
+	}
+
+	@Override
+	public String getName() {
+		return "SinisterAura";
+	}
+
+	@Override
+	public boolean isExplosiveAbility() {
+		return false;
+	}
+
+	@Override
+	public boolean isHarmlessAbility() {
+		return false;
+	}
+
+	@Override
+	public boolean isIgniteAbility() {
+		return false;
+	}
+
+	@Override
+	public boolean isSneakAbility() {
+		return false;
+	}
+
+	@Override
+	public void progress() {
+        Location center = player.getLocation();
+        if (center.getWorld() != origin.getWorld() || center.distanceSquared(origin) > 1024
+                || !player.isOnline() || player.isDead()) {
+            remove();
+            return;
+        }
+        size = Math.min(range, size + Math.clamp(config.getDouble(path + "ExpansionSpeed", .5), .05, 2));
+        rotation++;
+        for (int angle = -180; angle < 180; angle += 40) {
+            double theta = Math.toRadians(angle) + rotation;
+            Location point = center.clone().add(size * Math.cos(theta), 0, size * Math.sin(theta));
+            if (GeneralMethods.isRegionProtectedFromBuild(this, point)) continue;
+            locations.add(point);
+            Methods.spawnParticle(Particle.SMOKE, point, 1, .16F, .16F, .16F, 0);
+            Methods.spawnParticle(Particle.WITCH, point, 1, .16F, .16F, .16F, 0);
+        }
+
+        double extent = center.distance(origin) + range + 3;
+        for (Entity entity : origin.getWorld().getNearbyEntities(origin, extent, extent, extent)) {
+            if (!(entity instanceof LivingEntity target) || !Methods.canTargetOpponent(player, target, this)) continue;
+            Location contact = null;
+            double closest = 4;
+            Location targetCenter = target.getBoundingBox().getCenter().toLocation(target.getWorld());
+            for (Location point : locations) {
+                double distance = point.distanceSquared(targetCenter);
+                if (distance <= closest) {
+                    closest = distance;
+                    contact = point;
+                }
+            }
+            if (contact == null) continue;
+            Location rayOrigin = contact.clone().add(0, .2, 0);
+            var ray = targetCenter.toVector().subtract(rayOrigin.toVector());
+            double distance = ray.length();
+            if (distance > 0 && target.getWorld().rayTraceBlocks(rayOrigin, ray, distance,
+                    org.bukkit.FluidCollisionMode.NEVER, true) != null) continue;
+            for (PotionEffectType effect : new PotionEffectType[]{PotionEffectType.SLOWNESS,
+                    PotionEffectType.MINING_FATIGUE, PotionEffectType.WEAKNESS,
+                    PotionEffectType.BLINDNESS, PotionEffectType.NAUSEA}) {
+                target.addPotionEffect(new PotionEffect(effect, duration, power));
+            }
+        }
+        if (size >= range) {
+            bPlayer.addCooldown(this);
+            remove();
+        }
+    }
+	@Override
+	public boolean isInstantiable() {
+		return false;
+	}
+
+	@Override
+	public boolean isProgressable() {
+		return true;
+	}
+
+	@Override
+	public String getAbilityType() {
+		return SpiritAbility.PASSIVE;
+	}
+}

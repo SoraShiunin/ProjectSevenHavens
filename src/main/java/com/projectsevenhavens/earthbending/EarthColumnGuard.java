@@ -1,0 +1,54 @@
+package com.projectsevenhavens.earthbending;
+
+import org.bukkit.block.Block;
+import org.bukkit.block.BlockFace;
+import org.bukkit.block.TileState;
+
+import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.ability.EarthAbility;
+import com.projectsevenhavens.util.TempBlock;
+
+/** Preflights a native earth mass shift before it edits any cell. */
+final class EarthColumnGuard {
+    private EarthColumnGuard() {}
+
+    static boolean canShift(EarthAbility ability, Block leadingSource, BlockFace direction, int depth) {
+        if (depth <= 0) return false;
+        Block destination = leadingSource.getRelative(direction);
+        if (!canEdit(ability, destination) || !destination.isPassable() || TempBlock.isTempBlock(destination)) return false;
+        if (direction == BlockFace.UP && !destination.getType().isAir()
+                && !canEdit(ability, destination.getRelative(BlockFace.UP))) return false;
+        Block cell = leadingSource;
+        for (int i = 0; i < depth; i++, cell = cell.getRelative(direction.getOppositeFace())) {
+            if (!canEdit(ability, cell) || !ability.isEarthbendable(cell)
+                    || TempBlock.isTempBlock(cell) && !EarthAbility.isBendableEarthTempBlock(cell)) return false;
+        }
+        // Native downward movement may shift one plant attached to the top of the original column.
+        return direction != BlockFace.DOWN || canEdit(ability, cell);
+    }
+
+    static java.util.Collection<org.bukkit.entity.Entity> occupants(Block block) {
+        return block.getWorld().getNearbyEntities(org.bukkit.util.BoundingBox.of(block),
+                entity -> entity instanceof org.bukkit.entity.LivingEntity && entity.isValid() && !entity.isDead());
+    }
+
+    static boolean canLift(EarthAbility ability, org.bukkit.entity.Entity entity) {
+        var caster = ability.getPlayer();
+        if (entity instanceof org.bukkit.entity.Player other && !entity.equals(caster)) {
+            var team = caster.getScoreboard().getEntryTeam(caster.getName());
+            if (!caster.getWorld().getPVP() || (team != null && team.hasEntry(other.getName()))
+                    || com.projectsevenhavens.command.Commands.invincible.contains(other.getName())) return false;
+        }
+        var room = entity.getLocation().add(0, entity.getHeight() + .6, 0);
+        return room.getBlock().isPassable() && !entity.hasMetadata("BendingImmunity")
+                && !GeneralMethods.isRegionProtectedFromBuild(ability, entity.getLocation())
+                && !GeneralMethods.isRegionProtectedFromBuild(ability, room);
+    }
+
+    private static boolean canEdit(EarthAbility ability, Block block) {
+        return block.getY() >= block.getWorld().getMinHeight() && block.getY() < block.getWorld().getMaxHeight()
+                && block.getWorld().isChunkLoaded(block.getX() >> 4, block.getZ() >> 4)
+                && !block.isLiquid() && !(block.getState() instanceof TileState)
+                && !GeneralMethods.isRegionProtectedFromBuild(ability, block.getLocation());
+    }
+}

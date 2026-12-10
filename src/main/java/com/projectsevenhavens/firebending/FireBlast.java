@@ -1,0 +1,489 @@
+package com.projectsevenhavens.firebending;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Random;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+import com.projectsevenhavens.attribute.markers.DayNightFactor;
+import com.projectsevenhavens.region.RegionProtection;
+import org.bukkit.Location;
+import org.bukkit.Material;
+import com.projectsevenhavens.util.TempBlock;
+import org.bukkit.block.Block;
+import org.bukkit.block.data.type.Campfire;
+import org.bukkit.block.Furnace;
+import org.bukkit.entity.Entity;
+import org.bukkit.entity.LivingEntity;
+import org.bukkit.entity.Player;
+import org.bukkit.FluidCollisionMode;
+import org.bukkit.util.Vector;
+
+import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.ProjectSevenHavens;
+import com.projectsevenhavens.Element.SubElement;
+import com.projectsevenhavens.ability.AirAbility;
+import com.projectsevenhavens.ability.FireAbility;
+import com.projectsevenhavens.ability.util.Collision;
+import com.projectsevenhavens.attribute.Attribute;
+import com.projectsevenhavens.avatar.AvatarState;
+import com.projectsevenhavens.command.Commands;
+import com.projectsevenhavens.firebending.util.FireDamageTimer;
+import com.projectsevenhavens.util.DamageHandler;
+import com.projectsevenhavens.waterbending.plant.PlantRegrowth;
+
+public class FireBlast extends FireAbility {
+
+	private static final int MAX_TICKS = 10000;
+
+	@Attribute("PowerFurnace")
+	private boolean powerFurnace;
+	private boolean showParticles;
+	private boolean dissipate;
+	private boolean isFireBurst = false;
+	private boolean fireBurstIgnite;
+	private int ticks;
+	@Attribute(Attribute.COOLDOWN) @DayNightFactor(invert = true)
+	private long cooldown;
+	private double speedFactor;
+	@Attribute(Attribute.RANGE) @DayNightFactor
+	private double range;
+	@Attribute(Attribute.DAMAGE) @DayNightFactor
+	private double damage;
+	@Attribute(Attribute.SPEED) @DayNightFactor
+	private double speed;
+	@Attribute(Attribute.RADIUS) @DayNightFactor
+	private double collisionRadius;
+	@Attribute(Attribute.FIRE_TICK) @DayNightFactor
+	private double fireTicks;
+	@Attribute(Attribute.KNOCKBACK)
+	private double knockback;
+	private double flameRadius;
+	private Random random;
+	private Location location;
+	private Location origin;
+	private Vector direction;
+	private List<Block> safeBlocks;
+    private final Map<Block, TempBlock> drying = new LinkedHashMap<>();
+
+	public FireBlast(final Location location, final Vector direction, final Player player, final double damage, final List<Block> safeBlocks) {
+		super(player);
+
+		if (location.getBlock().isLiquid()) {
+			return;
+		}
+
+		this.setFields(true);
+		this.safeBlocks = safeBlocks;
+		this.damage = damage;
+		this.location = location.clone();
+		this.origin = location.clone();
+		this.direction = direction.clone().normalize();
+
+		// The following code determines the total additive modifier between Blue Fire & Day Modifiers
+		//this.applyModifiers(this.damage, this.range);
+
+		this.start(false);
+	}
+	
+	public FireBlast(final Player player) {
+		super(player);
+
+		if (this.bPlayer.isOnCooldown("FireBlast")) {
+			return;
+		} else if (player.getEyeLocation().getBlock().isLiquid() || FireBlastCharged.isCharging(player)) {
+			return;
+		}
+
+		this.setFields(false);
+		this.isFireBurst = false;
+		this.safeBlocks = new ArrayList<>();
+		this.location = player.getEyeLocation();
+		this.origin = player.getEyeLocation();
+		this.direction = player.getEyeLocation().getDirection().normalize();
+		this.location = this.location.add(this.direction.clone());
+
+		this.start();
+		if (isStarted() && !isRemoved()) this.bPlayer.addCooldown("FireBlast", this.cooldown);
+	}
+
+	private void setFields(boolean burst) {
+		this.isFireBurst = burst;
+		this.powerFurnace = true;
+		this.showParticles = true;
+		this.fireBurstIgnite = getConfig().getBoolean("Abilities.Fire.FireBurst.Ignite");
+		this.dissipate = getConfig().getBoolean("Abilities.Fire.FireBlast.Dissipate");
+		String base = "Abilities.Fire.FireBlast.";
+		String mode = burst ? "Abilities.Fire.FireBurst." : base;
+		this.cooldown = getConfig().getLong(base + "Cooldown");
+		this.range = getConfig().getDouble(mode + "Range", getConfig().getDouble(base + "Range"));
+		this.speed = getConfig().getDouble(mode + "Speed", getConfig().getDouble(base + "Speed"));
+		this.collisionRadius = getConfig().getDouble(mode + "CollisionRadius", getConfig().getDouble(base + "CollisionRadius"));
+		this.fireTicks = getConfig().getDouble(mode + "FireTicks", getConfig().getDouble(base + "FireTicks"));
+		this.knockback = getConfig().getDouble(mode + "Knockback", getConfig().getDouble(base + "Knockback"));
+		this.flameRadius = getConfig().getDouble(mode + "FlameParticleRadius", getConfig().getDouble(base + "FlameParticleRadius"));
+		this.damage = getConfig().getDouble(mode + "Damage");
+		this.random = new Random();
+	}
+
+	private void advanceLocation(java.util.Collection<Entity> candidates) {
+		if (this.isFireBurst) {
+			this.flameRadius += 0.06;
+		}
+
+		if (this.showParticles) {
+			playFirebendingParticles(this.location, 6, this.flameRadius, this.flameRadius, this.flameRadius);
+		}
+
+		emitFirebendingLight(this.location);
+
+		int steps = Math.max(1, (int) Math.ceil(speedFactor / .2));
+		Vector step = direction.clone().multiply(speedFactor / steps);
+        Block previousCell = null;
+		for (int i = 0; i < steps; i++) {
+			Location next = location.clone().add(step);
+			if (next.distanceSquared(origin) > range * range || RegionProtection.isRegionProtected(this, next)
+					|| com.projectsevenhavens.airbending.AirShield.blocksAttack(this, next) || FireShield.isWithinShield(next, player)) {
+				remove();
+				return;
+			}
+			var ray = location.getWorld().rayTraceBlocks(location, direction, step.length(), FluidCollisionMode.ALWAYS, true);
+			Block contact = ray == null ? next.getBlock() : ray.getHitBlock();
+			if (contact != null && !contact.equals(previousCell) && !checkLocation(contact)) return;
+            previousCell = contact;
+			location = next;
+			checkTargets(candidates);
+			if (isRemoved()) return;
+		}
+		if (this.random.nextInt(4) == 0) {
+			playFirebendingSound(this.location);
+		}
+	}
+
+	public boolean checkLocation(Block block) {
+		if (block.isLiquid() || RegionProtection.isRegionProtected(this, block.getLocation())) {
+			this.remove();
+			return false;
+		}
+		dryProjectileBlock(block, location, drying);
+		for (org.bukkit.block.BlockFace face : java.util.List.of(org.bukkit.block.BlockFace.UP, org.bukkit.block.BlockFace.DOWN,
+				org.bukkit.block.BlockFace.NORTH, org.bukkit.block.BlockFace.SOUTH, org.bukkit.block.BlockFace.WEST, org.bukkit.block.BlockFace.EAST)) {
+			Block neighbor = block.getRelative(face);
+			if (isSnow(neighbor)) dryProjectileBlock(neighbor, location, drying);
+		}		if (!block.isPassable()) {
+			if (this.powerFurnace && block.getState() instanceof Furnace furnace) {
+				String ability = this.isFireBurst ? "FireBurst" : "FireBlast";
+				int heat = getConfig().getInt("Abilities.Fire." + ability + ".FurnaceHeatTicks", 800);
+				if (heat > 0) {
+					furnace.setBurnTime((short)Math.min(1200, heat));
+					furnace.update();
+				}
+			} else if (block.getBlockData() instanceof Campfire campfire) {
+				if(!campfire.isLit()) {
+					if(block.getType() != Material.SOUL_CAMPFIRE || bPlayer.canUseSubElement(SubElement.BLUE_FIRE)) {
+						campfire.setLit(true);
+						block.setBlockData(campfire);
+					}
+				}
+			} else if (isIgnitable(this.location.getBlock())) {
+				if (!this.isFireBurst || this.fireBurstIgnite) {
+					this.ignite(this.location);
+				}
+			} else if (block.getType() == Material.WET_SPONGE) {
+				dryContactedBlock(block, this.location, this);
+			}
+			this.remove();
+			return false;
+		}
+		return true;
+	}
+	@Override
+	public void remove() {
+		revertProjectileDrying(drying);
+		super.remove();
+	}
+	private void checkTargets(java.util.Collection<Entity> candidates) {
+        if (com.projectsevenhavens.airbending.AirShield.blocksAttack(this, location) || FireShield.isWithinShield(location, player)) {
+            remove();
+            return;
+        }
+		LivingEntity nearest = null;
+		double nearestDistance = Double.POSITIVE_INFINITY;
+		var contact = org.bukkit.util.BoundingBox.of(location.toVector(), collisionRadius, collisionRadius, collisionRadius);
+        for (Entity entity : candidates) {
+			if (!(entity instanceof LivingEntity living) || !contact.overlaps(living.getBoundingBox()) || !canAffectTarget(this, living)) continue;
+			Vector center = living.getBoundingBox().getCenter();
+			Vector delta = center.subtract(location.toVector());
+			double distance = delta.lengthSquared();
+			if (distance >= nearestDistance || distance > .0001 && location.getWorld().rayTraceBlocks(location,
+					delta.clone().normalize(), Math.sqrt(distance), FluidCollisionMode.NEVER, true) != null) continue;
+			nearest = living;
+			nearestDistance = distance;
+		}
+		if (nearest == null) return;
+		double before = nearest.getHealth() + nearest.getAbsorptionAmount();
+		DamageHandler.damageEntity(nearest, damage, this);
+		if (before > nearest.getHealth() + nearest.getAbsorptionAmount()) {
+			double push = bPlayer.isAvatarState() ? AvatarState.getValue(knockback) : knockback;
+			GeneralMethods.setVelocity(this, nearest, direction.clone().multiply(Math.min(5, push)));
+			AirAbility.breakBreathbendingHold(nearest);
+			if (fireTicks > 0) {
+				nearest.setFireTicks(Math.max(nearest.getFireTicks(), Math.clamp((int) (fireTicks * 20), 1, 1200)));
+				new FireDamageTimer(nearest, player, this);
+			}
+		}
+		remove();
+	}
+	private void ignite(final Location location) {
+		for (final Block block : GeneralMethods.getBlocksAroundPoint(location, this.collisionRadius)) {
+			if (isIgnitable(block) && !this.safeBlocks.contains(block) && !TempBlock.isTempBlock(block)
+                    && !RegionProtection.isRegionProtected(this, block.getLocation())) {
+				if (canFireGrief()) { //Regrow the plant or snow LATER since the fire destroys the block
+					if (isPlant(block) || isSnow(block)) {
+						block.setType(Material.AIR);
+						new PlantRegrowth(this.player, block);
+					}
+				}
+				createTempFire(block.getLocation());	
+			}
+		}
+	}
+
+	@Override
+	public void progress() {
+		if (!this.bPlayer.canBendIgnoreBindsCooldowns(this) || RegionProtection.isRegionProtected(this, this.location)) {
+			this.remove();
+			return;
+		}
+
+		this.speedFactor = Math.clamp(this.speed * (ProjectSevenHavens.time_step / 1000.0), .05, 8);
+		this.ticks++;
+
+		if (this.ticks > MAX_TICKS) {
+			this.remove();
+			return;
+		}
+
+		if (this.location.distanceSquared(this.origin) > this.range * this.range) {
+			this.remove();
+			return;
+		}
+
+        double scanRadius = collisionRadius + speedFactor;
+        var candidates = location.getWorld().getNearbyEntities(location, scanRadius, scanRadius, scanRadius);
+        this.checkTargets(candidates);
+        if (isRemoved()) return;
+		this.advanceLocation(candidates);
+	}
+
+	/**
+	 * This method was used for the old collision detection system. Please see
+	 * {@link Collision} for the new system.
+	 */
+	@Deprecated
+	public static boolean annihilateBlasts(final Location location, final double radius, final Player source) {
+		boolean broke = false;
+		for (final FireBlast blast : getAbilities(FireBlast.class)) {
+			final Location fireBlastLocation = blast.location;
+			if (location.getWorld().equals(fireBlastLocation.getWorld()) && !blast.player.equals(source)) {
+				if (location.distanceSquared(fireBlastLocation) <= radius * radius) {
+					blast.remove();
+					broke = true;
+				}
+			}
+		}
+		if (FireBlastCharged.annihilateBlasts(location, radius, source)) {
+			broke = true;
+		}
+		return broke;
+	}
+
+	public static ArrayList<FireBlast> getAroundPoint(final Location location, final double radius) {
+		final ArrayList<FireBlast> list = new ArrayList<FireBlast>();
+		for (final FireBlast fireBlast : getAbilities(FireBlast.class)) {
+			final Location fireblastlocation = fireBlast.location;
+			if (location.getWorld().equals(fireblastlocation.getWorld())) {
+				if (location.distanceSquared(fireblastlocation) <= radius * radius) {
+					list.add(fireBlast);
+				}
+			}
+		}
+		return list;
+	}
+
+	public static void removeFireBlastsAroundPoint(final Location location, final double radius) {
+		for (final FireBlast fireBlast : getAbilities(FireBlast.class)) {
+			final Location fireBlastLocation = fireBlast.location;
+			if (location.getWorld().equals(fireBlastLocation.getWorld())) {
+				if (location.distanceSquared(fireBlastLocation) <= radius * radius) {
+					fireBlast.remove();
+				}
+			}
+		}
+		FireBlastCharged.removeFireballsAroundPoint(location, radius);
+	}
+
+	@Override
+	public String getName() {
+		return this.isFireBurst ? "FireBurst" : "FireBlast";
+	}
+
+	@Override
+	public Location getLocation() {
+		return this.location != null ? this.location : this.origin;
+	}
+
+	@Override
+	public long getCooldown() {
+		return this.cooldown;
+	}
+
+	@Override
+	public boolean isSneakAbility() {
+		return true;
+	}
+
+	@Override
+	public boolean isHarmlessAbility() {
+		return false;
+	}
+
+	@Override
+	public double getCollisionRadius() {
+		return this.collisionRadius;
+	}
+
+	public boolean isPowerFurnace() {
+		return this.powerFurnace;
+	}
+
+	public void setPowerFurnace(final boolean powerFurnace) {
+		this.powerFurnace = powerFurnace;
+	}
+
+	public boolean isShowParticles() {
+		return this.showParticles;
+	}
+
+	public void setShowParticles(final boolean showParticles) {
+		this.showParticles = showParticles;
+	}
+
+	public boolean isDissipate() {
+		return this.dissipate;
+	}
+
+	public void setDissipate(final boolean dissipate) {
+		this.dissipate = dissipate;
+	}
+
+	public int getTicks() {
+		return this.ticks;
+	}
+
+	public void setTicks(final int ticks) {
+		this.ticks = ticks;
+	}
+
+	public double getSpeedFactor() {
+		return this.speedFactor;
+	}
+
+	public void setSpeedFactor(final double speedFactor) {
+		this.speedFactor = speedFactor;
+	}
+
+	public double getRange() {
+		return this.range;
+	}
+
+	public void setRange(final double range) {
+		this.range = range;
+	}
+
+	public double getDamage() {
+		return this.damage;
+	}
+
+	public void setDamage(final double damage) {
+		this.damage = damage;
+	}
+
+	public double getSpeed() {
+		return this.speed;
+	}
+
+	public void setSpeed(final double speed) {
+		this.speed = speed;
+	}
+
+	public void setCollisionRadius(final double collisionRadius) {
+		this.collisionRadius = collisionRadius;
+	}
+
+	public double getFireTicks() {
+		return this.fireTicks;
+	}
+
+	public void setFireTicks(final double fireTicks) {
+		this.fireTicks = fireTicks;
+	}
+
+	public double getPushFactor() {
+		return this.knockback;
+	}
+
+	public void setPushFactor(final double pushFactor) {
+		this.knockback = pushFactor;
+	}
+
+	public Random getRandom() {
+		return this.random;
+	}
+
+	public void setRandom(final Random random) {
+		this.random = random;
+	}
+
+	public Location getOrigin() {
+		return this.origin;
+	}
+
+	public void setOrigin(final Location origin) {
+		this.origin = origin;
+	}
+
+	public Vector getDirection() {
+		return this.direction;
+	}
+
+	public void setDirection(final Vector direction) {
+		this.direction = direction;
+	}
+
+	public static int getMaxTicks() {
+		return MAX_TICKS;
+	}
+
+	public List<Block> getSafeBlocks() {
+		return this.safeBlocks;
+	}
+
+	public void setCooldown(final long cooldown) {
+		this.cooldown = cooldown;
+	}
+
+	public void setLocation(final Location location) {
+		this.location = location;
+	}
+
+	public boolean isFireBurst() {
+		return this.isFireBurst;
+	}
+
+	public void setFireBurst(final boolean isFireBurst) {
+		this.isFireBurst = isFireBurst;
+	}
+
+}

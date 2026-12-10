@@ -1,0 +1,23 @@
+name: General suggestion
+description: Suggest an improvement to gameplay, configuration, commands, docs, or server administration.
+title: "[Suggestion]: "
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+      description: Describe who it affects and what they do today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would you like to change?
+      description: Give an example of how it should work.
+    validations:
+      required: true
+  - type: textarea
+    id: tradeoffs
+    attributes:
+      label: Alternatives or trade-offs
+      description: Note optional settings, compatibility, or balance concerns if relevant.

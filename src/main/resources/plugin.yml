@@ -1,0 +1,375 @@
+name: ProjectSevenHavens
+authors: [ProjectKorra contributors, Numin, StrangeOne101, Darkermoon, Pride]
+api-version: 1.21.11
+version: ${project.version}
+main: com.projectsevenhavens.ProjectSevenHavens
+softdepend: [GriefDefender, WorldGuard, WorldEdit, Factions, GriefPrevention, Towny, NoCheatPlus, LWC, Residence, RedProtect, PlaceholderAPI, Lands, Plan, HuskTowns]
+commands:
+  projectsevenhavens:
+    aliases: [b,bending,mtla,tla,bend,psh]
+    usage: /<command>
+  paintcolor:
+    description: Choose the color for new Paint strokes.
+    usage: /paintcolor <#RRGGBB>
+    permission: bending.ability.paint
+permissions:
+  bending.stamina.bypass:
+    description: Bypass bending stamina costs and exhaustion.
+    default: false
+  bending.admin:
+    default: op
+    description: Grants access to all commands and abilities.
+    children:
+      bending.player: true
+      bending.command.reload: true
+      bending.command.extraction: true
+      bending.command.extraction.resolve: true
+      bending.admin.permaremove: true
+      bending.command.add.others: true
+      bending.command.add: true
+      bending.command.rechoose: true
+      bending.command.cooldown: true
+      bending.command.temp: true
+      bending.admin.choose: true
+      bending.command.choose.ignorecooldown: true
+      bending.ability.AvatarState: true
+      bending.water.bloodbending.anytime: true
+      bending.water.bloodbending: true
+      bending.fire.bluefire: true
+      bending.fire.bluefirefactor: true
+      bending.air.flight: true
+      bending.ability.MetalClips.loot: true
+      bending.ability.MetalClips.4clips: true
+      bending.ability.MetalClips.throw: true
+      bending.command.toggle.all: true
+      bending.admin.toggle: true
+      bending.command.invincible: true
+      bending.command.check: true
+      bending.command.preset.bind.assign: true
+      bending.command.preset.bind.external: true
+      bending.command.preset.bind.external.other: true
+      bending.command.copy.assign: true
+      bending.admin.debug: true
+      bending.command.remove: true
+      bending.avatar: true
+      bending.command.add.avatar: true
+  bending.player:
+    default: true
+    description: Grants access to most abilities and basic commands.
+    children:
+      bending.command.board: true
+      bending.command.passive: true
+      bending.command.list: true
+      bending.command.firecolor: true
+      bending.command.status: true
+      bending.command.bind: true
+      bending.command.display: true
+      bending.command.toggle: true
+      bending.command.copy: true
+      bending.command.choose: true
+      bending.command.version: true
+      bending.command.credits: true
+      bending.command.help: true
+      bending.command.clear: true
+      bending.command.who: true
+      bending.command.preset.list: true
+      bending.command.preset.create.5: true
+      bending.command.preset.create: true
+      bending.command.preset.bind: true
+      bending.command.preset.delete: true
+      bending.command.preset.export: true
+      bending.command.preset.import: true
+      bending.air: true
+      bending.water: true
+      bending.earth: true
+      bending.fire: true
+      bending.chi: true
+  bending.air:
+    default: true
+    description: Grants access to all airbending abilities.
+    children:
+      bending.command.add.air: true
+      bending.command.add.flight: true
+      bending.command.add.spiritual: true
+      bending.command.choose.air: true
+      bending.ability.AirBlast: true 
+      bending.ability.AirBurst: true
+      bending.ability.AirScooter: true
+      bending.ability.AirShield: true
+      bending.ability.AirSpout: true
+      bending.ability.AirSuction: true
+      bending.ability.AirSwipe: true
+      bending.ability.Suffocate: true
+      bending.ability.Tornado: true
+      bending.ability.AirCombo: true
+      bending.air.passive: true
+      bending.ability.Flight: true
+  bending.water:
+    default: true
+    description: Grants access to most waterbending abilities.
+    children:
+      bending.command.add.water: true
+      bending.command.add.healing: true
+      bending.command.add.ice: true
+      bending.command.add.blood: true
+      bending.command.add.plant: true
+      bending.command.choose.water: true
+      bending.ability.Bloodbending: true
+      bending.ability.HealingWaters: true
+      bending.ability.IceBlast: true
+      bending.ability.IceSpike: true
+      bending.ability.OctopusForm: true
+      bending.ability.PhaseChange: true
+      bending.ability.Surge: true
+      bending.ability.Torrent: true
+      bending.ability.WaterBubble: true
+      bending.ability.WaterManipulation: true
+      bending.ability.WaterSpout: true
+      bending.ability.WaterSpout.Wave: true
+      bending.ability.WaterCombo: true
+      bending.water.plantbending: true
+      bending.message.nightmessage: true
+      bending.message.daymessage: true
+      bending.water.passive: true
+      bending.water.icebending: true
+      bending.water.healing: true
+      bending.ability.WaterArms: true
+      bending.ability.WaterArms.Pull: true
+      bending.ability.WaterArms.Punch: true
+      bending.ability.WaterArms.Grapple: true
+      bending.ability.WaterArms.Grab: true
+      bending.ability.WaterArms.Freeze: true
+      bending.ability.WaterArms.Spear: true
+      bending.ability.WaterArms.Cling: true
+      bending.ability.WaterArms.Ending: true
+      bending.ability.Bottlebending: true
+      bending.water.nightfactor: true
+  bending.earth:
+    default: true
+    description: Grants access to all Earthbending abilities.
+    children:
+      bending.command.add.earth: true
+      bending.command.add.metal: true
+      bending.command.add.lava: true
+      bending.command.add.sand: true
+      bending.command.choose.earth: true
+      bending.ability.Catapult: true
+      bending.ability.Collapse: true
+      bending.ability.EarthArmor: true
+      bending.ability.EarthBlast: true
+      bending.ability.EarthGrab: true
+      bending.ability.EarthTunnel: true
+      bending.ability.RaiseEarth: true
+      bending.ability.Shockwave: true
+      bending.ability.Tremorsense: true
+      bending.ability.Extraction: true
+      bending.ability.MetalClips: true
+      bending.earth.passive: true
+      bending.earth.metalbending: true
+      bending.earth.lavabending: true
+      bending.earth.sandbending: true
+      bending.ability.LavaSurge: true
+      bending.ability.LavaFlow: true
+      bending.ability.EarthSmash: true
+      bending.ability.SandSpout: true
+      bending.ability.EarthCombo: true
+  bending.fire:
+    default: true
+    description: Grants access to all firebending abilities.
+    children:
+      bending.command.add.fire: true
+      bending.command.add.combustion: true
+      bending.command.add.lightning: true
+      bending.command.add.bluefire: true
+      bending.command.choose.fire: true
+      bending.ability.Blaze: true
+      bending.ability.FireBlast: true
+      bending.ability.FireBurst: true
+      bending.ability.FireJet: true
+      bending.ability.FireShield: true
+      bending.ability.HeatControl: true
+      bending.ability.Illumination: true
+      bending.ability.Lightning: true
+      bending.ability.WallOfFire: true
+      bending.ability.Combustion: true
+      bending.ability.FireManipulation: true
+      bending.ability.FireCombo: true
+      bending.message.daymessage: true
+      bending.message.nightmessage: true
+      bending.fire.passive: true
+      bending.fire.lightningbending: true
+      bending.fire.combustionbending: true
+      bending.fire.dayfactor: true
+  bending.chi:
+    default: true
+    description: Grants access to all ChiBlocking abilities.
+    children:
+      bending.command.add.chi: true
+      bending.command.choose.chi: true
+      bending.ability.HighJump: true
+      bending.ability.Paralyze: true
+      bending.ability.RapidPunch: true
+      bending.ability.Smokescreen: true
+      bending.ability.WarriorStance: true
+      bending.ability.AcrobatStance: true
+      bending.ability.QuickStrike: true
+      bending.ability.SwiftKick: true
+      bending.ability.ChiCombo: true
+      bending.chi.passive: true
+  bending.avatar:
+    default: op
+    description: Grants the Avatar Color.
+  bending.ability.MetalClips.loot:
+    default: false
+    description: Lets a Metalbender loot a player's inventory of its iron.
+  bending.ability.MetalClips.throw:
+    default: false
+    description: Lets a Metalbending throw a controlled entity.
+  bending.ability.AirCombo:
+    default: false
+    description: Grants access to all AirCombos.
+    children:
+      bending.ability.AirSweep: true
+      bending.ability.AirStream: true
+      bending.ability.Twister: true
+  bending.ability.Flight:
+    default: false
+    description: Grants access to Flight sub-abilities.
+    children:
+      bending.ability.Flight.Soar: true
+      bending.ability.Flight.Glide: true
+      bending.ability.Flight.Levitate: true
+      bending.ability.Flight.Ending: true
+  bending.ability.WaterCombo:
+    default: false
+    description: Grants access to all WaterCombos.
+    children:
+      bending.ability.IceWave: true
+      bending.ability.IceBullet: true
+      bending.ability.IceBulletLeftClick: true
+      bending.ability.IceBulletRightClick: true
+  bending.ability.EarthCombo:
+    default: false
+    description: Grants access to all EarthCombos.
+    children:
+      bending.ability.EarthPillars: true
+      bending.ability.EarthDome: true
+      bending.ability.EarthDomeOthers: true
+  bending.ability.FireCombo:
+    default: false
+    description: Grants access to all FireCombos.
+    children:
+      bending.ability.FireKick: true
+      bending.ability.FireSpin: true
+      bending.ability.JetBlast: true
+      bending.ability.JetBlaze: true
+      bending.ability.FireWheel: true
+  bending.ability.ChiCombo:
+    default: false
+    description: Grants access to all ChiCombos.
+    children:
+      bending.ability.Immobilize: true
+  bending.air.passive:
+    default: false
+    description: Grants access to all air passives.
+    children:
+      bending.ability.AirAgility: true
+      bending.ability.AirSaturation: true
+      bending.ability.GracefulDescent: true
+  bending.chi.passive:
+    default: false
+    description: Grants access to all chi passives.
+    children:
+      bending.ability.Acrobatics: true
+      bending.ability.ChiAgility: true
+      bending.ability.ChiSaturation: true
+  bending.earth.passive:
+    default: false
+    description: Grants access to all earth passives.
+    children:
+      bending.ability.DensityShift: true
+      bending.ability.SandAgility: true
+  bending.fire.passive:
+    default: false
+    description: Grants access to all fire passives.
+    children:
+  bending.water.passive:
+    default: false
+    description: Grants access to all water passives.
+    children:
+      bending.ability.FastSwim: true
+      bending.ability.HydroSink: true
+  bending.neutralspirit:
+    default: true
+    description: Gives access to all neutral Spirit Abilities
+    children:
+      bending.ability.agility: true
+      bending.ability.levitation: true
+      bending.ability.spiritstruck: true
+      bending.ability.phase: true
+      bending.ability.possess: true
+      bending.ability.swap: true
+      bending.ability.vanish: true
+      bending.spirit.passive: true
+      bending.ability.SpiritualBody: true
+      bending.ability.EnergyVeil: true
+      bending.ability.SpiritVortex: true
+      bending.ability.SpiritBlast: true
+      bending.ability.Calling: true
+      bending.ability.Paint: true
+      bending.ability.skyrocket: true
+      bending.ability.float: true
+  bending.lightspirit:
+    default: true
+    description: Gives access to all LightSpirit abilities.
+    children:
+      bending.command.choose.lightspirit: true
+      bending.ability.ephemeralbody: true
+      bending.ability.alleviate: true
+      bending.ability.lightagility: true
+      bending.ability.orb: true
+      bending.ability.rejuvenate: true
+      bending.ability.LuminousCorruption: true
+      bending.ability.RadiantCorruption: true
+      bending.ability.shelter: true
+      bending.ability.lightblast: true
+      bending.ability.awakening: true
+      bending.ability.sanctuary: true
+      bending.ability.enlightenment: true
+      bending.ability.safeguard: true
+      bending.ability.Wish: true
+      bending.ability.afterglow: true
+      bending.ability.wishfulthinking: true
+      bending.ability.lightbeam: true
+      bending.ability.lightbeamcharge: true
+  bending.darkspirit:
+    default: true
+    description: Gives access to all DarkSpirit abilities.
+    children:
+      bending.command.choose.darkspirit: true
+      bending.ability.etherealbody: true
+      bending.ability.infest: true
+      bending.ability.darkagility: true
+      bending.ability.intoxicate: true
+      bending.ability.shackle: true
+      bending.ability.strike: true
+      bending.ability.berserker: true
+      bending.ability.nightmare: true
+      bending.ability.pandemonium: true
+      bending.ability.corruption: true
+      bending.ability.onslaught: true
+      bending.ability.shadow: true
+      bending.ability.darkbeam: true
+      bending.ability.darkbeamcharge: true
+  bending.primal:
+    default: false
+    children:
+      bending.command.choose.primal: false
+      bending.ability.callingrift: true
+  bending.spirit:
+    default: false
+    description: Do not grant this permission. This being false stops players from becoming ONLY a neutral spirit
+  bending.ability.paint:
+    default: false
+    children:
+      bending.command.paintcolor: true
