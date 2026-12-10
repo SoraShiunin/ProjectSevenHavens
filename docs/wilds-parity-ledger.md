@@ -77,3 +77,9 @@ Scale can permanently grow or shrink ordinary mobs (0.5x to 2x), one step per hi
 - FireJet: the standard jet now tapers from full to half configured thrust over its normal duration, as in the selected Wilds session. JetBlast and JetBlaze keep full configured combo thrust. The existing Bukkit swept-body checks already cover terrain clearance and were retained, along with duration and Avatar State extension, flight ownership and region gates. This is a thrust port, not a change to FireSki or combo gestures.
 - Illumination: source match for the core free-hand light lease, darkness threshold, movement refresh, finite duration and active punch toggle; no edit. Keep the optional PSH passive mode and owner settings.
 - No new moves, build, test, or deployment in this increment.
+
+## Wave 13: existing water abilities
+
+- WaterBubble: punch and sneak now refresh the same bubble in the same world, even while it shrinks. Punch duration uses game ticks while honoring the existing millisecond setting. Old-world leases are released before a new cast, and the expanding bubble does not load neighboring chunks. Retained the existing permission checks, source protection, and owned restoration.
+- FastSwim: no change to the matching player behavior (hold sneak in water, avoid overriding other movement and sneak casts, check clearance, gate speed and per-hold recovery). The Bukkit passive remains input-driven rather than keeping an idle session.
+- No roster changes, build, test, or deployment.

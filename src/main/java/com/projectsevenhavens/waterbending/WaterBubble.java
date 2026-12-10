@@ -33,41 +33,36 @@ public class WaterBubble extends WaterAbility {
 	private boolean removing = false; // Is true when the radius is shrinking.
 	private final Map<Block, TempBlock> waterOrigins = new ConcurrentHashMap<>();
 	private Location location;
-	private long lastActivation; // When the last click happened.
+	private long lastActivationTick; // Age of this cast at the last accepted input.
 
 	public WaterBubble(final Player player, final boolean isShift) {
 		super(player);
 
 		this.setFields();
 
-		if (CoreAbility.hasAbility(player, this.getClass())) {
-			final WaterBubble bubble = CoreAbility.getAbility(player, this.getClass());
-
-			if (bubble.location.getWorld().equals(player.getWorld())) {
-				if (bubble.location.distanceSquared(player.getLocation()) < this.maxRadius * this.maxRadius) {
-					if (bubble.removing) {
-						bubble.removing = false;
-					}
-
-					bubble.location = player.getLocation();
-					bubble.isShift = isShift;
-					bubble.lastActivation = System.currentTimeMillis();
-					return;
-				}
-			}
-			bubble.removing = true;
-		} else if (this.requireAir && !(!player.getEyeLocation().getBlock().getType().isSolid() && !player.getEyeLocation().getBlock().isLiquid())) {
+		if (this.bPlayer == null || !this.bPlayer.canBend(this)) {
 			return;
 		}
 
-		if (!this.bPlayer.canBend(this)) {
+		final WaterBubble bubble = CoreAbility.getAbility(player, WaterBubble.class);
+		if (bubble != null) {
+			if (bubble.location.getWorld().equals(player.getWorld())) {
+				bubble.removing = false;
+				bubble.isShift = isShift;
+				bubble.lastActivationTick = bubble.getRunningTicks();
+				return;
+			}
+			bubble.remove();
+		}
+
+		final Block eye = player.getEyeLocation().getBlock();
+		if (this.requireAir && (eye.getType().isSolid() || eye.isLiquid())) {
 			return;
 		}
 
 		this.radius = 0;
 		this.isShift = isShift;
 		this.location = player.getLocation();
-		this.lastActivation = System.currentTimeMillis();
 
 		this.start(false);
 	}
@@ -92,7 +87,8 @@ public class WaterBubble extends WaterAbility {
 		}
 		if (!this.bPlayer.canBend(this) || (this.isShift && !this.player.isSneaking())) this.removing = true;
 
-		if (System.currentTimeMillis() - this.lastActivation > this.clickDuration && !this.isShift || this.maxRadius < this.radius) {
+		if ((!this.isShift && getRunningTicks() - this.lastActivationTick > Math.max(0, this.clickDuration / 50))
+				|| this.maxRadius < this.radius) {
 			this.removing = true;
 		}
 
@@ -123,8 +119,9 @@ public class WaterBubble extends WaterAbility {
 		});
 		int extent = (int)Math.ceil(radius);
 		for (int x = -extent; x <= extent; x++) {
-			for (int y = -extent; y <= extent; y++) {
-				for (int z = -extent; z <= extent; z++) {
+			for (int z = -extent; z <= extent; z++) {
+				if (!center.getWorld().isChunkLoaded((center.getBlockX() + x) >> 4, (center.getBlockZ() + z) >> 4)) continue;
+				for (int y = -extent; y <= extent; y++) {
 					Block block = center.getBlock().getRelative(x, y, z);
 					if (block.getY() < center.getWorld().getMinHeight() || block.getY() >= center.getWorld().getMaxHeight()
 							|| waterOrigins.containsKey(block) || block.getLocation().add(.5, .5, .5).distanceSquared(center) > squared
