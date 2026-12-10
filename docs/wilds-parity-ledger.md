@@ -204,3 +204,8 @@ Scale can permanently grow or shrink ordinary mobs (0.5x to 2x), one step per hi
 
 - The selected original gust now uses bounded hitbox contact, exits at its configured reach, and checks loaded terrain before movement and contact traces. Zero push no longer attempts a vector angle, and throwing from a selected origin does not extinguish the caster. Direct targets retain extinguish and existing wall-impact attribution. Kept native cooling, switch settings and the AirBurst adapter; AirSuction is a separate comparison.
 - No roster changes, build, test, or deployment.
+
+## Wave 37: existing AirSuction
+
+- AirSuction's original aimed pull now stops at the selected point's one-block arrival zone and cannot sample beyond unloaded terrain or pull through solid cover. The pull uses hitbox contact, ignores non-gameplay display entities, and avoids invalid vectors when momentum cancels. It retains fall-distance relief and extinguishes targets without extinguishing the caster. Existing door-only utility, stamina settings and wall-impact behavior stay.
+- No roster changes, build, test, or deployment.
