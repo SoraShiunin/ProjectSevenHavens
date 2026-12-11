@@ -8,6 +8,7 @@ import com.projectsevenhavens.region.RegionProtection;
 import org.bukkit.Effect;
 import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
@@ -23,6 +24,7 @@ import com.projectsevenhavens.avatar.AvatarState;
 import com.projectsevenhavens.command.Commands;
 
 public class AirShield extends AirAbility {
+    private final World castWorld;
     private static final Set<String> PROJECTILES = Set.of("ARROW", "SPECTRAL_ARROW", "SNOWBALL", "EGG",
             "SMALL_FIREBALL", "FIREBALL", "DRAGON_FIREBALL", "WIND_CHARGE", "BREEZE_WIND_CHARGE", "TRIDENT");
 
@@ -51,6 +53,7 @@ public class AirShield extends AirAbility {
 
 	public AirShield(final Player player) {
 		super(player);
+		this.castWorld = player == null ? null : player.getWorld();
 
 		this.maxRadius = Math.clamp(getConfig().getDouble("Abilities.Air.AirShield.MaxRadius"), .25, 12);
 		this.initialRadius = Math.clamp(getConfig().getDouble("Abilities.Air.AirShield.InitialRadius"), .25, this.maxRadius);
@@ -126,20 +129,46 @@ public class AirShield extends AirAbility {
         return false;
     }
 
-    private boolean contains(Location location) {
-        return !isRemoved() && !player.isDead() && player.isOnline() && player.getWorld() == location.getWorld()
+    private boolean hasAvatarProjection() {
+        return bPlayer != null && bPlayer.isAvatarState() && this.isToggledByAvatarState;
+    }
+
+    private boolean timedOut() {
+        return duration != 0 && getRunningTicks() >= (duration <= 0 ? 0 : 1 + (duration - 1) / 50);
+    }
+
+    private boolean loadedAt(final Location position) {
+        return castWorld != null && position.getWorld() == castWorld
+                && position.getBlockY() >= castWorld.getMinHeight() && position.getBlockY() < castWorld.getMaxHeight()
+                && castWorld.isChunkLoaded(position.getBlockX() >> 4, position.getBlockZ() >> 4);
+    }
+
+    @Override
+    public boolean isCollidable() {
+        if (!isStarted() || isRemoved() || player == null || !player.isOnline() || player.isDead()
+                || player.getWorld() != castWorld || !hasAvatarProjection() && (!player.isSneaking() || timedOut())) {
+            return false;
+        }
+        final Location eye = player.getEyeLocation();
+        return loadedAt(eye) && !eye.getBlock().isLiquid()
+                && !RegionProtection.isRegionProtected(this, player.getLocation());
+    }
+
+    private boolean contains(final Location location) {
+        return location != null && loadedAt(location) && isCollidable()
                 && player.getLocation().distanceSquared(location) <= radius * radius
-                && !RegionProtection.isRegionProtected(this, player.getLocation())
                 && !RegionProtection.isRegionProtected(this, location);
     }
+
 	@Override
 	public void progress() {
 		// AvatarState can use AirShield even when AirShield is not in the bound slot.
-		if (this.player.getEyeLocation().getBlock().isLiquid()
+        final Location eye = player.getEyeLocation();
+		if (!loadedAt(eye) || eye.getBlock().isLiquid()
                 || RegionProtection.isRegionProtected(this, player.getLocation())) {
 			this.remove();
 			return;
-		} else if (!this.bPlayer.isAvatarState() || !this.isToggledByAvatarState) {
+		} else if (!hasAvatarProjection()) {
 			if (!this.player.isSneaking() || !this.bPlayer.canBend(this)) {
 				if (this.dynamicCooldown) {
 					long unusedDuration = Math.max(0, this.duration - getRunningTicks() * 50);
@@ -153,12 +182,10 @@ public class AirShield extends AirAbility {
 				}
 				this.remove();
 				return;
-			} else if (this.duration != 0) {
-				if (getRunningTicks() >= (this.duration <= 0 ? 0 : 1 + (this.duration - 1) / 50)) {
-					this.bPlayer.addCooldown(this);
-					this.remove();
-					return;
-				}
+			} else if (timedOut()) {
+				this.bPlayer.addCooldown(this);
+				this.remove();
+				return;
 			}
 
 		} else if (!this.bPlayer.canBendIgnoreBinds(this)) {
