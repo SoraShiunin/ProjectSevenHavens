@@ -410,7 +410,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | Calling | [Calling.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/Calling.java) | `calling` (spirit/active) | Exact catalog ID; behavior review pending |
 | CallingRift | [CallingRift.java](../src/main/java/com/projectsevenhavens/spirit/ability/primal/CallingRift.java) | `callingrift` (primal/active) | Exact catalog ID; behavior review pending |
 | CallingRift2 | [CallingRift2.java](../src/main/java/com/projectsevenhavens/spirit/ability/primal/CallingRift2.java) | `callingrift2` (primal/active) | Exact catalog ID; behavior review pending |
-| Catapult | [Catapult.java](../src/main/java/com/projectsevenhavens/earthbending/Catapult.java) | `catapult` (earth/active) | Exact catalog ID; behavior review pending |
+| Catapult | [Catapult.java](../src/main/java/com/projectsevenhavens/earthbending/Catapult.java) | `catapult` (earth/active) | Source-adapted atomic Catapult soil shift (Wave 65); post-launch retry and cast ownership parity pending |
 | ChiAgility | [ChiAgility.java](../src/main/java/com/projectsevenhavens/chiblocking/passive/ChiAgility.java) | — | PSH-only; explicitly retired in maintained AvatarWilds (Wave 13) |
 | ChiSaturation | [ChiSaturation.java](../src/main/java/com/projectsevenhavens/chiblocking/passive/ChiSaturation.java) | — | PSH-only; explicitly retired in maintained AvatarWilds (Wave 13) |
 | Collapse | [Collapse.java](../src/main/java/com/projectsevenhavens/earthbending/Collapse.java), [CollapseWall.java](../src/main/java/com/projectsevenhavens/earthbending/CollapseWall.java) | `collapse` (earth/active) | Adapted bounded dry pillar and wall capture, occupied drop guard and affected mass; local motion/reversal retained (Wave 43) |
@@ -579,3 +579,9 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - [object Object]
 - The moving frame checks both cells at half-block intervals and suppresses painting when a frame overlaps the caster.
 - Intermediate formation cells are sampled ≤.5 blocks but only the final eligible pair per server tick receives PSH TempBlock leases; native temporarily paints each substep. Native includes the Survival caster in non-final paint collisions (null candidate exclusion). This Bukkit adaptation instead keeps partial-fit positions progressing while suppressing/reverting both frame blocks if either overlaps the caster; bystanders still block non-final frames, and exact eye+feet fit places no terrain. Uses Bukkit bounds rather than disguise resolution, and retains PSH’s stricter liquid/tile and temporary-layer restrictions, source borrow/reversion, equipment, shield, wall, timing, tuning and bindings. No tests/build/deployment/remote writes.
+
+### Wave 65: Catapult terrain shift
+
+- [object Object]
+- Verify exact terrain snapshots and owned temporary placements, with reverse rollback on partial failure.
+- Retains PSH’s immediate existing terrain-shift timing, configured TempBlock duration, detached cleanup semantics, existing entity/launch motion, charge stage, binding, stamina, cooldown, geometry and protection. Native post-launch retry up to eight ticks and full native control/lease event lifecycle are not ported. No builds/tests/releases/server or remote writes.

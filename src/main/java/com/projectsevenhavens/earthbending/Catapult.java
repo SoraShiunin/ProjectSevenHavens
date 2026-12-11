@@ -78,37 +78,67 @@ public class Catapult extends EarthAbility {
 				GeneralMethods.setVelocity(this, entity, apply);
 			}
 		}
-		Block first = loadedBlock(origin.clone().subtract(direction));
+		shiftEarth(direction);
+	}
+
+	private record ShiftCell(BlockData before, BlockData after) {}
+
+	private void shiftEarth(final Vector direction) {
+		if (isRemoved() || origin.getWorld() != player.getWorld()) return;
+		final Block first = loadedBlock(origin.clone().subtract(direction));
 		if (!usableGround(first)) return;
-		Location base = first.getLocation();
-		Block front = loadedBlock(base.clone().add(direction));
+		final Location base = first.getLocation();
+		final Block front = loadedBlock(base.clone().add(direction));
 		if (front == null || front.equals(first) || !front.isPassable() || front.isLiquid()) return;
-		var changes = new LinkedHashMap<Block, BlockData>();
-		changes.put(front, first.getBlockData());
+
+		final var changes = new LinkedHashMap<Block, ShiftCell>();
 		Block prior = first;
+		BlockData priorState = first.getBlockData();
+		changes.put(front, new ShiftCell(front.getBlockData(), priorState));
 		for (int i = 1; i < 3; i++) {
-			Block behind = loadedBlock(base.clone().subtract(direction.clone().multiply(i)));
+			final Block behind = loadedBlock(base.clone().subtract(direction.clone().multiply(i)));
 			if (behind == null || behind.equals(prior) || !usableGround(behind)) break;
-			changes.put(prior, behind.getBlockData());
+			final BlockData behindState = behind.getBlockData();
+			changes.put(prior, new ShiftCell(priorState, behindState));
 			prior = behind;
+			priorState = behindState;
 		}
-		changes.put(prior, org.bukkit.Material.AIR.createBlockData());
-		for (Block block : changes.keySet()) {
-			if (block.getState() instanceof org.bukkit.block.TileState || TempBlock.isTempBlock(block)
-					|| GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())) return;
+		changes.put(prior, new ShiftCell(priorState, org.bukkit.Material.AIR.createBlockData()));
+		for (var change : changes.entrySet()) {
+			if (!matchesShiftSource(change.getKey(), change.getValue().before())) return;
 		}
-		long duration = Math.max(50, getConfig().getLong("Abilities.Earth.Catapult.TerrainRevert", 300000));
-		var shifted = new ArrayList<TempBlock>();
+
+		final long duration = Math.max(50, getConfig().getLong("Abilities.Earth.Catapult.TerrainRevert", 300000));
+		final var shifted = new ArrayList<TempBlock>();
+		boolean complete = false;
 		try {
 			for (var change : changes.entrySet()) {
-				if (!change.getKey().getBlockData().equals(change.getValue())) {
-					shifted.add(new TempBlock(change.getKey(), change.getValue(), duration, this));
-				}
+				final Block block = change.getKey();
+				final ShiftCell move = change.getValue();
+				if (!matchesShiftSource(block, move.before())) return;
+				if (move.before().equals(move.after())) continue;
+				final TempBlock lease = new TempBlock(block, move.after(), duration, this);
+				final var stack = TempBlock.getAll(block);
+				if (stack != null && stack.contains(lease)) shifted.add(lease);
+				if (isRemoved() || TempBlock.get(block) != lease || !block.getBlockData().equals(move.after())) return;
 			}
-		} catch (RuntimeException failure) {
-			for (int i = shifted.size() - 1; i >= 0; i--) shifted.get(i).revertBlock();
-			throw failure;
+			for (TempBlock lease : shifted) {
+				final Block block = lease.getBlock();
+				if (loadedBlock(block.getLocation()) == null || TempBlock.get(block) != lease
+						|| !block.getBlockData().equals(lease.getBlockData())) return;
+			}
+			complete = true;
+		} finally {
+			if (!complete) for (TempBlock lease : shifted.reversed()) lease.revertBlock();
 		}
+	}
+
+	private boolean matchesShiftSource(final Block block, final BlockData expected) {
+		return block.getWorld() == player.getWorld() && loadedBlock(block.getLocation()) != null
+				&& !GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation()) && !isRemoved()
+				&& block.getWorld() == player.getWorld() && loadedBlock(block.getLocation()) != null
+				&& !TempBlock.isTempBlock(block) && !(block.getState() instanceof org.bukkit.block.TileState)
+				&& block.getBlockData().equals(expected);
 	}
 
 	@Override
