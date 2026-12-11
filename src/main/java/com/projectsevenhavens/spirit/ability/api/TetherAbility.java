@@ -31,11 +31,13 @@ public abstract class TetherAbility extends SpiritAbility {
     private boolean cleaned;
     private final Map<PotionEffectType, Integer> configuredEffects = new HashMap<>();
     private boolean effectsConfigured;
+    private final World castWorld;
     private boolean charged;
     private long chargeStartedAt;
     private long chargeMillis;
     protected TetherAbility(Player player) {
         super(player);
+        castWorld = player == null ? null : player.getWorld();
         if (player == null || bPlayer == null || !bPlayer.canBend(this)) return;
         String path = configPath();
         loadEffects(path);
@@ -166,7 +168,7 @@ public abstract class TetherAbility extends SpiritAbility {
     }
 
     private boolean eligible(LivingEntity entity) {
-        if (entity.getWorld() != player.getWorld()) return false;
+        if (player.getWorld() != castWorld || entity.getWorld() != castWorld) return false;
         Location contact = entity.getBoundingBox().getCenter().toLocation(entity.getWorld());
         return !entity.equals(player) && entity.isValid() && !entity.isDead() && !(entity instanceof ArmorStand)
                 && loadedContact(contact) && !GeneralMethods.isRegionProtectedFromBuild(this, contact)
@@ -222,7 +224,8 @@ public abstract class TetherAbility extends SpiritAbility {
     protected abstract Color tetherColor();
     @Override public void progress() {
         if (cleaned || links.isEmpty()) return;
-        if (!player.isOnline() || player.isDead() || !bPlayer.canBendIgnoreBindsCooldowns(this)
+        if (!player.isOnline() || player.isDead() || player.getWorld() != castWorld
+                || !bPlayer.canBendIgnoreBindsCooldowns(this)
                 || GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) { remove(); return; }
         if (!charged) {
             if (!player.isSneaking() || !getName().equalsIgnoreCase(bPlayer.getBoundAbilityName())) { remove(); return; }

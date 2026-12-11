@@ -1029,3 +1029,8 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 
 - Maintained AvatarWilds NeoForge working files at base 464ddf68: SpiritTethers.java lines 245–299 and 348–377, SHA-256 987c63d492b555c52efc98955347fc6f22a359b405736fb38f58f1414359d41e. Existing linked recipients must remain visible to the caster and have a loaded, permitted contact point.
 - Existing PSH tether recipient checks now reject another world, unloaded or protected body contact, and hidden ordinary players throughout acquisition and ongoing links. Preserve existing local NPC handling, harmful/health-sharing rules and special permissions. This does not port modeled hitboxes, new variants or unrelated NPC behavior. No build, test, or deployment.
+
+### Wave 159: Existing Spirit tether world ownership
+
+- Maintained AvatarWilds NeoForge working files at base 464ddf68: SpiritTethers.java lines 324–342 and 417–431, SHA-256 987c63d492b555c52efc98955347fc6f22a359b405736FB38F58F1414359D41E. Each owner and link remain pinned to their original level, not just to each other's current level.
+- Existing PSH tether sessions now pin the original world. Simultaneous world changes cannot preserve a link, and event-time link queries reject it before the next progress cleanup. Keep local bindings, leases, slot rules and current NPC behavior; no new moves, testing, build, or deployment.
