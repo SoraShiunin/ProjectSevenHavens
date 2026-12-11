@@ -360,6 +360,12 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - Source: Maintained AvatarWilds NeoForge working Java on SafirosPC base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; WaterSurge.java:41–50,98–107,130–152,192–202 SHA-256 042cf67d3cceea8747e930c22f6d80530543730038ad17f86e04c338b937cc96; WaterOffense.java:479–520,542–564 SHA-256 af98e7b359b5e7654d5fac24341df806321ef1b56e09e907573256f838bf6b41; exact surge active row ability_catalog.json:301 SHA-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c.
 - No builds, tests, release or server changes.
 
+## Wave 60: Extraction revalidates the original ore before debit
+
+- Aim is limited to loaded sections. Ore must stay within reach and retain the same state and authority after block-change callbacks. Rewards, journal, and golem behavior remain unchanged.
+- Source: Maintained AvatarWilds NeoForge working Java on SafirosPC base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; Extraction.java:178–196,214–237 SHA-256 c8555b81738bc3979123b3d125f49e50d11493bf300d3b452977aac7297e0bf9; BendingMotion.java:53–76 SHA-256 35b3c5809599c86e6b63005a99bd72889482f9a720ecb58a753f6648e0328d20; WaterSource.java:87–113 SHA-256 0af4fa67faf3b71da0f557939d1024fd2f7c3c69ac1dbe11c1703edf325dc31f; exact extraction catalog row ability_catalog.json:121 SHA-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c.
+- No builds, tests, release or server changes.
+
 ## Pending order
 
 1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.
@@ -428,7 +434,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | EphemeralBody | [EphemeralBody.java](../src/main/java/com/projectsevenhavens/spirit/ability/lightspirit/passive/EphemeralBody.java) | `ephemeralbody` (lightspirit/passive) | Exact catalog ID; behavior review pending |
 | EtherealBody | [EtherealBody.java](../src/main/java/com/projectsevenhavens/spirit/ability/darkspirit/passive/EtherealBody.java) | `etherealbody` (darkspirit/passive) | Exact catalog ID; behavior review pending |
 | Exchange | [Exchange.java](../src/main/java/com/projectsevenhavens/spirit/ability/primal/Exchange.java) | `exchange` (primal/active) | Exact catalog ID; behavior review pending |
-| Extraction | [Extraction.java](../src/main/java/com/projectsevenhavens/earthbending/metal/Extraction.java) | `extraction` (metal/active) | Exact catalog ID; behavior review pending |
+| Extraction | [Extraction.java](../src/main/java/com/projectsevenhavens/earthbending/metal/Extraction.java) | `extraction` (metal/active) | Exact catalog ID; loaded aim and original ore revalidation adapted; existing journal/rewards retained (Wave 60) |
 | FastSwim | [FastSwim.java](../src/main/java/com/projectsevenhavens/waterbending/passive/FastSwim.java) | `fastswim` (water/passive) | Adapted held-tick duration, release and protected destination; local propulsion conditions retained (Wave 36) |
 | FerroControl | [FerroControl.java](../src/main/java/com/projectsevenhavens/earthbending/passive/FerroControl.java) | `ferrocontrol` (metal/passive) | Adapted loaded aim and verified two-half iron-door update; existing trapdoor and tuning retained (Wave 40) |
 | FireBlast | [FireBlast.java](../src/main/java/com/projectsevenhavens/firebending/FireBlast.java), [FireBlastCharged.java](../src/main/java/com/projectsevenhavens/firebending/FireBlastCharged.java) | `fireblast` (fire/active) | Adapted ordinary terrain/push and charged slot/timing; explosion still local (Waves 20–21) |

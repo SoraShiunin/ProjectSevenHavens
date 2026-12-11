@@ -125,8 +125,11 @@ public class Extraction extends MetalAbility {
 		Material type;
 		ItemStack item;
 
-		Location eye = player.getEyeLocation();
-		var hit = player.getWorld().rayTrace(eye, eye.getDirection(), Math.clamp(selectRange, 1, 24),
+		final Location eye = player.getEyeLocation();
+		final double range = Math.clamp(selectRange, 1, 24);
+		final double loadedRange = loadedAimRange(eye, range);
+		if (loadedRange <= 0) return;
+		var hit = eye.getWorld().rayTrace(eye, eye.getDirection(), loadedRange,
 				org.bukkit.FluidCollisionMode.NEVER, true, .2, entity -> entity.getType() == EntityType.IRON_GOLEM);
 		if (hit == null) return;
 		if (hit.getHitEntity() instanceof org.bukkit.entity.IronGolem golem) {
@@ -142,11 +145,11 @@ public class Extraction extends MetalAbility {
 			bPlayer.addCooldown(this);
 			return;
 		}
-		originBlock = hit.getHitBlock();
-		if (originBlock == null || !journal.available(originBlock) || TempBlock.isTempBlock(originBlock)
-				|| getMovedEarth().containsKey(originBlock) || RegionProtection.isRegionProtected(this, originBlock.getLocation())) return;
-		Material original = originBlock.getType();
-		switch (this.originBlock.getType()) {
+		final Block selected = hit.getHitBlock();
+		this.originBlock = selected;
+		if (!canExtractOre(selected, eye, range)) return;
+		final var original = selected.getBlockData();
+		switch (original.getMaterial()) {
 		case IRON_ORE:
 			type = Material.STONE;
 			item = new ItemStack(Material.RAW_IRON, this.getAmount(2));
@@ -188,17 +191,51 @@ public class Extraction extends MetalAbility {
 		}
 
 		if (planReward(item) == null) return;
-		var permission = new org.bukkit.event.block.BlockBreakEvent(originBlock, player);
+		var permission = new org.bukkit.event.block.BlockBreakEvent(selected, player);
 		permission.setDropItems(false);
 		permission.setExpToDrop(0);
 		org.bukkit.Bukkit.getPluginManager().callEvent(permission);
 		ItemStack[] contents = planReward(item);
-		if (permission.isCancelled() || originBlock.getType() != original || TempBlock.isTempBlock(originBlock)
-				|| getMovedEarth().containsKey(originBlock) || RegionProtection.isRegionProtected(this, originBlock.getLocation())
-				|| contents == null || !journal.ore(player, originBlock, type, contents, () -> Stamina.spend(this, false))) return;
+		if (permission.isCancelled() || isRemoved() || !player.isOnline() || player.isDead() || !bPlayer.canBend(this)
+				|| selected.getWorld() != eye.getWorld() || !canExtractOre(selected, player.getEyeLocation(), range)
+				|| !selected.getBlockData().equals(original) || contents == null
+				|| !journal.ore(player, selected, type, contents, () -> Stamina.spend(this, false))) return;
 
-		originBlock.getWorld().playSound(originBlock.getLocation(), org.bukkit.Sound.ENTITY_IRON_GOLEM_HURT, 1, 1);
+		selected.getWorld().playSound(selected.getLocation(), org.bukkit.Sound.ENTITY_IRON_GOLEM_HURT, 1, 1);
 		this.bPlayer.addCooldown(this);
+	}
+
+	private boolean canExtractOre(final Block source, final Location eye, final double range) {
+		if (source == null || source.getWorld() != eye.getWorld()) return false;
+		final var world = source.getWorld();
+		return world == player.getWorld() && source.getY() >= world.getMinHeight() && source.getY() < world.getMaxHeight()
+				&& world.isChunkLoaded(source.getX() >> 4, source.getZ() >> 4)
+				&& source.getLocation().add(.5, .5, .5).distanceSquared(eye) <= range * range
+				&& journal.available(source) && !TempBlock.isTempBlock(source) && !getMovedEarth().containsKey(source)
+				&& !RegionProtection.isRegionProtected(this, source.getLocation());
+	}
+
+	private static double loadedAimRange(final Location eye, final double range) {
+		final var world = eye.getWorld();
+		final var direction = eye.getDirection();
+		final int steps = Math.max(1, (int) Math.ceil(range / .2));
+		final double margin = .2;
+		Location previous = eye;
+		for (int step = 1; step <= steps; step++) {
+			final Location next = eye.clone().add(direction.clone().multiply(range * step / steps));
+			final double safe = range * (step - 1) / steps;
+			if (Math.min(previous.getY(), next.getY()) - margin < world.getMinHeight()
+					|| Math.max(previous.getY(), next.getY()) + margin >= world.getMaxHeight()) return safe;
+			final int minX = Location.locToBlock(Math.min(previous.getX(), next.getX()) - margin) >> 4;
+			final int maxX = Location.locToBlock(Math.max(previous.getX(), next.getX()) + margin) >> 4;
+			final int minZ = Location.locToBlock(Math.min(previous.getZ(), next.getZ()) - margin) >> 4;
+			final int maxZ = Location.locToBlock(Math.max(previous.getZ(), next.getZ()) + margin) >> 4;
+			for (int x = minX; x <= maxX; x++) {
+				for (int z = minZ; z <= maxZ; z++) if (!world.isChunkLoaded(x, z)) return safe;
+			}
+			previous = next;
+		}
+		return range;
 	}
 
 	@Override
