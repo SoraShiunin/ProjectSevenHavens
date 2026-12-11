@@ -11,9 +11,8 @@ import com.projectsevenhavens.attribute.markers.DayNightFactor;
 import com.projectsevenhavens.earthbending.Tremorsense;
 import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.World;
 import org.bukkit.block.Block;
-
-
 import org.bukkit.block.data.Levelled;
 import org.bukkit.entity.Player;
 
@@ -35,6 +34,8 @@ public class Illumination extends FireAbility {
 	private int lightLevel;
 	private Block block;
 	private TempBlock light;
+	private World castWorld;
+	private boolean closing;
 	private boolean paid;
     private boolean passive;
 	private long duration;
@@ -53,12 +54,13 @@ public class Illumination extends FireAbility {
 			return;
 		}
 
-		if (this.bPlayer.isOnCooldown(this)) {
+		if (this.bPlayer == null || this.bPlayer.isOnCooldown(this)) {
 			return;
 		}
 
 		if (slotsFree(player) && !isTremorsensing()) {
 			duration = getConfig().getLong("Abilities.Fire.Illumination.Duration", 120000);
+			this.castWorld = player.getWorld();
 			start(false);
 		}
 	}
@@ -75,14 +77,22 @@ public class Illumination extends FireAbility {
             return;
         }
 
-        if (block != null && !block.getWorld().equals(player.getWorld())) revert();
+        if (this.castWorld != player.getWorld()) {
+            if (!this.passive) {
+                this.remove();
+                return;
+            }
+            // Keep the existing opt-in passive mode across worlds, never its old light cell.
+            this.revert();
+            this.castWorld = player.getWorld();
+        }
         ItemStack main = player.getInventory().getItemInMainHand();
 
 		Location hand = GeneralMethods.getMainHandLocation(player);
 		if (!main.getType().isAir()) hand = GeneralMethods.getOffHandLocation(player);
 
 
-		if (paid && getRunningTicks() % 3 == 0 && !GeneralMethods.isRegionProtectedFromBuild(this, hand))
+		if (paid && getRunningTicks() % 3 == 0 && this.available(hand))
             playFirebendingParticles(hand, 1, 0, 0, 0);
 
 		if (getRunningTicks() % 4 == 0) this.set();
@@ -95,41 +105,75 @@ public class Illumination extends FireAbility {
 
 	@Override
 	public void remove() {
-		super.remove();
-		this.revert();
+		if (this.closing || this.isRemoved()) return;
+		this.closing = true;
+		try {
+			super.remove();
+		} finally {
+			this.revert();
+		}
 	}
 
 	private void revert() {
-		if (block != null) BLOCKS.remove(block, player);
-		if (light != null) {
-			light.revertBlock();
-			light = null;
-		}
-		block = null;
+		final TempBlock previousLight = this.light;
+		final Block previousCell = previousLight == null ? this.block : previousLight.getBlock();
+		this.light = null;
+		this.block = null;
+		if (previousCell != null) BLOCKS.remove(previousCell, player);
+		closeRegisteredLight(previousLight);
+	}
+
+	private static void closeRegisteredLight(final TempBlock handle) {
+		if (handle == null || handle.isReverted()) return;
+		var stack = TempBlock.getAll(handle.getBlock());
+		if (stack != null && stack.contains(handle)) handle.revertBlock();
+	}
+
+	private boolean available(final Location at) {
+		final World world = at.getWorld();
+		return world != null && world == this.castWorld && world == this.player.getWorld()
+				&& at.getBlockY() >= world.getMinHeight() && at.getBlockY() < world.getMaxHeight()
+				&& world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4)
+				&& !GeneralMethods.isRegionProtectedFromBuild(this, at);
+	}
+
+	private static boolean exposed(final TempBlock handle, final Block cell) {
+		return handle != null && !handle.isReverted() && TempBlock.get(cell) == handle
+				&& cell.getBlockData().equals(handle.getBlockData());
 	}
 
 	private void set() {
-		Block eye = player.getEyeLocation().getBlock();
-		if (light != null && eye.equals(block) && TempBlock.get(eye) == light && !light.isReverted()
-                && !GeneralMethods.isRegionProtectedFromBuild(this, eye.getLocation())) return;
-        revert();
-        if (!eye.getType().isAir() || eye.getLightLevel() >= lightThreshold
-                || TempBlock.isTempBlock(eye)
-                || GeneralMethods.isRegionProtectedFromBuild(this, eye.getLocation())) return;
+		final Location eyeLocation = this.player.getEyeLocation();
+		if (!this.available(eyeLocation)) {
+			this.revert();
+			return;
+		}
+		final Block eye = eyeLocation.getBlock();
+		if (eye.equals(this.block) && exposed(this.light, eye)) return;
+		this.revert();
+		if (this.closing || this.isRemoved() || !this.available(eyeLocation) || !eye.getType().isAir()
+				|| eye.getLightLevel() >= this.lightThreshold || TempBlock.isTempBlock(eye)) return;
 
-        Material material = Material.matchMaterial("LIGHT");
-        if (material == null) { remove(); return; }
-        if (!paid) {
-            if (!Stamina.spend(this, false)) { remove(); return; }
-            paid = true;
-            bPlayer.addCooldown(this);
-        }
-		Levelled data = (Levelled) material.createBlockData();
-		data.setLevel(Math.clamp(lightLevel, 1, data.getMaximumLevel()));
-		light = new TempBlock(eye, data, this);
-		block = eye;
-		BLOCKS.put(eye, player);
+		final Material material = Material.matchMaterial("LIGHT");
+		if (material == null) { this.remove(); return; }
+		if (!this.paid && !Stamina.spend(this, false)) { this.remove(); return; }
+		final Levelled data = (Levelled) material.createBlockData();
+		data.setLevel(Math.clamp(this.lightLevel, 1, data.getMaximumLevel()));
+		final TempBlock next = new TempBlock(eye, data, this);
+		if (this.closing || this.isRemoved() || !this.available(eyeLocation) || !exposed(next, eye)) {
+			closeRegisteredLight(next);
+			this.remove();
+			return;
+		}
+		this.light = next;
+		this.block = eye;
+		BLOCKS.put(eye, this.player);
+		if (!this.paid) {
+			this.paid = true;
+			this.bPlayer.addCooldown(this);
+		}
 	}
+
 
 	@Override
 	public String getName() {

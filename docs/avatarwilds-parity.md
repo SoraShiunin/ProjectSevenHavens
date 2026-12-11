@@ -300,6 +300,12 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - Source: SafirosPC maintained AvatarWilds NeoForge working files at base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; src/main/java/com/avatarwilds/bending/AirCyclones.java:53–74,191–240,254–270,283–293 SHA-256 265769539c6ae06bda1c8d1f7f7b01a77a566b5bee901525888810dfe4df10d9; exact catalog row 316 SHA-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c.
 - No builds, tests, release or server changes.
 
+## Wave 50: Illumination carried light ownership
+
+- **Illumination:** active light ends on world change; passive light can relocate without retaining its old cell. The cast checks loaded, allowed air and retains or releases only its own exposed light. Recovery starts after the first real placement. Existing darkness threshold, hand restrictions, passive mode and Tremorsense exclusion remain.
+- Source: SafirosPC maintained AvatarWilds NeoForge working files at base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; src/main/java/com/avatarwilds/bending/FireVision.java:171–176,209–211,223–273,286–296 SHA-256 4b8633351f2e9c5982fb637c732668c7d0bb8c8671f4069b9ce91d7165c964cd; exact catalog row 180 SHA-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c.
+- No builds, tests, release or server changes.
+
 ## Pending order
 
 1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.
@@ -396,7 +402,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | IceBullet | [IceBullet.java](../src/main/java/com/projectsevenhavens/waterbending/combo/IceBullet.java) | `icebullet` (ice/combo) | Exact catalog ID; behavior review pending |
 | IceSpike | [IceSpikeBlast.java](../src/main/java/com/projectsevenhavens/waterbending/ice/IceSpikeBlast.java), [IceSpikePillar.java](../src/main/java/com/projectsevenhavens/waterbending/ice/IceSpikePillar.java), [IceSpikePillarField.java](../src/main/java/com/projectsevenhavens/waterbending/ice/IceSpikePillarField.java) | `icespike` (ice/active) | Adapted held pillar aim and legal source/placement; existing blast and field selection retained (Wave 44) |
 | IceWave | [IceWave.java](../src/main/java/com/projectsevenhavens/waterbending/combo/IceWave.java) | `icewave` (ice/combo) | Exact catalog ID; behavior review pending |
-| Illumination | [Illumination.java](../src/main/java/com/projectsevenhavens/firebending/Illumination.java) | `illumination` (fire/active) | Exact catalog ID; behavior review pending |
+| Illumination | [Illumination.java](../src/main/java/com/projectsevenhavens/firebending/Illumination.java) | `illumination` (fire/active) | Adapted world binding and exact temporary light ownership; optional passive and local tuning kept (Wave 50) |
 | Immobilize | [Immobilize.java](../src/main/java/com/projectsevenhavens/chiblocking/combo/Immobilize.java) | `immobilize` (chi/combo) | Exact catalog ID; behavior review pending |
 | Infest | [Infest.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/combo/Infest.java) | `infest` (darkspirit/combo) | Exact catalog ID; behavior review pending |
 | Intoxicate | [Intoxicate.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/Intoxicate.java) | `intoxicate` (darkspirit/active) | Exact catalog ID; behavior review pending |
