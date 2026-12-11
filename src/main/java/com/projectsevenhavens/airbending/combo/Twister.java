@@ -7,7 +7,9 @@ import java.util.ArrayList;
 import com.projectsevenhavens.ability.util.ComboUtil;
 import com.projectsevenhavens.configuration.ConfigManager;
 import org.bukkit.Location;
+import org.bukkit.World;
 import org.bukkit.block.Block;
+import org.bukkit.block.BlockFace;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 import org.bukkit.util.Vector;
@@ -28,7 +30,7 @@ public class Twister extends AirAbility implements ComboAbility {
 
 	@Attribute(Attribute.COOLDOWN)
 	private long cooldown;
-	private long time;
+	private long stationaryTick = -1;
 	@Attribute(Attribute.DAMAGE)
 	private double damage;
 	@Attribute(Attribute.SPEED)
@@ -55,7 +57,7 @@ public class Twister extends AirAbility implements ComboAbility {
 
 		
 
-		if (!this.bPlayer.canBendIgnoreBindsCooldowns(this)) {
+		if (this.bPlayer == null || !this.bPlayer.canBendIgnoreBindsCooldowns(this)) {
 			return;
 		}
 
@@ -72,8 +74,10 @@ public class Twister extends AirAbility implements ComboAbility {
 		this.twisterHeightParticles = getConfig().getDouble("Abilities.Air.Twister.HeightPerParticle");
 		this.twisterRemoveDelay = getConfig().getLong("Abilities.Air.Twister.RemoveDelay");
 
-		this.bPlayer.addCooldown(this);
+		this.recalculateAttributes();
+		if (!this.setTravelPath()) return;
 		this.start();
+		if (isStarted() && !isRemoved()) this.bPlayer.addCooldown(this);
 	}
 
 	@Override
@@ -83,46 +87,23 @@ public class Twister extends AirAbility implements ComboAbility {
 
 	@Override
 	public void progress() {
-		if (this.player.isDead() || !this.player.isOnline() || System.currentTimeMillis() - getStartTime() > 120000
-				|| currentLoc != null && !player.getWorld().equals(currentLoc.getWorld())) {
+		if (this.player.isDead() || !this.player.isOnline() || getRunningTicks() > 2400
+				|| !this.allowedCenter(this.currentLoc)) {
 			this.remove();
 			return;
-		} else if (this.currentLoc != null && GeneralMethods.isRegionProtectedFromBuild(this, this.currentLoc)) {
+		}
+		long now = getCurrentTick();
+		long linger = this.twisterRemoveDelay <= 0 ? 0 : (long) Math.ceil(this.twisterRemoveDelay / 50d);
+		if ((this.state == AbilityState.TWISTER_STATIONARY && now - this.stationaryTick >= linger)
+				|| (this.state == AbilityState.TWISTER_MOVING && !this.advanceCenter(now))) {
+			this.remove();
+			return;
+		}
+		if (AirShield.blocksAttack(this, this.currentLoc.clone().add(0, 1, 0))) {
 			this.remove();
 			return;
 		}
 
-		if (this.destination == null) {
-			this.state = AbilityState.TWISTER_MOVING;
-			this.direction = this.player.getEyeLocation().getDirection().clone().normalize();
-			this.direction.setY(0);
-			this.origin = this.player.getLocation().add(this.direction.clone().multiply(2));
-			this.destination = this.player.getLocation().add(this.direction.clone().multiply(this.range));
-			this.currentLoc = this.origin.clone();
-		}
-		if (this.travelDistance < this.origin.toVector().setY(0).distance(this.destination.toVector().setY(0)) && this.state == AbilityState.TWISTER_MOVING) {
-			Vector step = this.direction.clone().multiply(Math.clamp(this.speed, 0, 4));
-            this.currentLoc.add(step);
-            this.travelDistance += step.length();
-		} else if (this.state == AbilityState.TWISTER_MOVING) {
-			this.state = AbilityState.TWISTER_STATIONARY;
-			this.time = System.currentTimeMillis();
-		} else if (System.currentTimeMillis() - this.time >= this.twisterRemoveDelay) {
-			this.remove();
-			return;
-		} else if (GeneralMethods.isRegionProtectedFromBuild(this, this.currentLoc)) {
-			this.remove();
-			return;
-		}
-
-		final Block topBlock = GeneralMethods.getTopBlock(this.currentLoc, 3, -3);
-		if (topBlock == null) {
-			this.remove();
-			return;
-		}
-		this.currentLoc.setY(topBlock.getLocation().getY());
-
-		if (GeneralMethods.isRegionProtectedFromBuild(this, currentLoc) || AirShield.blocksAttack(this, currentLoc.clone().add(0, 1, 0))) { remove(); return; }
 		final double height = Math.max(.1, Math.min(32, this.twisterHeight));
 		final double radius = Math.max(0, Math.min(16, this.twisterRadius));
 		int particles = 0;
@@ -133,13 +114,15 @@ public class Twister extends AirAbility implements ComboAbility {
 				final Location animLoc = this.currentLoc.clone().add(animDir.multiply(animRadius));
 				animLoc.add(0, y, 0);
 				particles++;
-				if (!GeneralMethods.isRegionProtectedFromBuild(this, animLoc)) playAirbendingParticles(animLoc, 1, 0, 0, 0);
+				if (this.allowedCenter(animLoc)) playAirbendingParticles(animLoc, 1, 0, 0, 0);
 			}
 		}
 		if (getConfig().getBoolean("Properties.Air.PlaySound")) this.currentLoc.getWorld().playSound(this.currentLoc, org.bukkit.Sound.ENTITY_CREEPER_HURT, 1, 2);
 
 		for (int i = 0; i < height; i += 3) {
-			for (final Entity entity : this.currentLoc.getWorld().getNearbyEntities(this.currentLoc.clone().add(0, i, 0), radius * .75, radius * .75, radius * .75)) {
+			Location slice = this.currentLoc.clone().add(0, i, 0);
+			if (!loaded(slice)) continue;
+			for (final Entity entity : slice.getWorld().getNearbyEntities(slice, radius * .75, radius * .75, radius * .75)) {
 				if (affectedEntities.size() >= 64) break;
 				if (canLift(entity)) {
 					this.affectedEntities.add(entity);
@@ -155,6 +138,75 @@ public class Twister extends AirAbility implements ComboAbility {
 			final Vector forceDir = GeneralMethods.getDirection(entity.getLocation(), this.currentLoc.clone().add(0, height, 0));
 			GeneralMethods.setVelocity(this, entity, forceDir.clone().normalize().multiply(0.3));
 		}
+	}
+
+	private boolean setTravelPath() {
+		if (!Double.isFinite(this.range)) return false;
+		Location feet = this.player.getLocation();
+		double reach = Math.clamp(this.range, 0, 128);
+		this.direction = this.player.getEyeLocation().getDirection().normalize().setY(0);
+		Location launch = feet.clone().add(this.direction.clone().multiply(Math.min(2, reach)));
+		if (!this.allowedCenter(launch)) return false;
+		this.currentLoc = this.aboveSupport(launch);
+		if (!this.allowedCenter(this.currentLoc)) return false;
+		this.origin = this.currentLoc.clone();
+		this.destination = feet.clone().add(this.direction.clone().multiply(reach));
+		this.state = AbilityState.TWISTER_MOVING;
+		return true;
+	}
+
+	private boolean advanceCenter(long now) {
+		if (!Double.isFinite(this.speed)) return false;
+		double remaining = this.origin.toVector().setY(0).distance(this.destination.toVector().setY(0)) - this.travelDistance;
+		double stride = Math.min(remaining, Math.clamp(this.speed, 0, 4) * this.direction.length());
+		if (stride <= .0001) {
+			this.beginLinger(now);
+			return true;
+		}
+		Location at = this.currentLoc.clone().add(this.direction.clone().normalize().multiply(stride));
+		if (!this.allowedCenter(at)) return false;
+		Location next = this.aboveSupport(at);
+		Vector delta = next.toVector().subtract(this.currentLoc.toVector());
+		int samples = Math.max(1, (int) Math.ceil(delta.length() / .25));
+		for (int i = 1; i <= samples; i++) {
+			if (!this.allowedCenter(this.currentLoc.clone().add(delta.clone().multiply((double) i / samples)))) return false;
+		}
+		this.currentLoc = next;
+		this.travelDistance += stride;
+		if (remaining - stride <= .0001) this.beginLinger(now);
+		return true;
+	}
+
+	private void beginLinger(long now) {
+		this.state = AbilityState.TWISTER_STATIONARY;
+		this.stationaryTick = now;
+	}
+
+	private Location aboveSupport(final Location at) {
+		for (int y = 3; y >= -3; y--) {
+			Location feet = at.clone().add(0, y, 0);
+			Location above = feet.clone().add(0, 1, 0);
+			if (!loaded(feet) || !loaded(above)) continue;
+			Block floor = feet.getBlock();
+			if (floor.getType().isSolid() && !floor.isLiquid() && floor.getRelative(BlockFace.UP).isPassable()) {
+				Location center = at.clone();
+				center.setY(floor.getY() + 1);
+				return center;
+			}
+		}
+		// Tall Twister keeps its current altitude over gaps; it is not the ground-only low variant.
+		return at;
+	}
+
+	private boolean loaded(final Location at) {
+		World world = at == null ? null : at.getWorld();
+		return world != null && world == this.player.getWorld()
+				&& at.getBlockY() >= world.getMinHeight() && at.getBlockY() < world.getMaxHeight()
+				&& world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4);
+	}
+
+	private boolean allowedCenter(final Location at) {
+		return loaded(at) && !GeneralMethods.isRegionProtectedFromBuild(this, at);
 	}
 
 	private boolean canLift(Entity entity) {

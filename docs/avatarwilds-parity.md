@@ -294,6 +294,12 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - Source: SafirosPC maintained AvatarWilds NeoForge working files at base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; src/main/java/com/avatarwilds/bending/AirCombos.java:90–101,192–217,220–239,254–273 SHA-256 b3d58fbd30248b95ede058f4e4d42c379e9bf98f3a16726390a1ba40912be723; AirAttackSource.java:219–223,267–270 SHA-256 5af6bbd71aa9dc797a5cd40ad8ca1ae529daeb30c30dbcc08d90957204aa731d; BendingMotion.java:16–18,30–45,53–76 SHA-256 35b3c5809599c86e6b63005a99bd72889482f9a720ecb58a753f6648e0328d20; exact catalog row 33 SHA-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c.
 - No builds, tests, release or server changes.
 
+## Wave 49: Tall Twister ground-following and linger
+
+- **Twister:** the existing tall cyclone rides above nearby loaded ground, maintains height across gaps, stops at its configured destination, and uses game ticks to linger. Loaded and regional checks apply before travel and effects. Existing recipe, lift and tuning are retained.
+- Source: SafirosPC maintained AvatarWilds NeoForge working files at base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; src/main/java/com/avatarwilds/bending/AirCyclones.java:53–74,191–240,254–270,283–293 SHA-256 265769539c6ae06bda1c8d1f7f7b01a77a566b5bee901525888810dfe4df10d9; exact catalog row 316 SHA-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c.
+- No builds, tests, release or server changes.
+
 ## Pending order
 
 1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.
@@ -467,7 +473,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | Torrent | [Torrent.java](../src/main/java/com/projectsevenhavens/waterbending/Torrent.java), [TorrentWave.java](../src/main/java/com/projectsevenhavens/waterbending/TorrentWave.java) | `torrent` (water/active) | Exact catalog ID; behavior review pending |
 | Tremorsense | [Tremorsense.java](../src/main/java/com/projectsevenhavens/earthbending/Tremorsense.java) | `terrasense` (functional earth/passive alias) | Adapted grounded authorized contact and private output; local glow/scan kept (Wave 31) |
 | TrueConnections | [TrueConnections.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/combo/TrueConnections.java) | `trueconnections` (spirit/combo) | Exact catalog ID; behavior review pending |
-| Twister | [Twister.java](../src/main/java/com/projectsevenhavens/airbending/combo/Twister.java) | `twister` (air/combo) | Exact catalog ID; behavior review pending |
+| Twister | [Twister.java](../src/main/java/com/projectsevenhavens/airbending/combo/Twister.java) | `twister` (air/combo) | Adapted tall ground following, gap traversal and tick linger; recipe and local lift retained (Wave 49) |
 | Vanish | [Vanish.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/Vanish.java) | `vanish` (spirit/active) | Exact catalog ID; behavior review pending |
 | Vortex | [Vortex.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/Vortex.java) | `vortex` (spirit/active) | Exact catalog ID; behavior review pending |
 | WallOfFire | [WallOfFire.java](../src/main/java/com/projectsevenhavens/firebending/WallOfFire.java) | `walloffire` (fire/active) | Exact catalog ID; behavior review pending |
