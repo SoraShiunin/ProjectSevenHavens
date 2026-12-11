@@ -73,7 +73,7 @@ public class Calling extends SpiritAbility {
         this.attackYRadius = SpiritModule.getConfig().getInt("Abilities.Spirits.Neutral.Calling.AttackYRadius");
         this.selfDamage = SpiritModule.getConfig().getLong("Abilities.Spirits.Neutral.Calling.SelfDamage");
         this.spiritDamage = SpiritModule.getConfig().getInt("Abilities.Spirits.Neutral.Calling.SpiritDamage");
-		if (GeneralMethods.isRegionProtectedFromBuild(player, "Calling", origin)) {
+		if (!allowed(origin) || GeneralMethods.isRegionProtectedFromBuild(player, "Calling", origin)) {
 			return;
 		}
 		
@@ -99,7 +99,20 @@ public class Calling extends SpiritAbility {
     }
 
     private boolean allowed(Location at) {
-        return at.getWorld() == origin.getWorld() && !GeneralMethods.isRegionProtectedFromBuild(this, at);
+        var world = at.getWorld();
+        return world == origin.getWorld() && at.getBlockY() >= world.getMinHeight() && at.getBlockY() < world.getMaxHeight()
+                && world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4)
+                && !GeneralMethods.isRegionProtectedFromBuild(this, at);
+    }
+
+    private boolean summonSpace(Location at) {
+        var world = at.getWorld();
+        if (at.getBlockY() <= world.getMinHeight() || at.getBlockY() >= world.getMaxHeight() - 4
+                || !world.getWorldBorder().isInside(at) || !allowed(at)) return false;
+        var above = at.clone().add(0, 1, 0);
+        if (!allowed(above)) return false;
+        var base = at.getBlock();
+        return base.isPassable() && !base.isLiquid() && above.getBlock().isPassable();
     }
 
     private boolean clear(Location a, Location b) {
@@ -164,7 +177,7 @@ public class Calling extends SpiritAbility {
 			for (int i = 0; i < amount; i++) {
 				double angle = i * Math.PI * 2 / amount;
 				Location at = origin.clone().add(.6 * Math.cos(angle), 0, .6 * Math.sin(angle));
-				if (!at.getBlock().isPassable() || at.getBlock().isLiquid() || !allowed(at) || !clear(origin, at)) continue;
+				if (!summonSpace(at) || !clear(origin, at)) continue;
 				Mob spirit = at.getWorld().spawn(at, org.bukkit.entity.Vex.class, vex -> {
                     vex.setAI(false); vex.setGravity(false); vex.setCollidable(false); vex.setPersistent(false);
                 });
