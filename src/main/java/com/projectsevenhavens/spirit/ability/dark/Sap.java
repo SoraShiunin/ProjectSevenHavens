@@ -19,7 +19,7 @@ import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.DarkAbility;
 import com.projectsevenhavens.util.DamageHandler;
 
-/** Native adaptation of the Sap entry and session in Wilds SpiritHandover. */
+/** Sustained hunger-funded Sap channel. */
 public final class Sap extends DarkAbility {
     private static final String PATH = "Abilities.Spirits.DarkSpirit.Sap.";
     private int age;
@@ -41,21 +41,41 @@ public final class Sap extends DarkAbility {
         castWorld = player.getWorld();
         castSlot = bPlayer.getCurrentSlot() + 1;
         var foodChange = foodChange();
-        if (foodChange == null || !ownsChannel()) return;
+        if (foodChange == null || !canContinue() || !foodChange.stillPayable(player)
+                || CoreAbility.hasAbility(player, Sap.class) || CoreAbility.hasAbility(player, EnergyScreech.class)) return;
         start();
-        if (isStarted() && !isRemoved()) player.setFoodLevel(foodChange.getFoodLevel());
+        if (isStarted() && !isRemoved() && !payFood(foodChange)) remove();
     }
 
     private static double finite(double value, double fallback, double min, double max) {
         return Double.isFinite(value) ? Math.clamp(value, min, max) : fallback;
     }
 
-    private FoodLevelChangeEvent foodChange() {
+    private static boolean canPayFood(Player player) {
+        return player.getGameMode() != GameMode.CREATIVE && player.getGameMode() != GameMode.SPECTATOR
+                && player.getFoodLevel() > 0;
+    }
+
+    private record FoodCharge(int before, int after) {
+        boolean stillPayable(Player player) {
+            return canPayFood(player) && player.getFoodLevel() == before;
+        }
+    }
+
+    private FoodCharge foodChange() {
+        if (!canPayFood(player)) return null;
         int initial = player.getFoodLevel();
-        if (initial < 1) return null;
         var event = new FoodLevelChangeEvent(player, initial - 1);
         player.getServer().getPluginManager().callEvent(event);
-        return !event.isCancelled() && event.getFoodLevel() >= 0 && event.getFoodLevel() < initial ? event : null;
+        return !event.isCancelled() && event.getFoodLevel() >= 0 && event.getFoodLevel() < initial
+                ? new FoodCharge(initial, event.getFoodLevel()) : null;
+    }
+
+    private boolean payFood(FoodCharge charge) {
+        if (charge == null || isRemoved() || !canContinue() || !charge.stillPayable(player)) return false;
+        player.setFoodLevel(charge.after());
+        player.setSaturation(Math.min(player.getSaturation(), player.getFoodLevel()));
+        return true;
     }
 
     private boolean ownsChannel() {
@@ -65,18 +85,20 @@ public final class Sap extends DarkAbility {
                 && getName().equalsIgnoreCase(binds.get(castSlot));
     }
 
+    private boolean canContinue() {
+        return player.isOnline() && !player.isDead() && player.isSneaking()
+                && ownsChannel() && bPlayer.canBendIgnoreBindsCooldowns(this)
+                && !GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation());
+    }
+
     @Override public void progress() {
-        if (!player.isOnline() || player.isDead() || !player.isSneaking()
-                || !ownsChannel()
-                || !bPlayer.canBendIgnoreBindsCooldowns(this)
-                || GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) {
+        if (!canContinue()) {
             remove();
             return;
         }
-        if (age > 0 && age % foodIntervalTicks == 0) {
-            var foodChange = foodChange();
-            if (foodChange == null) { remove(); return; }
-            player.setFoodLevel(foodChange.getFoodLevel());
+        if (age > 0 && age % foodIntervalTicks == 0 && !payFood(foodChange())) {
+            remove();
+            return;
         }
 
         Location center = player.getLocation().add(0, 1, 0);
