@@ -78,8 +78,8 @@ public class Config {
         config.addDefault("Language.Abilities.DarkSpirit.DarkAgility.Description", "You gave in to the earthly tethers, you are not as free but your Dash is strong");
         config.addDefault("Language.Abilities.DarkSpirit.DarkAgility.Instructions", "Left-Click: Dash ⏐ Hold shift: Soar");
 
-        config.addDefault("Language.Abilities.DarkSpirit.Berserker.Description", "Sacrifice your spirit in exchange of a massive power surge. You need atleast half health to activate this ability and you will lose most of it, power depends on life sacrificed.");
-        config.addDefault("Language.Abilities.DarkSpirit.Berserker.Instructions", "Left-Click to Activate");
+        refreshStockHelp(config, "Language.Abilities.DarkSpirit.Berserker.Description", "Sacrifice your spirit in exchange of a massive power surge. You need atleast half health to activate this ability and you will lose most of it, power depends on life sacrificed.", "Sacrifice up to 75% of your current health for a brief outgoing damage surge. Start with at least half health and retain at least two health points. The more health you spend, the stronger the surge.");
+        refreshStockHelp(config, "Language.Abilities.DarkSpirit.Berserker.Instructions", "Left-Click to Activate", "Left-click while bound to activate.");
         
         refreshStockHelp(config, "Language.Abilities.Spirit.Passive.SpiritualBody.Description", "Spirits do not have a physical form. As such, they are immune to all forms of kinetic damage like fall damage", "Reduces fall damage for spirits. It does not grant immunity to unrelated kinetic attacks.");
         config.addDefault("Language.Abilities.Spirit.Passive.SpiritualBody.Instructions", "Spirits are passively immune to fall damage");
@@ -388,6 +388,7 @@ public class Config {
         
         config.addDefault("Abilities.Spirits.DarkSpirit.Berserker.Enabled", true);
         config.addDefault("Abilities.Spirits.DarkSpirit.Berserker.Cooldown", 1000);
+        config.addDefault("Abilities.Spirits.DarkSpirit.Berserker.DurationTicks", 200);
         config.addDefault("Abilities.Spirits.DarkSpirit.Berserker.Distance", 0);
 
         config.addDefault("Abilities.Spirits.Neutral.Possess.Enabled", true);

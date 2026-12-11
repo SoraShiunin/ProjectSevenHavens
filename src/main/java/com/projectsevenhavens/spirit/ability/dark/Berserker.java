@@ -55,7 +55,7 @@ public class Berserker extends DarkAbility {
 
     @Override
     public String getAbilityType() {
-        return MOBILITY;
+        return OFFENSE;
     }
 
     private void setFields() {
