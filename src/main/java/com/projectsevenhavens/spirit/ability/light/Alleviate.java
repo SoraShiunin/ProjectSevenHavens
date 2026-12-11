@@ -4,11 +4,14 @@ import java.util.ArrayList;
 import java.util.UUID;
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.util.Stamina;
+import com.projectsevenhavens.ability.util.MultiAbilityManager;
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.LightAbility;
 import org.bukkit.Bukkit;
 import org.bukkit.Color;
 import org.bukkit.FluidCollisionMode;
+import org.bukkit.GameMode;
+import org.bukkit.World;
 import org.bukkit.Location;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
@@ -28,6 +31,8 @@ public final class Alleviate extends LightAbility {
         PotionEffectType.NIGHT_VISION, PotionEffectType.ABSORPTION, PotionEffectType.FIRE_RESISTANCE,
         PotionEffectType.GLOWING, PotionEffectType.HEALTH_BOOST};
 
+    private final int castSlot;
+    private final World castWorld;
     private UUID selected;
     private double range;
     private double healthCost;
@@ -47,6 +52,8 @@ public final class Alleviate extends LightAbility {
 
     public Alleviate(Player player) {
         super(player);
+        castSlot = bPlayer == null ? 0 : bPlayer.getCurrentSlot() + 1;
+        castWorld = player == null ? null : player.getWorld();
         if (bPlayer == null || hasAbility(player, Alleviate.class) || !bPlayer.canBend(this)) return;
         var cfg = SpiritModule.getConfig();
         range = finite(cfg.getDouble(PATH + "Others.Range", 5), .1, 16, 5);
@@ -102,7 +109,8 @@ public final class Alleviate extends LightAbility {
     private boolean canReach(LivingEntity target) {
         if (target == null || target instanceof ArmorStand || !target.isValid() || target.isDead()
                 || target.getWorld() != player.getWorld()) return false;
-        if (target instanceof Player recipient && (!recipient.isOnline() || !player.canSee(recipient))) return false;
+        if (target instanceof Player recipient && (!recipient.isOnline() || recipient.getGameMode() == GameMode.SPECTATOR
+                || !player.canSee(recipient))) return false;
         Location point = target.getBoundingBox().getCenter().toLocation(target.getWorld());
         if (GeneralMethods.isRegionProtectedFromBuild(this, point)) return false;
         if (target == player) return true;
@@ -135,11 +143,18 @@ public final class Alleviate extends LightAbility {
                 && max != null && canReach(recipient)) recipient.setHealth(Math.min(max.getValue(), recipient.getHealth() + event.getAmount()));
     }
 
+    private boolean ownsChannel() {
+        if (bPlayer == null || castWorld == null || castWorld != player.getWorld()) return false;
+        var saved = MultiAbilityManager.playerAbilities.get(player);
+        var binds = saved != null ? saved : bPlayer.getAbilities();
+        return getName().equalsIgnoreCase(binds.get(castSlot));
+    }
+
     @Override public void progress() {
         boolean self = selected == null;
         LivingEntity recipient = self ? player : Bukkit.getEntity(selected) instanceof LivingEntity living ? living : null;
         if (!player.isOnline() || player.isDead() || !player.isSneaking() || !canReach(player) || !canReach(recipient)
-                || !bPlayer.canBendIgnoreCooldowns(this) || !needsHelp(recipient, self)) { remove(); return; }
+                || !ownsChannel() || !bPlayer.canBendIgnoreBindsCooldowns(this) || !needsHelp(recipient, self)) { remove(); return; }
         long tick = getRunningTicks();
         Location point = self ? player.getLocation() : recipient.getBoundingBox().getCenter().toLocation(recipient.getWorld());
         if (begun < 0) {
