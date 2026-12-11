@@ -140,10 +140,10 @@ public class WaterSpout extends WaterAbility {
     }
 
     private boolean maintainWater(Block block, org.bukkit.block.data.BlockData data, Set<Block> needed) {
-        if (GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())
+        if (!loadedColumnCell(block) || GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())
                 || block.getState() instanceof org.bukkit.block.TileState) return false;
         TempBlock existing = TempBlock.get(block);
-        if (existing != null && blocks.contains(existing)) {
+        if (existing != null && blocks.contains(existing) && block.getBlockData().equals(existing.getBlockData())) {
             needed.add(block);
             return true;
         }
@@ -276,17 +276,34 @@ public class WaterSpout extends WaterAbility {
         return true;
     }
 
-	private boolean hasSupportBelow(Block start) {
-		for (int i = 0; i <= Math.min(Math.ceil(height + 5) - 1, start.getY() - start.getWorld().getMinHeight()); i++) {
-			Block cell = start.getRelative(0, -i, 0);
-			if (GeneralMethods.isRegionProtectedFromBuild(this, cell.getLocation())) return false;
-			if (AFFECTED_BLOCKS.containsKey(cell)) continue;
-            if (cell.getType() == Material.PACKED_ICE && !canBendOnPackedIce) return false;
-			if ((!TempBlock.isTempBlock(cell) || isBendableWaterTempBlock(cell) || TempBlock.get(cell) == baseBlock)
-                    && (isWater(cell) || isSnow(cell) || isIcebendable(cell))) return true;
-			if (!cell.isPassable() && (!isPlant(cell) || !bPlayer.canPlantbend())) break;
+	private boolean loadedColumnCell(final Block block) {
+		final var world = block.getWorld();
+		return world == player.getWorld() && block.getY() >= world.getMinHeight() && block.getY() < world.getMaxHeight()
+				&& world.isChunkLoaded(block.getX() >> 4, block.getZ() >> 4);
+	}
+
+	private boolean hasSupportBelow(final Block start) {
+		return findColumnSupport(start) != null;
+	}
+
+	private Block findColumnSupport(final Block start) {
+		for (int i = 0; i < this.height + 5; i++) {
+			final Block cell = start.getRelative(0, -i, 0);
+			if (!loadedColumnCell(cell) || GeneralMethods.isRegionProtectedFromBuild(this, cell.getLocation())) return null;
+			final TempBlock exposed = TempBlock.get(cell);
+			if (exposed != null && this.blocks.contains(exposed) && cell.getBlockData().equals(exposed.getBlockData())) continue;
+			if (cell.getState() instanceof org.bukkit.block.TileState) return null;
+			if (isColumnSupport(cell, exposed)) return cell;
+			if (!cell.isPassable() && (!isPlant(cell) || !this.bPlayer.canPlantbend())) return null;
 		}
-		return false;
+		return null;
+	}
+
+	private boolean isColumnSupport(final Block cell, final TempBlock exposed) {
+		return (cell.getType() != Material.PACKED_ICE || this.canBendOnPackedIce)
+				&& (exposed == null || exposed == this.baseBlock && cell.getBlockData().equals(exposed.getBlockData())
+						|| exposed != this.baseBlock && isBendableWaterTempBlock(exposed))
+				&& (isWater(cell) || isSnow(cell) || this.isIcebendable(cell));
 	}
 
 	private boolean isWithinMaxSpoutHeight(final Location baseBlockLocation, final double threshold) {
@@ -316,35 +333,23 @@ public class WaterSpout extends WaterAbility {
     }
 
     private double spoutableWaterHeight(final Location location) {
-		double newHeight = this.height;
+        this.maxHeight = this.height + 5;
+        final Block support = findColumnSupport(location.getBlock());
+        if (support == null) return -1;
 
-		this.maxHeight = newHeight + 5;
-		Block blocki;
+        if (this.baseBlock != null && !this.baseBlock.getBlock().equals(support)) revertBaseBlock();
+        if (!loadedColumnCell(support) || GeneralMethods.isRegionProtectedFromBuild(this, support.getLocation())
+                || support.getState() instanceof org.bukkit.block.TileState) return -1;
+        final TempBlock exposed = TempBlock.get(support);
+        if (!isColumnSupport(support, exposed)) return -1;
 
-		for (int i = 0; i < this.maxHeight; i++) {
-
-			blocki = location.clone().add(0, -i, 0).getBlock();
-			if (GeneralMethods.isRegionProtectedFromBuild(this, blocki.getLocation())) {
-				return -1;
-			}
-
-            TempBlock current = TempBlock.get(blocki);
-            if (current != null && blocks.contains(current)) continue;
-            if (blocki.getState() instanceof org.bukkit.block.TileState) return -1;
-            if (current == null || current == baseBlock || isBendableWaterTempBlock(current)) {
-                if (isWater(blocki) || this.isIcebendable(blocki) || isSnow(blocki)) {
-                    if (blocki.getType() == Material.PACKED_ICE && !canBendOnPackedIce) return -1;
-                    if (baseBlock != null && !baseBlock.getBlock().equals(blocki)) revertBaseBlock();
-                    if (current == null && !isWater(blocki)) {
-                        baseBlock = new TempBlock(blocki, Material.WATER.createBlockData(), this).setBendableSource(false);
-                    }
-                    base = blocki;
-                    return Math.min(i, newHeight);
-                }
-            }
-            if (!blocki.isPassable() && (!isPlant(blocki) || !bPlayer.canPlantbend())) return -1;
+        if (exposed == null && !isWater(support)) {
+            final TempBlock baseWater = new TempBlock(support, Material.WATER.createBlockData(), this).setBendableSource(false);
+            if (TempBlock.get(support) != baseWater || !support.getBlockData().equals(baseWater.getBlockData())) return -1;
+            this.baseBlock = baseWater;
         }
-        return -1;
+        this.base = support;
+        return Math.min(location.getBlockY() - support.getY(), this.height);
     }
 
 	/**

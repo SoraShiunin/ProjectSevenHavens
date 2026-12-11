@@ -557,7 +557,13 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | WaterArmsWhip | [WaterArmsWhip.java](../src/main/java/com/projectsevenhavens/waterbending/multiabilities/WaterArmsWhip.java) | `waterarms` (candidate) | Parent appears in catalog; mapping needs source review |
 | WaterBubble | [WaterBubble.java](../src/main/java/com/projectsevenhavens/waterbending/WaterBubble.java) | `waterbubble` (water/active) | Exact catalog ID; behavior review pending |
 | WaterManipulation | [WaterManipulation.java](../src/main/java/com/projectsevenhavens/waterbending/WaterManipulation.java) | `watermanipulation` (water/active) | Adapted preparatory slot, expiry and source ownership; launched effects remain local (Wave 26) |
-| WaterSpout | [WaterSpout.java](../src/main/java/com/projectsevenhavens/waterbending/WaterSpout.java), [WaterSpoutWave.java](../src/main/java/com/projectsevenhavens/waterbending/WaterSpoutWave.java) | `waterspout` (water/active) | Initial behavior patch; further parity review |
+| WaterSpout | [WaterSpout.java](../src/main/java/com/projectsevenhavens/waterbending/WaterSpout.java), [WaterSpoutWave.java](../src/main/java/com/projectsevenhavens/waterbending/WaterSpoutWave.java) | `waterspout` (water/active) | Wave-first ownership, wave terrain/ring (Waves 2/5/8/19), and locally owned loaded/permitted column support (Wave 62) adapted; broader shared terrain and gestures remain |
 | Wish | [Wish.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/Wish.java) | `wish` (lightspirit/active) | Exact catalog ID; behavior review pending |
 | Wish2 | [Wish2.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/Wish2.java) | `wish2` (lightspirit/active) | Exact catalog ID; behavior review pending |
 | WishfulThinking | [WishfulThinking.java](../src/main/java/com/projectsevenhavens/spirit/ability/lightspirit/passive/WishfulThinking.java) | `wishfulthinking` (lightspirit/passive) | Exact catalog ID; behavior review pending |
+
+### Wave 62: WaterSpout column support
+
+- Maintained AvatarWilds NeoForge working Java on SafirosPC base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; WaterSpout.java:345–356,373–393,418–456,550–576 SHA-256 accfeed354711695af47f7499091069c1aaef16e47a6e5644cbe1dc25ac0359d; exact waterspout active catalog row ability_catalog.json:335 SHA-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c.
+- The existing vertical column probes loaded, permitted terrain consistently and ignores only its own currently exposed water. It revalidates support when the old base is cleared. Wave-first routing and wave motion remain unchanged.
+- Existing vertical WaterSpout column support probe, anchoring and terrain bounds only; does not change wave-first order, WaterSpoutWave, IceWave, finite source amount, config, flight/control, or global TempBlock cleanup/reuse. No tests, builds, deploy, local source/server.
