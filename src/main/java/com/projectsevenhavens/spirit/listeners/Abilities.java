@@ -251,13 +251,19 @@ public class Abilities implements Listener {
             event.setCancelled(true);
             return;
         }
-        if (event.getDamage() <= 0) return;
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onSettledSpiritDamage(EntityDamageEvent event) {
+        if (!(event.getEntity() instanceof Player player) || !player.isOnline() || player.isDead()) return;
+        double effectiveHit = event.getFinalDamage();
+        if (!Double.isFinite(effectiveHit) || effectiveHit <= 0) return;
         BendingPlayer bender = BendingPlayer.getBendingPlayer(player);
         if (bender == null) return;
         var config = SpiritModule.getConfig();
         String auraPath = "Abilities.Spirits.DarkSpirit.Passive.SinisterAura.";
         var aura = CoreAbility.getAbility(SinisterAura.class);
-        if (event.getDamage() >= config.getDouble(auraPath + "MinimumHit", 1)
+        if (effectiveHit >= config.getDouble(auraPath + "MinimumHit", 1)
                 && bender.hasElement(SpiritElement.DARK) && bender.canBendPassive(aura) && bender.canUsePassive(aura)
                 && !CoreAbility.hasAbility(player, SinisterAura.class)
                 && new RandomChance(config.getDouble(auraPath + "Chance")).chanceReached()) {
@@ -265,7 +271,7 @@ public class Abilities implements Listener {
         }
         String wishPath = "Abilities.Spirits.LightSpirit.Passive.WishfulThinking.";
         var wish = CoreAbility.getAbility(WishfulThinking.class);
-        if (event.getDamage() >= config.getDouble(wishPath + "MinimumHit", 1)
+        if (effectiveHit >= config.getDouble(wishPath + "MinimumHit", 1)
                 && bender.hasElement(SpiritElement.LIGHT) && bender.canBendPassive(wish) && bender.canUsePassive(wish)
                 && !CoreAbility.hasAbility(player, WishfulThinking.class)
                 && new RandomChance(config.getDouble(wishPath + "Chance")).chanceReached()) {

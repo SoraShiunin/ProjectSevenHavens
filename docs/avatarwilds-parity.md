@@ -529,7 +529,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | Shadow | [Shadow.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/Shadow.java) | `shadow` (darkspirit/active) | Active held-defense window adapted (Wave 112); exact Shadow identity, bind/release and contact backends differ |
 | Shelter | [Shelter.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/Shelter.java) | `shelter` (lightspirit/active) | Adapted cast ownership (Wave 92) and bounded flying-arrow interception (Wave 98); living contact and modes retained |
 | Shockwave | [Shockwave.java](../src/main/java/com/projectsevenhavens/earthbending/Shockwave.java), [Ripple.java](../src/main/java/com/projectsevenhavens/earthbending/Ripple.java) | `shockwave` (earth/active) | Canonical bind-facing cast (Wave 104) and protected target hit displacement in both PSH routes (Wave 105); moving-terrain child retained |
-| SinisterAura | [SinisterAura.java](../src/main/java/com/projectsevenhavens/spirit/ability/darkspirit/passive/SinisterAura.java) | `sinisteraura` (darkspirit/passive) | Exact catalog ID; behavior review pending |
+| SinisterAura | [SinisterAura.java](../src/main/java/com/projectsevenhavens/spirit/ability/darkspirit/passive/SinisterAura.java) | `sinisteraura` (darkspirit/passive) | Exact passive; cancelled and zero-final-damage hits do not trigger it (Wave 137) |
 | Skyrocket | [Skyrocket.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/combo/Skyrocket.java) | `skyrocket` (spirit/combo) | Exact catalog ID; behavior review pending |
 | Smokescreen | [Smokescreen.java](../src/main/java/com/projectsevenhavens/chiblocking/Smokescreen.java) | — | PSH-only; explicitly retired in maintained AvatarWilds (Wave 13) |
 | SpiritBlast | [SpiritBlast.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/SpiritBlast.java) | — | Resolve alias, technical entry or PSH-only behavior |
@@ -560,7 +560,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | WaterSpout | [WaterSpout.java](../src/main/java/com/projectsevenhavens/waterbending/WaterSpout.java), [WaterSpoutWave.java](../src/main/java/com/projectsevenhavens/waterbending/WaterSpoutWave.java) | `waterspout` (water/active) | Wave-first ownership, wave terrain/ring (Waves 2/5/8/19), and locally owned loaded/permitted column support (Wave 62) adapted; accepted wave release and current-look transition adapted (Wave 72); authorized ride impulses and loaded trails adapted (Wave 73); broader shared terrain/NPC gestures remain |
 | Wish | [Wish.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/Wish.java) | `wish` (lightspirit/active) | Exact variant; original bind/world, shared charging, and eligible payout (Waves 120–122) |
 | Wish2 | [Wish2.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/Wish2.java) | `wish2` (lightspirit/active) | Exact variant; original bind/world, shared charging, and eligible payout (Waves 120–122) |
-| WishfulThinking | [WishfulThinking.java](../src/main/java/com/projectsevenhavens/spirit/ability/lightspirit/passive/WishfulThinking.java) | `wishfulthinking` (lightspirit/passive) | Exact catalog ID; behavior review pending |
+| WishfulThinking | [WishfulThinking.java](../src/main/java/com/projectsevenhavens/spirit/ability/lightspirit/passive/WishfulThinking.java) | `wishfulthinking` (lightspirit/passive) | Exact passive; cancelled and zero-final-damage hits do not trigger it (Wave 137) |
 
 ### Wave 62: WaterSpout column support
 
@@ -990,3 +990,8 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 
 - Maintained AvatarWilds NeoForge working files at base 464ddf68: CombatPassives.java lines 171–184, 206–242 SHA-256 c63069243a00650d4cd60536690917ce9e8580da8aa61fe44516564cf096c1cc; BendingPassive.java lines 32–34 SHA-256 ddd75071ba8e7820ac55de8298411dcbfe699d58f9c1e07f45e95e51a585f227; catalog lines 115–116 and 293. Each named passive has a real runtime route.
 - Pinned PSH Passives.java blob 73e3520efeda5bb55b506e28ccd09b95483432fa lines 27–71 already checks registered enablement and bending/use availability, selects the strongest eligible body fall reduction, and handles light magic and dark ordinary melee separately. Retain owner tuning and Bukkit event cause/order; the native NPC pathway and timing versus non-Spirit fall modifiers are not equivalent by assertion. No code change, build, test, or deployment.
+
+### Wave 137: Damage reaction event stage
+
+- Maintained AvatarWilds NeoForge working files at base 464ddf68: SpiritReactions.java lines 58–89 and 116–136 SHA-256 72ac3e42f3f4d131ff61ae911350b89c278436a985731a86397d77eecabe22c7; BendingPassive.java lines 36–37 SHA-256 ddd75071ba8e7820ac55de8298411dcbfe699d58f9c1e07f45e95e51a585f227. Both react after accepted positive health damage, not raw premitigation values.
+- Existing Bukkit prevention (Skyrocket and Shadow) stays on its current mutable damage listener. WishfulThinking and SinisterAura now use a later ignore-cancelled listener and Bukkit final damage for thresholds; only their passive actions start there. Acknowledge Bukkit final damage is not a native post-damage callback. Keep configured chance, effects, and local recovery. No build, test, or deployment.
