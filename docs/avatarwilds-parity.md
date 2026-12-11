@@ -498,7 +498,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | Nightmare | [Nightmare.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/combo/Nightmare.java) | `nightmare` (darkspirit/combo) | Exact catalog ID; behavior review pending |
 | OctopusForm | [OctopusForm.java](../src/main/java/com/projectsevenhavens/waterbending/OctopusForm.java) | `octopusform` (water/active) | Adapted held ring ownership, hit deduplication and protected knockback; source and geometry retained (Wave 42) |
 | Onslaught | [Onslaught.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/Onslaught.java) | `onslaught` (darkspirit/active) | Exact catalog ID; behavior review pending |
-| Orb | [Orb.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/Orb.java) | `orb` (lightspirit/active) | Exact catalog ID; behavior review pending |
+| Orb | [Orb.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/Orb.java) | `orb` (lightspirit/active) | Exact active; original preparation bind, world and single active orb (Wave 126) |
 | Overtake | [Overtake.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/combo/Overtake.java) | `overtake` (darkspirit/combo) | Exact catalog ID; behavior review pending |
 | Paint | [Paint.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/Paint.java), [PaintChangeColor.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/PaintChangeColor.java) | `paint` (spirit/active) | Exact catalog ID; behavior review pending |
 | Pandemonium | [Pandemonium.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/combo/Pandemonium.java) | `pandemonium` (darkspirit/combo) | Exact catalog ID; behavior review pending |
@@ -935,3 +935,8 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 
 - Maintained AvatarWilds NeoForge working files at base 464ddf68: LightBlessings.java lines 145–175 and 190–216 SHA-256 e1baf4139a60095f046e246661e3c7ef95a61cf564ee68cc74efd01c3d81e45b. Player sharing excludes spectators and creative recipients on activation, honors clear sight, and takes the nearest eight; an active barrier also releases recipients becoming spectators.
 - Both existing PSH forms apply those player checks. LightBarrier now requires Bukkit line-of-sight for sharing and drops spectator recipients through existing lease cleanup. Enlightenment selects nearest compatible recipients rather than server iteration order and intentionally retains its existing Sheep compatibility. No change to caster reward, strengths, range configuration, targeting models, build, test, or deployment.
+
+### Wave 126: Orb preparation and lifecycle ownership
+
+- Maintained AvatarWilds NeoForge working files at base 464ddf68: SpiritOrb.java lines 38–71, 112–125 and 178–199 SHA-256 1ce662f1293bafa38241a1556dcdb3919fe310bf942e75243a73b1e9276350a4; BoundAbility.java line 168 SHA-256 4e8ee1d04cfd31cb9b5faa633c93a9a872248f31f8854ca59245fe916f693702; BendingStore.java lines 39–40 SHA-256 7cb7182843b34883a7650fc2688a4ecb71be618175d79740042e5c8967987eb2. Native orb2 is an old saved-ID migration only.
+- Existing PSH Orb now owns at most one waiting or planted cast per player, pins its original world for the whole lifecycle and its permanent bind only while preparing. Normal slot changes or temporary overlays do not cancel, and a planted orb keeps its original release behavior. Preserve all placement, effects, damage, cooldowns and timing. No builds, tests, new moves or deployment.

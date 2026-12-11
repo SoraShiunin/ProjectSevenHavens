@@ -1,12 +1,14 @@
 package com.projectsevenhavens.spirit.ability.light;
 
 import com.projectsevenhavens.airbending.AirShield;
+import com.projectsevenhavens.ability.util.MultiAbilityManager;
 
 import java.util.ArrayList;
 import java.util.List;
 
 import org.bukkit.Particle;
 import org.bukkit.Location;
+import org.bukkit.World;
 import org.bukkit.util.Vector;
 import org.bukkit.Sound;
 import org.bukkit.block.Block;
@@ -30,6 +32,8 @@ public class Orb extends LightAbility {
     private static final String PATH = "Abilities.Spirits.LightSpirit.Orb.";
 
     private Location targetLoc;
+    private final int castSlot;
+    private final World castWorld;
 
     private boolean requireGround;
     @Attribute(Attribute.DAMAGE)
@@ -49,8 +53,10 @@ public class Orb extends LightAbility {
 
     public Orb(Player player) {
         super(player);
+        castSlot = bPlayer == null ? 0 : bPlayer.getCurrentSlot() + 1;
+        castWorld = player == null ? null : player.getWorld();
 
-        if (bPlayer == null || !bPlayer.canBend(this) || getAbilities(player, Orb.class).stream().anyMatch(orb -> orb.targetLoc == null))
+        if (bPlayer == null || !bPlayer.canBend(this) || hasAbility(player, Orb.class))
             return;
 
         setFields();
@@ -77,11 +83,19 @@ public class Orb extends LightAbility {
         return Double.isFinite(value) ? Math.clamp(value, min, max) : fallback;
     }
 
+    private boolean ownsPreparation() {
+        if (bPlayer == null) return false;
+        var saved = MultiAbilityManager.playerAbilities.get(player);
+        var binds = saved != null ? saved : bPlayer.getAbilities();
+        return getName().equalsIgnoreCase(binds.get(castSlot));
+    }
+
     @Override
     public void progress() {
-        if (!player.isOnline() || player.isDead() || !bPlayer.canBendIgnoreBindsCooldowns(this)) { remove(); return; }
+        if (!player.isOnline() || player.isDead() || castWorld != player.getWorld() || !bPlayer.canBendIgnoreBindsCooldowns(this)) { remove(); return; }
         long tick = getRunningTicks();
         if (targetLoc == null) {
+            if (!ownsPreparation()) { remove(); return; }
             double charge = Math.clamp(tick * 50.0 / Math.max(1, chargeTime), 0, 1);
             Location eye = player.getEyeLocation();
             if (GeneralMethods.isRegionProtectedFromBuild(this, eye)) { remove(); return; }
