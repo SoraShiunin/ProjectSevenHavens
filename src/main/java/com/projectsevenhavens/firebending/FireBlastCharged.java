@@ -9,6 +9,7 @@ import com.projectsevenhavens.attribute.markers.DayNightFactor;
 import org.bukkit.Location;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
+import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
@@ -32,6 +33,8 @@ public class FireBlastCharged extends FireAbility {
 
 	private boolean charged;
 	private boolean launched;
+	private int preparedSlot;
+	private World preparedWorld;
 	private boolean canDamageBlocks;
 	private boolean dissipate;
 	private long time;
@@ -64,12 +67,14 @@ public class FireBlastCharged extends FireAbility {
 	public FireBlastCharged(final Player player) {
 		super(player);
 
-		if (!this.bPlayer.canBend(this) || hasAbility(player, FireBlastCharged.class)) {
+		if (this.bPlayer == null || !this.bPlayer.canBend(this) || hasAbility(player, FireBlastCharged.class)) {
 			return;
 		}
 
 		this.charged = false;
 		this.launched = false;
+		this.preparedSlot = player.getInventory().getHeldItemSlot();
+		this.preparedWorld = player.getWorld();
 		this.canDamageBlocks = getConfig().getBoolean("Abilities.Fire.FireBlast.Charged.DamageBlocks");
 		this.dissipate = getConfig().getBoolean("Abilities.Fire.FireBlast.Dissipate");
 		this.chargeTime = (long) getConfig().getLong("Abilities.Fire.FireBlast.Charged.ChargeTime");
@@ -89,7 +94,7 @@ public class FireBlastCharged extends FireAbility {
 
 		//this.applyModifiers();
 
-		if (!player.getEyeLocation().getBlock().isLiquid()) {
+		if (hasLaunchClearance(player.getEyeLocation())) {
 			this.start(false);
 		}
 	}
@@ -114,6 +119,19 @@ public class FireBlastCharged extends FireAbility {
 
 	public static FireBlastCharged getFireball(final Entity entity) {
 		return entity != null ? EXPLOSIONS.get(entity) : null;
+	}
+
+	/** A second slot bound to FireBlast is still a different preparation owner. */
+	public static void slotChanged(final Player player, final int newSlot) {
+		for (final FireBlastCharged charge : getAbilities(player, FireBlastCharged.class)) {
+			if (!charge.launched && charge.preparedSlot != newSlot) charge.remove();
+		}
+	}
+
+	public static void release(final Player player) {
+		for (final FireBlastCharged charge : getAbilities(player, FireBlastCharged.class)) {
+			if (!charge.launched && !charge.isRemoved()) charge.releaseCharge();
+		}
 	}
 
 	public static boolean isCharging(final Player player) {
@@ -242,34 +260,59 @@ public class FireBlastCharged extends FireAbility {
 		}
 	}
 
+	private boolean preparedEligible() {
+		return player.isOnline() && !player.isDead() && player.getWorld() == this.preparedWorld
+				&& player.getInventory().getHeldItemSlot() == this.preparedSlot
+				&& bPlayer != null && getName().equalsIgnoreCase(bPlayer.getBoundAbilityName())
+				&& bPlayer.canBendIgnoreBinds(this);
+	}
+
+	private boolean hasReachedCharge() {
+		// The existing milliseconds use a strict elapsed > charge comparison.
+		return this.charged || getRunningTicks() >= Math.max(1L, this.chargeTime / 50 + 1);
+	}
+
+	private boolean hasLaunchClearance(Location eye) {
+		final World world = eye.getWorld();
+		if (world != this.preparedWorld || eye.getBlockY() < world.getMinHeight() || eye.getBlockY() >= world.getMaxHeight()
+				|| !world.isChunkLoaded(eye.getBlockX() >> 4, eye.getBlockZ() >> 4)) return false;
+		final Block cell = eye.getBlock();
+		return !cell.isLiquid() && !isWater(cell.getBlockData()) && !GeneralMethods.isRegionProtectedFromBuild(this, eye);
+	}
+
+	private void releaseCharge() {
+		final Location eye = player.getEyeLocation();
+		if (!preparedEligible() || !hasReachedCharge() || !hasLaunchClearance(eye)
+				|| !com.projectsevenhavens.ability.util.Stamina.spend(this, false)) {
+			this.charged = false;
+			remove();
+			return;
+		}
+		if (isRemoved()) return;
+		this.charged = true;
+		this.launched = true;
+		this.location = eye;
+		this.origin = eye.clone();
+		this.direction = eye.getDirection().normalize();
+		this.bPlayer.addCooldown(this);
+	}
+
 	@Override
 	public void progress() {
-		if (!this.bPlayer.canBendIgnoreBinds(this) && !this.launched) {
-			this.remove();
-			return;
-		} else if (!this.bPlayer.canBendIgnoreCooldowns(CoreAbility.getAbility("FireBlast")) && !this.launched) {
-			this.remove();
-			return;
-		} else if (!this.player.isSneaking() && !this.charged) {
-			this.remove();
-			return;
-		}
-
-		if (System.currentTimeMillis() > this.getStartTime() + this.chargeTime) {
-			this.charged = true;
-		}
-		if (!this.player.isSneaking() && !this.launched) {
-			if (player.getEyeLocation().getBlock().isLiquid() || GeneralMethods.isRegionProtectedFromBuild(this, player.getEyeLocation())
-                    || !com.projectsevenhavens.ability.util.Stamina.spend(this, false)) {
-				this.charged = false;
+		if (!this.launched) {
+			if (!preparedEligible()) {
 				remove();
 				return;
 			}
-			this.launched = true;
-            this.bPlayer.addCooldown(this);
-			this.location = this.player.getEyeLocation();
-			this.origin = this.location.clone();
-			this.direction = this.location.getDirection().normalize();
+			if (!this.player.isSneaking()) {
+				releaseCharge();
+				if (!this.launched || isRemoved()) return;
+			} else if (hasReachedCharge()) {
+				this.charged = true;
+			}
+		} else if (player.getWorld() != this.preparedWorld || !bPlayer.canBendIgnoreBindsCooldowns(this)) {
+			remove();
+			return;
 		}
 
 		if (System.currentTimeMillis() > this.time + this.interval) {
