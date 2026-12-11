@@ -330,6 +330,12 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - Source: Maintained AvatarWilds NeoForge working Java on SafirosPC base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; Lightning.java:68–89,99–102,123–137,220–234,269–281,425–430,438–443 SHA-256 bda25c85fc3c8773074a02c63434bf8e6b452926c87dc2935445d9b12571e39c; BendingBinds.java:257–261,298–299 SHA-256 ef7cc802453b527726c151184886a9d0b90d7dab083413b10595757c8688351d; SustainedCast.java:257–266 SHA-256 09833f287744dd7173bfcdb3499d395c75fc6267ac4eeae1cd5ad9c973846d55; exact lightning row ability_catalog.json:203 SHA-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c.
 - No builds, tests, release or server changes.
 
+## Wave 55: LavaFlow solidifies only the exposed lava it owns
+
+- Solidify seeks the exact exposed temporary lava and restores through its original owner. Unowned lava can cool temporarily only if its replacement installs; melt, radial spread, and tuning stay unchanged.
+- Source: Maintained AvatarWilds NeoForge working Java on SafirosPC base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; LavaFlow.java:164–174,181–205,247–255 SHA-256 fedad29a78be19aaf551e31b96ae0b9d3f6eaaaee51285ec0cad013292b27669; LavaTerrain.java:39–55,109–111,153–165 SHA-256 ac023e6c8f6849ff85730b7d384dc5d47a015cab877c3e6a6a9b4290cca8fccb; exact existing lavaflow row ability_catalog.json:193 SHA-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c.
+- No builds, tests, release or server changes.
+
 ## Pending order
 
 1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.
@@ -432,7 +438,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | Intoxicate | [Intoxicate.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/Intoxicate.java) | `intoxicate` (darkspirit/active) | Exact catalog ID; behavior review pending |
 | JetBlast | [JetBlast.java](../src/main/java/com/projectsevenhavens/firebending/combo/JetBlast.java) | `jetblast` (fire/combo) | Exact catalog ID; behavior review pending |
 | JetBlaze | [JetBlaze.java](../src/main/java/com/projectsevenhavens/firebending/combo/JetBlaze.java) | `jetblaze` (fire/combo) | Exact catalog ID; behavior review pending |
-| LavaFlow | [LavaFlow.java](../src/main/java/com/projectsevenhavens/earthbending/lava/LavaFlow.java) | `lavaflow` (lava/active) | Exact catalog ID; behavior review pending |
+| LavaFlow | [LavaFlow.java](../src/main/java/com/projectsevenhavens/earthbending/lava/LavaFlow.java) | `lavaflow` (lava/active) | Exact catalog ID; solidify only closes the exact exposed lava lease or cools unowned lava; existing melt/radial behavior and tuned materials preserved (Wave 55) |
 | LavaSurge | [LavaSurge.java](../src/main/java/com/projectsevenhavens/earthbending/lava/LavaSurge.java) | — | Resolve alias, technical entry or PSH-only behavior |
 | LavaSurgeWall | [LavaSurgeWall.java](../src/main/java/com/projectsevenhavens/earthbending/lava/LavaSurgeWall.java) | — | Resolve alias, technical entry or PSH-only behavior |
 | LavaSurgeWave | [LavaSurgeWave.java](../src/main/java/com/projectsevenhavens/earthbending/lava/LavaSurgeWave.java) | — | Resolve alias, technical entry or PSH-only behavior |

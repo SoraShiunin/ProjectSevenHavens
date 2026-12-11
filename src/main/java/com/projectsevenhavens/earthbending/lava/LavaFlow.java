@@ -482,14 +482,42 @@ public class LavaFlow extends LavaAbility {
 	 * @param testBlock the block to attempt to remove
 	 */
 	public void removeLava(final Block testBlock) {
-		if (isRemoved() || !isLava(testBlock) || GeneralMethods.isRegionProtectedFromBuild(this, testBlock.getLocation())
-				|| (TempBlock.isTempBlock(testBlock) && !TEMP_LAVA_BLOCKS.containsKey(testBlock))
-				|| affectedBlocks.size() >= 1024 || !commitChange()) return;
-		if (removeBlock(TEMP_LAVA_BLOCKS, testBlock)) return;
+		if (!canSolidify(testBlock) || affectedBlocks.size() >= 1024) return;
 
-		final TempBlock tblock = new TempBlock(testBlock, this.revertMaterial);
-		this.affectedBlocks.add(tblock);
-		TEMP_LAND_BLOCKS.put(testBlock, tblock);
+		final TempBlock exposed = TempBlock.get(testBlock);
+		final var observed = testBlock.getBlockData();
+		final LavaFlow original;
+		if (exposed == null) {
+			if (isLavaFlowBlock(testBlock)) return;
+			original = null;
+		} else {
+			if (TEMP_LAVA_BLOCKS.get(testBlock) != exposed || !observed.equals(exposed.getBlockData())
+					|| !(exposed.getAbility().orElse(null) instanceof LavaFlow flow)
+					|| !flow.affectedBlocks.contains(exposed)) return;
+			original = flow;
+		}
+
+		// Adding the click cooldown can call other plugins before the terrain changes.
+		if (!commitChange() || !canSolidify(testBlock) || TempBlock.get(testBlock) != exposed
+				|| !testBlock.getBlockData().equals(observed)) return;
+		if (original != null) {
+			if (TEMP_LAVA_BLOCKS.get(testBlock) == exposed && original.affectedBlocks.contains(exposed)) {
+				original.restore(exposed);
+			}
+			return;
+		}
+		if (isLavaFlowBlock(testBlock)) return;
+		final TempBlock cooled = new TempBlock(testBlock, this.revertMaterial.createBlockData(), this);
+		if (TempBlock.get(testBlock) != cooled) return;
+		this.affectedBlocks.add(cooled);
+		TEMP_LAND_BLOCKS.put(testBlock, cooled);
+	}
+
+	private boolean canSolidify(final Block block) {
+		return !isRemoved() && !this.removing && block != null && block.getWorld() == this.world
+				&& player.isOnline() && !player.isDead() && player.getWorld() == this.world
+				&& bPlayer.canBendIgnoreBindsCooldowns(this) && loadedBlock(block.getLocation()) != null
+				&& !GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation()) && isLava(block);
 	}
 
 	public static boolean isLavaFlowBlock(final Block block) {
