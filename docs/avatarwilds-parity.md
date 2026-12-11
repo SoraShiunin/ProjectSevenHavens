@@ -26,6 +26,13 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - Wave charge and the optional PSH column lifetime use game ticks; ride slowdown, two-height collision checks, and terrain and stamina APIs remain. Preserve PSH’s wave-first click priority. Gesture reservation against unrelated binds and the full NeoForge terrain lease model remain separate review items.
 - No new motion, combo, build, release, or server change.
 
+## Wave 3: event-time fall and hunger passives
+
+- **DensityShift:** retains fall protection on eligible support without turning blocks into sand on small falls. Only loaded, in-height, permitted supported earth can be adjusted. The passive releases its own temporary sand when borrowed or when its owner disconnects, without reverting unrelated abilities’ temporary terrain. Existing per-owner cap and configured revert duration remain.
+- **GracefulDescent and AirSaturation:** the current PSH event handlers already use toggle, permission, and stamina eligibility at effect time. AirSaturation’s shipped 0.30 multiplier matches the reference; the shared hunger event now ignores invalid non-finite amounts. Preserve PSH’s independent ChiSaturation path.
+- **Acrobatics:** the shipped 55% reduction matches the reference’s 45% remaining damage. Existing administrator override retained. **HydroSink:** current PSH event path already allows airborne falls and qualifying water/ice/snow. Detailed ownership edge cases still need review.
+- No new passives, build, release, or server change.
+
 ## Pending order
 
 1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.
@@ -37,7 +44,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 
 | Existing PSH candidate | Source witness | Avatar Wilds catalog | Disposition |
 |---|---|---|---|
-| Acrobatics | [Acrobatics.java](../src/main/java/com/projectsevenhavens/chiblocking/passive/Acrobatics.java) | `acrobatics` (chi/passive) | Exact catalog ID; behavior review pending |
+| Acrobatics | [Acrobatics.java](../src/main/java/com/projectsevenhavens/chiblocking/passive/Acrobatics.java) | `acrobatics` (chi/passive) | Matched default player fall reduction |
 | AcrobatStance | [AcrobatStance.java](../src/main/java/com/projectsevenhavens/chiblocking/AcrobatStance.java) | `acrobatstance` (chi/active) | Exact catalog ID; behavior review pending |
 | Afterglow | [Afterglow.java](../src/main/java/com/projectsevenhavens/spirit/ability/lightspirit/passive/Afterglow.java) | `afterglow` (lightspirit/passive) | Exact catalog ID; behavior review pending |
 | Agility | [Dash.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/Dash.java), [Soar.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/Soar.java) | `agility` (spirit/active) | Exact catalog ID; behavior review pending |
@@ -46,7 +53,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | AirBlast | [AirBlast.java](../src/main/java/com/projectsevenhavens/airbending/AirBlast.java) | `airblast` (air/active) | Exact catalog ID; behavior review pending |
 | AirBreath | [AirBreath.java](../src/main/java/com/projectsevenhavens/airbending/AirBreath.java) | `airbreath` (air/active) | Exact catalog ID; behavior review pending |
 | AirBurst | [AirBurst.java](../src/main/java/com/projectsevenhavens/airbending/AirBurst.java) | `airburst` (air/active) | Exact catalog ID; behavior review pending |
-| AirSaturation | [AirSaturation.java](../src/main/java/com/projectsevenhavens/airbending/passive/AirSaturation.java) | `airsaturation` (air/passive) | Exact catalog ID; behavior review pending |
+| AirSaturation | [AirSaturation.java](../src/main/java/com/projectsevenhavens/airbending/passive/AirSaturation.java) | `airsaturation` (air/passive) | Matched event-time gate and stock multiplier |
 | AirScooter | [AirScooter.java](../src/main/java/com/projectsevenhavens/airbending/AirScooter.java) | `airscooter` (air/active) | Exact catalog ID; behavior review pending |
 | AirShield | [AirShield.java](../src/main/java/com/projectsevenhavens/airbending/AirShield.java) | `airshield` (air/active) | Exact catalog ID; behavior review pending |
 | AirSpout | [AirSpout.java](../src/main/java/com/projectsevenhavens/airbending/AirSpout.java) | `airspout` (air/active) | Exact catalog ID; behavior review pending |
@@ -77,7 +84,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | DarkBeamCharge | [DarkBeamCharge.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/DarkBeamCharge.java) | `darkbeam` (candidate) | Parent appears in catalog; mapping needs source review |
 | DarkBlast | [DarkBlast.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/DarkBlast.java) | — | Resolve alias, technical entry or PSH-only behavior |
 | DarkTether | [DarkTether.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/DarkTether.java) | `darktether` (darkspirit/active) | Exact catalog ID; behavior review pending |
-| DensityShift | [DensityShift.java](../src/main/java/com/projectsevenhavens/earthbending/passive/DensityShift.java) | `densityshift` (earth/passive) | Exact catalog ID; behavior review pending |
+| DensityShift | [DensityShift.java](../src/main/java/com/projectsevenhavens/earthbending/passive/DensityShift.java) | `densityshift` (earth/passive) | Initial ownership and landing patch; playtesting deferred |
 | EarthArmor | [EarthArmor.java](../src/main/java/com/projectsevenhavens/earthbending/EarthArmor.java) | `eartharmor` (earth/active) | Exact catalog ID; behavior review pending |
 | EarthBlast | [EarthBlast.java](../src/main/java/com/projectsevenhavens/earthbending/EarthBlast.java) | `earthblast` (earth/active) | Exact catalog ID; behavior review pending |
 | EarthDome | [EarthDomeSelf.java](../src/main/java/com/projectsevenhavens/earthbending/combo/EarthDomeSelf.java) | `earthdome` (earth/combo) | Exact catalog ID; behavior review pending |
@@ -112,12 +119,12 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | Float | [Float.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/Float.java) | `float` (spirit/active) | Exact catalog ID; behavior review pending |
 | Float2 | [Float2.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/Float2.java) | `float2` (spirit/active) | Exact catalog ID; behavior review pending |
 | FrostBreath | [FrostBreath.java](../src/main/java/com/projectsevenhavens/waterbending/ice/FrostBreath.java) | `frostbreath` (ice/active) | Exact catalog ID; behavior review pending |
-| GracefulDescent | [GracefulDescent.java](../src/main/java/com/projectsevenhavens/airbending/passive/GracefulDescent.java) | `gracefuldescent` (air/passive) | Exact catalog ID; behavior review pending |
+| GracefulDescent | [GracefulDescent.java](../src/main/java/com/projectsevenhavens/airbending/passive/GracefulDescent.java) | `gracefuldescent` (air/passive) | Matched event cancellation and exhaustion gate |
 | HealingWaters | [HealingWaters.java](../src/main/java/com/projectsevenhavens/waterbending/healing/HealingWaters.java) | `healingwaters` (healing/active) | Exact catalog ID; behavior review pending |
 | HeatControl | [HeatControl.java](../src/main/java/com/projectsevenhavens/firebending/HeatControl.java) | `heatcontrol` (fire/active) | Exact catalog ID; behavior review pending |
 | HighJump | [HighJump.java](../src/main/java/com/projectsevenhavens/chiblocking/HighJump.java) | `highjump` (chi/active) | Exact catalog ID; behavior review pending |
 | HuntStance | [HuntStance.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/HuntStance.java) | `huntstance` (darkspirit/active) | Exact catalog ID; behavior review pending |
-| HydroSink | [HydroSink.java](../src/main/java/com/projectsevenhavens/waterbending/passive/HydroSink.java) | `hydrosink` (water/passive) | Exact catalog ID; behavior review pending |
+| HydroSink | [HydroSink.java](../src/main/java/com/projectsevenhavens/waterbending/passive/HydroSink.java) | `hydrosink` (water/passive) | Matched common landing rules; ownership edges pending |
 | IceBlast | [IceBlast.java](../src/main/java/com/projectsevenhavens/waterbending/ice/IceBlast.java) | `iceblast` (ice/active) | Exact catalog ID; behavior review pending |
 | IceBullet | [IceBullet.java](../src/main/java/com/projectsevenhavens/waterbending/combo/IceBullet.java) | `icebullet` (ice/combo) | Exact catalog ID; behavior review pending |
 | IceSpike | [IceSpikeBlast.java](../src/main/java/com/projectsevenhavens/waterbending/ice/IceSpikeBlast.java), [IceSpikePillar.java](../src/main/java/com/projectsevenhavens/waterbending/ice/IceSpikePillar.java), [IceSpikePillarField.java](../src/main/java/com/projectsevenhavens/waterbending/ice/IceSpikePillarField.java) | `icespike` (ice/active) | Exact catalog ID; behavior review pending |

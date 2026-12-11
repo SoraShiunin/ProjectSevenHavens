@@ -243,7 +243,7 @@ public class BendingListener implements Listener {
 	public void onHungerExhaustion(org.bukkit.event.entity.EntityExhaustionEvent event) {
 		if (event.getEntity() instanceof Player player) {
 			float amount = event.getExhaustion();
-			if (amount > 0) event.setExhaustion((float)(amount * PassiveHandler.hungerFactor(player)));
+			if (amount > 0 && Float.isFinite(amount)) event.setExhaustion((float)(amount * PassiveHandler.hungerFactor(player)));
 		}
 	}
 	@EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
@@ -1311,6 +1311,7 @@ public class BendingListener implements Listener {
 
 	@EventHandler
 	public void onPlayerQuit(final PlayerQuitEvent event) {
+		DensityShift.revertOwned(event.getPlayer().getUniqueId());
 		com.projectsevenhavens.util.FootRestraint.release(event.getPlayer().getUniqueId());
 		final Player player = event.getPlayer();
 		com.projectsevenhavens.waterbending.util.WaterReturn.discardRecoveredWater(player);

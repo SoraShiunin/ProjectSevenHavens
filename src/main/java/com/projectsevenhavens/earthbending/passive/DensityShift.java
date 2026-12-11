@@ -33,21 +33,22 @@ public class DensityShift extends EarthAbility implements PassiveAbility {
 
 		final Block block = player.getLocation().getBlock().getRelative(BlockFace.DOWN);
 		final BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(player);
-		if (bPlayer == null || GeneralMethods.isRegionProtectedFromBuild(player, "DensityShift", block.getLocation())) {
+		if (bPlayer == null || !loaded(block) || GeneralMethods.isRegionProtectedFromBuild(player, "DensityShift", block.getLocation())) {
 			return false;
 		} else if (bPlayer.canMetalbend() && ElementalAbility.isMetalBlock(block)) {
 			return true;
 		}
 
 		if (ElementalAbility.isEarth(block)) {
-			if ((player.getLocation().getY() % 1) != 0) {
+			if (player.getFallDistance() <= 3 || player.getLocation().getY() != Math.floor(player.getLocation().getY())) {
 				return true;
 			}
 
 			int remaining = 64 - (int) SAND_BLOCKS.stream().filter(tb -> player.getUniqueId().equals(OWNERS.get(tb))).count();
 			for (final Block affectedBlock : GeneralMethods.getBlocksAroundPoint(block.getLocation().add(.5, .5, .5), 2)) {
 				if (remaining <= 0) break;
-				if (TempBlock.isTempBlock(affectedBlock) || affectedBlock.getState() instanceof org.bukkit.block.TileState
+				if (!loaded(affectedBlock) || !loaded(affectedBlock.getRelative(BlockFace.DOWN))
+						|| TempBlock.isTempBlock(affectedBlock) || affectedBlock.getState() instanceof org.bukkit.block.TileState
 						|| ElementalAbility.isMetalBlock(affectedBlock) || affectedBlock.isLiquid()
 						|| GeneralMethods.isRegionProtectedFromBuild(player, "DensityShift", affectedBlock.getLocation())) continue;
 				if (ElementalAbility.isEarth(affectedBlock)) {
@@ -57,6 +58,7 @@ public class DensityShift extends EarthAbility implements PassiveAbility {
 							sand = Material.RED_SAND;
 						}
 
+						if (affectedBlock.getType() == sand) continue;
 						final TempBlock tb = new TempBlock(affectedBlock, sand);
 
 						if (!SAND_BLOCKS.contains(tb)) {
@@ -84,9 +86,23 @@ public class DensityShift extends EarthAbility implements PassiveAbility {
 		}
 	}
 
+	private static boolean loaded(Block block) {
+		var world = block.getWorld();
+		return block.getY() >= world.getMinHeight() && block.getY() < world.getMaxHeight()
+				&& world.isChunkLoaded(block.getX() >> 4, block.getZ() >> 4);
+	}
+
 	public static void revertSand(final Block block) {
-		if (TempBlock.isTempBlock(block)) {
-			TempBlock.get(block).revertBlock();
+		if (!loaded(block)) return;
+		final TempBlock temporary = TempBlock.get(block);
+		if (temporary != null && SAND_BLOCKS.contains(temporary)) temporary.revertBlock();
+	}
+
+	/** Release only terrain belonging to this passive and this player. */
+	public static void revertOwned(final java.util.UUID owner) {
+		for (final TempBlock temporary : Set.copyOf(SAND_BLOCKS)) {
+			if (!owner.equals(OWNERS.get(temporary))) continue;
+			temporary.revertBlock();
 		}
 	}
 
