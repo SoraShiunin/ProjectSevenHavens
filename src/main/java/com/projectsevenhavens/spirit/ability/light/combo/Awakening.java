@@ -108,7 +108,7 @@ public class Awakening extends LightAbility implements ComboAbility {
 			remove();
 			return;
 		}
-        if (getRunningTicks() >= Math.clamp(duration / 50, 1, 1200)) closeField();
+        if (getRunningTicks() >= Math.clamp(duration / 50, 1, 1200)) releaseSpirits();
         else awakenSpirits();
         tickBeams();
         if (closed && beams.isEmpty()) remove();
@@ -132,11 +132,13 @@ public class Awakening extends LightAbility implements ComboAbility {
             int x = i % width - r, y = i / width % width - r, z = i / (width * width) - r;
             if (x*x + y*y + z*z > r*r) continue;
             Block block = origin.getBlock().getRelative(x, y + 1, z);
-            if (java.util.Arrays.asList(plants).contains(block.getType()) && plantAllowed(block)) clearPlant(block);
+            if (plantAllowed(block) && java.util.Arrays.asList(plants).contains(block.getType())) clearPlant(block);
         }
     }
 
     private boolean plantAllowed(Block block) {
+        if (!block.getWorld().isChunkLoaded(block.getX() >> 4, block.getZ() >> 4)
+                || block.getY() < block.getWorld().getMinHeight() || block.getY() >= block.getWorld().getMaxHeight()) return false;
         Location center = block.getLocation().add(.5, .5, .5);
         if (TempBlock.isTempBlock(block) || GeneralMethods.isRegionProtectedFromBuild(this, center)) return false;
         Location eye = origin.clone().add(0, 1.6, 0);
@@ -151,7 +153,9 @@ public class Awakening extends LightAbility implements ComboAbility {
         if (block.getBlockData() instanceof org.bukkit.block.data.Bisected part) {
             Block other = block.getRelative(part.getHalf() == org.bukkit.block.data.Bisected.Half.TOP
                     ? BlockFace.DOWN : BlockFace.UP);
-            if (other.getType() != block.getType() || !plantAllowed(other) || tempBlocks.size() > 62) return;
+            if (tempBlocks.size() > 62 || !plantAllowed(other) || other.getType() != block.getType()
+                    || !(other.getBlockData() instanceof org.bukkit.block.data.Bisected otherPart)
+                    || otherPart.getHalf() == part.getHalf()) return;
             TempBlock first = new TempBlock(block, Material.AIR);
             TempBlock second = new TempBlock(other, Material.AIR);
             first.addAttachedBlock(second);
@@ -284,19 +288,20 @@ public class Awakening extends LightAbility implements ComboAbility {
             DamageHandler.damageEntity(living, damage, this);
     }
 
-    private void closeField() {
+    private void releaseSpirits() {
         if (closed) return;
         closed = true;
-        for (TempBlock temp : tempBlocks) {
-            if (TempBlock.get(temp.getBlock()) == temp) temp.revertBlock();
-        }
-        tempBlocks.clear();
         for (Entity entity : entities) entity.remove();
         entities.clear();
     }
 
     @Override public void remove() {
-        closeField();
+        releaseSpirits();
+        for (int i = tempBlocks.size() - 1; i >= 0; i--) {
+            TempBlock temp = tempBlocks.get(i);
+            if (TempBlock.get(temp.getBlock()) == temp) temp.revertBlock();
+        }
+        tempBlocks.clear();
         beams.clear();
         super.remove();
     }
