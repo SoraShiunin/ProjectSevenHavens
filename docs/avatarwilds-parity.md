@@ -270,6 +270,12 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - Source: SafirosPC maintained AvatarWilds NeoForge working files at base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; src/main/java/com/avatarwilds/bending/IceSpike.java:55–77,109–129,238–251 SHA-256 b3ce90faf3d453c17295aec9b5365dad5c051c5e9547950c9915e5d93e0c23e3; BendingTargets.java:87–115 SHA-256 9843cc9b5d6c40748881d5a91669c6a9139a2b0ac68033fe0fd70d5066959251; WaterSource.java:87–113 SHA-256 0af4fa67faf3b71da0f557939d1024fd2f7c3c69ac1dbe11c1703edf325dc31f; exact catalog row 173 SHA-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c.
 - No builds, tests, release or server changes.
 
+## Wave 45: MetalClips held loose iron attraction
+
+- **MetalClips:** ordinary held attraction pulls loose iron toward the caster through a loaded, permitted path, limits speed and candidates, and skips active clip projectiles. Existing named-Magnet extra materials and equipment behavior, shot, restraint and recovery remain.
+- Source: SafirosPC maintained AvatarWilds NeoForge working files at base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; src/main/java/com/avatarwilds/bending/MetalBindings.java:110–121,139–147,323–345,365–395 SHA-256 0621b8e8fe6954bf342f0b5d5de1d7191cded09d9cb9a2e170b408d3ca19e774; BendingMotion.java:16–18,30–45,53–76 SHA-256 35b3c5809599c86e6b63005a99bd72889482f9a720ecb58a753f6648e0328d20; exact catalog row 216 SHA-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c.
+- No builds, tests, release or server changes.
+
 ## Pending order
 
 1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.
@@ -391,7 +397,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | LuminousCorruption | [LuminousCorruption.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/LuminousCorruption.java) | — | Resolve alias, technical entry or PSH-only behavior |
 | MaliceStance | [MaliceStance.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/MaliceStance.java) | `malicestance` (darkspirit/active) | Exact catalog ID; behavior review pending |
 | Mend | [Mend.java](../src/main/java/com/projectsevenhavens/waterbending/healing/Mend.java) | `mend` (healing/active) | Exact catalog ID; behavior review pending |
-| MetalClips | [MetalClips.java](../src/main/java/com/projectsevenhavens/earthbending/metal/MetalClips.java) | `metalclips` (metal/active) | Exact catalog ID; behavior review pending |
+| MetalClips | [MetalClips.java](../src/main/java/com/projectsevenhavens/earthbending/metal/MetalClips.java) | `metalclips` (metal/active) | Adapted held loose iron pull path and projectile exclusion; named Magnet and other modes retained (Wave 45) |
 | MomentumExchange | [MomentumExchange.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/MomentumExchange.java) | `momentumexchange` (spirit/active) | Exact catalog ID; behavior review pending |
 | Nightmare | [Nightmare.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/combo/Nightmare.java) | `nightmare` (darkspirit/combo) | Exact catalog ID; behavior review pending |
 | OctopusForm | [OctopusForm.java](../src/main/java/com/projectsevenhavens/waterbending/OctopusForm.java) | `octopusform` (water/active) | Adapted held ring ownership, hit deduplication and protected knockback; source and geometry retained (Wave 42) |

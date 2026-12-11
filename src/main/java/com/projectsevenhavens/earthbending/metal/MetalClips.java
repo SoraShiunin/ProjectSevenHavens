@@ -2,15 +2,18 @@ package com.projectsevenhavens.earthbending.metal;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 import com.projectsevenhavens.Element;
 import com.projectsevenhavens.configuration.ConfigManager;
 import com.projectsevenhavens.region.RegionProtection;
 import com.projectsevenhavens.util.ChatUtil;
+import org.bukkit.FluidCollisionMode;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.entity.Entity;
@@ -249,6 +252,57 @@ public class MetalClips extends MetalAbility {
 		return team == null || !team.hasEntry(victim instanceof Player ? victim.getName() : victim.getUniqueId().toString());
 	}
 
+	private void attractLooseIngots(final boolean extendedMagnet) {
+		int radius = Math.clamp(this.magnetRange, 0, 32);
+		double speed = Math.min(2, this.magnetSpeed);
+		if (radius == 0 || !Double.isFinite(speed) || speed <= 0) return;
+
+		final Location destination = this.player.getLocation().add(0, .6, 0);
+		final Set<Item> inFlight = new HashSet<>();
+		for (MetalClips cast : getAbilities(MetalClips.class)) inFlight.addAll(cast.trackedIngots);
+		final var bendableEntity = GeneralMethods.getEntityFilter();
+		int checked = 0;
+		for (Entity entity : GeneralMethods.getEntitiesAroundPoint(destination, radius, candidate ->
+				candidate instanceof Item && bendableEntity.test(candidate))) {
+			if (!(entity instanceof Item ingot) || inFlight.contains(ingot)) continue;
+			Material material = ingot.getItemStack().getType();
+			if (material != Material.IRON_INGOT && !(extendedMagnet && Arrays.asList(METAL_ITEMS).contains(material))) continue;
+			Location from = ingot.getLocation();
+			if (from.getWorld() != destination.getWorld()) continue;
+			Vector delta = destination.toVector().subtract(from.toVector());
+			double distanceSquared = delta.lengthSquared();
+			if (distanceSquared > radius * radius || distanceSquared < 1e-8) continue;
+			if (++checked > 128) break;
+			if (!this.canPullAlong(from, delta) || !this.commit()) continue;
+			double distance = Math.sqrt(distanceSquared);
+			GeneralMethods.setVelocity(this, ingot, delta.multiply(Math.min(speed / distance, 1)));
+		}
+	}
+
+	private boolean canPullAlong(final Location from, final Vector delta) {
+		var world = from.getWorld();
+		if (world == null || world != this.player.getWorld()) return false;
+		double distance = delta.length();
+		int steps = Math.max(1, (int) Math.ceil(distance / .2));
+		final Location at = from.clone();
+		for (int i = 0; i <= steps; i++) {
+			double fraction = (double) i / steps;
+			at.setX(from.getX() + delta.getX() * fraction);
+			at.setY(from.getY() + delta.getY() * fraction);
+			at.setZ(from.getZ() + delta.getZ() * fraction);
+			if (at.getY() - .1 < world.getMinHeight() || at.getY() + .1 >= world.getMaxHeight()) return false;
+			int minX = Location.locToBlock(at.getX() - .1) >> 4;
+			int maxX = Location.locToBlock(at.getX() + .1) >> 4;
+			int minZ = Location.locToBlock(at.getZ() - .1) >> 4;
+			int maxZ = Location.locToBlock(at.getZ() + .1) >> 4;
+			for (int x = minX; x <= maxX; x++) {
+				for (int z = minZ; z <= maxZ; z++) if (!world.isChunkLoaded(x, z)) return false;
+			}
+			if (RegionProtection.isRegionProtected(this, at) || !at.getBlock().isPassable()) return false;
+		}
+		return world.rayTraceBlocks(from, delta.clone().normalize(), distance, FluidCollisionMode.NEVER, true) == null;
+	}
+
 	@Override
 	public void progress() {
 		if (!this.bPlayer.canBendIgnoreCooldowns(this) || !"MetalClips".equalsIgnoreCase(bPlayer.getBoundAbilityName())) {
@@ -269,17 +323,16 @@ public class MetalClips extends MetalAbility {
 		}
 		if (wrapped.isEmpty() && trackedIngots.isEmpty() && !player.isSneaking() && ++idleTicks > Math.max(20, armorTime/50)) { remove(); return; }
 		if (this.isMagnetized) {
-			List<Entity> entities = GeneralMethods.getEntitiesAroundPoint(this.player.getLocation(), this.magnetRange);
-			if (entities.size() == 0) {
-				this.remove();
-				return;
-			}
-			for (final Entity entity : entities) {
-				if (RegionProtection.isRegionProtected(this, entity.getLocation()) || !player.hasLineOfSight(entity)) continue;
-				final Vector vector = GeneralMethods.getDirection(entity.getLocation(), this.player.getLocation());
-				final ItemStack itemInHand = this.player.getInventory().getItemInMainHand();
-                boolean loot = canLoot && itemInHand.getType() == Material.IRON_INGOT && itemInHand.hasItemMeta()
-                        && "Magnet".equalsIgnoreCase(itemInHand.getItemMeta().getDisplayName()) && !(entity instanceof LivingEntity living && !TempArmor.getTempArmorList(living).isEmpty());
+			final ItemStack itemInHand = this.player.getInventory().getItemInMainHand();
+			final boolean namedMagnet = canLoot && itemInHand.getType() == Material.IRON_INGOT && itemInHand.hasItemMeta()
+					&& "Magnet".equalsIgnoreCase(itemInHand.getItemMeta().getDisplayName());
+			this.attractLooseIngots(namedMagnet);
+			final List<Entity> lootTargets = namedMagnet && this.magnetRange > 0
+					? GeneralMethods.getEntitiesAroundPoint(this.player.getLocation(), this.magnetRange) : List.of();
+			for (final Entity entity : lootTargets) {
+				if (!(entity instanceof LivingEntity living) || RegionProtection.isRegionProtected(this, living.getLocation())
+						|| !player.hasLineOfSight(living)) continue;
+				final boolean loot = TempArmor.getTempArmorList(living).isEmpty();
 
 				if (entity instanceof Player target && mayControl(target) && loot) {
 					final Player targetPlayer = (Player) entity;
@@ -336,13 +389,6 @@ public class MetalClips extends MetalAbility {
 					}
 				}
 
-				if (entity instanceof Item) {
-					final Item iron = (Item) entity;
-
-					if (Arrays.asList(METAL_ITEMS).contains(iron.getItemStack().getType()) && commit()) {
-						GeneralMethods.setVelocity(this, iron, vector.normalize().multiply(this.magnetSpeed).add(new Vector(0, 0.2, 0)));
-					}
-				}
 			}
 		}
 
