@@ -148,15 +148,25 @@ public class DamageHandler {
 	 * @param damage The amount of damage to deal
 	 */
 	public static void damageEntity(final Entity entity, Player source, double damage, final Ability ability, boolean ignoreArmor, boolean doSourcelessDamage) {
+		applyDamage(entity, source, damage, ability, ignoreArmor, doSourcelessDamage, false);
+	}
+
+	/** Damage through the normal ability path, reporting whether the Bukkit hit reduced health or absorption. */
+	public static boolean damageEntityConfirmed(final LivingEntity entity, final double damage, final Ability ability) {
+		return applyDamage(entity, null, damage, ability, false, false, true);
+	}
+
+	private static boolean applyDamage(final Entity entity, Player source, double damage, final Ability ability,
+			boolean ignoreArmor, boolean doSourcelessDamage, boolean confirmHit) {
 		if (ability == null) {
-			return;
+			return false;
 		}
 
-		if (entity.hasMetadata("BendingImmunity")) return;
+		if (entity.hasMetadata("BendingImmunity")) return false;
 		
 		if (entity instanceof LivingEntity) {
 			if (checkTicks((LivingEntity) entity, damage)) {
-				return;
+				return false;
 			}
 			
 			if (TempArmor.hasTempArmor((LivingEntity) entity)) {
@@ -211,6 +221,7 @@ public class DamageHandler {
 			}
 
 			final double prevHealth = lent.getHealth();
+			final double prevAbsorption = confirmHit ? lent.getAbsorptionAmount() : 0;
 			BEING_DAMAGED.add(lent); //Stops StackOverflows
 			if (damageSource == null) {
 				lent.damage(damage);
@@ -220,6 +231,7 @@ public class DamageHandler {
 			}
 			BEING_DAMAGED.remove(lent);
 			final double nextHealth = lent.getHealth();
+			final boolean confirmed = confirmHit && nextHealth + lent.getAbsorptionAmount() < prevHealth + prevAbsorption;
 
 			if (prevHealth != nextHealth) {
 				if (entity instanceof Player) {
@@ -227,8 +239,10 @@ public class DamageHandler {
 				}
 				StatisticsMethods.addStatisticAbility(source.getUniqueId(), CoreAbility.getAbility(ability.getName()), Statistic.TOTAL_DAMAGE, (long) damage);
 			}
+			return confirmed;
 		}
 
+		return false;
 	}
 	
 	public static void damageEntity(final Entity entity, final Player source, final double damage, final Ability ability, final boolean ignoreArmor) {

@@ -310,18 +310,24 @@ public class WaterSpoutWave extends WaterAbility {
 					for (final Entity entity : GeneralMethods.getEntitiesAroundPoint(this.player.getLocation().add(0, -1, 0), this.waveRadius * 1.5)) {
 						if (entity instanceof LivingEntity living && iceTarget(living) && !this.affectedEntities.contains(entity)
 								&& this.affectedEntities.size() < 128) {
+							// Reserve during the damage callbacks; only a confirmed hit keeps its slot.
 							this.affectedEntities.add(entity);
-							DamageHandler.damageEntity(entity, this.damage, CoreAbility.getAbility(this.player, IceWave.class));
-							final Player fplayer = this.player;
-							final Entity fent = entity;
+							boolean confirmed = false;
+							try {
+								confirmed = DamageHandler.damageEntityConfirmed(living, this.damage, CoreAbility.getAbility(this.player, IceWave.class));
+							} finally {
+								if (!confirmed) this.affectedEntities.remove(entity);
+							}
+							if (isRemoved() || player.getWorld() != castWorld) return;
+							if (!confirmed) continue;
 
 							pendingIceSpheres++;
 							new BukkitRunnable() {
 								@Override
 								public void run() {
 									pendingIceSpheres--;
-									if (fplayer.isOnline() && iceTarget((LivingEntity) fent)) {
-										WaterSpoutWave.this.createIceSphere(fplayer, fent, iceSphereRadius);
+									if (player.isOnline() && player.getWorld() == castWorld && iceTarget(living)) {
+										WaterSpoutWave.this.createIceSphere(player, living, iceSphereRadius);
 									}
 								}
 							}.runTaskLater(ProjectSevenHavens.plugin, 6);
