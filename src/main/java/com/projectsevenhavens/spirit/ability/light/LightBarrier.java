@@ -1,5 +1,7 @@
 package com.projectsevenhavens.spirit.ability.light;
 
+import com.projectsevenhavens.ability.util.MultiAbilityManager;
+
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.Map;
@@ -36,6 +38,7 @@ public final class LightBarrier extends LightAbility {
     private int companions;
     private long cooldown;
     private World world;
+    private final int castSlot;
 
     private record Lease(int tick, int amplifier) {
         boolean matches(Player target, PotionEffect effect) {
@@ -48,6 +51,7 @@ public final class LightBarrier extends LightAbility {
 
     public LightBarrier(Player player) {
         super(player);
+        castSlot = bPlayer == null ? 0 : bPlayer.getCurrentSlot() + 1;
         if (bPlayer == null || hasAbility(player, LightBarrier.class) || !bPlayer.canBend(this)
                 || GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) return;
         cooldown = SpiritModule.getConfig().getLong(PATH + "Cooldown", 21000);
@@ -63,11 +67,18 @@ public final class LightBarrier extends LightAbility {
                 || profile.hasElement(SpiritElement.NEUTRAL) || profile.hasElement(SpiritElement.LIGHT));
     }
 
+    private boolean ownsBlessing() {
+        if (bPlayer == null) return false;
+        var saved = MultiAbilityManager.playerAbilities.get(player);
+        var binds = saved != null ? saved : bPlayer.getAbilities();
+        return getName().equalsIgnoreCase(binds.get(castSlot));
+    }
+
     @Override public void progress() {
-        if (!eligible(player)) { remove(); return; }
+        if (!eligible(player) || !ownsBlessing()) { remove(); return; }
         var config = SpiritModule.getConfig();
         if (!committed) {
-            if (!bPlayer.canBendIgnoreCooldowns(this)) { remove(); return; }
+            if (!bPlayer.canBendIgnoreBindsCooldowns(this)) { remove(); return; }
             int charge = Math.clamp(config.getInt(PATH + "ChargeTicks", 40), 1, 200);
             if (player.isSneaking()) {
                 if (++age % 5 == 0) animate();

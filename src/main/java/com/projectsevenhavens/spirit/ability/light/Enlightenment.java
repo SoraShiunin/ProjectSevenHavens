@@ -1,5 +1,7 @@
 package com.projectsevenhavens.spirit.ability.light;
 
+import com.projectsevenhavens.ability.util.MultiAbilityManager;
+
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -53,6 +55,7 @@ public class Enlightenment extends LightAbility {
 	private double time;
 	private boolean charged;
     private org.bukkit.World castWorld;
+    private final int castSlot;
 	private double counter;
 	private boolean advanced;
 	private int currPoint;
@@ -62,8 +65,9 @@ public class Enlightenment extends LightAbility {
 
 	public Enlightenment(Player player) {
 		super(player);
+        castSlot = bPlayer == null ? 0 : bPlayer.getCurrentSlot() + 1;
 		
-		if (!bPlayer.canBend(this)) {
+		if (bPlayer == null || !bPlayer.canBend(this)) {
 			return;
 		}
 		
@@ -112,11 +116,18 @@ public class Enlightenment extends LightAbility {
 		return false;
 	}
 
+    private boolean ownsBlessing() {
+        if (bPlayer == null) return false;
+        var saved = MultiAbilityManager.playerAbilities.get(player);
+        var binds = saved != null ? saved : bPlayer.getAbilities();
+        return getName().equalsIgnoreCase(binds.get(castSlot));
+    }
+
 	@Override
 	public void progress() {
 		
 		if (player.isDead() || !player.isOnline() || player.getWorld() != castWorld
-                || !bPlayer.canBendIgnoreBindsCooldowns(this)) {
+                || !ownsBlessing() || !bPlayer.canBendIgnoreBindsCooldowns(this)) {
 			remove();
 			return;
 		}
