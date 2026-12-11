@@ -1546,6 +1546,11 @@ public class BendingListener implements Listener {
         if (!event.isSneaking()) PhaseChange.releaseMelt(event.getPlayer());
     }
 
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onFastSwimRelease(final PlayerToggleSneakEvent event) {
+        if (!event.isSneaking()) FastSwim.release(event.getPlayer());
+    }
+
 	@EventHandler(priority = EventPriority.HIGHEST)
 	public void onPlayerSlotChange(final PlayerItemHeldEvent event) {
 		final Player player = event.getPlayer();

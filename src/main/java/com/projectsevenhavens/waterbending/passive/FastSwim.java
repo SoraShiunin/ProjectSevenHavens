@@ -8,6 +8,8 @@ import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.PassiveAbility;
 import com.projectsevenhavens.ability.WaterAbility;
+import com.projectsevenhavens.ability.util.CastTiming;
+import com.projectsevenhavens.region.RegionProtection;
 import com.projectsevenhavens.configuration.ConfigManager;
 import com.projectsevenhavens.earthbending.EarthArmor;
 import com.projectsevenhavens.waterbending.WaterSpout;
@@ -18,11 +20,12 @@ public class FastSwim extends WaterAbility implements PassiveAbility {
 	private long cooldown;
 	private double swimSpeed;
 	private long duration;
+	private long holdBeganAt = -1;
 	private boolean allowWaterArms;
 
 	public FastSwim(final Player player) {
 		super(player);
-		if (this.bPlayer.isOnCooldown(this)) {
+		if (this.bPlayer == null || this.bPlayer.isOnCooldown(this)) {
 			return;
 		}
 
@@ -45,27 +48,47 @@ public class FastSwim extends WaterAbility implements PassiveAbility {
 			return;
 		}
 		if (!player.isSneaking()) {
-			bPlayer.addCooldown(this);
-			remove();
+			this.finishHold();
+			return;
+		}
+		final long now = CoreAbility.getCurrentTick();
+		if (this.holdBeganAt < 0) this.holdBeganAt = now;
+		if (this.duration > 0 && now - this.holdBeganAt >= CastTiming.ticksFromMillis(this.duration)) {
+			this.finishHold();
 			return;
 		}
 		if (CoreAbility.hasAbility(player, WaterSpout.class) || CoreAbility.hasAbility(player, WaterSpoutWave.class)) return;
-		if (duration > 0 && System.currentTimeMillis() - getStartTime() > duration) {
-			bPlayer.addCooldown(this);
-			remove();
-			return;
-		}
 
 		CoreAbility bound = bPlayer.getBoundAbility();
 		if (bound != null && bound.isSneakAbility() || CoreAbility.hasAbility(player, EarthArmor.class)
 				|| !allowWaterArms && CoreAbility.hasAbility(player, WaterArms.class)
 				|| !isWater(player.getLocation().getBlock())) return;
 
-		Location eye = player.getEyeLocation();
-		double speed = Math.clamp(swimSpeed, 0, 3);
-		if (speed > 0 && WaterSpout.clearTravelPath(eye, eye.getDirection().multiply(speed), .2)) {
-			GeneralMethods.setVelocity(this, player, eye.getDirection().multiply(speed));
+		final Location eye = player.getEyeLocation();
+		final double speed = Math.clamp(swimSpeed, 0, 3);
+		if (!(speed > 0)) return;
+		final var motion = eye.getDirection().multiply(speed);
+		final Location destination = player.getLocation().add(motion);
+		final var world = player.getWorld();
+		if (destination.getBlockY() < world.getMinHeight() || destination.getBlockY() >= world.getMaxHeight()
+				|| !world.isChunkLoaded(destination.getBlockX() >> 4, destination.getBlockZ() >> 4)
+				|| RegionProtection.isRegionProtected(this, destination)) return;
+		if (WaterSpout.clearTravelPath(eye, motion, .2)) GeneralMethods.setVelocity(this, player, motion);
+	}
+
+	private void finishHold() {
+		if (this.isRemoved()) return;
+		final boolean held = this.holdBeganAt >= 0;
+		this.holdBeganAt = -1;
+		if (held && this.cooldown > 0 && this.bPlayer.canUsePassive(this) && this.bPlayer.canBendPassive(this)) {
+			this.bPlayer.addCooldown(this);
 		}
+		if (!this.isRemoved()) this.remove();
+	}
+
+	public static void release(final Player player) {
+		final FastSwim swim = getAbility(player, FastSwim.class);
+		if (swim != null) swim.finishHold();
 	}
 
 	public static double getSwimSpeed() {

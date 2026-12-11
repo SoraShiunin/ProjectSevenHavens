@@ -216,6 +216,12 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - Source: SafirosPC maintained AvatarWilds NeoForge working files at base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; src/main/java/com/avatarwilds/bending/PhaseChange.java:45–47,66–89,146–169,176–204,206–227,245–252 SHA-256 b7f27b8d428501ad383988122c4c009b1da76aed00104e0dea7f91ceb9529aaa; exact catalog row 236 SHA-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c.
 - Freeze, startup stamina, tuning, and platform-specific aim/lease behavior are retained. No build, player test, release, or server change.
 
+## Wave 36: FastSwim held duration and destination
+
+- **FastSwim:** held Sneak uses game ticks, including time spent suppressed by WaterSpout. An accepted release ends the active hold. The feet destination is checked for protection, loaded chunks and world height, while the existing eye route collision check, passive toggles, speed and other suppression rules are retained.
+- Source: SafirosPC maintained AvatarWilds NeoForge working files at base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; src/main/java/com/avatarwilds/bending/WaterPassives.java:21–22,26–36,51–83 SHA-256 636704b86d6cfd88d74fd09a59a375763d20810d094b779338d952f5b3430401; BendingMotion.java:16–18,26–29,53–68 SHA-256 35b3c5809599c86e6b63005a99bd72889482f9a720ecb58a753f6648e0328d20; BendingPassive.java:25,51–57 SHA-256 ddd75071ba8e7820ac55de8298411dcbfe699d58f9c1e07f45e95e51a585f227; exact catalog row 122 SHA-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c.
+- No builds, tests, release or server changes.
+
 ## Pending order
 
 1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.
@@ -285,7 +291,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | EtherealBody | [EtherealBody.java](../src/main/java/com/projectsevenhavens/spirit/ability/darkspirit/passive/EtherealBody.java) | `etherealbody` (darkspirit/passive) | Exact catalog ID; behavior review pending |
 | Exchange | [Exchange.java](../src/main/java/com/projectsevenhavens/spirit/ability/primal/Exchange.java) | `exchange` (primal/active) | Exact catalog ID; behavior review pending |
 | Extraction | [Extraction.java](../src/main/java/com/projectsevenhavens/earthbending/metal/Extraction.java) | `extraction` (metal/active) | Exact catalog ID; behavior review pending |
-| FastSwim | [FastSwim.java](../src/main/java/com/projectsevenhavens/waterbending/passive/FastSwim.java) | `fastswim` (water/passive) | Exact catalog ID; behavior review pending |
+| FastSwim | [FastSwim.java](../src/main/java/com/projectsevenhavens/waterbending/passive/FastSwim.java) | `fastswim` (water/passive) | Adapted held-tick duration, release and protected destination; local propulsion conditions retained (Wave 36) |
 | FerroControl | [FerroControl.java](../src/main/java/com/projectsevenhavens/earthbending/passive/FerroControl.java) | `ferrocontrol` (metal/passive) | Exact catalog ID; behavior review pending |
 | FireBlast | [FireBlast.java](../src/main/java/com/projectsevenhavens/firebending/FireBlast.java), [FireBlastCharged.java](../src/main/java/com/projectsevenhavens/firebending/FireBlastCharged.java) | `fireblast` (fire/active) | Adapted ordinary terrain/push and charged slot/timing; explosion still local (Waves 20–21) |
 | FireBreath | [FireBreath.java](../src/main/java/com/projectsevenhavens/firebending/FireBreath.java) | `firebreath` (fire/active) | Exact catalog ID; behavior review pending |
