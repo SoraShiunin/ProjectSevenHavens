@@ -16,6 +16,7 @@ import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
+import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Creeper;
 import org.bukkit.entity.Entity;
@@ -118,6 +119,7 @@ public class Lightning extends LightningAbility {
 	private final List<TimedHold> holds = new ArrayList<>();
 	private final LightningVisual visual = new LightningVisual(this);
 	private boolean committed;
+	private final World castWorld;
 	private int queuedArcs;
 	private int bodyChains;
 
@@ -126,6 +128,7 @@ public class Lightning extends LightningAbility {
 
 	public Lightning(final Player player) {
 		super(player);
+		this.castWorld = player == null ? null : player.getWorld();
 
 		if (bPlayer == null || !bPlayer.canBend(this)
 				|| getAbilities(player, Lightning.class).stream().anyMatch(active -> active.state == State.START)) return;
@@ -206,7 +209,7 @@ public class Lightning extends LightningAbility {
 
 	boolean allowed(Location at) {
 		var world = at.getWorld();
-		return world == player.getWorld() && at.getY() >= world.getMinHeight() && at.getY() < world.getMaxHeight()
+		return world != null && world == this.castWorld && world == player.getWorld() && at.getY() >= world.getMinHeight() && at.getY() < world.getMaxHeight()
 				&& world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4)
 				&& !RegionProtection.isRegionProtected(this, at);
 	}
@@ -221,10 +224,25 @@ public class Lightning extends LightningAbility {
 	}
 
 	private boolean receive(Location at) {
-		if (state != State.START || !player.isSneaking() || !bPlayer.canBend(this)
-				|| !allowed(at) || player.getEyeLocation().distanceSquared(at) > 2.5 * 2.5
-				|| blockedLine(at, player.getEyeLocation()) || !commit()) return false;
+		if (!canReleaseCharge() || !player.isSneaking() || !allowed(at)) return false;
+		final Location eye = player.getEyeLocation();
+		if (!allowed(player.getLocation()) || !allowed(eye) || eye.distanceSquared(at) > 2.5 * 2.5
+				|| !loadedCatchPath(at, eye) || blockedLine(at, eye) || !commit()) return false;
 		charged = true;
+		return true;
+	}
+
+	private boolean loadedCatchPath(final Location from, final Location to) {
+		final double margin = .1;
+		if (Math.min(from.getY(), to.getY()) - margin < this.castWorld.getMinHeight()
+				|| Math.max(from.getY(), to.getY()) + margin >= this.castWorld.getMaxHeight()) return false;
+		final int minX = Location.locToBlock(Math.min(from.getX(), to.getX()) - margin) >> 4;
+		final int maxX = Location.locToBlock(Math.max(from.getX(), to.getX()) + margin) >> 4;
+		final int minZ = Location.locToBlock(Math.min(from.getZ(), to.getZ()) - margin) >> 4;
+		final int maxZ = Location.locToBlock(Math.max(from.getZ(), to.getZ()) + margin) >> 4;
+		for (int x = minX; x <= maxX; x++) {
+			for (int z = minZ; z <= maxZ; z++) if (!this.castWorld.isChunkLoaded(x, z)) return false;
+		}
 		return true;
 	}
 
@@ -239,7 +257,7 @@ public class Lightning extends LightningAbility {
 	public void progress() {
 		if (!player.isOnline() || player.isDead() || (!allowOnFireJet && CoreAbility.hasAbility(player, FireJet.class))
 				|| (state == State.START ? !bPlayer.canBend(this) : !bPlayer.canBendIgnoreBindsCooldowns(this))
-				|| (origin != null && origin.getWorld() != player.getWorld())) {
+				|| this.castWorld != player.getWorld()) {
 			remove();
 			return;
 		}
@@ -260,21 +278,45 @@ public class Lightning extends LightningAbility {
 		}
 	}
 
-	private void progressCharge() {
-		long age = getRunningTicks();
-		if (age > 1200) {
+	/** Release the existing charge only after the accepted Sneak-up. */
+	public static void release(final Player player) {
+		getAbilities(player, Lightning.class).stream().filter(bolt -> bolt.state == State.START)
+				.findFirst().ifPresent(Lightning::releaseCharge);
+	}
+
+	public static void worldChanged(final Player player) {
+		for (Lightning bolt : List.copyOf(getAbilities(player, Lightning.class))) {
+			if (bolt.castWorld != player.getWorld()) bolt.remove();
+		}
+	}
+
+	private boolean canReleaseCharge() {
+		return state == State.START && !isRemoved() && player.isOnline() && !player.isDead()
+				&& player.getWorld() == this.castWorld && getRunningTicks() <= 1200
+				&& (allowOnFireJet || !CoreAbility.hasAbility(player, FireJet.class)) && bPlayer.canBend(this);
+	}
+
+	private boolean isReady(final long age) {
+		return charged || age >= Math.ceil(chargeTime / 50.0);
+	}
+
+	private void releaseCharge() {
+		final Location eye = player.getEyeLocation();
+		if (!canReleaseCharge() || !isReady(getRunningTicks()) || !allowed(player.getLocation())
+				|| !allowed(eye) || !commit()) {
 			remove();
 			return;
 		}
-		charged |= age >= Math.ceil(chargeTime / 50);
-		if (!player.isSneaking()) {
-			if (!charged || !commit()) {
-				remove();
-				return;
-			}
-			launch();
+		launch(eye);
+	}
+
+	private void progressCharge() {
+		long age = getRunningTicks();
+		if (age > 1200 || !player.isSneaking()) {
+			remove();
 			return;
 		}
+		charged |= isReady(age);
 		Location at;
 		if (charged) {
 			at = player.getEyeLocation().add(player.getEyeLocation().getDirection().multiply(1.2)).add(0, .3, 0);
@@ -291,10 +333,15 @@ public class Lightning extends LightningAbility {
 		}
 	}
 
-	private void launch() {
+	private void launch(final Location eye) {
 		state = State.STRIKE;
+		origin = eye;
 		bPlayer.addCooldown(this);
-		origin = player.getEyeLocation();
+		if (isRemoved()) return;
+		if (!player.isOnline() || player.isDead() || !allowed(origin)) {
+			remove();
+			return;
+		}
 		destination = selectDestination(origin);
 		origin.getWorld().playSound(origin, Sound.ENTITY_LIGHTNING_BOLT_THUNDER, .6F, 1.6F);
 		origin.getWorld().playSound(origin, Sound.ENTITY_LIGHTNING_BOLT_IMPACT, .7F, 1.3F);

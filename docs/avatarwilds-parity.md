@@ -324,6 +324,12 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - Source: Maintained AvatarWilds NeoForge working Java on SafirosPC base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; FireRibbon.java:92–101,162–184,192–205 SHA-256 a843c878fcc41b8cdd40db487e4372a98a71dc3f0f30eb21502f9646eabf1277; BendingMotion.java:16–18,30–45,53–76 SHA-256 35b3c5809599c86e6b63005a99bd72889482f9a720ecb58a753f6648e0328d20; one exact firespin combo row ability_catalog.json:140 SHA-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c.
 - No builds, tests, release or server changes.
 
+## Wave 54: Lightning releases on accepted Sneak-up in its original world
+
+- Release checks the exact charge tick and loaded, permitted cast origins before spending stamina. Crossing worlds ends live bolts and preparations; conduction and existing tuning remain unchanged.
+- Source: Maintained AvatarWilds NeoForge working Java on SafirosPC base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; Lightning.java:68–89,99–102,123–137,220–234,269–281,425–430,438–443 SHA-256 bda25c85fc3c8773074a02c63434bf8e6b452926c87dc2935445d9b12571e39c; BendingBinds.java:257–261,298–299 SHA-256 ef7cc802453b527726c151184886a9d0b90d7dab083413b10595757c8688351d; SustainedCast.java:257–266 SHA-256 09833f287744dd7173bfcdb3499d395c75fc6267ac4eeae1cd5ad9c973846d55; exact lightning row ability_catalog.json:203 SHA-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c.
+- No builds, tests, release or server changes.
+
 ## Pending order
 
 1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.
@@ -438,7 +444,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | LightBlast | [LightBlast.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/LightBlast.java) | — | Resolve alias, technical entry or PSH-only behavior |
 | LightDome | [LightDome.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/LightDome.java) | `lightdome` (lightspirit/active) | Exact catalog ID; behavior review pending |
 | LightForm | [LightForm.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/LightForm.java) | `lightform` (lightspirit/multi) | Exact catalog ID; behavior review pending |
-| Lightning | [Lightning.java](../src/main/java/com/projectsevenhavens/firebending/lightning/Lightning.java) | `lightning` (lightning/active) | Exact catalog ID; behavior review pending |
+| Lightning | [Lightning.java](../src/main/java/com/projectsevenhavens/firebending/lightning/Lightning.java) | `lightning` (lightning/active) | Exact catalog ID; accepted Sneak release, original world and legal release/catch origins adapted; local binding and conduction retained (Wave 54) |
 | LightShot | [LightShot.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/LightShot.java) | `lightshot` (lightspirit/active) | Exact catalog ID; behavior review pending |
 | LightTether | [LightTether.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/LightTether.java) | `lighttether` (lightspirit/active) | Exact catalog ID; behavior review pending |
 | Lumen | [Lumen.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/Lumen.java) | `lumen` (lightspirit/active) | Exact catalog ID; behavior review pending |

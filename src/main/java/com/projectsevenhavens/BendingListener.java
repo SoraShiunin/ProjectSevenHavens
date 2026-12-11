@@ -1201,6 +1201,7 @@ public class BendingListener implements Listener {
 		HealingWaters.worldChanged(event.getPlayer());
 		AvatarState.worldChanged(event.getPlayer());
 		PhaseChange.worldChanged(event.getPlayer());
+		Lightning.worldChanged(event.getPlayer());
 		AcrobatStance.worldChanged(event.getPlayer());
 		com.projectsevenhavens.waterbending.util.WaterReturn.discardRecoveredWater(event.getPlayer());
 		PassiveManager.registerPassives(event.getPlayer());
@@ -1520,6 +1521,7 @@ public class BendingListener implements Listener {
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onChargedFireBlastRelease(final PlayerToggleSneakEvent event) {
         if (!event.isSneaking()) FireBlastCharged.release(event.getPlayer());
+        if (!event.isSneaking()) Lightning.release(event.getPlayer());
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
