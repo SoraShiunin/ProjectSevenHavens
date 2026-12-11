@@ -49,6 +49,7 @@ public class AirSuction extends AirAbility {
 	private Location origin;
 	private Vector direction;
 	private boolean canAffectSelf;
+	private int preparedSlot;
     private final java.util.Set<java.util.UUID> damaged = new java.util.HashSet<>();
 
 	public AirSuction(final Player player) {
@@ -68,17 +69,18 @@ public class AirSuction extends AirAbility {
 
 		if (hasAbility(player, AirSuction.class)) {
 			final AirSuction suc = getAbility(player, AirSuction.class);
-			if (!suc.isProgressing()) {
-				final Location loc = this.getTargetLocation();
-
-				if (!RegionProtection.isRegionProtected(player, loc, this.getName())) {
-					suc.setOrigin(loc);
-				}
+			if (suc.isProgressing()) return;
+			if (!suc.ownsSelection()) {
+				suc.remove();
+			} else {
+				final Location loc = suc.getTargetLocation();
+				if (!RegionProtection.isRegionProtected(player, loc, this.getName())) suc.setOrigin(loc);
+				return;
 			}
-			return;
 		}
 
 		this.progressing = false;
+		this.preparedSlot = player.getInventory().getHeldItemSlot() + 1;
 		this.particleCount = getConfig().getInt("Abilities.Air.AirSuction.Particles");
 		this.speed = getConfig().getDouble("Abilities.Air.AirSuction.Speed");
 		this.range = Math.clamp(getConfig().getDouble("Abilities.Air.AirSuction.Range"), .25, 128);
@@ -105,14 +107,26 @@ public class AirSuction extends AirAbility {
 				&& world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4);
 	}
 
-	private boolean clearLoadedPath(Vector path) {
+	private boolean ownsSelection() {
+		return this.origin != null && loaded(this.origin) && this.origin.getWorld() == player.getWorld()
+				&& this.preparedSlot == player.getInventory().getHeldItemSlot() + 1
+				&& getName().equalsIgnoreCase(bPlayer.getAbilities().get(preparedSlot));
+	}
+
+	private boolean eligibleTarget(Entity entity) {
+		return entity.isValid() && (entity instanceof LivingEntity living && AirWallImpact.allowed(this, living)
+				|| entity instanceof org.bukkit.entity.Item || entity instanceof org.bukkit.entity.FallingBlock);
+	}
+
+	private boolean clearLoadedPath(Location from, Vector path, boolean verifyProtection) {
 		final double length = path.length();
 		if (length <= .001) return true;
 		final int samples = Math.max(1, (int) Math.ceil(length / .2));
 		for (int i = 1; i <= samples; i++) {
-			if (!loaded(this.location.clone().add(path.clone().multiply(i / (double) samples)))) return false;
+			Location at = from.clone().add(path.clone().multiply(i / (double) samples));
+			if (!loaded(at) || verifyProtection && RegionProtection.isRegionProtected(this, at)) return false;
 		}
-		return this.location.getWorld().rayTraceBlocks(this.location, path, length,
+		return from.getWorld().rayTraceBlocks(from, path, length,
 				org.bukkit.FluidCollisionMode.NEVER, true) == null;
 	}
 
@@ -171,6 +185,7 @@ public class AirSuction extends AirAbility {
 
 		if (this.progressing) {
 			if (++this.flightTicks > 400 || this.player.getWorld() != this.location.getWorld() || !loaded(this.location)
+					|| !this.bPlayer.canBendIgnoreBindsCooldowns(this)
 					|| RegionProtection.isRegionProtected(this.player, this.location, "AirSuction")) {
 				this.remove();
 				return;
@@ -183,8 +198,7 @@ public class AirSuction extends AirAbility {
 			int visited = 0;
 			for (final Entity entity : this.location.getWorld().getNearbyEntities(this.location, this.radius, this.radius, this.radius)) {
 				if (++visited > 128) break;
-				if (!entity.isValid() || !contact.overlaps(entity.getBoundingBox())
-						|| entity instanceof org.bukkit.entity.Display || entity instanceof org.bukkit.entity.Interaction) continue;
+				if (!(entity == this.player || eligibleTarget(entity)) || !contact.overlaps(entity.getBoundingBox())) continue;
 				if (GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation()) || ((entity instanceof Player) && Commands.invincible.contains(((Player) entity).getName()))) {
 					continue;
 				}
@@ -192,9 +206,8 @@ public class AirSuction extends AirAbility {
 					continue;
 				}
 				
-				if (entity instanceof LivingEntity living && !AirWallImpact.allowed(this, living)) continue;
                 Vector path = entity.getBoundingBox().getCenter().subtract(this.location.toVector());
-                if (!clearLoadedPath(path)) continue;
+                if (!clearLoadedPath(this.location, path, true)) continue;
                 double knockback = Math.clamp(this.pushFactor, 0, 6);
 				
 				if (entity.getEntityId() != player.getEntityId()) {
@@ -206,13 +219,16 @@ public class AirSuction extends AirAbility {
 					knockback *= 1 - this.location.distance(this.origin) / (2 * this.range);
 				}
 				
-				if (knockback <= 0 || push.lengthSquared() <= .000001) continue;
+				if (!Double.isFinite(knockback) || knockback <= 0 || push.lengthSquared() <= .000001) continue;
 				push.normalize().multiply(knockback);
 				final Vector motion = entity.getVelocity();
 				if (Math.abs(motion.dot(push)) > knockback) {
 					final Vector mixed = this.direction.clone().normalize().add(motion);
 					if (mixed.lengthSquared() > .000001) push.copy(mixed.normalize().multiply(knockback));
 				}
+				if (!(entity instanceof LivingEntity) && (push.lengthSquared() > 9
+						|| entity.getLocation().distanceSquared(player.getLocation()) > 64 * 64
+						|| !clearLoadedPath(entity.getLocation(), push, true))) continue;
 				GeneralMethods.setVelocity(this, entity, push);
 				
 				if (entity instanceof LivingEntity living && entity != this.player) {
@@ -238,7 +254,7 @@ public class AirSuction extends AirAbility {
 			} else if (!origin.getWorld().equals(player.getWorld())) {
 				remove();
 				return;
-			} else if (!bPlayer.canBendIgnoreCooldowns(this)) {
+			} else if (!ownsSelection() || !bPlayer.canBendIgnoreCooldowns(this)) {
 				remove();
 				return;
 			} else if (getRunningTicks() > 600 || origin.distanceSquared(player.getLocation()) > this.range * this.range) {
@@ -255,9 +271,7 @@ public class AirSuction extends AirAbility {
         Location target = aimed(this.range);
         double reach = eye.distance(target);
         var hit = reach <= .001 ? null : player.getWorld().rayTraceEntities(eye, eye.getDirection(), reach, 0,
-                entity -> entity != player && entity.isValid() && !(entity instanceof org.bukkit.entity.Display)
-                        && !(entity instanceof org.bukkit.entity.Interaction)
-                        && (!(entity instanceof LivingEntity living) || AirWallImpact.allowed(this, living)));
+                entity -> entity != player && eligibleTarget(entity));
         if (hit != null && hit.getHitEntity() != null) target = hit.getHitEntity().getLocation();
 
         if (!loaded(target) || !loaded(origin) || target.getWorld() != origin.getWorld() || target.distanceSquared(origin) < 1e-8
@@ -279,10 +293,10 @@ public class AirSuction extends AirAbility {
 
 		if (CoreAbility.hasAbility(player, AirSuction.class)) {
 			suc = CoreAbility.getAbility(player, AirSuction.class);
-			if (suc.isProgressing()) {
-				return;
-			}
-		} else {
+			if (suc.isProgressing()) return;
+			if (!suc.ownsSelection()) { suc.remove(); suc = null; }
+		}
+		if (suc == null) {
 			suc = new AirSuction(player, false);
 			suc.setOrigin(player.getEyeLocation().clone());
 			suc.setCanEffectSelf(false);

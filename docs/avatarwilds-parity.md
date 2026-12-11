@@ -70,6 +70,11 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - **AirSpout:** a valid active column keeps its original bind; switching slots does not stop it, while replacing that bind or leaving its world does. The optional existing maximum duration uses game ticks. Waterlogged blocks, mud, muddy mangrove roots, wet sponge and water cauldrons count as wet support and cannot be occupied at eye height. Legacy flight mode and controlled-hover inputs are preserved.
 - Compared maintained `AirSpout.java:35–116` (SHA-256 `4a8730cbfb7d49f4fe8033475216b134ef2de0a99f4233316b5914254a06d3e1`). Shared NeoForge spout claims, NPC flight and exact mesh particles remain separate. No build, player test, release, or server change.
 
+## Wave 11: AirSuction selection and pull eligibility
+
+- **AirSuction:** a prepared origin belongs to its selected slot and cannot be carried to a second bind. A launched pull rechecks caster eligibility. Affected nonliving entities are limited to loose items and falling blocks; they must remain near the caster and have a loaded, permitted and unobstructed pull path. Existing self-pull, contact radius, strengths, wall impact and mechanisms stay in place.
+- Compared maintained `AirGusts.java:50–93,124–201,221–290` (SHA-256 `521781dcecae802ef0c593f6a7315bfe158c2d4270d3d0e52d519ccfd86e1e77`) and `BoundAbility.java:79`. Shared NeoForge projectile registry remains separate; no build, player test, release, or server change.
+
 ## Pending order
 
 1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.
