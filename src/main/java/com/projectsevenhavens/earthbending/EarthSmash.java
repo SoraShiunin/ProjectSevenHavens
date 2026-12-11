@@ -1,6 +1,7 @@
 package com.projectsevenhavens.earthbending;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Random;
 
@@ -264,15 +265,23 @@ public class EarthSmash extends EarthAbility {
 					return;
 				}
 
-                if (getBlocks().stream().anyMatch(cell -> GeneralMethods.isRegionProtectedFromBuild(this, cell.getLocation())
-                        || cell.getState() instanceof org.bukkit.block.TileState || foreignTemporary(cell))) {
+                final List<Block> shotPieces = currentBlocks.stream().map(this::shotPieceCell).toList();
+                final EarthSmash clash = overlappingSmash(shotPieces);
+                final var footprint = new HashSet<>(getBlocks());
+                footprint.addAll(shotPieces);
+                if (footprint.stream().anyMatch(cell -> !loadedShotCell(cell.getLocation())
+                        || GeneralMethods.isRegionProtectedFromBuild(this, cell.getLocation())
+                        || cell.getState() instanceof org.bukkit.block.TileState
+                        || foreignTemporary(cell) && (clash == null || !shotPieces.contains(cell)
+                                || !clash.occupiesBoulderCell(cell)))) {
                     remove();
                     return;
                 }
                 // If an earthsmash runs into too many blocks we should remove it.
                 var obstructed = new ArrayList<BlockRepresenter>();
                 for (BlockRepresenter piece : currentBlocks) {
-                    Block cell = location.clone().add(piece.getX(), piece.getY(), piece.getZ()).getBlock();
+                    final Block cell = shotPieceCell(piece);
+                    if (clash != null && clash.occupiesBoulderCell(cell)) continue;
                     if (!cell.isPassable() || cell.isLiquid()) obstructed.add(piece);
                 }
                 if (obstructed.size() > maxBlocksToPassThrough) {
@@ -285,6 +294,16 @@ public class EarthSmash extends EarthAbility {
                     return;
                 }
 				this.shootingCollisionDetection();
+                if (clash != null) {
+                    if (!isRemoved() && canClashWith(clash) && currentBlocks.stream()
+                            .map(this::shotPieceCell).anyMatch(cell -> loadedShotCell(cell.getLocation())
+                                    && !GeneralMethods.isRegionProtectedFromBuild(this, cell.getLocation())
+                                    && clash.occupiesBoulderCell(cell))) {
+                        clash.remove();
+                    }
+                    if (!isRemoved()) remove();
+                    return;
+                }
 				this.draw();
 				this.smashToSmashCollisionDetection();
 			}
@@ -445,6 +464,45 @@ public class EarthSmash extends EarthAbility {
     private boolean foreignTemporary(Block block) {
         TempBlock lease = TempBlock.get(block);
         return lease != null && !excavated.contains(lease);
+    }
+
+    private Block shotPieceCell(final BlockRepresenter piece) {
+        return location.clone().add(piece.getX(), piece.getY(), piece.getZ()).getBlock();
+    }
+
+    private static boolean loadedShotCell(final Location at) {
+        final var world = at.getWorld();
+        return at.getBlockY() >= world.getMinHeight() && at.getBlockY() < world.getMaxHeight()
+                && world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4);
+    }
+
+    private boolean occupiesBoulderCell(final Block cell) {
+        final TempBlock lease = TempBlock.get(cell);
+        return lease != null && lease.getAbility().orElse(null) == this
+                && affectedBlocks.contains(lease) && lease.isExposed();
+    }
+
+    private boolean canClashWith(final EarthSmash other) {
+        if (other == this || !other.isStarted() || other.isRemoved() || other.state == State.REMOVED
+                || location == null || other.location == null || location.getWorld() != other.location.getWorld()
+                || !loadedShotCell(other.location) || other.currentBlocks.isEmpty()) return false;
+        final double radius = Math.max(0, this.flightDetectionRadius);
+        return other.location.distanceSquared(location) < radius * radius
+                && !GeneralMethods.isRegionProtectedFromBuild(this, other.location);
+    }
+
+    private EarthSmash overlappingSmash(final List<Block> pieces) {
+        EarthSmash nearest = null;
+        double best = Double.POSITIVE_INFINITY;
+        for (final EarthSmash other : getAbilities(EarthSmash.class)) {
+            if (!canClashWith(other)) continue;
+            final double distance = other.location.distanceSquared(location);
+            if (distance < best && pieces.stream().anyMatch(other::occupiesBoulderCell)) {
+                nearest = other;
+                best = distance;
+            }
+        }
+        return nearest;
     }
 
     private boolean canTake(EarthSmash smash) {
