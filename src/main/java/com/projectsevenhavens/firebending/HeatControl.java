@@ -50,7 +50,7 @@ public class HeatControl extends FireAbility {
 
 	// HeatControl Cook variables.
 
-	private long cookTime;
+	private long lastCookTick;
 	@Attribute("CookDuration") @DayNightFactor(invert = true)
 	private long cookInterval;
 
@@ -90,7 +90,7 @@ public class HeatControl extends FireAbility {
 		this.setFields();
 
 		if (this.heatControlType == HeatControlType.COOK) {
-			if (!isCookable(player.getInventory().getItemInMainHand().getType())) {
+			if (!canCookStack(player.getInventory().getItemInMainHand())) {
 				this.remove();
 				new HeatControl(player, HeatControlType.SOLIDIFY);
 				return;
@@ -134,7 +134,7 @@ public class HeatControl extends FireAbility {
 
 	public void setFields() {
 		if (this.heatControlType == HeatControlType.COOK) {
-			this.cookTime = System.currentTimeMillis();
+			this.lastCookTick = this.isStarted() ? this.getRunningTicks() : 0L;
 			this.cookInterval = getConfig().getLong("Abilities.Fire.HeatControl.Cook.Interval");
 		} else if (this.heatControlType == HeatControlType.EXTINGUISH) {
 			this.extinguishCooldown = getConfig().getLong("Abilities.Fire.HeatControl.Extinguish.Cooldown");
@@ -169,14 +169,15 @@ public class HeatControl extends FireAbility {
 				return;
 			}
 
-			if (!isCookable(this.player.getInventory().getItemInMainHand().getType())) {
+			if (!canCookStack(this.player.getInventory().getItemInMainHand())) {
 				this.remove();
 				return;
 			}
 
-			if (System.currentTimeMillis() - this.cookTime > this.cookInterval) {
+			final long tick = this.getRunningTicks();
+			if (tick - this.lastCookTick > Math.max(1L, Math.round(this.cookInterval / 50.0))) {
+				this.lastCookTick = tick;
 				this.cook();
-				this.cookTime = System.currentTimeMillis();
 				return;
 			}
 
@@ -259,22 +260,55 @@ public class HeatControl extends FireAbility {
 	}
 
 	private void cook() {
+		final var inventory = this.player.getInventory();
+		final int held = inventory.getHeldItemSlot();
+		final ItemStack[] seen = inventory.getStorageContents();
+		final ItemStack input = seen[held];
+		if (!canCookStack(input)) return;
+
+		final ItemStack cooked = this.getCooked(input);
+		final int capacity = Math.min(inventory.getMaxStackSize(), cooked.getMaxStackSize());
+		if (cooked.getType().isAir() || capacity < 1) return;
+		final ItemStack[] planned = seen.clone();
+		if (input.getAmount() == 1) {
+			planned[held] = null;
+		} else {
+			planned[held] = input.clone();
+			planned[held].setAmount(input.getAmount() - 1);
+		}
+
+		int empty = -1;
+		int merge = -1;
+		for (int slot = 0; slot < planned.length; ++slot) {
+			final ItemStack stack = planned[slot];
+			if (stack == null || stack.getType().isAir() || stack.getAmount() <= 0) {
+				if (empty < 0) empty = slot;
+			} else if (stack.getAmount() < capacity && stack.isSimilar(cooked)) {
+				merge = slot;
+				break;
+			}
+		}
+		if (merge >= 0) {
+			planned[merge] = planned[merge].clone();
+			planned[merge].setAmount(planned[merge].getAmount() + 1);
+		} else if (empty >= 0) {
+			planned[empty] = cooked;
+		} else {
+			return;
+		}
+
+		if (inventory.getHeldItemSlot() != held || !Arrays.equals(seen, inventory.getStorageContents())) return;
 		if (!payCell()) {
 			remove();
 			return;
 		}
-		final ItemStack cooked = this.getCooked(this.player.getInventory().getItemInMainHand());
-		final HashMap<Integer, ItemStack> cantFit = this.player.getInventory().addItem(cooked);
-		for (final int id : cantFit.keySet()) {
-			this.player.getWorld().dropItem(this.player.getEyeLocation(), cantFit.get(id));
-		}
+		if (inventory.getHeldItemSlot() != held || !Arrays.equals(seen, inventory.getStorageContents())) return;
+		inventory.setStorageContents(planned);
+	}
 
-		final int amount = this.player.getInventory().getItemInMainHand().getAmount();
-		if (amount == 1) {
-			this.player.getInventory().clear(this.player.getInventory().getHeldItemSlot());
-		} else {
-			this.player.getInventory().getItemInMainHand().setAmount(amount - 1);
-		}
+	private static boolean canCookStack(final ItemStack stack) {
+		return stack != null && isCookable(stack.getType()) && stack.getAmount() > 0
+				&& stack.getAmount() <= stack.getMaxStackSize() && !stack.hasItemMeta();
 	}
 
 	private ItemStack getCooked(final ItemStack is) {

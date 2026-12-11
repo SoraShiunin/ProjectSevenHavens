@@ -162,6 +162,12 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - Source: maintained AvatarWilds `WaterManipulation.java:106–155,175–193,214–229` (SHA-256 `405cd87377d2c1403d61d137070dee987d34b111a37cd0c6a5b5bdd4e68ea7b2`); `SustainedCast.java:126–132,257–267` (SHA-256 `09833f287744dd7173bfcdb3499d395c75fc6267ac4eeae1cd5ad9c973846d55`); `ability_catalog.json:332 (200 preparation ticks and recovery selection allowed)` (SHA-256 `a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c`).
 - Existing unspent WaterManipulation source preparation only; matches reference's separate preparatory slot even though generic catalog flag is false for paid casts. No change to paid-shot steering/deflection, damage, existing finite-source/portable accounting, contacts, volume ownership after commitment or any new moves. No builds/tests/live/source-host writes. Failed portable preparation explicitly releases its own bookkeeping marker, but its source selection, mount and spend rules otherwise stay local.
 
+## Wave 27: HeatControl held cooking and inventory safety
+
+- **HeatControl (held cooking):** uses game ticks, leaves customized ingredients intact, and reserves ordinary storage for the cooked item before consuming the single input or paying stamina. A full inventory no longer drops the result.
+- Source: maintained AvatarWilds `HeatControl.java:37–43,68–71,82–94,122–128,228–253` (SHA-256 `114c812ac66f982f5a3ce10da2616503c229aa5fda9e32bcd4d46b5045b0e712`); `BendingInventory.java:22–38,44–63` (SHA-256 `76b2e81ca61d5436852d3490ef399b8f4519e7b210267efe58a8bb406bef6c37`); `ability_catalog.json:158 (cook interval is game ticks)` (SHA-256 `a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c`).
+- Existing held cooking only. Uses PSH stamina, selected bind/protection, owner timing and recipe/blue torch, stable storage snapshots and no writes to equipped/offhand slots. Bukkit-visible ItemMeta is the conservative analogue of components-patch protection; no shared native inventory policy/rollback importer. Does not alter thaw/solidify/extinguish. No builds/tests/live/source-host writes/new abilities.
+
 ## Pending order
 
 1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.
@@ -250,7 +256,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | FrostBreath | [FrostBreath.java](../src/main/java/com/projectsevenhavens/waterbending/ice/FrostBreath.java) | `frostbreath` (ice/active) | Exact catalog ID; behavior review pending |
 | GracefulDescent | [GracefulDescent.java](../src/main/java/com/projectsevenhavens/airbending/passive/GracefulDescent.java) | `gracefuldescent` (air/passive) | Matched event cancellation and exhaustion gate |
 | HealingWaters | [HealingWaters.java](../src/main/java/com/projectsevenhavens/waterbending/healing/HealingWaters.java) | `healingwaters` (healing/active) | Exact catalog ID; behavior review pending |
-| HeatControl | [HeatControl.java](../src/main/java/com/projectsevenhavens/firebending/HeatControl.java) | `heatcontrol` (fire/active) | Exact catalog ID; behavior review pending |
+| HeatControl | [HeatControl.java](../src/main/java/com/projectsevenhavens/firebending/HeatControl.java) | `heatcontrol` (fire/active) | Adapted held cooking clocks and inventory safety; terrain modes pending (Wave 27) |
 | HighJump | [HighJump.java](../src/main/java/com/projectsevenhavens/chiblocking/HighJump.java) | `highjump` (chi/active) | Exact catalog ID; behavior review pending |
 | HuntStance | [HuntStance.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/HuntStance.java) | `huntstance` (darkspirit/active) | Exact catalog ID; behavior review pending |
 | HydroSink | [HydroSink.java](../src/main/java/com/projectsevenhavens/waterbending/passive/HydroSink.java) | `hydrosink` (water/passive) | Matched common landing rules; ownership edges pending |
