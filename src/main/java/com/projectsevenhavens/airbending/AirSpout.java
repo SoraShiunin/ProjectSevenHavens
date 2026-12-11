@@ -6,12 +6,14 @@ import java.util.List;
 import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.block.Block;
+import org.bukkit.block.data.Waterlogged;
 import org.bukkit.entity.Player;
 
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.AirAbility;
 import com.projectsevenhavens.ability.ElementalAbility;
 import com.projectsevenhavens.ability.util.Collision;
+import com.projectsevenhavens.ability.util.CastTiming;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.region.RegionProtection;
 
@@ -23,6 +25,8 @@ public class AirSpout extends AirAbility {
 	private long animTime;
 	private boolean controlledHover;
 	private double targetY;
+	private World castWorld;
+	private int preparedSlot;
 	private int hoverTicks;
 	private long interval;
 	@Attribute(Attribute.DURATION)
@@ -41,7 +45,7 @@ public class AirSpout extends AirAbility {
 			return;
 		}
 
-		if (!this.bPlayer.canBend(this)) {
+		if (this.bPlayer == null || !this.bPlayer.canBend(this)) {
 			return;
 		}
 
@@ -53,13 +57,15 @@ public class AirSpout extends AirAbility {
 		this.height = Math.clamp(getConfig().getDouble("Abilities.Air.AirSpout.Height"), .15, 24);
 
 		final double heightRemoveThreshold = 2;
-		if (RegionProtection.isRegionProtected(this, player.getLocation())
+		if (!Double.isFinite(this.height) || RegionProtection.isRegionProtected(this, player.getLocation())
 				|| !this.isWithinMaxSpoutHeight(this.getGround(), heightRemoveThreshold)) {
 			return;
 		}
 
 		this.controlledHover = getConfig().getBoolean("Abilities.Air.AirSpout.ControlledHover", true);
 		this.targetY = player.getLocation().getY();
+		this.castWorld = player.getWorld();
+		this.preparedSlot = player.getInventory().getHeldItemSlot() + 1;
 		this.start();
         if (isStarted() && !controlledHover) this.flightHandler.createInstance(player, this.getName());
 	}
@@ -112,6 +118,14 @@ public class AirSpout extends AirAbility {
 		return ground != null && this.player.getLocation().getY() - ground.getY() <= this.height + threshold;
 	}
 
+	private static boolean waterLike(Block block) {
+		if (ElementalAbility.isWater(block) || block.getBlockData() instanceof Waterlogged wet && wet.isWaterlogged()) return true;
+		return switch (block.getType()) {
+			case WET_SPONGE, MUD, MUDDY_MANGROVE_ROOTS, WATER_CAULDRON -> true;
+			default -> false;
+		};
+	}
+
 	private Block getGround() {
 		final Location feet = this.player.getLocation();
 		final World world = feet.getWorld();
@@ -122,7 +136,7 @@ public class AirSpout extends AirAbility {
 		final int lowY = Math.max(world.getMinHeight(), startY - supportDepth);
 		for (int y = Math.min(startY, world.getMaxHeight() - 1); y >= lowY; y--) {
 			final Block block = world.getBlockAt(x, y, z);
-			if (GeneralMethods.isSolid(block) || ElementalAbility.isWater(block)) {
+			if (GeneralMethods.isSolid(block) || waterLike(block)) {
 				return block;
 			}
 		}
@@ -131,10 +145,12 @@ public class AirSpout extends AirAbility {
 
 	@Override
 	public void progress() {
-		if (this.player.isDead() || !this.player.isOnline() || !this.bPlayer.canBendIgnoreBinds(this) || !this.bPlayer.canBind(this)) {
+		if (this.player.isDead() || !this.player.isOnline() || this.player.getWorld() != this.castWorld
+				|| !getName().equalsIgnoreCase(bPlayer.getAbilities().get(preparedSlot))
+				|| !this.bPlayer.canBendIgnoreBindsCooldowns(this) || !this.bPlayer.canBind(this)) {
 			this.remove();
 			return;
-		} else if (this.duration != 0 && System.currentTimeMillis() > this.getStartTime() + this.duration) {
+		} else if (this.duration > 0 && getRunningTicks() >= CastTiming.ticksFromMillis(this.duration)) {
 			this.bPlayer.addCooldown(this);
 			this.remove();
 			return;
@@ -157,7 +173,7 @@ public class AirSpout extends AirAbility {
 			return;
 		}
 		final Block eyeBlock = eye.getBlock();
-		if (ElementalAbility.isWater(eyeBlock) || GeneralMethods.isSolid(eyeBlock)) {
+		if (waterLike(eyeBlock) || GeneralMethods.isSolid(eyeBlock)) {
 			this.remove();
 			return;
 		}

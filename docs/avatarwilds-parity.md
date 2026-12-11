@@ -65,6 +65,11 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - **WaterBubble:** a running pocket is owned by the slot that started or refreshed it, not by whatever slot is currently selected. A replaced bind, death, world change, or loss of eligibility releases the pocket. The normal key release and click timeout still shrink it. The optional above-water start checks loaded eye clearance, including waterlogged blocks, and displacement excludes tile states.
 - Compared maintained `WaterBubble.java:59–91,143–148,167–207` (SHA-256 `1db8a7c24ac437201bea5b2414871ea26c13dc8100a1db7bf3d34635ae2cc481`) and `BendingBinds.java:447`. PSH still retains its own one-pocket reactivation and temporary-block lifetime; detached overlapping leases and NeoForge recovery lanes were not ported. No build, player test, release, or server change.
 
+## Wave 10: AirSpout support and bind lifetime
+
+- **AirSpout:** a valid active column keeps its original bind; switching slots does not stop it, while replacing that bind or leaving its world does. The optional existing maximum duration uses game ticks. Waterlogged blocks, mud, muddy mangrove roots, wet sponge and water cauldrons count as wet support and cannot be occupied at eye height. Legacy flight mode and controlled-hover inputs are preserved.
+- Compared maintained `AirSpout.java:35–116` (SHA-256 `4a8730cbfb7d49f4fe8033475216b134ef2de0a99f4233316b5914254a06d3e1`). Shared NeoForge spout claims, NPC flight and exact mesh particles remain separate. No build, player test, release, or server change.
+
 ## Pending order
 
 1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.
