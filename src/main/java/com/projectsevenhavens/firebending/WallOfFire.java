@@ -7,6 +7,7 @@ import java.util.concurrent.ThreadLocalRandom;
 
 import com.projectsevenhavens.attribute.markers.DayNightFactor;
 import org.bukkit.Location;
+import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
@@ -65,24 +66,26 @@ public class WallOfFire extends FireAbility {
 		this.random = new Random();
 		this.blocks = new ArrayList<>();
 
-		if (hasAbility(player, WallOfFire.class)) {
+		if (this.bPlayer == null || hasAbility(player, WallOfFire.class)) {
 			return;
 		} else if (this.bPlayer.isOnCooldown(this)) {
 			return;
 		}
 
 		this.origin = player.getEyeLocation();
+		if (!allowedWallPoint(this.origin)) return;
 		Vector facing = origin.getDirection();
 		for (double distance = .2; distance <= Math.clamp(range, .1, 32); distance += .2) {
 			Location next = origin.clone().add(facing.clone().multiply(.2));
-			if (!next.getBlock().getType().isAir() || GeneralMethods.isRegionProtectedFromBuild(this, next)
+			if (!allowedWallPoint(next) || !next.getBlock().getType().isAir()
 					|| origin.getWorld().rayTraceBlocks(origin, facing, .2, org.bukkit.FluidCollisionMode.ALWAYS, true) != null) break;
 			origin = next;
 		}
 
 		this.time = System.currentTimeMillis();
+		if (!allowedWallPoint(this.origin) || !loadedWallPoint(this.origin)) return;
 		final Block block = this.origin.getBlock();
-		if (block.isLiquid() || GeneralMethods.isSolid(block) || GeneralMethods.isRegionProtectedFromBuild(this, this.origin)) {
+		if (block.isLiquid() || GeneralMethods.isSolid(block)) {
 			return;
 		}
 
@@ -96,55 +99,70 @@ public class WallOfFire extends FireAbility {
 		this.start();
 	}
 
-	private void affect(final Entity entity) {
-		if (entity instanceof LivingEntity) {
-			final Block block = ((LivingEntity) entity).getEyeLocation().getBlock();
-			if (TempBlock.isTempBlock(block) && isIce(block)) {
-				return;
-			}
-			LivingEntity target = (LivingEntity) entity;
-            double healthBefore = target.getHealth() + target.getAbsorptionAmount();
-			DamageHandler.damageEntity(entity, this.damage, this);
-            if (target.getHealth() + target.getAbsorptionAmount() >= healthBefore) return;
-            if (!entity.hasMetadata("BendingImmunity")) GeneralMethods.setVelocity(this, entity, new Vector());
-			AirAbility.breakBreathbendingHold(entity);
-		}
-		entity.setFireTicks(Math.max(entity.getFireTicks(), Math.clamp((int) (this.fireTicks * 20), 1, 1200)));
-		new FireDamageTimer(entity, this.player, this);
+	private boolean loadedWallPoint(final Location point) {
+		final World world = point.getWorld();
+		return world != null && world == player.getWorld() && point.getBlockY() >= world.getMinHeight()
+				&& point.getBlockY() < world.getMaxHeight() && world.isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4);
 	}
 
-	private void damage() {
-		double radius = this.height;
-		if (radius < this.width) {
-			radius = this.width;
-		}
+	private boolean allowedWallPoint(final Location point) {
+		return loadedWallPoint(point) && !GeneralMethods.isRegionProtectedFromBuild(this, point);
+	}
 
-		radius = radius + 1;
-		final List<Entity> entities = GeneralMethods.getEntitiesAroundPoint(this.origin, Math.min(40, radius * 2 + 1));
-		if (entities.contains(this.player)) {
-			entities.remove(this.player);
+	private boolean availableCell(final Block block) {
+		final Location point = block.getLocation();
+		return allowedWallPoint(point) && !com.projectsevenhavens.airbending.AirShield.blocksAttack(this, point)
+				&& !FireShield.isWithinShield(point, player);
+	}
+
+	private boolean clearWallContact(final Location end) {
+		if (end.getWorld() != origin.getWorld() || !loadedWallPoint(origin) || !loadedWallPoint(end)) return false;
+		final Vector delta = end.toVector().subtract(origin.toVector());
+		final double length = delta.length();
+		if (!Double.isFinite(length)) return false;
+		if (length <= .01) return true;
+		final int steps = (int) Math.ceil(length / .2);
+		for (int i = 1; i <= steps; i++) {
+			if (!loadedWallPoint(origin.clone().add(delta.clone().multiply((double) i / steps)))) return false;
 		}
-		for (final Entity entity : entities) {
-			if (!(entity instanceof LivingEntity living) || !canAffectTarget(this, living)) {
-				continue;
-			}
-			final Vector line = entity.getLocation().add(0, entity.getHeight() / 2, 0).toVector().subtract(this.origin.toVector());
-			if (line.lengthSquared() > 0.0001 && this.origin.getWorld().rayTraceBlocks(this.origin, line.clone().normalize(),
-					line.length(), org.bukkit.FluidCollisionMode.NEVER, true) != null) continue;
-			for (final Block block : this.blocks) {
-				if (entity.getLocation().distanceSquared(block.getLocation()) <= 1.5 * 1.5
-                        && !GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())
-                        && !com.projectsevenhavens.airbending.AirShield.blocksAttack(this, block.getLocation()) && !FireShield.isWithinShield(block.getLocation(), player)) {
-					this.affect(entity);
-					break;
-				}
-			}
+		return origin.getWorld().rayTraceBlocks(origin, delta.normalize(), length, org.bukkit.FluidCollisionMode.NEVER, true) == null;
+	}
+
+	private void affect(final LivingEntity target) {
+		final Location eyes = target.getEyeLocation();
+		if (!loadedWallPoint(eyes)) return;
+		final Block block = eyes.getBlock();
+		if (TempBlock.isTempBlock(block) && isIce(block)) return;
+		final double healthBefore = target.getHealth() + target.getAbsorptionAmount();
+		DamageHandler.damageEntity(target, damage, this);
+		if (isRemoved() || !loadedWallPoint(origin) || target.getHealth() + target.getAbsorptionAmount() >= healthBefore
+				|| !canAffectTarget(this, target)) return;
+		if (!target.hasMetadata("BendingImmunity")) GeneralMethods.setVelocity(this, target, new Vector());
+		if (isRemoved() || !loadedWallPoint(origin) || !canAffectTarget(this, target)) return;
+		AirAbility.breakBreathbendingHold(target);
+		target.setFireTicks(Math.max(target.getFireTicks(), Math.clamp((int) (fireTicks * 20), 1, 1200)));
+		new FireDamageTimer(target, player, this);
+	}
+
+	private void damage(final List<Block> active) {
+		if (active.isEmpty() || !loadedWallPoint(origin)) return;
+		double radius = Math.max(height, width) + 1;
+		for (final Entity entity : GeneralMethods.getEntitiesAroundPoint(origin, Math.min(40, radius * 2 + 1))) {
+			if (isRemoved()) return;
+			if (entity == player || !(entity instanceof LivingEntity target) || !canAffectTarget(this, target)) continue;
+			final Location feet = target.getLocation();
+			if (feet.getWorld() != origin.getWorld() || !loadedWallPoint(feet)
+					|| active.stream().noneMatch(cell -> feet.distanceSquared(cell.getLocation()) <= 2.25 && availableCell(cell))) continue;
+			final Location center = feet.clone().add(0, target.getHeight() / 2, 0);
+			if (!clearWallContact(center)) continue;
+			affect(target);
 		}
 	}
 
-	private void display() {
-		for (final Block block : this.blocks) {
-			if (GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation()) || com.projectsevenhavens.airbending.AirShield.blocksAttack(this, block.getLocation()) || FireShield.isWithinShield(block.getLocation(), player)) continue;
+	private void display(final List<Block> active) {
+		for (final Block block : active) {
+			if (isRemoved()) return;
+			if (!availableCell(block)) continue;
 			if (!this.isTransparent(block)) {
 				dryContactedBlock(block, origin, this);
 				continue;
@@ -173,7 +191,7 @@ public class WallOfFire extends FireAbility {
 			for (double j = -h; j <= h; j++) {
 				Location location = this.origin.clone().add(orthoud.clone().multiply(j));
 				location = location.add(ortholr.clone().multiply(i));
-				if (GeneralMethods.isRegionProtectedFromBuild(this, location)) {
+				if (!allowedWallPoint(location)) {
 					continue;
 				}
 				final Block block = location.getBlock();
@@ -188,18 +206,22 @@ public class WallOfFire extends FireAbility {
 	public void progress() {
 		this.time = System.currentTimeMillis();
 
-		if (this.time > this.getStartTime() + Math.min(duration, 60000) || !player.getWorld().equals(origin.getWorld())
-                || GeneralMethods.isRegionProtectedFromBuild(this, origin)) {
+		if (!player.isOnline() || player.isDead() || !allowedWallPoint(origin)
+				|| this.time > this.getStartTime() + Math.min(duration, 60000)) {
 			this.remove();
 			return;
 		}
-		if (this.time - this.getStartTime() > this.intervalTick * this.interval) {
+		final boolean paint = this.time - this.getStartTime() > this.intervalTick * this.interval;
+		final boolean hit = this.time - this.getStartTime() > this.damageTick * this.damageInterval;
+		if (!paint && !hit) return;
+		final List<Block> active = this.blocks.stream().filter(this::availableCell).toList();
+		if (paint) {
 			this.intervalTick++;
-			this.display();
+			this.display(active);
 		}
-		if (this.time - this.getStartTime() > this.damageTick * this.damageInterval) {
+		if (hit && !isRemoved()) {
 			this.damageTick++;
-			this.damage();
+			this.damage(active);
 		}
 	}
 

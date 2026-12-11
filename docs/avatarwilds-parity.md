@@ -548,7 +548,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | Twister | [Twister.java](../src/main/java/com/projectsevenhavens/airbending/combo/Twister.java) | `twister` (air/combo) | Adapted tall ground following, gap traversal and tick linger; recipe and local lift retained (Wave 49) |
 | Vanish | [Vanish.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/Vanish.java) | `vanish` (spirit/active) | Exact catalog ID; behavior review pending |
 | Vortex | [Vortex.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/Vortex.java) | `vortex` (spirit/active) | Exact catalog ID; behavior review pending |
-| WallOfFire | [WallOfFire.java](../src/main/java/com/projectsevenhavens/firebending/WallOfFire.java) | `walloffire` (fire/active) | Exact catalog ID; behavior review pending |
+| WallOfFire | [WallOfFire.java](../src/main/java/com/projectsevenhavens/firebending/WallOfFire.java) | `walloffire` (fire/active) | Source-adapted loaded placement/aim and shared visible/contact footprint (Wave 70); cast recovery/engine visibility parity pending |
 | WallRun | [WallRun.java](../src/main/java/com/projectsevenhavens/ability/passive/WallRun.java) | `wallrun` (chi/passive) | Exact catalog ID; behavior review pending |
 | WarriorStance | [WarriorStance.java](../src/main/java/com/projectsevenhavens/chiblocking/WarriorStance.java) | `warriorstance` (chi/active) | Adapted combat multipliers; explicit overrides retained (Wave 14) |
 | WaterArms | [WaterArms.java](../src/main/java/com/projectsevenhavens/waterbending/multiabilities/WaterArms.java) | `waterarms` (water/multi) | Adapted existing Freeze sub-mode ownership and parent lifetime; other sub-modes still require review (Wave 37) |
@@ -609,3 +609,9 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - [object Object]
 - Use the accepted release for sphere and a held charged punch for cone. Tie launch to original-world loaded dry terrain.
 - Preserves existing PSH selected bind, charge units/settings, stamina/cooldown, cone/sphere angles, child FireBlast mechanics and particle timing. Does not port native detached ray registry, shared contacts, heat/fire ownership, or global active cap. Source-only: no tests/builds/releases/server/remote writes.
+
+### Wave 70: WallOfFire live footprint
+
+- [object Object]
+- Use the same loaded, permitted and unshielded footprint for visuals and damage, revalidating contact.
+- Retains PSH wall geometry, angle, timings, duration, cooldown, stamina, damage and ignition settings, and existing air/fire shield APIs. Bukkit ray tracing plus loaded point sampling adapts native collision sweep; native radius shape, disguise targets, NPC and source recovery lane remain unported. The generic PSH collision registration is unchanged. No builds/tests/releases/server or remote writes.
