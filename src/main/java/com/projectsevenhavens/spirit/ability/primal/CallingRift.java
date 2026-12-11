@@ -87,7 +87,16 @@ public class CallingRift extends PrimalAbility {
         if (bigRift ? health < Math.max(1, maximum.getValue() - selfDamage) : health < selfDamage + 1) return;
         start();
         if (!isStarted() || isRemoved()) return;
-        player.setHealth(bigRift ? 1 : health - selfDamage);
+        var currentMaximum = player.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH);
+        double committedHealth = player.getHealth();
+        if (!player.isOnline() || player.isDead() || currentMaximum == null
+                || player.getWorld() != origin.getWorld() || !loaded(origin)
+                || (bigRift ? committedHealth < Math.max(1, currentMaximum.getValue() - selfDamage)
+                            : committedHealth < selfDamage + 1)) {
+            remove();
+            return;
+        }
+        player.setHealth(bigRift ? 1 : committedHealth - selfDamage);
         if (bigRift) origin.getWorld().playSound(origin, Sound.ENTITY_ELDER_GUARDIAN_DEATH, 1, 0);
         bPlayer.addCooldown(this);
     }
