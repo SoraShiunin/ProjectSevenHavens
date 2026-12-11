@@ -408,42 +408,41 @@ public class SurgeWave extends WaterAbility {
 				}
 
 				for (final Entity entity : GeneralMethods.getEntitiesAroundPoint(this.location, 2 * this.currentRadius + 2)) {
-                    if (RegionProtection.isRegionProtected(this, entity.getLocation())
-                            || GeneralMethods.isObstructed(this.location, entity.getLocation())) continue;
-                    if (entity instanceof Player target && target != player) {
-                        var team = player.getScoreboard().getEntryTeam(player.getName());
-                        if (!player.getWorld().getPVP() || Commands.invincible.contains(target.getName())
-                                || team != null && team.hasEntry(target.getName())) continue;
-                    }
-					boolean knockback = false;
-					for (final Block block : this.waveBlocks.keySet()) {
-						if (entity.getLocation().distanceSquared(block.getLocation()) <= 4) {
-							if (entity instanceof LivingEntity && this.freezing && this.bPlayer.canIcebend() && entity.getEntityId() != this.player.getEntityId()) {
-								this.activateFreeze = true;
-								this.frozenLocation = entity.getLocation();
-								this.freeze();
-								break;
-							}
-							if (entity.getEntityId() != this.player.getEntityId() || this.canHitSelf) {
-								knockback = true;
-							}
+					if (!(entity instanceof LivingEntity target) || !canContact(target)) continue;
+					final Location feet = target.getLocation();
+					boolean touchingWater = false;
+					for (final Block cell : this.waveBlocks.keySet()) {
+						final Location at = cell.getLocation();
+						if (feet.distanceSquared(at) <= 4 && allowedWavePoint(at) && isWater(cell)) {
+							touchingWater = true;
+							break;
 						}
 					}
-					if (knockback) {
-						if (RegionProtection.isRegionProtected(this, entity.getLocation()) || ((entity instanceof Player) && Commands.invincible.contains(((Player) entity).getName()))) {
-							continue;
-						}
-						final Vector dir = direction.clone();
-						dir.setY(dir.getY() * this.knockup);
-						GeneralMethods.setVelocity(this, entity, entity.getVelocity().clone().add(dir.clone().multiply(this.knockback)));
+					if (!touchingWater) continue;
 
-						entity.setFallDistance(0);
-						if (entity.getFireTicks() > 0) {
-							entity.getWorld().playEffect(entity.getLocation(), Effect.EXTINGUISH, 0);
-						}
-						entity.setFireTicks(0);
-						AirAbility.breakBreathbendingHold(entity);
+					final boolean controlImmune = target.hasMetadata("BendingImmunity");
+					if (target != this.player && this.freezing && this.bPlayer.canIcebend() && !controlImmune) {
+						this.activateFreeze = true;
+						this.frozenLocation = feet;
+						this.freeze();
+						return;
 					}
+
+					final Vector dir = direction.clone();
+					dir.setY(dir.getY() * this.knockup);
+					final Vector proposed = target.getVelocity().clone().add(dir.multiply(this.knockback));
+					if (!controlImmune && allowedImpulse(feet, proposed)) {
+						GeneralMethods.setVelocity(this, target, proposed);
+						if (isRemoved()) return;
+						if (!target.isValid() || target.isDead() || !allowedWavePoint(target.getLocation())) continue;
+					}
+					target.setFallDistance(0);
+					if (target.getFireTicks() > 0) {
+						target.getWorld().playEffect(target.getLocation(), Effect.EXTINGUISH, 0);
+					}
+					target.setFireTicks(0);
+					AirAbility.breakBreathbendingHold(target);
+					if (isRemoved()) return;
 				}
 
 				if (!this.progressing) {
@@ -475,6 +474,49 @@ public class SurgeWave extends WaterAbility {
 				this.finalRemoveWater(block);
 			}
 		}
+	}
+
+	private boolean canContact(final LivingEntity target) {
+		if (!target.isValid() || target.isDead() || target instanceof org.bukkit.entity.ArmorStand
+				|| target.getWorld() != this.location.getWorld()
+				|| target == player && !this.canHitSelf || !allowedWavePoint(target.getLocation())) return false;
+		if (target instanceof Player other) {
+			if (Commands.invincible.contains(other.getName())
+					|| other.getGameMode() == GameMode.CREATIVE || other.getGameMode() == GameMode.SPECTATOR) return false;
+			if (other != player) {
+				final var team = player.getScoreboard().getEntryTeam(player.getName());
+				if (!player.getWorld().getPVP() || team != null && team.hasEntry(other.getName())) return false;
+			}
+		}
+
+		final Location center = target.getBoundingBox().getCenter().toLocation(target.getWorld());
+		final Vector route = center.toVector().subtract(this.location.toVector());
+		return allowedWaveSegment(this.location, route)
+				&& WaterSpout.clearTravelPath(this.location, route, .1)
+				&& !AirShield.blocksAttack(this, this.location, center);
+	}
+
+	private boolean allowedWavePoint(final Location at) {
+		final World world = at.getWorld();
+		return world == player.getWorld() && at.getBlockY() >= world.getMinHeight() && at.getBlockY() < world.getMaxHeight()
+				&& world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4)
+				&& !RegionProtection.isRegionProtected(this, at);
+	}
+
+	private boolean allowedWaveSegment(final Location from, final Vector travel) {
+		final int steps = Math.max(1, (int) Math.ceil(travel.length() / .2));
+		for (int step = 0; step <= steps; step++) {
+			if (!allowedWavePoint(from.clone().add(travel.clone().multiply(step / (double) steps)))) return false;
+		}
+		return true;
+	}
+
+	private boolean allowedImpulse(final Location from, final Vector proposed) {
+		if (!Double.isFinite(proposed.getX()) || !Double.isFinite(proposed.getY()) || !Double.isFinite(proposed.getZ())) return false;
+		// Native velocity application clamps each component to this packet limit.
+		final Vector travel = new Vector(Math.clamp(proposed.getX(), -4, 4), Math.clamp(proposed.getY(), -4, 4),
+				Math.clamp(proposed.getZ(), -4, 4));
+		return allowedWaveSegment(from, travel);
 	}
 
 	public void returnWater() {
