@@ -281,7 +281,9 @@ public class AirBlast extends AirAbility {
 			}
 		}
 			
-		final boolean isUser = entity.getUniqueId().equals(this.player.getUniqueId());
+		final Player caster = this.player;
+		final Location struckAt = entity.getLocation();
+		final boolean isUser = entity.getUniqueId().equals(caster.getUniqueId());
 		double knockback = Math.clamp(this.pushFactorForOthers, 0, 6);
 
 		if (isUser) {
@@ -311,9 +313,10 @@ public class AirBlast extends AirAbility {
 				&& motion.angle(push) > Math.PI / 3) {
 			push.normalize().add(motion).multiply(knockback);
 		}
-		GeneralMethods.setVelocity(this, entity, push);
-		
-		if (entity instanceof LivingEntity victim && !isUser) AirWallImpact.track(this, victim, push, 0);
+		final boolean moved = permitsPushContact(caster, entity, struckAt)
+				&& GeneralMethods.trySetVelocity(this, entity, push, (affected, actual) ->
+						affected == entity && permitsPushRoute(caster, affected, struckAt, actual));
+		if (moved && entity instanceof LivingEntity victim && !isUser) AirWallImpact.track(this, victim, victim.getVelocity(), 0);
 
         if (this.damage > 0 && entity instanceof LivingEntity && !entity.equals(this.player) && !this.affectedEntities.contains(entity)) {
 			if (this.source != null) {
@@ -330,6 +333,28 @@ public class AirBlast extends AirAbility {
 			entity.setFireTicks(0);
 		}
 		breakBreathbendingHold(entity);
+	}
+
+	private boolean permitsPushContact(final Player caster, final Entity target, final Location struckAt) {
+		final var world = struckAt.getWorld();
+		if (isRemoved() || location == null || caster != player || !caster.isOnline() || caster.isDead()
+				|| caster.getWorld() != world || location.getWorld() != world || target.getWorld() != world
+				|| !target.isValid() || target.isDead() || target.getLocation().distanceSquared(struckAt) > .000001
+				|| !loaded(struckAt) || !world.getWorldBorder().isInside(struckAt)
+				|| GeneralMethods.isRegionProtectedFromBuild(this, struckAt)) return false;
+		return !(target instanceof LivingEntity living) || AirWallImpact.allowed(this, living);
+	}
+
+	private boolean permitsPushRoute(final Player caster, final Entity target, final Location struckAt, final Vector impulse) {
+		final double length = impulse.length();
+		if (!Double.isFinite(length) || !permitsPushContact(caster, target, struckAt)) return false;
+		final var world = struckAt.getWorld();
+		final int samples = Math.max(1, (int) Math.ceil(length / .2));
+		for (int i = 1; i <= samples; ++i) {
+			final Location at = struckAt.clone().add(impulse.clone().multiply(i / (double) samples));
+			if (!loaded(at) || !world.getWorldBorder().isInside(at) || GeneralMethods.isRegionProtectedFromBuild(this, at)) return false;
+		}
+		return true;
 	}
 
 	@Override
