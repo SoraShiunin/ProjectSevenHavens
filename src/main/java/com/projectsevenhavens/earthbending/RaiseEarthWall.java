@@ -95,16 +95,22 @@ public class RaiseEarthWall extends EarthAbility {
 		int count = Math.clamp(width, 1, 16);
 		for (int i = 0; i < count; i++) {
 			Block block = location.clone().add(orth.clone().multiply(i - count / 2.0)).getBlock();
-			if (isTransparent(block)) {
+			if (!EarthColumnGuard.canReadRisingCell(this, block)) continue;
+			if (block.isPassable() && isTransparent(block)) {
 				for (int depth = 1; depth < height; depth++) {
-					block = block.getRelative(BlockFace.DOWN);
-					if (isEarthbendable(block) || !isTransparent(block)) break;
+					final Block below = block.getRelative(BlockFace.DOWN);
+					if (!EarthColumnGuard.canReadRisingCell(this, below)) break;
+					block = below;
+					if (EarthColumnGuard.canCaptureRisingSource(this, block) || !block.isPassable() || !isTransparent(block)) break;
 				}
-			} else if (isEarthbendable(block)) {
-				for (int rise = 1; rise < height && isEarthbendable(block.getRelative(BlockFace.UP)); rise++)
-					block = block.getRelative(BlockFace.UP);
+			} else if (EarthColumnGuard.canCaptureRisingSource(this, block)) {
+				for (int rise = 1; rise < height; rise++) {
+					final Block above = block.getRelative(BlockFace.UP);
+					if (!EarthColumnGuard.canCaptureRisingSource(this, above)) break;
+					block = above;
+				}
 			}
-			int depth = getEarthbendableBlocksLength(block, new Vector(0, -1, 0), Math.clamp(height, 1, 16));
+			int depth = EarthColumnGuard.risingDepth(this, block, Math.clamp(height, 1, 16));
 			if (EarthColumnGuard.canShift(this, block, BlockFace.UP, depth)) seeds.add(block);
 		}
 		if (!seeds.isEmpty() && com.projectsevenhavens.ability.util.Stamina.spendCombo(player, "RaiseEarth")) {

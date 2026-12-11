@@ -12,16 +12,36 @@ import com.projectsevenhavens.util.TempBlock;
 final class EarthColumnGuard {
     private EarthColumnGuard() {}
 
+    static boolean canReadRisingCell(EarthAbility ability, Block cell) {
+        return cell.getWorld().equals(ability.getPlayer().getWorld()) && canEdit(ability, cell)
+                && !EarthAbility.isWater(cell.getBlockData());
+    }
+
+    static boolean canCaptureRisingSource(EarthAbility ability, Block cell) {
+        return canReadRisingCell(ability, cell) && ability.isEarthbendable(cell)
+                && (!TempBlock.isTempBlock(cell) || EarthAbility.isBendableEarthTempBlock(cell));
+    }
+
+    static int risingDepth(EarthAbility ability, Block source, int maximum) {
+        int depth = 0;
+        for (Block cell = source; depth < maximum && canCaptureRisingSource(ability, cell);
+                cell = cell.getRelative(BlockFace.DOWN)) depth++;
+        return depth;
+    }
+
     static boolean canShift(EarthAbility ability, Block leadingSource, BlockFace direction, int depth) {
         if (depth <= 0) return false;
         Block destination = leadingSource.getRelative(direction);
-        if (!canEdit(ability, destination) || !destination.isPassable() || TempBlock.isTempBlock(destination)) return false;
-        if (direction == BlockFace.UP && !destination.getType().isAir()
+        final boolean rising = direction == BlockFace.UP;
+        if (!(rising ? canReadRisingCell(ability, destination) : canEdit(ability, destination))
+                || !destination.isPassable() || TempBlock.isTempBlock(destination)) return false;
+        if (rising && !destination.getType().isAir()
                 && !canEdit(ability, destination.getRelative(BlockFace.UP))) return false;
         Block cell = leadingSource;
         for (int i = 0; i < depth; i++, cell = cell.getRelative(direction.getOppositeFace())) {
-            if (!canEdit(ability, cell) || !ability.isEarthbendable(cell)
-                    || TempBlock.isTempBlock(cell) && !EarthAbility.isBendableEarthTempBlock(cell)) return false;
+            if (rising ? !canCaptureRisingSource(ability, cell)
+                    : !canEdit(ability, cell) || !ability.isEarthbendable(cell)
+                            || TempBlock.isTempBlock(cell) && !EarthAbility.isBendableEarthTempBlock(cell)) return false;
         }
         // Native downward movement may shift one plant attached to the top of the original column.
         return direction != BlockFace.DOWN || canEdit(ability, cell);

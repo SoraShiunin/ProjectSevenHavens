@@ -54,7 +54,7 @@ public class RaiseEarth extends EarthAbility {
 
 			this.origin = this.block.getLocation();
 			this.location = this.origin.clone();
-			this.distance = this.getEarthbendableBlocksLength(this.block, this.direction.clone().multiply(-1), this.height);
+			this.distance = EarthColumnGuard.risingDepth(this, this.block, this.height);
 		} catch (final IllegalStateException e) {
 			return;
 		}
@@ -76,7 +76,7 @@ public class RaiseEarth extends EarthAbility {
 		this.location = origin.clone();
 		this.block = this.location.getBlock();
 		this.recalculateAttributes(); // Recalculate attributes to get the correct height
-		this.distance = this.getEarthbendableBlocksLength(this.block, this.direction.clone().multiply(-1), height);
+		this.distance = EarthColumnGuard.risingDepth(this, this.block, this.height);
 
 		if (this.distance != 0 && this.canInstantiate()) {
 			this.loadAffectedBlocks();
@@ -100,7 +100,7 @@ public class RaiseEarth extends EarthAbility {
 		this.location = origin.clone();
 		this.block = this.location.getBlock();
 		this.recalculateAttributes(); // Recalculate attributes to get the correct height
-		this.distance = this.getEarthbendableBlocksLength(this.block, this.direction.clone().multiply(-1), height);
+		this.distance = EarthColumnGuard.risingDepth(this, this.block, this.height);
 
 		if (this.distance != 0 && this.canInstantiate()) {
 			this.loadAffectedBlocks();
@@ -126,7 +126,7 @@ public class RaiseEarth extends EarthAbility {
 	private void loadAffectedBlocks() {
 		this.affectedBlocks.clear();
 		Block thisBlock;
-		for (int i = 0; i <= this.distance; i++) {
+		for (int i = 0; i < this.distance; i++) {
 			thisBlock = this.block.getWorld().getBlockAt(this.location.clone().add(this.direction.clone().multiply(-i)));
 			this.affectedBlocks.put(thisBlock, thisBlock);
 			if (Collapse.blockInAllAffectedBlocks(thisBlock)) {

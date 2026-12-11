@@ -198,6 +198,12 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - Source: SafirosPC maintained avatarwilds-neoforge working-tree base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; src/main/java/com/avatarwilds/bending/AvatarState.java:77–95,182–186,280–303,356–382 SHA-256 e47de1babfd8b28ede91ab509e22c1578c9dd5e1fe6164d7bbb9ba79f466c63d; src/main/resources/data/avatarwilds/ability_catalog.json:38 exact avatarstate PUNCH/no hotbar cancellation, SHA-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c. PSH global PlayerQuit cleanup is already BendingListener.java:1352–1357.
 - Current duration, tuning, permissions, binding behavior and quit cleanup remain local. No build, player test, release, or server change.
 
+## Wave 33: RaiseEarth and wall source capture
+
+- **RaiseEarth and RaiseEarthWall:** capture contiguous dry, loaded, permitted source earth. A valid shorter column can still rise, and upward shifts recheck the terrain without registering unused fringe blocks. Local wall geometry and downward Collapse remain unchanged.
+- Source: SafirosPC maintained AvatarWilds NeoForge working files at base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; src/main/java/com/avatarwilds/bending/EarthColumns.java:119–139,147–169,192–201,220–246 SHA-256 942e1a7cbe27059d3026bd0437382c31e94644e3f37503c6d5644365719f0e18; EarthSource.java:103–107,175–186 SHA-256 1ed3512d807d1764f0adda13a9e75b8347018b4e115a4bc50e0d3972b8764b63; catalog src/main/resources/data/avatarwilds/ability_catalog.json:254 SHA-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c.
+- No build, player test, release, or server change.
+
 ## Pending order
 
 1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.
@@ -343,7 +349,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | Purify | [Purify.java](../src/main/java/com/projectsevenhavens/spirit/ability/water/Purify.java) | `purify` (water/active) | Exact catalog ID; behavior review pending |
 | QuickStrike | [QuickStrike.java](../src/main/java/com/projectsevenhavens/chiblocking/QuickStrike.java) | `quickstrike` (chi/active) | Exact catalog ID; behavior review pending |
 | RadiantCorruption | [RadiantCorruption.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/combo/RadiantCorruption.java) | `radiantcorruption` (lightspirit/combo) | Exact catalog ID; behavior review pending |
-| RaiseEarth | [RaiseEarth.java](../src/main/java/com/projectsevenhavens/earthbending/RaiseEarth.java), [RaiseEarthWall.java](../src/main/java/com/projectsevenhavens/earthbending/RaiseEarthWall.java) | `raiseearth` (earth/active) | Exact catalog ID; behavior review pending |
+| RaiseEarth | [RaiseEarth.java](../src/main/java/com/projectsevenhavens/earthbending/RaiseEarth.java), [RaiseEarthWall.java](../src/main/java/com/projectsevenhavens/earthbending/RaiseEarthWall.java) | `raiseearth` (earth/active) | Adapted contiguous dry source and upward checks; local wall shape retained (Wave 33) |
 | RapidPunch | [RapidPunch.java](../src/main/java/com/projectsevenhavens/chiblocking/RapidPunch.java) | `rapidpunch` (chi/active) | Adapted sequence ownership; configured hit timing retained (Wave 13) |
 | Rejuvenate | [Rejuvenate.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/combo/Rejuvenate.java) | `rejuvenate` (lightspirit/combo) | Exact catalog ID; behavior review pending |
 | Safeguard | [Safeguard.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/Safeguard.java) | `safeguard` (lightspirit/active) | Exact catalog ID; behavior review pending |
