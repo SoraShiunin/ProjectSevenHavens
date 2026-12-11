@@ -6,6 +6,7 @@ import java.util.List;
 
 import com.projectsevenhavens.attribute.markers.DayNightFactor;
 import org.bukkit.Location;
+import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Player;
 import org.bukkit.scheduler.BukkitRunnable;
@@ -22,6 +23,8 @@ public class FireBurst extends FireAbility {
 
 	@Attribute("Charged")
 	private boolean charged;
+	private boolean chargeResolved;
+	private World castWorld;
 	@Attribute(Attribute.DAMAGE) @DayNightFactor
 	private double damage;
 	@Attribute(Attribute.CHARGE_DURATION) @DayNightFactor(invert = true)
@@ -48,27 +51,71 @@ public class FireBurst extends FireAbility {
 		this.particlesPercentage = getConfig().getDouble("Abilities.Fire.FireBurst.ParticlesPercentage");
 		this.blasts = new ArrayList<>();
 
-		if (!this.bPlayer.canBend(this) || hasAbility(player, FireBurst.class)) {
+		if (this.bPlayer == null || !this.bPlayer.canBend(this) || hasAbility(player, FireBurst.class)) {
 			return;
 		}
 
+		this.castWorld = player.getWorld();
 		this.start(false);
 	}
 
 	public static void coneBurst(final Player player) {
+		if (!player.isSneaking()) return;
 		final FireBurst burst = getAbility(player, FireBurst.class);
-		if (burst != null && burst.charged) {
-			burst.coneBurst();
+		if (burst != null) burst.resolveCharge(true);
+	}
+
+	public static void releaseCharge(final Player player) {
+		final FireBurst burst = getAbility(player, FireBurst.class);
+		if (burst != null) burst.resolveCharge(false);
+	}
+
+	private boolean ownsCharge() {
+		return isStarted() && !isRemoved() && !chargeResolved && player.isOnline() && !player.isDead()
+				&& player.getWorld() == castWorld && getName().equalsIgnoreCase(bPlayer.getBoundAbilityName())
+				&& bPlayer.canBendIgnoreCooldowns(this) && !isRemoved();
+	}
+
+	private boolean chargeReady() {
+		// The existing millisecond setting is still a strict boundary, evaluated in game ticks.
+		if (!charged && getRunningTicks() > Math.max(0, chargeTime) / 50) charged = true;
+		return charged;
+	}
+
+	private void resolveCharge(final boolean cone) {
+		if (chargeResolved || isRemoved()) return;
+		if (!ownsCharge()) {
+			chargeResolved = true;
+			remove();
+			return;
 		}
+		if (!chargeReady()) {
+			if (!cone) {
+				chargeResolved = true;
+				remove();
+			}
+			return;
+		}
+		chargeResolved = true; // Claim the input before spending or invoking child ability callbacks.
+		launch(cone);
 	}
 
-	private void coneBurst() {
-		launch(true);
+	private boolean loadedPoint(final Location point) {
+		final World world = point.getWorld();
+		return world != null && world == castWorld && world == player.getWorld()
+				&& point.getBlockY() >= world.getMinHeight() && point.getBlockY() < world.getMaxHeight()
+				&& world.isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4);
 	}
 
-	private void launch(boolean cone) {
-		Location eye = player.getEyeLocation();
-		if (eye.getBlock().isLiquid() || GeneralMethods.isRegionProtectedFromBuild(this, eye) || !Stamina.spend(this, false)) {
+	private void launch(final boolean cone) {
+		final Location eye = player.getEyeLocation();
+		if (!loadedPoint(eye) || GeneralMethods.isRegionProtectedFromBuild(this, eye) || isRemoved() || !loadedPoint(eye)) {
+			remove();
+			return;
+		}
+		final Block cell = eye.getBlock();
+		if (cell.isLiquid() || cell.getBlockData() instanceof org.bukkit.block.data.Waterlogged wet && wet.isWaterlogged()
+				|| !Stamina.spend(this, false) || isRemoved() || !loadedPoint(eye)) {
 			remove();
 			return;
 		}
@@ -120,32 +167,23 @@ public class FireBurst extends FireAbility {
 
 	@Override
 	public void progress() {
-		if (!this.bPlayer.canBendIgnoreCooldowns(this)) {
-			this.remove();
+		if (chargeResolved) return;
+		// Only the accepted release event launches a sphere; an unobserved posture change cancels the charge.
+		if (!ownsCharge() || !player.isSneaking()) {
+			chargeResolved = true;
+			remove();
 			return;
 		}
-
-		if (System.currentTimeMillis() > this.getStartTime() + this.chargeTime && !this.charged) {
-			this.charged = true;
-		}
-
-		if (!this.player.isSneaking()) {
-			if (this.charged) {
-				this.sphereBurst();
-			} else {
-				this.remove();
-			}
-		} else if (this.charged) {
+		if (chargeReady()) {
 			final Location location = this.player.getEyeLocation();
 			location.add(location.getDirection());
-			playFirebendingParticles(location, 1, .01, .01, .01);
-			emitFirebendingLight(location);
+			if (loadedPoint(location)) {
+				playFirebendingParticles(location, 1, .01, .01, .01);
+				emitFirebendingLight(location);
+			}
 		}
 	}
 
-	private void sphereBurst() {
-		launch(false);
-	}
 	@Override
 	public String getName() {
 		return "FireBurst";

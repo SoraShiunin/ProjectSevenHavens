@@ -1523,6 +1523,7 @@ public class BendingListener implements Listener {
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onChargedFireBlastRelease(final PlayerToggleSneakEvent event) {
         if (!event.isSneaking()) FireBlastCharged.release(event.getPlayer());
+        if (!event.isSneaking()) FireBurst.releaseCharge(event.getPlayer());
         if (!event.isSneaking()) Lightning.release(event.getPlayer());
         if (!event.isSneaking()) Suffocate.remove(event.getPlayer());
     }

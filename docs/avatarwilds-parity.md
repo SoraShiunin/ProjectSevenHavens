@@ -445,7 +445,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | FerroControl | [FerroControl.java](../src/main/java/com/projectsevenhavens/earthbending/passive/FerroControl.java) | `ferrocontrol` (metal/passive) | Adapted loaded aim and verified two-half iron-door update; existing trapdoor and tuning retained (Wave 40) |
 | FireBlast | [FireBlast.java](../src/main/java/com/projectsevenhavens/firebending/FireBlast.java), [FireBlastCharged.java](../src/main/java/com/projectsevenhavens/firebending/FireBlastCharged.java) | `fireblast` (fire/active) | Adapted ordinary terrain/push and charged slot/timing; explosion still local (Waves 20–21) |
 | FireBreath | [FireBreath.java](../src/main/java/com/projectsevenhavens/firebending/FireBreath.java) | `firebreath` (fire/active) | Exact catalog ID; origin world and loaded swept contact adapted; local binding, melt scope and hit tuning retained (Wave 52) |
-| FireBurst | [FireBurst.java](../src/main/java/com/projectsevenhavens/firebending/FireBurst.java) | `fireburst` (fire/active) | Exact catalog ID; behavior review pending |
+| FireBurst | [FireBurst.java](../src/main/java/com/projectsevenhavens/firebending/FireBurst.java) | `fireburst` (fire/active) | Source-adapted held charge ownership, tick timing and released input (Wave 69); independent ray lifecycle parity pending |
 | FireJet | [FireJet.java](../src/main/java/com/projectsevenhavens/firebending/FireJet.java) | `firejet` (fire/active) | Adapted flight/boost clocks and upkeep; local taper/cancel retained (Wave 16) |
 | FireKick | [FireKick.java](../src/main/java/com/projectsevenhavens/firebending/combo/FireKick.java) | `firekick` (fire/combo) | Adapted pending charged FireBlast hand-off and activation checks; ribbon and recipe retained (Wave 47) |
 | FireManipulation | [FireManipulation.java](../src/main/java/com/projectsevenhavens/firebending/FireManipulation.java) | `firemanipulation` (fire/active) | Exact catalog ID; behavior review pending |
@@ -603,3 +603,9 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - [object Object]
 - Preserve the accepted original target and apply cooldown on release even after a miss.
 - Retains existing QuickStrike input/vanilla-hit replacement, stamina activation, damage, chance, duration, permissions, range, cooldown setting and existing PSH health+absorption hit confirmation. Maintained cast accounting, NPC gesture/disguise contact and shared event damage confirmation are not ported. No tests/builds/releases/server or remote writes.
+
+### Wave 69: FireBurst charge input and launch
+
+- [object Object]
+- Use the accepted release for sphere and a held charged punch for cone. Tie launch to original-world loaded dry terrain.
+- Preserves existing PSH selected bind, charge units/settings, stamina/cooldown, cone/sphere angles, child FireBlast mechanics and particle timing. Does not port native detached ray registry, shared contacts, heat/fire ownership, or global active cap. Source-only: no tests/builds/releases/server/remote writes.
