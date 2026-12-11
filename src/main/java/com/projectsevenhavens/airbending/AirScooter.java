@@ -4,6 +4,7 @@ import java.util.ArrayList;
 
 import org.bukkit.Difficulty;
 import org.bukkit.Location;
+import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.entity.EntityType;
@@ -33,6 +34,8 @@ public class AirScooter extends AirAbility {
 	private double maxHeightFromGround;
 	private Block floorblock;
 	private int rideTicks;
+	private World ridingWorld;
+	private boolean closing;
 	private ArrayList<Double> angles;
 	private Slime slime;
 	private Boolean useslime;
@@ -42,13 +45,13 @@ public class AirScooter extends AirAbility {
 	public AirScooter(final Player player) {
 		super(player);
 
-		if (check(player)) {
+		if (check(player) || player.isOnGround() || !player.isSprinting()) {
 			return;
-		} else if (player.isOnGround() || !player.isSprinting() || GeneralMethods.isSolid(player.getEyeLocation().getBlock()) || ElementalAbility.isWater(player.getEyeLocation().getBlock())) {
-			return;
-		} else if (GeneralMethods.isSolid(player.getLocation().add(0, -.5, 0).getBlock())) {
-			return;
-		} else if (this.bPlayer.isOnCooldown(this)) {
+		}
+		final Block eye = loadedBlock(player.getEyeLocation());
+		final Block below = loadedBlock(player.getLocation().add(0, -.5, 0));
+		if (eye == null || below == null || supportsScooter(eye) || GeneralMethods.isSolid(below)
+				|| this.bPlayer.isOnCooldown(this)) {
 			return;
 		}
 
@@ -62,9 +65,14 @@ public class AirScooter extends AirAbility {
 		this.getFloor();
 		if (this.floorblock == null || !this.bPlayer.canBend(this)) return;
 		this.angles = new ArrayList<>();
+		this.ridingWorld = player.getWorld();
 
 		this.start();
 		if (!isStarted()) return;
+		if (!this.ridingWorld.equals(player.getWorld())) {
+			this.remove();
+			return;
+		}
 		this.flightHandler.createInstance(player, this.getName());
 		player.setAllowFlight(true);
 		player.setFlying(true);
@@ -100,11 +108,22 @@ public class AirScooter extends AirAbility {
 	 * @return false If player doesn't have an instance
 	 */
 	public static boolean check(final Player player) {
-		if (hasAbility(player, AirScooter.class)) {
-			getAbility(player, AirScooter.class).remove();
-			return true;
-		}
-		return false;
+		final AirScooter ride = getAbility(player, AirScooter.class);
+		if (ride == null) return false;
+		ride.remove();
+		return true;
+	}
+
+	private static Block loadedBlock(final Location location) {
+		final World world = location.getWorld();
+		final int y = location.getBlockY();
+		if (y < world.getMinHeight() || y >= world.getMaxHeight()
+				|| !world.isChunkLoaded(location.getBlockX() >> 4, location.getBlockZ() >> 4)) return null;
+		return location.getBlock();
+	}
+
+	private static boolean supportsScooter(final Block block) {
+		return GeneralMethods.isSolid(block) || ElementalAbility.isWater(block);
 	}
 
 	/*
@@ -120,7 +139,7 @@ public class AirScooter extends AirAbility {
 		for (int i = 0; i <= Math.clamp(this.maxHeightFromGround, 0, 32) && y - i >= world.getMinHeight(); i++) {
 			if (y - i >= world.getMaxHeight()) continue;
 			final Block block = world.getBlockAt(x, y - i, z);
-			if (GeneralMethods.isSolid(block) || ElementalAbility.isWater(block)) {
+			if (supportsScooter(block)) {
 				this.floorblock = block;
 				return;
 			}
@@ -129,11 +148,9 @@ public class AirScooter extends AirAbility {
 
 	@Override
 	public void progress() {
-		if (!this.bPlayer.canBendIgnoreBindsCooldowns(this)) {
-			this.remove();
-			return;
-		} else if (this.duration > 0 && getRunningTicks() > this.duration / 50) {
-			this.bPlayer.addCooldown(this);
+		if (!this.ridingWorld.equals(this.player.getWorld()) || this.player.isSneaking()
+				|| !this.bPlayer.canBendIgnoreBindsCooldowns(this)
+				|| (this.duration > 0 && getRunningTicks() > this.duration / 50)) {
 			this.remove();
 			return;
 		}
@@ -144,14 +161,7 @@ public class AirScooter extends AirAbility {
 			return;
 		}
 
-		if (this.player.isSneaking()) {
-			this.bPlayer.addCooldown(this);
-			this.remove();
-			return;
-		}
-
 		if (this.useslime && (this.slime == null || !this.slime.getPassengers().contains(this.player))) {
-			this.bPlayer.addCooldown(this);
 			this.remove();
 			return;
 		}
@@ -230,6 +240,8 @@ public class AirScooter extends AirAbility {
 	 */
 	@Override
 	public void remove() {
+		if (this.closing) return;
+		this.closing = true;
 		if (!isStarted()) { super.remove(); return; }
 		super.remove();
 		if (this.slime != null) {

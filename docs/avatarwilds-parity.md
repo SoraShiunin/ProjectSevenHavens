@@ -132,6 +132,12 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - Existing millisecond settings, punch fireblast, charge cue, projectile throttle, damage/terrain/knockback, explosions and collision rules are unchanged. The maintenance reference's separate source/session registry and its 1,200-tick default preparation limit are not part of this increment.
 - Source: maintained AvatarWilds `FireBlast.java:67–95, 162–176, 189–200` (SHA-256 `a2ca98e4a9f8606ed7299260ff272a2c99f7e8cb23dfe79808458602319c59a9`) and `BendingBinds.java:261`. No build, player test, release, or server change.
 
+## Wave 22: AirScooter mount terrain and immediate dismount
+
+- **AirScooter:** require loaded mount cells and release the ride immediately on accepted Sneak down or world change. Dismount applies one cooldown; optional seating and the underlying ground and protection checks remain.
+- Source: maintained AvatarWilds `AirScooter.java:57–79, 121–147, 218–245` (SHA-256 `9e183410845341ed6b95089559629c4d8589ce0522c0ab02728365a32987401b`); `BendingBinds.java:26–35` (SHA-256 `ef7cc802453b527726c151184886a9d0b90d7dab083413b10595757c8688351d`); `BendingMotion.java:16–18, 26–29, 53–67` (SHA-256 `35b3c5809599c86e6b63005a99bd72889482f9a720ecb58a753f6648e0328d20`).
+- Existing AirScooter only. Attached AirWheel isn't registered in PSH; no new move, preserving sitting Slime/PSH config. No extra fall immunity, no control/resource/region changes; quit cleanup already exists and running fall-distance reset remains. No builds/tests/live/source-host writes.
+
 ## Pending order
 
 1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.
@@ -153,7 +159,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | AirBreath | [AirBreath.java](../src/main/java/com/projectsevenhavens/airbending/AirBreath.java) | `airbreath` (air/active) | Exact catalog ID; behavior review pending |
 | AirBurst | [AirBurst.java](../src/main/java/com/projectsevenhavens/airbending/AirBurst.java) | `airburst` (air/active) | Exact catalog ID; behavior review pending |
 | AirSaturation | [AirSaturation.java](../src/main/java/com/projectsevenhavens/airbending/passive/AirSaturation.java) | `airsaturation` (air/passive) | Matched event-time gate and stock multiplier |
-| AirScooter | [AirScooter.java](../src/main/java/com/projectsevenhavens/airbending/AirScooter.java) | `airscooter` (air/active) | Exact catalog ID; behavior review pending |
+| AirScooter | [AirScooter.java](../src/main/java/com/projectsevenhavens/airbending/AirScooter.java) | `airscooter` (air/active) | Adapted loaded mount and immediate dismount; optional seating remains local (Wave 22) |
 | AirShield | [AirShield.java](../src/main/java/com/projectsevenhavens/airbending/AirShield.java) | `airshield` (air/active) | Exact catalog ID; behavior review pending |
 | AirSpout | [AirSpout.java](../src/main/java/com/projectsevenhavens/airbending/AirSpout.java) | `airspout` (air/active) | Exact catalog ID; behavior review pending |
 | AirStream | [AirStream.java](../src/main/java/com/projectsevenhavens/airbending/combo/AirStream.java) | `airstream` (air/combo) | Exact catalog ID; behavior review pending |
