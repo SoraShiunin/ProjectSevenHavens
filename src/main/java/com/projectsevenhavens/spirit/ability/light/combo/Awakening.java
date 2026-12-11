@@ -136,9 +136,13 @@ public class Awakening extends LightAbility implements ComboAbility {
         }
     }
 
+    private static boolean loaded(Block block) {
+        return block.getWorld().isChunkLoaded(block.getX() >> 4, block.getZ() >> 4)
+                && block.getY() >= block.getWorld().getMinHeight() && block.getY() < block.getWorld().getMaxHeight();
+    }
+
     private boolean plantAllowed(Block block) {
-        if (!block.getWorld().isChunkLoaded(block.getX() >> 4, block.getZ() >> 4)
-                || block.getY() < block.getWorld().getMinHeight() || block.getY() >= block.getWorld().getMaxHeight()) return false;
+        if (!loaded(block)) return false;
         Location center = block.getLocation().add(.5, .5, .5);
         if (TempBlock.isTempBlock(block) || GeneralMethods.isRegionProtectedFromBuild(this, center)) return false;
         Location eye = origin.clone().add(0, 1.6, 0);
@@ -181,8 +185,14 @@ public class Awakening extends LightAbility implements ComboAbility {
         Location at = summonPosition(origin, radius, attempt);
         Location start = origin.clone().add(0, 1, 0);
         Vector delta = at.toVector().subtract(start.toVector());
-        if (!at.getBlock().isPassable() || at.getBlock().isLiquid() || GeneralMethods.isRegionProtectedFromBuild(this, at)
-                || at.getWorld().rayTraceBlocks(start, delta, delta.length(), org.bukkit.FluidCollisionMode.NEVER, true) != null) return;
+        Block foot = at.getBlock();
+        Block head = at.clone().add(0, .6, 0).getBlock();
+        if (!loaded(start.getBlock()) || !loaded(foot) || !loaded(head)
+                || !foot.isPassable() || foot.isLiquid() || !head.isPassable() || head.isLiquid()
+                || GeneralMethods.isRegionProtectedFromBuild(this, at)
+                || GeneralMethods.isRegionProtectedFromBuild(this, at.clone().add(0, .6, 0))
+                || (delta.lengthSquared() > 1e-8 && at.getWorld().rayTraceBlocks(start, delta, delta.length(),
+                        org.bukkit.FluidCollisionMode.NEVER, true) != null)) return;
         var type = SPIRIT_FORMS[attempt % SPIRIT_FORMS.length].getEntityClass().asSubclass(org.bukkit.entity.Mob.class);
         var spirit = at.getWorld().spawn(at, type, mob -> {
             mob.setAI(false);
@@ -228,9 +238,11 @@ public class Awakening extends LightAbility implements ComboAbility {
         if (GeneralMethods.isRegionProtectedFromBuild(this, at)) return false;
         double best = radius * radius;
         Vector aim = null;
+        int checked = 0;
         for (Entity entity : at.getWorld().getNearbyEntities(at, radius, radius, radius)) {
             if (!(entity instanceof LivingEntity living) || !dark(living)
                     || !Methods.canTargetOpponent(player, living, this)) continue;
+            if (++checked > 64) break;
             Location position = center(living);
             Vector delta = position.toVector().subtract(at.toVector());
             double distance = delta.lengthSquared();
