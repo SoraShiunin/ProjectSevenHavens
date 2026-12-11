@@ -48,8 +48,8 @@ public class Collapse extends EarthAbility {
 
 		this.origin = this.block.getLocation();
 		this.location = this.origin.clone();
-		this.distance = this.getEarthbendableBlocksLength(this.block, this.direction.clone().multiply(-1), this.height);
-		if (EarthColumnGuard.canShift(this, this.block, org.bukkit.block.BlockFace.DOWN, this.distance)) {
+		this.distance = EarthColumnGuard.collapseDepth(this, this.block, Math.clamp(this.height, 0, 16));
+		if (EarthColumnGuard.canCollapse(this, this.block, this.distance)) {
 			this.loadAffectedBlocks();
 			this.start();
 			if (isStarted() && !isRemoved()) this.bPlayer.addCooldown("CollapsePillar", this.cooldown);
@@ -70,8 +70,8 @@ public class Collapse extends EarthAbility {
 		this.player = player;
 		this.block = origin.getBlock();
 		this.location = origin.clone();
-		this.distance = this.getEarthbendableBlocksLength(this.block, this.direction.clone().multiply(-1), this.height);
-		if (EarthColumnGuard.canShift(this, this.block, org.bukkit.block.BlockFace.DOWN, this.distance)) {
+		this.distance = EarthColumnGuard.collapseDepth(this, this.block, Math.clamp(this.height, 0, 16));
+		if (EarthColumnGuard.canCollapse(this, this.block, this.distance)) {
 			this.loadAffectedBlocks();
 			this.start(chargeActivation);
 			this.time = System.currentTimeMillis() - (long) (1000.0 / this.speed);
@@ -93,7 +93,7 @@ public class Collapse extends EarthAbility {
 		this.affectedBlocks.clear();
 		Block thisBlock;
 
-		for (int i = 0; i <= this.distance; i++) {
+		for (int i = 0; i < this.distance; i++) {
 			thisBlock = this.block.getWorld().getBlockAt(this.location.clone().add(this.direction.clone().multiply(-i)));
 			this.affectedBlocks.put(thisBlock, thisBlock);
 			if (RaiseEarth.blockInAllAffectedBlocks(thisBlock)) {
@@ -130,8 +130,7 @@ public class Collapse extends EarthAbility {
 
 	private boolean tryToMoveEarth() {
 		final Block block = this.location.getBlock();
-		if (!EarthColumnGuard.canShift(this, block, org.bukkit.block.BlockFace.DOWN, this.distance)
-				|| !EarthColumnGuard.occupants(block.getRelative(org.bukkit.block.BlockFace.DOWN)).isEmpty()
+		if (!EarthColumnGuard.canCollapse(this, block, this.distance)
 				|| !this.moveEarth(block, this.direction, this.distance, false)) return false;
 		this.location.add(this.direction);
 		this.loadAffectedBlocks();

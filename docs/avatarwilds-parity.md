@@ -258,6 +258,12 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - Source: SafirosPC maintained AvatarWilds NeoForge working files at base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; src/main/java/com/avatarwilds/bending/OctopusForm.java:89–101,166–184,372–407 SHA-256 41ab5be36ff395516bff761ae16af87af3a41d8570e524b53672f31887c058a2; exact catalog row 226 SHA-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c.
 - No builds, tests, release or server changes.
 
+## Wave 43: Collapse captured dry terrain only
+
+- **Collapse pillar and wall:** capture bounds now follow contiguous dry, loaded and permitted source mass. Occupied downward destinations are rejected before committing a blocked cast. The affected window covers the actual column rather than its fringe. Existing gestures, config keys and reversal remain.
+- Source: SafirosPC maintained AvatarWilds NeoForge working files at base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; src/main/java/com/avatarwilds/bending/EarthColumns.java:119–139,171–200,220–261,335–358 SHA-256 942e1a7cbe27059d3026bd0437382c31e94644e3f37503c6d5644365719f0e18; exact catalog row 61 SHA-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c.
+- No builds, tests, release or server changes.
+
 ## Pending order
 
 1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.
@@ -299,7 +305,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | Catapult | [Catapult.java](../src/main/java/com/projectsevenhavens/earthbending/Catapult.java) | `catapult` (earth/active) | Exact catalog ID; behavior review pending |
 | ChiAgility | [ChiAgility.java](../src/main/java/com/projectsevenhavens/chiblocking/passive/ChiAgility.java) | — | PSH-only; explicitly retired in maintained AvatarWilds (Wave 13) |
 | ChiSaturation | [ChiSaturation.java](../src/main/java/com/projectsevenhavens/chiblocking/passive/ChiSaturation.java) | — | PSH-only; explicitly retired in maintained AvatarWilds (Wave 13) |
-| Collapse | [Collapse.java](../src/main/java/com/projectsevenhavens/earthbending/Collapse.java), [CollapseWall.java](../src/main/java/com/projectsevenhavens/earthbending/CollapseWall.java) | `collapse` (earth/active) | Exact catalog ID; behavior review pending |
+| Collapse | [Collapse.java](../src/main/java/com/projectsevenhavens/earthbending/Collapse.java), [CollapseWall.java](../src/main/java/com/projectsevenhavens/earthbending/CollapseWall.java) | `collapse` (earth/active) | Adapted bounded dry pillar and wall capture, occupied drop guard and affected mass; local motion/reversal retained (Wave 43) |
 | Combustion | [Combustion.java](../src/main/java/com/projectsevenhavens/firebending/combustion/Combustion.java) | `combustion` (combustion/active) | Initial behavior patch; further parity review |
 | Corrupt | [Corrupt.java](../src/main/java/com/projectsevenhavens/spirit/ability/water/Corrupt.java) | `corrupt` (water/active) | Exact catalog ID; behavior review pending |
 | Corruption | [Corruption.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/Corruption.java) | `corruption` (darkspirit/active) | Exact catalog ID; behavior review pending |

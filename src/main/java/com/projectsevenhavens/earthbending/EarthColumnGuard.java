@@ -13,13 +13,11 @@ final class EarthColumnGuard {
     private EarthColumnGuard() {}
 
     static boolean canReadRisingCell(EarthAbility ability, Block cell) {
-        return cell.getWorld().equals(ability.getPlayer().getWorld()) && canEdit(ability, cell)
-                && !EarthAbility.isWater(cell.getBlockData());
+        return canReadDryCell(ability, cell);
     }
 
     static boolean canCaptureRisingSource(EarthAbility ability, Block cell) {
-        return canReadRisingCell(ability, cell) && ability.isEarthbendable(cell)
-                && (!TempBlock.isTempBlock(cell) || EarthAbility.isBendableEarthTempBlock(cell));
+        return canCaptureDrySource(ability, cell);
     }
 
     static int risingDepth(EarthAbility ability, Block source, int maximum) {
@@ -29,19 +27,39 @@ final class EarthColumnGuard {
         return depth;
     }
 
+    static boolean canCaptureDrySource(EarthAbility ability, Block cell) {
+        return canReadDryCell(ability, cell) && ability.isEarthbendable(cell)
+                && (!TempBlock.isTempBlock(cell) || EarthAbility.isBendableEarthTempBlock(cell));
+    }
+
+    private static boolean canReadDryCell(EarthAbility ability, Block cell) {
+        return cell.getWorld().equals(ability.getPlayer().getWorld()) && canEdit(ability, cell)
+                && !EarthAbility.isWater(cell.getBlockData());
+    }
+
+    static int collapseDepth(EarthAbility ability, Block source, int maximum) {
+        int depth = 0;
+        for (Block cell = source; depth < maximum && canCaptureDrySource(ability, cell);
+                cell = cell.getRelative(BlockFace.UP)) depth++;
+        return depth;
+    }
+
+    static boolean canCollapse(EarthAbility ability, Block source, int depth) {
+        return canShift(ability, source, BlockFace.DOWN, depth)
+                && occupants(source.getRelative(BlockFace.DOWN)).isEmpty();
+    }
+
     static boolean canShift(EarthAbility ability, Block leadingSource, BlockFace direction, int depth) {
         if (depth <= 0) return false;
         Block destination = leadingSource.getRelative(direction);
         final boolean rising = direction == BlockFace.UP;
-        if (!(rising ? canReadRisingCell(ability, destination) : canEdit(ability, destination))
+        if (!canReadDryCell(ability, destination)
                 || !destination.isPassable() || TempBlock.isTempBlock(destination)) return false;
         if (rising && !destination.getType().isAir()
                 && !canEdit(ability, destination.getRelative(BlockFace.UP))) return false;
         Block cell = leadingSource;
         for (int i = 0; i < depth; i++, cell = cell.getRelative(direction.getOppositeFace())) {
-            if (rising ? !canCaptureRisingSource(ability, cell)
-                    : !canEdit(ability, cell) || !ability.isEarthbendable(cell)
-                            || TempBlock.isTempBlock(cell) && !EarthAbility.isBendableEarthTempBlock(cell)) return false;
+            if (!canCaptureDrySource(ability, cell)) return false;
         }
         // Native downward movement may shift one plant attached to the top of the original column.
         return direction != BlockFace.DOWN || canEdit(ability, cell);

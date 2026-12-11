@@ -9,7 +9,6 @@ import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.entity.Player;
 
-import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.EarthAbility;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.util.BlockSource;
@@ -52,20 +51,25 @@ public class CollapseWall extends EarthAbility {
 			this.location = sblock.getLocation();
 		}
 
+		Block source = this.location.getBlock();
+		if (!EarthColumnGuard.canCaptureDrySource(this, source)) return;
+
 		int extent = (int) Math.clamp(Math.ceil(radius), 1, 8);
-		int columnHeight = Math.clamp(getConfig().getInt("Abilities.Earth.Collapse.Column.Height"), 1, 16);
+		int columnHeight = Math.clamp(getConfig().getInt("Abilities.Earth.Collapse.Column.Height"), 0, 16);
 		for (int x = -extent; x <= extent && baseBlocks.size() < 128; x++) {
 			for (int y = 0; y <= extent && baseBlocks.size() < 128; y++) {
 				for (int z = -extent; z <= extent && baseBlocks.size() < 128; z++) {
 					if (x * x + y * y + z * z > radius * radius) continue;
-					Block block = location.getBlock().getRelative(x, y, z);
-					if (isEarthbendable(block) && !blocks.containsKey(block)) getAffectedBlocks(block);
+					Block block = source.getRelative(x, y, z);
+					if (!blocks.containsKey(block) && EarthColumnGuard.canCaptureDrySource(this, block)) {
+						getAffectedBlocks(block);
+					}
 				}
 			}
 		}
 
-		baseBlocks.keySet().removeIf(base -> !EarthColumnGuard.canShift(this, base, BlockFace.DOWN,
-				getEarthbendableBlocksLength(base, new org.bukkit.util.Vector(0, 1, 0), columnHeight)));
+		baseBlocks.keySet().removeIf(base -> !EarthColumnGuard.canCollapse(this, base,
+				EarthColumnGuard.collapseDepth(this, base, columnHeight)));
 		if (!this.baseBlocks.isEmpty()) {
 			if (!com.projectsevenhavens.ability.util.Stamina.spendCombo(player, "Collapse")) return;
 			this.bPlayer.addCooldown("CollapseWall", this.cooldown);
@@ -81,9 +85,9 @@ public class CollapseWall extends EarthAbility {
 		final ArrayList<Block> bendableBlocks = new ArrayList<Block>();
 		bendableBlocks.add(block);
 
-		for (int i = 1; i <= this.height; i++) {
+		for (int i = 1; i <= Math.min(this.height, 8); i++) {
 			final Block blocki = block.getRelative(BlockFace.DOWN, i);
-			if (this.isEarthbendable(blocki)) {
+			if (EarthColumnGuard.canCaptureDrySource(this, blocki)) {
 				baseBlock = blocki;
 				bendableBlocks.add(blocki);
 				tall++;
