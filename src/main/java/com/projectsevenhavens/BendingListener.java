@@ -2040,6 +2040,7 @@ public class BendingListener implements Listener {
 		if (event.isMultiAbility()) {
 			Bukkit.getScheduler().runTaskLater(plugin, () -> BendingBoardManager.updateAllSlots(player), 1L);
 		} else {
+			TetherAbility.originalBindingChanged(player, event.getSlot(), event.isBinding() ? event.getAbility() : null);
 			BendingBoardManager.updateBoard(player, event.isBinding() ? event.getAbility() : "", false, event.getSlot());
 		}
 	}

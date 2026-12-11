@@ -5,6 +5,7 @@ import org.bukkit.*;
 import org.bukkit.entity.*;
 import org.bukkit.potion.*;
 import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.ability.util.MultiAbilityManager;
 import com.projectsevenhavens.ability.util.Stamina;
 import org.bukkit.util.Transformation;
 import org.bukkit.util.Vector;
@@ -54,6 +55,10 @@ public abstract class TetherAbility extends SpiritAbility {
         chargeMillis = Math.clamp(SpiritModule.getConfig().getLong(path + "ChargeTime", 1500), 50, 10000);
         range = Double.isFinite(configured) ? Math.max(1, Math.min(64, configured)) : 16;
         TetherAbility old = ACTIVE.get(key());
+        if (old != null && !old.hasOriginalBinding()) {
+            old.remove();
+            old = null;
+        }
         if (old != null && (!old.charged || old.cleaned || getCurrentTick() < old.retargetUntil)) return;
         if (old != null && (isAreaTether() || (old.castWorld == castWorld && old.retargets >= MAX_RETARGETS))) {
             old.remove();
@@ -98,19 +103,38 @@ public abstract class TetherAbility extends SpiritAbility {
     protected boolean isAreaTether() { return false; }
     protected boolean sharesEffects() { return true; }
     protected boolean sharesHealth() { return false; }
+    private boolean hasOriginalBinding() {
+        var saved = MultiAbilityManager.playerAbilities.get(player);
+        var binds = saved != null ? saved : bPlayer.getAbilities();
+        return getName().equalsIgnoreCase(binds.get(preparationSlot + 1));
+    }
+
+    private boolean isChargedAndBound() {
+        return charged && !cleaned && hasOriginalBinding();
+    }
+
     public static void preparationSlotChanged(Player owner, int selectedSlot) {
+        removeOwnedIf(owner, tether -> !tether.charged && tether.preparationSlot != selectedSlot);
+    }
+
+    public static void originalBindingChanged(Player owner, int editedSlot, String replacement) {
+        removeOwnedIf(owner, tether -> tether.preparationSlot + 1 == editedSlot
+                && !tether.getName().equalsIgnoreCase(replacement));
+    }
+
+    private static void removeOwnedIf(Player owner, java.util.function.Predicate<TetherAbility> shouldRemove) {
         final UUID ownerId = owner.getUniqueId();
         ACTIVE.entrySet().stream()
                 .filter(entry -> entry.getKey().owner().equals(ownerId))
                 .map(Map.Entry::getValue)
-                .filter(tether -> !tether.charged && tether.preparationSlot != selectedSlot)
+                .filter(shouldRemove)
                 .toList().forEach(TetherAbility::remove);
     }
 
     public static boolean hasChargedTether(String name, Player recipient) {
         if (recipient == null || !recipient.isOnline() || recipient.isDead() || recipient.hasMetadata("NPC")) return false;
         for (TetherAbility tether : ACTIVE.values()) {
-            if (!name.equals(tether.getName()) || !tether.charged || tether.cleaned
+            if (!name.equals(tether.getName()) || !tether.isChargedAndBound()
                     || !tether.player.isOnline() || tether.player.isDead() || tether.player.hasMetadata("NPC")
                     || !tether.bPlayer.canBendIgnoreBindsCooldowns(tether)
                     || GeneralMethods.isRegionProtectedFromBuild(tether, tether.player.getLocation())
@@ -124,7 +148,7 @@ public abstract class TetherAbility extends SpiritAbility {
     public static Set<UUID> connectedPlayers(String name) {
         Set<UUID> result = new HashSet<>();
         for (TetherAbility tether : ACTIVE.values()) {
-            if (!name.equals(tether.getName()) || !tether.charged || tether.cleaned || !tether.player.isOnline()
+            if (!name.equals(tether.getName()) || !tether.isChargedAndBound() || !tether.player.isOnline()
                     || tether.player.isDead() || !tether.bPlayer.canBendIgnoreBindsCooldowns(tether)
                     || GeneralMethods.isRegionProtectedFromBuild(tether, tether.player.getLocation())) continue;
             for (Link link : tether.links) if (link.target instanceof Player target
@@ -144,7 +168,7 @@ public abstract class TetherAbility extends SpiritAbility {
     public static Set<Player> chargedSpiritOwners() {
         Set<Player> owners = new HashSet<>();
         for (TetherAbility tether : ACTIVE.values())
-            if (tether.charged && !tether.cleaned && "SpiritTether".equals(tether.getName())
+            if (tether.isChargedAndBound() && "SpiritTether".equals(tether.getName())
                     && tether.player.isOnline() && !tether.player.isDead() && !tether.player.hasMetadata("NPC"))
                 owners.add(tether.player);
         return owners;
@@ -153,7 +177,7 @@ public abstract class TetherAbility extends SpiritAbility {
         Set<Player> result = null;
         for (String name : List.of("SpiritTether", "LightTether", "DarkTether")) {
             TetherAbility tether = ACTIVE.get(new LinkKey(owner.getUniqueId(), name));
-            if (tether == null || !tether.charged || tether.cleaned || !owner.isOnline() || owner.isDead() || owner.hasMetadata("NPC")
+            if (tether == null || !tether.isChargedAndBound() || !owner.isOnline() || owner.isDead() || owner.hasMetadata("NPC")
                     || !tether.bPlayer.canBendIgnoreBindsCooldowns(tether)
                     || GeneralMethods.isRegionProtectedFromBuild(tether, owner.getLocation())) return Collections.emptySet();
             Set<Player> matches = new HashSet<>();
@@ -180,7 +204,7 @@ public abstract class TetherAbility extends SpiritAbility {
     public static Set<LivingEntity> healthPartners(LivingEntity source) {
         Set<LivingEntity> result = new HashSet<>();
         for (TetherAbility tether : ACTIVE.values()) {
-            if (!tether.sharesHealth() || !tether.charged || tether.cleaned || !tether.player.isOnline() || tether.player.isDead()
+            if (!tether.sharesHealth() || !tether.isChargedAndBound() || !tether.player.isOnline() || tether.player.isDead()
                     || !tether.bPlayer.canBendIgnoreBindsCooldowns(tether)) continue;
             for (Link link : tether.links) {
                 if (!link.target.getWorld().equals(tether.player.getWorld()) || !tether.eligible(link.target)
@@ -254,12 +278,12 @@ public abstract class TetherAbility extends SpiritAbility {
     }
     protected abstract PotionEffectType intrinsicEffect();
     protected abstract Color tetherColor();
-    @Override public boolean consumesSustainedStamina() { return charged; }
+    @Override public boolean consumesSustainedStamina() { return isChargedAndBound(); }
 
     @Override public void progress() {
         if (cleaned || links.isEmpty()) return;
         if (!player.isOnline() || player.isDead() || player.getWorld() != castWorld
-                || !bPlayer.canBendIgnoreBindsCooldowns(this)
+                || !hasOriginalBinding() || !bPlayer.canBendIgnoreBindsCooldowns(this)
                 || GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) { remove(); return; }
         if (!charged) {
             if (!player.isSneaking() || player.getInventory().getHeldItemSlot() != preparationSlot
