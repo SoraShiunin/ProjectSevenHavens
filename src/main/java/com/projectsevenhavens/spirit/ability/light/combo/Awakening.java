@@ -4,6 +4,7 @@ import com.projectsevenhavens.airbending.AirShield;
 
 import java.util.ArrayList;
 
+import org.bukkit.GameMode;
 import org.bukkit.Particle;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -240,7 +241,7 @@ public class Awakening extends LightAbility implements ComboAbility {
         Vector aim = null;
         int checked = 0;
         for (Entity entity : at.getWorld().getNearbyEntities(at, radius, radius, radius)) {
-            if (!(entity instanceof LivingEntity living) || !dark(living)
+            if (!(entity instanceof LivingEntity living) || !beamContact(living) || !dark(living)
                     || !Methods.canTargetOpponent(player, living, this)) continue;
             if (++checked > 64) break;
             Location position = center(living);
@@ -256,6 +257,20 @@ public class Awakening extends LightAbility implements ComboAbility {
         return true;
     }
 
+    private boolean beamContact(Entity entity) {
+        return entity instanceof LivingEntity && entity != player && entity.isValid() && !entity.isDead()
+                && !entities.contains(entity) && (!(entity instanceof Player target)
+                || target.isOnline() && target.getGameMode() != GameMode.CREATIVE && target.getGameMode() != GameMode.SPECTATOR);
+    }
+
+    private boolean lightRecipient(Player target) {
+        if (!beamContact(target) || target.getWorld() != origin.getWorld() || target.hasMetadata("NPC")
+                || Commands.invincible.contains(target.getName())
+                || GeneralMethods.isRegionProtectedFromBuild(this, target.getLocation())) return false;
+        BendingPlayer profile = BendingPlayer.getBendingPlayer(target);
+        return profile != null && profile.hasElement(com.projectsevenhavens.spirit.SpiritElement.LIGHT);
+    }
+
     private void tickBeams() {
         for (int i = beams.size() - 1; i >= 0; i--) {
             Beam beam = beams.get(i);
@@ -267,12 +282,13 @@ public class Awakening extends LightAbility implements ComboAbility {
                 continue;
             }
             var hit = at.getWorld().rayTrace(at, beam.direction(), distance, org.bukkit.FluidCollisionMode.NEVER, true, .18,
-                    entity -> entity instanceof LivingEntity && entity != player && !entity.isDead() && !entities.contains(entity));
+                    this::beamContact);
             if (hit != null) {
+                beams.remove(i);
                 Location point = hit.getHitPosition().toLocation(at.getWorld());
                 if (hit.getHitEntity() instanceof LivingEntity living && !GeneralMethods.isRegionProtectedFromBuild(this, point)
                         && !GeneralMethods.isRegionProtectedFromBuild(this, living.getLocation())) impact(living);
-                beams.remove(i);
+                if (isRemoved()) return;
             } else if (beam.remaining() <= distance) beams.remove(i);
             else {
                 if (enableParticles) Methods.spawnParticle(Particle.ENCHANTED_HIT, end, 3);
@@ -284,15 +300,19 @@ public class Awakening extends LightAbility implements ComboAbility {
     private void impact(LivingEntity living) {
         if (living instanceof Player recipient) {
             if (recipient.hasMetadata("NPC") || Commands.invincible.contains(recipient.getName())) return;
-            BendingPlayer profile = BendingPlayer.getBendingPlayer(recipient);
-            if (profile != null && profile.hasElement(com.projectsevenhavens.spirit.SpiritElement.LIGHT)) {
+            if (lightRecipient(recipient)) {
                 var max = recipient.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH);
                 if (max == null || !Double.isFinite(healAmount) || healAmount <= 0) return;
                 var event = new org.bukkit.event.entity.EntityRegainHealthEvent(recipient, healAmount,
                         org.bukkit.event.entity.EntityRegainHealthEvent.RegainReason.CUSTOM);
                 org.bukkit.Bukkit.getPluginManager().callEvent(event);
-                if (!event.isCancelled() && Double.isFinite(event.getAmount()) && event.getAmount() > 0 && !recipient.isDead())
-                    recipient.setHealth(Math.min(max.getValue(), recipient.getHealth() + event.getAmount()));
+                if (!event.isCancelled() && Double.isFinite(event.getAmount()) && event.getAmount() > 0
+                        && !isRemoved() && player.isOnline() && !player.isDead() && player.getWorld() == origin.getWorld()
+                        && !GeneralMethods.isRegionProtectedFromBuild(this, origin) && lightRecipient(recipient)) {
+                    var liveMax = recipient.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH);
+                    if (liveMax != null && recipient.getHealth() < liveMax.getValue())
+                        recipient.setHealth(Math.min(liveMax.getValue(), recipient.getHealth() + event.getAmount()));
+                }
                 return;
             }
         }
