@@ -77,11 +77,14 @@ public abstract class TetherAbility extends SpiritAbility {
                     .limit(MAX_AREA_RECIPIENTS)
                     .forEach(living -> links.add(new Link(living)));
         } else {
+            var origin = player.getLocation();
             var eye = player.getEyeLocation();
             var block = player.getWorld().rayTraceBlocks(eye, eye.getDirection(), range, FluidCollisionMode.NEVER, true);
             double reach = block == null ? range : eye.toVector().distance(block.getHitPosition());
             var hit = player.getWorld().rayTraceEntities(eye, eye.getDirection(), reach, 0.35,
-                    entity -> entity instanceof LivingEntity living && eligible(living));
+                    entity -> entity instanceof LivingEntity living && eligible(living)
+                            && living.getLocation().distanceSquared(origin) <= range * range
+                            && player.hasLineOfSight(living));
             LivingEntity selected = hit != null && hit.getHitEntity() instanceof LivingEntity living ? living : null;
             if (old != null && selected != null && old.links.stream().anyMatch(link -> link.target.equals(selected))) {
                 old.retargetUntil = getCurrentTick() + 10;

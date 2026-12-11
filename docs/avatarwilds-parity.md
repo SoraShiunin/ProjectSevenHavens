@@ -1074,3 +1074,8 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 
 - Maintained AvatarWilds NeoForge working files at base `464ddf68`: `SpiritTethers.java` lines 641–645 and 664–669, SHA-256 `987c63d492b555c52efc98955347fc6f22a359b405736fb38f58f1414359d41e`. Owner dimension changes immediately stop their pending and formed tethers.
 - Existing PSH tethers pinned to the caster’s departed world now close on the committed world-change event, even if the player returns before the next progress tick. This covers all five existing tethers without changing same-world moves, links owned by another caster, combo-specific cleanup, or existing resource and effect rules. Existing tick/query world guards and logout cleanup are retained. No build, test, or deployment.
+
+### Wave 168: Existing aimed Spirit tether target acquisition
+
+- Maintained AvatarWilds NeoForge working files at base `464ddf68`: `SpiritTethers.java` lines 245–280 and 306–312, SHA-256 `987c63d492b555c52efc98955347fc6f22a359b405736fb38f58f1414359d41e`. Aimed tethers require an in-range, visible recipient before beginning or retargeting the charge.
+- Existing PSH SpiritTether, LightTether and DarkTether now check recipient position range and Bukkit line of sight as part of the targeting ray, not only on a later windup tick. Preserve the existing configured range, blocking ray, cancellation and retarget rules, Primal area selection and active links. This does not port modeled hitboxes or native hit ordering. No build, test, or deployment.
