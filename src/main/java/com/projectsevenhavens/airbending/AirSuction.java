@@ -118,6 +118,32 @@ public class AirSuction extends AirAbility {
 				|| entity instanceof org.bukkit.entity.Item || entity instanceof org.bukkit.entity.FallingBlock);
 	}
 
+	private boolean permitsPullContact(Entity target, Location struckAt) {
+		final var world = struckAt.getWorld();
+		if (world == null || !this.progressing || this.isRemoved() || this.location == null
+				|| !this.player.isOnline() || this.player.isDead() || this.player.getWorld() != world
+				|| this.location.getWorld() != world || target.getWorld() != world
+				|| !target.isValid() || target.isDead() || target.getLocation().distanceSquared(struckAt) > .000001
+				|| !loaded(struckAt) || !world.getWorldBorder().isInside(struckAt)
+				|| RegionProtection.isRegionProtected(this, struckAt)) return false;
+		return (target == this.player ? this.canAffectSelf : eligibleTarget(target))
+				&& (!(target instanceof Player pulled) || !Commands.invincible.contains(pulled.getName()));
+	}
+
+	private boolean permitsPullRoute(Entity target, Location struckAt, Vector impulse) {
+		final double length = impulse.length();
+		if (!Double.isFinite(length) || !permitsPullContact(target, struckAt)) return false;
+		final var world = struckAt.getWorld();
+		final int samples = Math.max(1, (int) Math.ceil(length / .2));
+		for (int i = 1; i <= samples; i++) {
+			final Location at = struckAt.clone().add(impulse.clone().multiply(i / (double) samples));
+			if (!loaded(at) || !world.getWorldBorder().isInside(at)
+					|| RegionProtection.isRegionProtected(this, at)) return false;
+		}
+		return target instanceof LivingEntity || length <= .001
+				|| world.rayTraceBlocks(struckAt, impulse, length, org.bukkit.FluidCollisionMode.NEVER, true) == null;
+	}
+
 	private boolean clearLoadedPath(Location from, Vector path, boolean verifyProtection) {
 		final double length = path.length();
 		if (length <= .001) return true;
@@ -229,10 +255,13 @@ public class AirSuction extends AirAbility {
 				if (!(entity instanceof LivingEntity) && (push.lengthSquared() > 9
 						|| entity.getLocation().distanceSquared(player.getLocation()) > 64 * 64
 						|| !clearLoadedPath(entity.getLocation(), push, true))) continue;
-				GeneralMethods.setVelocity(this, entity, push);
+				final Location struckAt = entity.getLocation();
+				final boolean moved = permitsPullContact(entity, struckAt)
+						&& GeneralMethods.trySetVelocity(this, entity, push, (affected, actual) ->
+								affected == entity && permitsPullRoute(affected, struckAt, actual));
 				
 				if (entity instanceof LivingEntity living && entity != this.player) {
-                    AirWallImpact.track(this, living, push, 0);
+                    if (moved) AirWallImpact.track(this, living, living.getVelocity(), 0);
                     double damage = getConfig().getDouble("Abilities.Air.AirSuction.Damage", 0);
                     if (damage > 0 && damaged.size() < 128 && damaged.add(living.getUniqueId())) {
                         com.projectsevenhavens.util.DamageHandler.damageEntity(living, damage, this);
