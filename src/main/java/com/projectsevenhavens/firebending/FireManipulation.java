@@ -12,6 +12,7 @@ import java.util.Set;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.attribute.markers.DayNightFactor;
 import org.bukkit.Location;
+import org.bukkit.World;
 
 import org.bukkit.block.Block;
 import org.bukkit.entity.Entity;
@@ -59,6 +60,8 @@ public class FireManipulation extends FireAbility {
 
 	// Instance related variables.
 	private FireManipulationType fireManipulationType;
+	private final World castWorld;
+	private final int castSlot;
 
 	private boolean firing;
 	private boolean charging;
@@ -71,13 +74,15 @@ public class FireManipulation extends FireAbility {
 
 	public FireManipulation(final Player player, final FireManipulationType fireManipulationType) {
 		super(player);
-		if (fireManipulationType != FireManipulationType.SHIFT || hasAbility(player, FireManipulation.class) || !this.bPlayer.canBend(this)) {
-			return;
-		}
+		this.castWorld = this.player == null ? null : this.player.getWorld();
+		this.castSlot = this.player == null ? -1 : this.player.getInventory().getHeldItemSlot();
+		if (fireManipulationType != FireManipulationType.SHIFT || !ownsCast()
+				|| hasAbility(player, FireManipulation.class) || !bPlayer.canBend(this) || !ownsCast()) return;
 
 		this.fireManipulationType = fireManipulationType;
 		this.setFields();
 		this.start(false);
+		continueCast();
 	}
 
 	public void setFields() {
@@ -98,7 +103,22 @@ public class FireManipulation extends FireAbility {
 		}
 	}
 
+	private boolean ownsCast() {
+		return !isRemoved() && player != null && bPlayer != null && castWorld != null
+				&& player.isOnline() && !player.isDead() && player.getWorld() == castWorld
+				&& player.getInventory().getHeldItemSlot() == castSlot
+				&& getName().equalsIgnoreCase(bPlayer.getAbilities().get(castSlot + 1));
+	}
+
+	private boolean continueCast() {
+		if (!isStarted() || isRemoved()) return false;
+		if (ownsCast() && bPlayer.canBend(this) && ownsCast()) return true;
+		if (!isRemoved()) remove();
+		return false;
+	}
+
 	public void click() {
+		if (!continueCast()) return;
 		if (!committed || firing || charging || points.isEmpty() || getRunningTicks() <= formTicks) return;
 		Location aim = aimedPoint(Math.clamp(shieldRange, 1, 8) * 2);
 		if (aim == null) return;
@@ -109,7 +129,8 @@ public class FireManipulation extends FireAbility {
 
 	@Override
 	public void progress() {
-		if (!bPlayer.canBend(this) || getRunningTicks() > 1200) {
+		if (!continueCast()) return;
+		if (getRunningTicks() > 1200) {
 			remove();
 			return;
 		}
@@ -154,12 +175,17 @@ public class FireManipulation extends FireAbility {
 				return;
 			}
 			committed = true;
+			if (!ownsCast()) {
+				if (!isRemoved()) remove();
+				return;
+			}
 			if (points.size() == 30 && !points.containsKey(aim)) points.remove(points.keySet().iterator().next());
 			points.put(aim, now);
 		}
 		for (Location point : points.keySet()) {
 			render(point, 12, .25);
 			affect(point, 1.2, shieldDamage);
+			if (isRemoved()) return;
 		}
 	}
 
@@ -231,6 +257,10 @@ public class FireManipulation extends FireAbility {
 				if (!clear(point, center, .05) || com.projectsevenhavens.airbending.AirShield.blocksAttack(this, center) || FireShield.isWithinShield(center, player)) continue;
 				double healthBefore = living.getHealth() + living.getAbsorptionAmount();
 				DamageHandler.damageEntity(living, damage, this);
+				if (!ownsCast()) {
+					if (!isRemoved()) remove();
+					return;
+				}
 				if (living.getHealth() + living.getAbsorptionAmount() < healthBefore) hits.put(living.getUniqueId(), getRunningTicks());
 			}
 		}
