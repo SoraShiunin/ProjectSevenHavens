@@ -28,7 +28,8 @@ public final class FireShots extends FireAbility {
     private static final String CONFIG = "Abilities.Fire.FireShots.";
     private static final double STEP = 2.0;
     private static final double SWEEP = 0.2;
-    private final int startingSlot;
+    private static final long MAX_VOLLEY_TICKS = 2400;
+    private final World castingWorld;
     private final double range;
     private final double damage;
     private final double radius;
@@ -44,13 +45,13 @@ public final class FireShots extends FireAbility {
 
     public FireShots(final Player player) {
         super(player);
-        this.startingSlot = player == null ? -1 : player.getInventory().getHeldItemSlot();
+        this.castingWorld = player == null ? null : player.getWorld();
         this.remaining = Math.clamp(getConfig().getInt(CONFIG + "Shots", 5), 1, 32);
         this.range = Math.floor(Math.clamp(getConfig().getDouble(CONFIG + "Range", 35), 1, 128)) - 1;
         this.damage = Math.max(0, getConfig().getDouble(CONFIG + "Damage", 1.5));
         this.radius = Math.clamp(getConfig().getDouble(CONFIG + "Radius", .5), .05, 8);
         this.fireDuration = Math.clamp(getConfig().getInt(CONFIG + "FireDurationTicks", 80), 0, 1200);
-        this.preparationTicks = Math.clamp(getConfig().getLong(CONFIG + "PreparationTicks", 2400), 1, 2400);
+        this.preparationTicks = Math.clamp(getConfig().getLong(CONFIG + "PreparationTicks", MAX_VOLLEY_TICKS), 1, MAX_VOLLEY_TICKS);
         this.cooldown = Math.max(0, getConfig().getLong(CONFIG + "Cooldown", 1400));
         if (player != null && this.bPlayer != null && this.bPlayer.canBend(this)
                 && this.bPlayer.canCurrentlyBendWithWeapons() && this.allowed(player.getLocation())
@@ -79,21 +80,28 @@ public final class FireShots extends FireAbility {
 
     public static void slotChanged(final Player player, final int newSlot) {
         final FireShots loaded = CoreAbility.getAbility(player, FireShots.class);
-        if (loaded != null && newSlot != loaded.startingSlot) {
+        if (loaded != null && !loaded.isFireShotsSlot(newSlot)) {
             loaded.remove();
         }
     }
 
+    private boolean isFireShotsSlot(final int slot) {
+        return this.getName().equals(this.bPlayer.getAbilities().get(slot + 1));
+    }
+
     private boolean canPrepare() {
         return this.player.isOnline() && !this.player.isDead() && this.remaining > 0
-                && this.startingSlot == this.player.getInventory().getHeldItemSlot()
+                && this.getRunningTicks() <= this.preparationTicks
+                && this.isFireShotsSlot(this.player.getInventory().getHeldItemSlot())
                 && this.bPlayer.canBendIgnoreCooldowns(this) && this.bPlayer.canCurrentlyBendWithWeapons()
                 && this.allowed(this.player.getLocation());
     }
 
     private boolean allowed(final Location at) {
         final World world = at.getWorld();
-        return world != null && world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4)
+        return world != null && world == this.castingWorld
+                && at.getBlockY() >= world.getMinHeight() && at.getBlockY() < world.getMaxHeight()
+                && world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4)
                 && !RegionProtection.isRegionProtected(this, at);
     }
 
@@ -111,7 +119,7 @@ public final class FireShots extends FireAbility {
 
     @Override
     public void progress() {
-        if (!this.canPrepare() || CoreAbility.getCurrentTick() - this.getStartTick() > this.preparationTicks) {
+        if (!this.canPrepare()) {
             this.remove();
             return;
         }
@@ -172,7 +180,8 @@ public final class FireShots extends FireAbility {
 
         @Override
         public void run() {
-            if (!player.isOnline() || player.isDead() || !player.getWorld().equals(this.point.getWorld())
+            if (FireShots.this.getRunningTicks() > MAX_VOLLEY_TICKS
+                    || !player.isOnline() || player.isDead() || !player.getWorld().equals(this.point.getWorld())
                     || !bPlayer.canBendIgnoreBindsCooldowns(FireShots.this) || !allowed(player.getLocation())
                     || !allowed(this.point)) {
                 this.cancel();
