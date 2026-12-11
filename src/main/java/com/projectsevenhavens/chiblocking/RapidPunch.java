@@ -28,7 +28,7 @@ public class RapidPunch extends ChiAbility {
 
 	public RapidPunch(final Player sourceplayer, final Entity targetentity) {
 		super(sourceplayer);
-		if (bPlayer == null || !this.bPlayer.canBend(this)) {
+		if (bPlayer == null || !this.bPlayer.canBend(this) || hasAbility(sourceplayer, RapidPunch.class)) {
 			return;
 		}
 
@@ -39,7 +39,8 @@ public class RapidPunch extends ChiAbility {
 		this.range = Math.max(0, Math.min(8, getConfig().getDouble("Abilities.Chi.RapidPunch.Range", 3)));
 		this.chiChance = getConfig().getDouble("Abilities.Chi.RapidPunch.ChiChance", 100);
 		this.chiDuration = getConfig().getLong("Abilities.Chi.RapidPunch.ChiDuration", 800);
-		if (!canReachMeleeTarget(targetentity, range)) return;
+		if (!Double.isFinite(this.damage) || this.damage <= 0 || !Double.isFinite(this.range)
+				|| !canReachMeleeTarget(targetentity, range)) return;
 		this.target = targetentity;
 		this.start();
 		if (isStarted() && !isRemoved()) {
@@ -49,7 +50,8 @@ public class RapidPunch extends ChiAbility {
 
 	@Override
 	public void progress() {
-		if (!bPlayer.canBendIgnoreBindsCooldowns(this) || this.numPunches >= Math.clamp(this.punches, 1, 32)
+		if (!player.isOnline() || player.isDead() || !Double.isFinite(this.damage) || this.damage <= 0
+				|| !bPlayer.canBendIgnoreBindsCooldowns(this) || this.numPunches >= Math.clamp(this.punches, 1, 32)
 				|| !canReachMeleeTarget(this.target, range)) {
 			this.remove();
 			return;

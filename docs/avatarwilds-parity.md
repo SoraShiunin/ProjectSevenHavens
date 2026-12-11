@@ -80,6 +80,11 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - **AirBlast:** a selected origin now expires on a slot change or replacement and is ignored if its chunk is no longer loaded. The aim scan clips at protected or unloaded terrain before tracing cover. The direct projectile and AirBurst child check origin availability before reading fluid state. Preserve the existing tap/aim flow, selection expiry, cooldown and mechanism settings.
 - Compared maintained `AirGusts.java:50–93,124–151,177–192` (SHA-256 `521781dcecae802ef0c593f6a7315bfe158c2d4270d3d0e52d519ccfd86e1e77`) and `BoundAbility.java:78`. Shared projectile and terrain leases remain separate. No build, player test, release, or server change.
 
+## Wave 13: Chi sequence ownership and retired IDs
+
+- **RapidPunch:** keeps one active sequence per caster, including when a server owner configures no cooldown. The existing target remains locked across hits; invalid damage/range or ineligible casters cannot begin a sequence. PSH keeps its configured hit gap, damage gate and ChiPassive behavior rather than overwriting them with NeoForge defaults.
+- **ChiAgility, ChiSaturation and Smokescreen** are explicitly retired in maintained AvatarWilds, with no mapped replacement IDs. They remain existing PSH abilities and are not removed or conflated with SmokeBomb. Reviewed `BendingStore.java:39–40` (SHA-256 `7cb7182843b34883a7650fc2688a4ecb71be618175d79740042e5c8967987eb2`) and `ChiMelee.java:533–572,621–632` (SHA-256 `37c132906cd27b4ea84bf7ed085ae44aa5f6858b54466ec83a9f0ae82bd41072`). No builds/tests/live changes.
+
 ## Pending order
 
 1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.
@@ -119,8 +124,8 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | CallingRift | [CallingRift.java](../src/main/java/com/projectsevenhavens/spirit/ability/primal/CallingRift.java) | `callingrift` (primal/active) | Exact catalog ID; behavior review pending |
 | CallingRift2 | [CallingRift2.java](../src/main/java/com/projectsevenhavens/spirit/ability/primal/CallingRift2.java) | `callingrift2` (primal/active) | Exact catalog ID; behavior review pending |
 | Catapult | [Catapult.java](../src/main/java/com/projectsevenhavens/earthbending/Catapult.java) | `catapult` (earth/active) | Exact catalog ID; behavior review pending |
-| ChiAgility | [ChiAgility.java](../src/main/java/com/projectsevenhavens/chiblocking/passive/ChiAgility.java) | — | Resolve alias, technical entry or PSH-only behavior |
-| ChiSaturation | [ChiSaturation.java](../src/main/java/com/projectsevenhavens/chiblocking/passive/ChiSaturation.java) | — | Resolve alias, technical entry or PSH-only behavior |
+| ChiAgility | [ChiAgility.java](../src/main/java/com/projectsevenhavens/chiblocking/passive/ChiAgility.java) | — | PSH-only; explicitly retired in maintained AvatarWilds (Wave 13) |
+| ChiSaturation | [ChiSaturation.java](../src/main/java/com/projectsevenhavens/chiblocking/passive/ChiSaturation.java) | — | PSH-only; explicitly retired in maintained AvatarWilds (Wave 13) |
 | Collapse | [Collapse.java](../src/main/java/com/projectsevenhavens/earthbending/Collapse.java), [CollapseWall.java](../src/main/java/com/projectsevenhavens/earthbending/CollapseWall.java) | `collapse` (earth/active) | Exact catalog ID; behavior review pending |
 | Combustion | [Combustion.java](../src/main/java/com/projectsevenhavens/firebending/combustion/Combustion.java) | `combustion` (combustion/active) | Initial behavior patch; further parity review |
 | Corrupt | [Corrupt.java](../src/main/java/com/projectsevenhavens/spirit/ability/water/Corrupt.java) | `corrupt` (water/active) | Exact catalog ID; behavior review pending |
@@ -226,7 +231,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | QuickStrike | [QuickStrike.java](../src/main/java/com/projectsevenhavens/chiblocking/QuickStrike.java) | `quickstrike` (chi/active) | Exact catalog ID; behavior review pending |
 | RadiantCorruption | [RadiantCorruption.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/combo/RadiantCorruption.java) | `radiantcorruption` (lightspirit/combo) | Exact catalog ID; behavior review pending |
 | RaiseEarth | [RaiseEarth.java](../src/main/java/com/projectsevenhavens/earthbending/RaiseEarth.java), [RaiseEarthWall.java](../src/main/java/com/projectsevenhavens/earthbending/RaiseEarthWall.java) | `raiseearth` (earth/active) | Exact catalog ID; behavior review pending |
-| RapidPunch | [RapidPunch.java](../src/main/java/com/projectsevenhavens/chiblocking/RapidPunch.java) | `rapidpunch` (chi/active) | Exact catalog ID; behavior review pending |
+| RapidPunch | [RapidPunch.java](../src/main/java/com/projectsevenhavens/chiblocking/RapidPunch.java) | `rapidpunch` (chi/active) | Adapted sequence ownership; configured hit timing retained (Wave 13) |
 | Rejuvenate | [Rejuvenate.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/combo/Rejuvenate.java) | `rejuvenate` (lightspirit/combo) | Exact catalog ID; behavior review pending |
 | Safeguard | [Safeguard.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/Safeguard.java) | `safeguard` (lightspirit/active) | Exact catalog ID; behavior review pending |
 | Sanctuary | [Sanctuary.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/combo/Sanctuary.java) | `sanctuary` (lightspirit/combo) | Exact catalog ID; behavior review pending |
@@ -239,7 +244,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | Shockwave | [Ripple.java](../src/main/java/com/projectsevenhavens/earthbending/Ripple.java), [Shockwave.java](../src/main/java/com/projectsevenhavens/earthbending/Shockwave.java) | `shockwave` (earth/active) | Exact catalog ID; behavior review pending |
 | SinisterAura | [SinisterAura.java](../src/main/java/com/projectsevenhavens/spirit/ability/darkspirit/passive/SinisterAura.java) | `sinisteraura` (darkspirit/passive) | Exact catalog ID; behavior review pending |
 | Skyrocket | [Skyrocket.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/combo/Skyrocket.java) | `skyrocket` (spirit/combo) | Exact catalog ID; behavior review pending |
-| Smokescreen | [Smokescreen.java](../src/main/java/com/projectsevenhavens/chiblocking/Smokescreen.java) | — | Resolve alias, technical entry or PSH-only behavior |
+| Smokescreen | [Smokescreen.java](../src/main/java/com/projectsevenhavens/chiblocking/Smokescreen.java) | — | PSH-only; explicitly retired in maintained AvatarWilds (Wave 13) |
 | SpiritBlast | [SpiritBlast.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/SpiritBlast.java) | — | Resolve alias, technical entry or PSH-only behavior |
 | SpiritStruck | [SpiritStruck.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/SpiritStruck.java) | `spiritstruck` (spirit/active) | Exact catalog ID; behavior review pending |
 | SpiritTether | [SpiritTether.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/SpiritTether.java) | `spirittether` (spirit/active) | Exact catalog ID; behavior review pending |
