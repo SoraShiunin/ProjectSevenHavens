@@ -9,7 +9,6 @@ import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Sound;
 import org.bukkit.block.Block;
-import org.bukkit.block.BlockFace;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
@@ -68,7 +67,7 @@ public class FireWheel extends FireAbility implements ComboAbility {
 		this.launchAngle = Math.atan2(direction.getZ(), direction.getX());
 		this.location.add(direction.clone().multiply(1.2)).add(0, 1, 0);
 		if (support(location.clone().subtract(0, 1, 0), 3) == null
-				|| GeneralMethods.isRegionProtectedFromBuild(this, location)) return;
+				|| !allowedWheelPoint(location)) return;
 		this.start();
 		if (isStarted() && !isRemoved()) this.bPlayer.addCooldown(this);
 	}
@@ -93,7 +92,7 @@ public class FireWheel extends FireAbility implements ComboAbility {
 	@Override
 	public void progress() {
 		if (++age > 400 || traveled >= range || !this.bPlayer.canBendIgnoreBindsCooldowns(this)
-				|| GeneralMethods.isRegionProtectedFromBuild(this, location)) {
+				|| !allowedWheelPoint(location)) {
 			remove();
 			return;
 		}
@@ -114,7 +113,7 @@ public class FireWheel extends FireAbility implements ComboAbility {
 			Block floor = support(next.clone().subtract(0, radius, 0), 2);
 			if (floor == null) { remove(); return; }
 			next.setY(floor.getY() + 1 + radius);
-			if (GeneralMethods.isRegionProtectedFromBuild(this, next) || !clear(next, .15)) { remove(); return; }
+			if (!allowedWheelPoint(next) || !clear(next, .15)) { remove(); return; }
 			traveled += location.distance(next);
 			location = next;
 		}
@@ -140,19 +139,36 @@ public class FireWheel extends FireAbility implements ComboAbility {
 		}
 	}
 
-	private Block support(Location feet, int drop) {
+	private Block support(final Location feet, final int drop) {
 		for (int dy = 1; dy >= -drop; dy--) {
-			Block floor = feet.getBlock().getRelative(0, dy, 0);
-			Block above = floor.getRelative(BlockFace.UP);
-			if (floor.getType().isSolid() && above.isPassable() && !above.isLiquid()) return floor;
+			final Location footing = feet.clone().add(0, dy, 0);
+			final Location clearance = footing.clone().add(0, 1, 0);
+			if (!loadedWheelPoint(footing) || !loadedWheelPoint(clearance)) continue;
+			final Block floor = footing.getBlock();
+			final Block above = clearance.getBlock();
+			if (floor.getType().isSolid() && !(floor.getState() instanceof org.bukkit.block.TileState)
+					&& above.isPassable() && !above.isLiquid()
+					&& (!(above.getBlockData() instanceof org.bukkit.block.data.Waterlogged wet) || !wet.isWaterlogged())) return floor;
 		}
 		return null;
 	}
 
+	private boolean loadedWheelPoint(final Location point) {
+		final var world = point.getWorld();
+		return world != null && world == player.getWorld()
+				&& point.getBlockY() >= world.getMinHeight() && point.getBlockY() < world.getMaxHeight()
+				&& world.isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4);
+	}
+
+	private boolean allowedWheelPoint(final Location point) {
+		return loadedWheelPoint(point) && !GeneralMethods.isRegionProtectedFromBuild(this, point);
+	}
+
 	private boolean clear(Location to, double width) {
+		if (to.getWorld() != location.getWorld() || !loadedWheelPoint(to)) return false;
 		Vector delta = to.toVector().subtract(location.toVector());
 		var world = location.getWorld();
-		int steps = (int) Math.ceil(delta.length() / .2);
+		int steps = Math.max(1, (int) Math.ceil(delta.length() / .2));
 		for (int step = 1; step <= steps; step++) {
 			Vector sample = location.toVector().add(delta.clone().multiply(step / (double) steps));
 			var box = org.bukkit.util.BoundingBox.of(sample, width, width, width);
@@ -171,7 +187,7 @@ public class FireWheel extends FireAbility implements ComboAbility {
 	}
 	private void ember(double angle, double size, double lift, double spread) {
 		Location point = location.clone().add(direction.clone().multiply(Math.cos(angle) * size)).add(0, Math.sin(angle) * size + lift, 0);
-		if (!GeneralMethods.isRegionProtectedFromBuild(this, point)) playFirebendingParticles(point, 1, spread, spread, spread);
+		if (allowedWheelPoint(point)) playFirebendingParticles(point, 1, spread, spread, spread);
 	}
 	@Override
 	public long getCooldown() {

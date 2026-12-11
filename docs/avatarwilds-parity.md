@@ -453,7 +453,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | FireShots | [FireShots.java](../src/main/java/com/projectsevenhavens/firebending/FireShots.java) | `fireshots` (fire/active) | Exact catalog ID; behavior review pending |
 | FireSki | [FireSki.java](../src/main/java/com/projectsevenhavens/firebending/FireSki.java) | `fireski` (fire/active) | Initial behavior patch; further parity review |
 | FireSpin | [FireSpin.java](../src/main/java/com/projectsevenhavens/firebending/combo/FireSpin.java) | `firespin` (fire/combo) | Exact catalog ID; loaded ring contact, live original-world rays and permitted push path adapted; local ring timing and tuning retained (Wave 53) |
-| FireWheel | [FireWheel.java](../src/main/java/com/projectsevenhavens/firebending/combo/FireWheel.java) | `firewheel` (fire/combo) | Exact catalog ID; behavior review pending |
+| FireWheel | [FireWheel.java](../src/main/java/com/projectsevenhavens/firebending/combo/FireWheel.java) | `firewheel` (fire/combo) | Source-adapted loaded footing and same-world roll (Wave 66); full hit and cast lifecycle parity pending |
 | Flight | [FlightMultiAbility.java](../src/main/java/com/projectsevenhavens/airbending/flight/FlightMultiAbility.java) | `flight` (flight/multi) | Exact catalog ID; behavior review pending |
 | Float | [Float.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/Float.java) | `float` (spirit/active) | Exact catalog ID; behavior review pending |
 | Float2 | [Float2.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/Float2.java) | `float2` (spirit/active) | Exact catalog ID; behavior review pending |
@@ -585,3 +585,9 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - [object Object]
 - Verify exact terrain snapshots and owned temporary placements, with reverse rollback on partial failure.
 - Retains PSH’s immediate existing terrain-shift timing, configured TempBlock duration, detached cleanup semantics, existing entity/launch motion, charge stage, binding, stamina, cooldown, geometry and protection. Native post-launch retry up to eight ticks and full native control/lease event lifecycle are not ported. No builds/tests/releases/server or remote writes.
+
+### Wave 66: FireWheel footing and world boundaries
+
+- [object Object]
+- Require loaded, in-height dry clearance over solid non-container support, and stop on caster world change.
+- Keeps Bukkit passability and collision checks, older PSH combo migration, tuning, formation curve/steering/range, damage and fire timing, protections/defenses, start/recovery behavior. Engine-specific collision, disguise support and native actor exclusivity not ported. No tests/builds/releases/server or remote writes.
