@@ -150,8 +150,11 @@ abstract class SpiritConversion extends WaterAbility {
                 target.addPotionEffect(new PotionEffect(type, ticks, level));
             }
         } else {
-            DamageHandler.damageEntity(target, playerTarget && setElement ? playerDamage : damage, this);
-            target.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, ticks, level));
+            double hitDamage = playerTarget && setElement ? playerDamage : damage;
+            if (!(hitDamage > 0) || !DamageHandler.damageEntityConfirmed(target, hitDamage, this)) return;
+            if (target.isValid() && !target.isDead()) {
+                target.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, ticks, level));
+            }
         }
         at.getWorld().spawnParticle(light ? Particle.FIREWORK : Particle.WITCH, at, 3, .5, .5, .5, 0);
     }
