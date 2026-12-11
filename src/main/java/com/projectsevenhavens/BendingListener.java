@@ -1425,7 +1425,6 @@ public class BendingListener implements Listener {
 			new FastSwim(player);
 		}
 
-        if (!event.isSneaking()) Mend.release(player);
 		if (ability == null || ability instanceof AddonAbility || sneaking || !bPlayer.canBendIgnoreCooldowns(ability)
 				|| !bPlayer.canCurrentlyBendWithWeapons() || !bPlayer.isElementToggled(ability.getElement())) {
 			return;
@@ -1513,6 +1512,7 @@ public class BendingListener implements Listener {
         FireShots.slotChanged(event.getPlayer(), event.getNewSlot());
         FireBlastCharged.slotChanged(event.getPlayer(), event.getNewSlot());
         Suffocate.slotChanged(event.getPlayer(), event.getNewSlot());
+        Mend.slotChanged(event.getPlayer(), event.getNewSlot());
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -1558,6 +1558,13 @@ public class BendingListener implements Listener {
         if (!event.isSneaking()) HealingWaters.release(event.getPlayer());
     }
 
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onMendRelease(final PlayerToggleSneakEvent event) {
+        final Player player = event.getPlayer();
+        if (!event.isSneaking() && !com.projectsevenhavens.spirit.ability.spirit.SelfScale.ownsModeInput(player)
+                && !com.projectsevenhavens.spirit.ability.light.LightForm.ownsModeInput(player)) Mend.release(player);
+    }
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onPhaseChangeMeltRelease(final PlayerToggleSneakEvent event) {
         if (!event.isSneaking()) PhaseChange.releaseMelt(event.getPlayer());

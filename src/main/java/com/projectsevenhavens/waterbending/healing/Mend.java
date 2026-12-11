@@ -7,6 +7,7 @@ import com.projectsevenhavens.region.RegionProtection;
 import org.bukkit.Location;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
+import org.bukkit.World;
 import org.bukkit.entity.Player;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
@@ -22,31 +23,60 @@ public final class Mend extends HealingAbility {
     private final int healingAmplifier;
     private final int hungerAmplifier;
     private final long cooldown;
+    private final World castingWorld;
+    private final int startingSlot;
     private boolean charged;
+    private boolean releasing;
     private double radius = 1.75;
     private int angle;
 
     public Mend(final Player player) {
         super(player);
+        this.castingWorld = player == null ? null : player.getWorld();
+        this.startingSlot = player == null ? -1 : player.getInventory().getHeldItemSlot();
         this.chargeTicks = Math.max(0, getConfig().getLong(CONFIG + "ChargeTicks", 120));
         this.durationTicks = Math.clamp(getConfig().getInt(CONFIG + "DurationTicks", 100), 1, 12000);
         this.healingAmplifier = Math.clamp(getConfig().getInt(CONFIG + "HealingAmplifier", 0), 0, 4);
         this.hungerAmplifier = Math.clamp(getConfig().getInt(CONFIG + "HungerAmplifier", 1), 0, 4);
         this.cooldown = Math.max(0, getConfig().getLong(CONFIG + "Cooldown", 2000));
-        if (player != null && this.canContinue() && !CoreAbility.hasAbility(player, Mend.class)) {
+        if (player != null && this.canContinue(false) && !CoreAbility.hasAbility(player, Mend.class)) {
             this.start(false);
         }
     }
 
-    private boolean canContinue() {
-        return this.bPlayer != null && this.player.isOnline() && !this.player.isDead()
-                && this.bPlayer.canBend(this) && this.bPlayer.canCurrentlyBendWithWeapons()
-                && !RegionProtection.isRegionProtected(this, this.player.getLocation());
+    private boolean canContinue(final boolean ignoreOwnCooldown) {
+        if (this.bPlayer == null || this.player == null || !this.player.isOnline() || this.player.isDead()
+                || this.player.getWorld() != this.castingWorld
+                || this.player.getInventory().getHeldItemSlot() != this.startingSlot
+                || !this.getName().equals(this.bPlayer.getAbilities().get(this.startingSlot + 1))) return false;
+        return (ignoreOwnCooldown ? this.bPlayer.canBendIgnoreCooldowns(this) : this.bPlayer.canBend(this))
+                && this.bPlayer.canCurrentlyBendWithWeapons() && this.allowed(this.player.getLocation());
+    }
+
+    private boolean allowed(final Location location) {
+        final World world = location.getWorld();
+        return world != null && world == this.castingWorld
+                && location.getBlockY() >= world.getMinHeight() && location.getBlockY() < world.getMaxHeight()
+                && world.isChunkLoaded(location.getBlockX() >> 4, location.getBlockZ() >> 4)
+                && !RegionProtection.isRegionProtected(this, location);
+    }
+
+    private boolean isCurrentCast() {
+        return !this.isRemoved() && CoreAbility.getAbility(this.player, Mend.class) == this;
+    }
+
+    private boolean effectCasterLive() {
+        return this.canContinue(true) && this.isCurrentCast();
+    }
+
+    public static void slotChanged(final Player player, final int selectedSlot) {
+        final Mend mend = CoreAbility.getAbility(player, Mend.class);
+        if (mend != null && selectedSlot != mend.startingSlot) mend.remove();
     }
 
     @Override
     public void progress() {
-        if (!this.player.isSneaking() || !this.canContinue()) {
+        if (!this.player.isSneaking() || !this.canContinue(false)) {
             this.remove();
             return;
         }
@@ -64,7 +94,7 @@ public final class Mend extends HealingAbility {
             final double radians = Math.toRadians(this.angle);
             final Location point = center.clone().add(this.radius * Math.cos(radians), 1,
                     this.radius * Math.sin(radians));
-            if (RegionProtection.isRegionProtected(this, point)) {
+            if (!this.allowed(point)) {
                 this.remove();
                 return;
             }
@@ -90,9 +120,10 @@ public final class Mend extends HealingAbility {
     /** Dispatch only from the actual sneak-up input, never from generic cancellation. */
     public static void release(final Player player) {
         final Mend mend = CoreAbility.getAbility(player, Mend.class);
-        if (mend == null) {
+        if (mend == null || mend.releasing) {
             return;
         }
+        mend.releasing = true;
         try {
             mend.finishCharge();
         } finally {
@@ -101,21 +132,24 @@ public final class Mend extends HealingAbility {
     }
 
     private void finishCharge() {
-        if (!this.charged || !this.canContinue() || !Stamina.spend(this, false)) {
+        if (!this.charged || !this.canContinue(false) || !this.isCurrentCast() || !Stamina.spend(this, false)) {
             return;
         }
         this.bPlayer.addCooldown(this);
+        if (!this.effectCasterLive()) return;
 
-        this.player.addPotionEffect(new PotionEffect(PotionEffectType.HUNGER,
-                this.durationTicks, this.hungerAmplifier));
+        if (!this.player.addPotionEffect(new PotionEffect(PotionEffectType.HUNGER,
+                this.durationTicks, this.hungerAmplifier))) return;
         final PotionEffect hunger = this.player.getPotionEffect(PotionEffectType.HUNGER);
-        if (hunger == null || hunger.getDuration() <= 0 || hunger.getAmplifier() < this.hungerAmplifier) {
+        if (hunger == null || hunger.getDuration() <= 0 || hunger.getAmplifier() < this.hungerAmplifier
+                || !this.effectCasterLive()) {
             return;
         }
         this.player.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION,
                 this.durationTicks, this.healingAmplifier));
-        this.player.getWorld().spawnParticle(Particle.SPLASH, this.player.getLocation(),
-                500, 0.3, 1, 0.3, 0);
+        if (this.effectCasterLive()) {
+            this.castingWorld.spawnParticle(Particle.SPLASH, this.player.getLocation(), 500, 0.3, 1, 0.3, 0);
+        }
     }
 
     @Override public String getName() { return "Mend"; }
