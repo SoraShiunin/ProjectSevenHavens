@@ -33,6 +33,7 @@ public class FireJet extends FireAbility {
 	private final boolean comboCarrier;
 	private FireAbility boostOwner;
 	private double boostSpeed;
+	private Runnable wakeAfterBoostMove;
 	private long boostUntilTick;
 
 	public FireJet(final Player player) {
@@ -79,6 +80,11 @@ public class FireJet extends FireAbility {
 	boolean canYieldToSki() { return flightStarted && boostOwner == null; }
 
     public static FireJet claimCombo(FireAbility combo, double speed, long duration) {
+        return claimCombo(combo, speed, duration, null);
+    }
+
+    /** The optional wake runs only after this owner's boosted movement is applied. */
+    public static FireJet claimCombo(FireAbility combo, double speed, long duration, Runnable wakeAfterMove) {
 		Player player = combo.getPlayer();
         if (hasAbility(player, FireSki.class)) return null;
 		FireJet carrier = getAbility(player, FireJet.class);
@@ -97,6 +103,7 @@ public class FireJet extends FireAbility {
 		}
 		carrier.boostOwner = combo;
 		carrier.boostSpeed = speed;
+		carrier.wakeAfterBoostMove = wakeAfterMove;
 		carrier.boostUntilTick = carrier.getRunningTicks() + CastTiming.ticksFromMillis(Math.clamp(duration, 50, 60000));
 		if (created) carrier.launch(velocity);
 		return carrier;
@@ -115,7 +122,8 @@ public class FireJet extends FireAbility {
 			previousGlidingState = player.isGliding();
 			player.setGliding(true);
 		}
-		GeneralMethods.setVelocity(this, player, velocity);
+		// A wake-producing boost starts moving through the validated first propulsion tick.
+		if (wakeAfterBoostMove == null) GeneralMethods.setVelocity(this, player, velocity);
 	}
 
 	public boolean hasCombo(FireAbility combo) {
@@ -135,6 +143,7 @@ public class FireJet extends FireAbility {
 	public void releaseCombo(FireAbility combo) {
 		if (boostOwner != combo) return;
 		boostOwner = null;
+		wakeAfterBoostMove = null;
 		if (comboCarrier) remove();
 	}
 
@@ -162,12 +171,33 @@ public class FireJet extends FireAbility {
 			remove();
 			return;
 		}
-		GeneralMethods.setVelocity(this, player, velocity);
+		final Runnable wake = wakeAfterBoostMove;
+		final FireAbility owner = boostOwner;
+		if (wake == null) {
+			GeneralMethods.setVelocity(this, player, velocity);
+		} else if (!GeneralMethods.trySetVelocity(this, player, velocity, (affected, applied) ->
+				affected == player && hasCombo(owner) && canTravel(this, player, applied)
+						&& canTravel(owner, player, applied))) {
+			if (!isRemoved() && boostOwner == owner) {
+				if (!boostEligible()) releaseCombo(owner);
+				else remove();
+			}
+			return;
+		}
 		player.setFallDistance(0);
 		Location at = player.getLocation();
 		if (ticks++ % 8 == 0) playFirebendingSound(at);
 		playFirebendingParticles(at, 10, .3, .3, .3);
 		emitFirebendingLight(at);
+		if (wake != null && hasCombo(owner)) {
+			try {
+				wake.run();
+			} catch (RuntimeException failure) {
+				org.bukkit.Bukkit.getLogger().log(java.util.logging.Level.SEVERE,
+						"Unable to finish the " + owner.getName() + " wake", failure);
+				owner.remove();
+			}
+		}
 	}
 
 	private Vector velocity(double strength) {
@@ -176,9 +206,11 @@ public class FireJet extends FireAbility {
 
 	static boolean canTravel(FireAbility ability, Player player, Vector velocity) {
 		Location feet = player.getLocation();
-		if (!Double.isFinite(velocity.lengthSquared()) || velocity.lengthSquared() < .000001
-				|| isWater(feet.getBlock().getBlockData()) || GeneralMethods.isRegionProtectedFromBuild(ability, feet)) return false;
 		var world = feet.getWorld();
+		if (!Double.isFinite(velocity.lengthSquared()) || velocity.lengthSquared() < .000001
+				|| world == null || feet.getBlockY() < world.getMinHeight() || feet.getBlockY() >= world.getMaxHeight()
+				|| !world.isChunkLoaded(feet.getBlockX() >> 4, feet.getBlockZ() >> 4)
+				|| isWater(feet.getBlock().getBlockData()) || GeneralMethods.isRegionProtectedFromBuild(ability, feet)) return false;
 		var body = player.getBoundingBox();
 		int steps = (int) Math.ceil(velocity.length() / .2);
 		for (int step = 1; step <= steps; step++) {
@@ -203,6 +235,7 @@ public class FireJet extends FireAbility {
 	@Override
 	public void remove() {
 		if (isRemoved()) return;
+		wakeAfterBoostMove = null;
 		super.remove();
 		if (!flightStarted) return;
 		flightStarted = false;

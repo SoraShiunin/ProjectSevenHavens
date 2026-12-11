@@ -52,7 +52,7 @@ public class JetBlaze extends FireAbility implements ComboAbility {
 
 		start(false);
 		if (!isStarted() || isRemoved()) return;
-		fireJet = FireJet.claimCombo(this, speed, duration);
+		fireJet = FireJet.claimCombo(this, speed, duration, this::wakeAfterMovement);
 		if (fireJet == null) {
 			remove();
 			return;
@@ -75,9 +75,11 @@ public class JetBlaze extends FireAbility implements ComboAbility {
 	public void progress() {
 		if (this.fireJet == null || !this.fireJet.hasCombo(this) || com.projectsevenhavens.GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) {
 			remove();
-			return;
 		}
+	}
 
+	private void wakeAfterMovement() {
+		if (isRemoved() || fireJet == null || !fireJet.hasCombo(this)) return;
 		final Location feet = this.player.getLocation();
 		final Location tail = feet.clone().subtract(this.player.getEyeLocation().getDirection().multiply(0.5)).add(0, 0.5, 0);
 		playFirebendingParticles(tail, 8, 0.25, 0.25, 0.25);
@@ -96,7 +98,10 @@ public class JetBlaze extends FireAbility implements ComboAbility {
 			if (team != null && team.hasEntry(target instanceof Player ? target.getName() : target.getUniqueId().toString())) continue;
 			double healthBefore = target.getHealth() + target.getAbsorptionAmount();
 			com.projectsevenhavens.util.DamageHandler.damageEntity(target, damage, this);
-			if (target.getHealth() + target.getAbsorptionAmount() >= healthBefore) continue;
+			if (!fireJet.hasCombo(this)) return;
+			if (!target.isValid() || target.isDead() || target.getWorld() != feet.getWorld()
+					|| target.getHealth() + target.getAbsorptionAmount() >= healthBefore
+					|| com.projectsevenhavens.GeneralMethods.isRegionProtectedFromBuild(this, target.getLocation())) continue;
 			lastHit.put(target.getUniqueId(), age);
 			if (!affectedEntities.contains(target)) affectedEntities.add(target);
 			target.setFireTicks(Math.max(target.getFireTicks(), Math.clamp((int) (fireTicks * 20), 1, 1200)));
