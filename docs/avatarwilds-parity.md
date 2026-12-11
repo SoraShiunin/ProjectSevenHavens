@@ -60,6 +60,11 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - **WaterSpoutWave / IceWave:** gathering checks each point for loaded, in-height terrain before reading material or protection. Ring, scheduled trail and ice enclosure skip unavailable blocks, and delayed trail verifies availability again before touching the world. The initial cover and reserved source also recheck bounds. This follows the maintained WaterSpout source's loaded/allowed checks, while keeping PSH's existing 12-unit finite-source draw, stamina, wave-first input and TempBlock cleanup.
 - The full cross-ability NeoForge terrain lease/reuse system remains separate. No build, player test, release, or server change.
 
+## Wave 9: WaterBubble ownership and usable air
+
+- **WaterBubble:** a running pocket is owned by the slot that started or refreshed it, not by whatever slot is currently selected. A replaced bind, death, world change, or loss of eligibility releases the pocket. The normal key release and click timeout still shrink it. The optional above-water start checks loaded eye clearance, including waterlogged blocks, and displacement excludes tile states.
+- Compared maintained `WaterBubble.java:59–91,143–148,167–207` (SHA-256 `1db8a7c24ac437201bea5b2414871ea26c13dc8100a1db7bf3d34635ae2cc481`) and `BendingBinds.java:447`. PSH still retains its own one-pocket reactivation and temporary-block lifetime; detached overlapping leases and NeoForge recovery lanes were not ported. No build, player test, release, or server change.
+
 ## Pending order
 
 1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.

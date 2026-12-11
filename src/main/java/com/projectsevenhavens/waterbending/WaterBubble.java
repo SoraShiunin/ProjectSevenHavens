@@ -33,6 +33,7 @@ public class WaterBubble extends WaterAbility {
 	private boolean removing = false; // Is true when the radius is shrinking.
 	private final Map<Block, TempBlock> waterOrigins = new ConcurrentHashMap<>();
 	private Location location;
+	private int preparedSlot;
 	private long lastActivationTick; // Age of this cast at the last accepted input.
 
 	public WaterBubble(final Player player, final boolean isShift) {
@@ -50,19 +51,25 @@ public class WaterBubble extends WaterAbility {
 				bubble.removing = false;
 				bubble.isShift = isShift;
 				bubble.lastActivationTick = bubble.getRunningTicks();
+				bubble.preparedSlot = player.getInventory().getHeldItemSlot() + 1;
 				return;
 			}
 			bubble.remove();
 		}
 
-		final Block eye = player.getEyeLocation().getBlock();
-		if (this.requireAir && (eye.getType().isSolid() || eye.isLiquid())) {
-			return;
+		if (this.requireAir) {
+			final Location eyeLocation = player.getEyeLocation();
+			final var world = player.getWorld();
+			if (eyeLocation.getBlockY() < world.getMinHeight() || eyeLocation.getBlockY() >= world.getMaxHeight()
+					|| !world.isChunkLoaded(eyeLocation.getBlockX() >> 4, eyeLocation.getBlockZ() >> 4)) return;
+			final Block eye = eyeLocation.getBlock();
+			if (!eye.isPassable() || eye.isLiquid() || eye.getBlockData() instanceof Waterlogged wet && wet.isWaterlogged()) return;
 		}
 
 		this.radius = 0;
 		this.isShift = isShift;
 		this.location = player.getLocation();
+		this.preparedSlot = player.getInventory().getHeldItemSlot() + 1;
 
 		this.start(false);
 	}
@@ -81,11 +88,14 @@ public class WaterBubble extends WaterAbility {
 
 	@Override
 	public void progress() {
-		if (!this.location.getWorld().equals(this.player.getWorld())) {
+		if (!player.isOnline() || player.isDead() || this.location.getWorld() != player.getWorld()
+				|| !getName().equalsIgnoreCase(bPlayer.getAbilities().get(preparedSlot))
+				|| !this.bPlayer.canBendIgnoreBindsCooldowns(this)
+				|| !Double.isFinite(this.maxRadius) || !Double.isFinite(this.speed)) {
 			remove();
 			return;
 		}
-		if (!this.bPlayer.canBend(this) || (this.isShift && !this.player.isSneaking())) this.removing = true;
+		if (this.isShift && !this.player.isSneaking()) this.removing = true;
 
 		if ((!this.isShift && getRunningTicks() - this.lastActivationTick > Math.max(0, this.clickDuration / 50))
 				|| this.maxRadius < this.radius) {
@@ -125,7 +135,7 @@ public class WaterBubble extends WaterAbility {
 					Block block = center.getBlock().getRelative(x, y, z);
 					if (block.getY() < center.getWorld().getMinHeight() || block.getY() >= center.getWorld().getMaxHeight()
 							|| waterOrigins.containsKey(block) || block.getLocation().add(.5, .5, .5).distanceSquared(center) > squared
-							|| !isWater(block) || TempBlock.isTempBlock(block) || block.getState() instanceof org.bukkit.inventory.InventoryHolder
+							|| !isWater(block) || TempBlock.isTempBlock(block) || block.getState() instanceof org.bukkit.block.TileState
 							|| com.projectsevenhavens.region.RegionProtection.isRegionProtected(this, block.getLocation())) continue;
 					var data = block.getBlockData();
                     if (data instanceof Waterlogged wet && wet.isWaterlogged()) {
