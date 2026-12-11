@@ -8,6 +8,7 @@ import java.util.Map;
 
 import com.projectsevenhavens.attribute.markers.DayNightFactor;
 import com.projectsevenhavens.region.RegionProtection;
+import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import com.projectsevenhavens.util.TempBlock;
@@ -90,18 +91,16 @@ public class FireBlast extends FireAbility {
 	public FireBlast(final Player player) {
 		super(player);
 
-		if (this.bPlayer.isOnCooldown("FireBlast")) {
-			return;
-		} else if (player.getEyeLocation().getBlock().isLiquid() || FireBlastCharged.isCharging(player)) {
-			return;
-		}
+		if (this.bPlayer == null || this.bPlayer.isOnCooldown("FireBlast") || FireBlastCharged.isCharging(player)) return;
+		final Location eye = player.getEyeLocation();
+		if (!loaded(eye) || immersed(eye.getBlock()) || RegionProtection.isRegionProtected(this, eye)) return;
 
 		this.setFields(false);
 		this.isFireBurst = false;
 		this.safeBlocks = new ArrayList<>();
-		this.location = player.getEyeLocation();
-		this.origin = player.getEyeLocation();
-		this.direction = player.getEyeLocation().getDirection().normalize();
+		this.location = eye.clone();
+		this.origin = eye.clone();
+		this.direction = eye.getDirection().normalize();
 		this.location = this.location.add(this.direction.clone());
 
 		this.start();
@@ -143,7 +142,8 @@ public class FireBlast extends FireAbility {
         Block previousCell = null;
 		for (int i = 0; i < steps; i++) {
 			Location next = location.clone().add(step);
-			if (next.distanceSquared(origin) > range * range || RegionProtection.isRegionProtected(this, next)
+			if (!this.isFireBurst && !hasLoadedPath(location, next)
+					|| next.distanceSquared(origin) > range * range || RegionProtection.isRegionProtected(this, next)
 					|| com.projectsevenhavens.airbending.AirShield.blocksAttack(this, next) || FireShield.isWithinShield(next, player)) {
 				remove();
 				return;
@@ -162,7 +162,8 @@ public class FireBlast extends FireAbility {
 	}
 
 	public boolean checkLocation(Block block) {
-		if (block.isLiquid() || RegionProtection.isRegionProtected(this, block.getLocation())) {
+		if ((!this.isFireBurst && (!loaded(block.getLocation()) || immersed(block)))
+				|| (this.isFireBurst && block.isLiquid()) || RegionProtection.isRegionProtected(this, block.getLocation())) {
 			this.remove();
 			return false;
 		}
@@ -170,8 +171,10 @@ public class FireBlast extends FireAbility {
 		for (org.bukkit.block.BlockFace face : java.util.List.of(org.bukkit.block.BlockFace.UP, org.bukkit.block.BlockFace.DOWN,
 				org.bukkit.block.BlockFace.NORTH, org.bukkit.block.BlockFace.SOUTH, org.bukkit.block.BlockFace.WEST, org.bukkit.block.BlockFace.EAST)) {
 			Block neighbor = block.getRelative(face);
-			if (isSnow(neighbor)) dryProjectileBlock(neighbor, location, drying);
-		}		if (!block.isPassable()) {
+			if ((this.isFireBurst || hasLoadedPath(location, neighbor.getLocation().add(.5, .5, .5)))
+					&& isSnow(neighbor)) dryProjectileBlock(neighbor, location, drying);
+		}
+		if (!block.isPassable()) {
 			if (this.powerFurnace && block.getState() instanceof Furnace furnace) {
 				String ability = this.isFireBurst ? "FireBurst" : "FireBlast";
 				int heat = getConfig().getInt("Abilities.Fire." + ability + ".FurnaceHeatTicks", 800);
@@ -212,10 +215,14 @@ public class FireBlast extends FireAbility {
 		double nearestDistance = Double.POSITIVE_INFINITY;
 		var contact = org.bukkit.util.BoundingBox.of(location.toVector(), collisionRadius, collisionRadius, collisionRadius);
         for (Entity entity : candidates) {
-			if (!(entity instanceof LivingEntity living) || !contact.overlaps(living.getBoundingBox()) || !canAffectTarget(this, living)) continue;
+			if (!(entity instanceof LivingEntity living) || !contact.overlaps(living.getBoundingBox())) continue;
+			if (!this.isFireBurst && (!loaded(living.getLocation()) || living instanceof Player target
+					&& (target.getGameMode() == GameMode.CREATIVE || target.getGameMode() == GameMode.SPECTATOR))) continue;
+			if (!canAffectTarget(this, living)) continue;
 			Vector center = living.getBoundingBox().getCenter();
 			Vector delta = center.subtract(location.toVector());
 			double distance = delta.lengthSquared();
+			if (!this.isFireBurst && !hasLoadedPath(location, location.clone().add(delta))) continue;
 			if (distance >= nearestDistance || distance > .0001 && location.getWorld().rayTraceBlocks(location,
 					delta.clone().normalize(), Math.sqrt(distance), FluidCollisionMode.NEVER, true) != null) continue;
 			nearest = living;
@@ -225,8 +232,18 @@ public class FireBlast extends FireAbility {
 		double before = nearest.getHealth() + nearest.getAbsorptionAmount();
 		DamageHandler.damageEntity(nearest, damage, this);
 		if (before > nearest.getHealth() + nearest.getAbsorptionAmount()) {
+			if (!this.isFireBurst && (!nearest.isValid() || nearest.getWorld() != location.getWorld())) {
+				remove();
+				return;
+			}
 			double push = bPlayer.isAvatarState() ? AvatarState.getValue(knockback) : knockback;
-			GeneralMethods.setVelocity(this, nearest, direction.clone().multiply(Math.min(5, push)));
+			final Vector impulse = direction.clone().multiply(Math.min(5, push));
+			final Location targetPosition = nearest.getLocation();
+			final Location destination = targetPosition.clone().add(impulse);
+			if (this.isFireBurst || (hasLoadedPath(targetPosition, destination)
+					&& !RegionProtection.isRegionProtected(this, destination))) {
+				GeneralMethods.setVelocity(this, nearest, impulse);
+			}
 			AirAbility.breakBreathbendingHold(nearest);
 			if (fireTicks > 0) {
 				nearest.setFireTicks(Math.max(nearest.getFireTicks(), Math.clamp((int) (fireTicks * 20), 1, 1200)));
@@ -237,7 +254,8 @@ public class FireBlast extends FireAbility {
 	}
 	private void ignite(final Location location) {
 		for (final Block block : GeneralMethods.getBlocksAroundPoint(location, this.collisionRadius)) {
-			if (isIgnitable(block) && !this.safeBlocks.contains(block) && !TempBlock.isTempBlock(block)
+			if ((this.isFireBurst || loaded(block.getLocation()))
+					&& isIgnitable(block) && !this.safeBlocks.contains(block) && !TempBlock.isTempBlock(block)
                     && !RegionProtection.isRegionProtected(this, block.getLocation())) {
 				if (canFireGrief()) { //Regrow the plant or snow LATER since the fire destroys the block
 					if (isPlant(block) || isSnow(block)) {
@@ -250,9 +268,36 @@ public class FireBlast extends FireAbility {
 		}
 	}
 
+	private static boolean immersed(Block block) {
+		return block.isLiquid() || isWater(block.getBlockData());
+	}
+
+	private static boolean loaded(Location point) {
+		final var world = point.getWorld();
+		return world != null && point.getBlockY() >= world.getMinHeight() && point.getBlockY() < world.getMaxHeight()
+				&& world.isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4);
+	}
+
+	/** Guard every chunk touched by a short ray, including corners between the sampled endpoints. */
+	private static boolean hasLoadedPath(Location from, Location to) {
+		final var world = from.getWorld();
+		if (world != to.getWorld() || !loaded(from) || !loaded(to)) return false;
+		final int minX = Math.min(from.getBlockX(), to.getBlockX()) >> 4;
+		final int maxX = Math.max(from.getBlockX(), to.getBlockX()) >> 4;
+		final int minZ = Math.min(from.getBlockZ(), to.getBlockZ()) >> 4;
+		final int maxZ = Math.max(from.getBlockZ(), to.getBlockZ()) >> 4;
+		for (int x = minX; x <= maxX; x++) {
+			for (int z = minZ; z <= maxZ; z++) {
+				if (!world.isChunkLoaded(x, z)) return false;
+			}
+		}
+		return true;
+	}
+
 	@Override
 	public void progress() {
-		if (!this.bPlayer.canBendIgnoreBindsCooldowns(this) || RegionProtection.isRegionProtected(this, this.location)) {
+		if ((!this.isFireBurst && (!loaded(this.location) || player.getWorld() != this.location.getWorld()))
+				|| !this.bPlayer.canBendIgnoreBindsCooldowns(this) || RegionProtection.isRegionProtected(this, this.location)) {
 			this.remove();
 			return;
 		}

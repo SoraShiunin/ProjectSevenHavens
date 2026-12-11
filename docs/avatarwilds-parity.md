@@ -120,6 +120,12 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - Scope is limited to the PSH WaterSpout ring's owned cells. Wave-first click priority, gathering, existing IceWave and its trail/enclosures, finite-source tuning, stamina and recovery are unchanged. Cross-ability terrain lease reuse and the remaining gesture/recovery differences were not ported.
 - Source: maintained AvatarWilds `WaterSpout.java:396–415, 494–516, 550–587` (SHA-256 `accfeed354711695af47f7499091069c1aaef16e47a6e5644cbe1dc25ac0359d`), particularly the two-phase applyFrame cell retention and release semantics. No build, player test, release, or server change.
 
+## Wave 20: Ordinary FireBlast terrain and knockback boundaries
+
+- **Ordinary FireBlast:** its punch cast and flight now stop at unloaded or out-of-height terrain before block/region inspections or ray tracing, including the corners between substeps. Waterlogged cells, bubble columns, and aquatic plants stop it like liquid water; nearby drying/ignition only inspect loaded terrain. A confirmed hit still damages and ignites as configured, but knockback is skipped if its destination is unavailable or protected. Creative/spectator players are not ordinary FireBlast targets.
+- Charged FireBlast, FireBurst children, launch gestures, furnace/campfire behavior, existing range/radius/speed/stamina, and registered shield collisions remain. NeoForge's shared projectile contacts, NPC casts and flavor-specific ground fire leases are not ported by this pass.
+- Source: maintained AvatarWilds `BoundAbility.java:265`, `FireBlast.java:88–95, 189–207, 214–264, 274–285` (SHA-256 `a2ca98e4a9f8606ed7299260ff272a2c99f7e8cb23dfe79808458602319c59a9`) and `BendingTargets.java:25–45`. No build, player test, release, or server change.
+
 ## Pending order
 
 1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.
@@ -191,7 +197,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | Extraction | [Extraction.java](../src/main/java/com/projectsevenhavens/earthbending/metal/Extraction.java) | `extraction` (metal/active) | Exact catalog ID; behavior review pending |
 | FastSwim | [FastSwim.java](../src/main/java/com/projectsevenhavens/waterbending/passive/FastSwim.java) | `fastswim` (water/passive) | Exact catalog ID; behavior review pending |
 | FerroControl | [FerroControl.java](../src/main/java/com/projectsevenhavens/earthbending/passive/FerroControl.java) | `ferrocontrol` (metal/passive) | Exact catalog ID; behavior review pending |
-| FireBlast | [FireBlastCharged.java](../src/main/java/com/projectsevenhavens/firebending/FireBlastCharged.java) | `fireblast` (fire/active) | Exact catalog ID; behavior review pending |
+| FireBlast | [FireBlast.java](../src/main/java/com/projectsevenhavens/firebending/FireBlast.java), [FireBlastCharged.java](../src/main/java/com/projectsevenhavens/firebending/FireBlastCharged.java) | `fireblast` (fire/active) | Adapted ordinary projectile path and push; charged review pending (Wave 20) |
 | FireBreath | [FireBreath.java](../src/main/java/com/projectsevenhavens/firebending/FireBreath.java) | `firebreath` (fire/active) | Exact catalog ID; behavior review pending |
 | FireBurst | [FireBurst.java](../src/main/java/com/projectsevenhavens/firebending/FireBurst.java) | `fireburst` (fire/active) | Exact catalog ID; behavior review pending |
 | FireJet | [FireJet.java](../src/main/java/com/projectsevenhavens/firebending/FireJet.java) | `firejet` (fire/active) | Adapted flight/boost clocks and upkeep; local taper/cancel retained (Wave 16) |
