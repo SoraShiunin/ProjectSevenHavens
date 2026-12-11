@@ -1044,3 +1044,8 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 
 - Maintained AvatarWilds NeoForge working files at base 464ddf68: SpiritTethers.java lines 324–342 and 348–369, SHA-256 987c63d492b555c52efc98955347fc6f22a359b405736fb38f58f1414359d41e. Existing tethers pay for activation after the hold and target checks complete; sustain applies after the link is active.
 - The five existing PSH tethers now defer any configured activation cost until a valid charge completes and pay sustain only while charged. If activation payment fails, no link becomes active and no completion cooldown is added. Existing input, retarget, lease, resource defaults and recovery rules are otherwise unchanged. No build, test, or deployment.
+
+### Wave 162: Existing Spirit tether retarget limit
+
+- Maintained AvatarWilds NeoForge working files at base `464ddf68`: `SpiritTethers.java` lines 306–322, SHA-256 `987c63d492b555c52efc98955347fc6f22a359b405736fb38f58f1414359d41e`. Area reinput cancels after the existing guard. A single-target chain permits 64 changes, then the next eligible tap disconnects before target selection; a same-target tap does not spend a retarget before the cap.
+- Existing PSH single-target tethers now carry the count across same-world replacement instances; fresh casts start at zero. Keep the existing area and no-target cancellation, repeat guard, permissions, configured cooldown gate and PSH cancellation cooldown. Activation/sustain, target rules and leases are unchanged. No build, test, or deployment.

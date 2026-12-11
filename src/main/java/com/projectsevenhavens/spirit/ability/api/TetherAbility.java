@@ -16,6 +16,7 @@ import com.projectsevenhavens.spirit.SpiritModule;
 /** Darkermoon's Spirit add-on tether family, integrated with native ProjectSevenHavens safety and configuration. */
 public abstract class TetherAbility extends SpiritAbility {
     private record LinkKey(UUID owner, String ability) { }
+    private static final int MAX_RETARGETS = 64;
     private static final Map<LinkKey, TetherAbility> ACTIVE = new HashMap<>();
     private static final class Link {
         final LivingEntity target;
@@ -35,6 +36,7 @@ public abstract class TetherAbility extends SpiritAbility {
     private final World castWorld;
     private boolean charged;
     private long retargetUntil;
+    private int retargets;
     private long chargeStartedAt;
     private long chargeMillis;
     protected TetherAbility(Player player) {
@@ -50,8 +52,12 @@ public abstract class TetherAbility extends SpiritAbility {
         range = Double.isFinite(configured) ? Math.max(1, Math.min(64, configured)) : 16;
         TetherAbility old = ACTIVE.get(key());
         if (old != null && (!old.charged || old.cleaned || getCurrentTick() < old.retargetUntil)) return;
+        if (old != null && (isAreaTether() || (old.castWorld == castWorld && old.retargets >= MAX_RETARGETS))) {
+            old.remove();
+            bPlayer.addCooldown(this);
+            return;
+        }
         if (isAreaTether()) {
-            if (old != null) { old.remove(); bPlayer.addCooldown(this); return; }
             double radius = SpiritModule.getConfig().getDouble(path + "SelectionRange", 12);
             radius = Double.isFinite(radius) ? Math.max(1, Math.min(range, radius)) : 12;
             for (Entity entity : GeneralMethods.getEntitiesAroundPoint(player.getLocation(), radius))
@@ -67,7 +73,11 @@ public abstract class TetherAbility extends SpiritAbility {
                 old.retargetUntil = getCurrentTick() + 10;
                 return; // Keep the link and its effects without restarting recovery.
             }
-            if (old != null) { old.remove(); bPlayer.addCooldown(this); }
+            if (old != null) {
+                if (selected != null && old.castWorld == castWorld) retargets = old.retargets + 1;
+                old.remove();
+                bPlayer.addCooldown(this);
+            }
             if (selected != null) links.add(new Link(selected));
         }
         if (links.isEmpty()) return;
