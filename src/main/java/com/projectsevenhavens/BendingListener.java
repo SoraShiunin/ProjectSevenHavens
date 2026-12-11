@@ -529,23 +529,29 @@ public class BendingListener implements Listener {
 
 	@EventHandler(priority = EventPriority.NORMAL)
 	public void onEntityDamageEvent(final EntityDamageEvent event) {
+		final Entity entity = event.getEntity();
+		final Entity source = event.getDamageSource().getCausingEntity();
+		// MythicLib also fires synthetic events to probe damage, with no combat taking place.
+		final boolean fakeEvent = GeneralMethods.isFakeEvent(event);
+		final boolean combat = !fakeEvent && !event.isCancelled() && event.getDamage() > 0
+				&& entity instanceof LivingEntity && source != null && !source.equals(entity);
 		double multiplier = 1;
-		if (event.getEntity() instanceof Player defender) {
+		if (entity instanceof Player defender) {
 			EarthArmor armor = CoreAbility.getAbility(defender, EarthArmor.class);
 			if (armor != null && armor.isFormed()) multiplier *= armor.damageMultiplier();
-			BendingPlayer bending = BendingPlayer.getBendingPlayer(defender);
-			if (bending != null && bending.getStance() instanceof WarriorStance stance) multiplier *= stance.damageMultiplier(false);
+			if (combat) {
+				BendingPlayer bending = BendingPlayer.getBendingPlayer(defender);
+				if (bending != null && bending.getStance() instanceof WarriorStance stance) multiplier *= stance.damageMultiplier(false);
+			}
 		}
-		if (event.getDamageSource().getCausingEntity() instanceof Player attacker && !attacker.equals(event.getEntity())) {
+		if (combat && source instanceof Player attacker) {
 			BendingPlayer bending = BendingPlayer.getBendingPlayer(attacker);
 			if (bending != null && bending.getStance() instanceof WarriorStance stance) multiplier *= stance.damageMultiplier(true);
 		}
 		if (multiplier != 1) event.setDamage(event.getDamage() * multiplier);
-		final Entity entity = event.getEntity();
 		double damage = event.getDamage();
 
-		//Fix for MythicLib firing false EntityDamageEvents to test its own stuff
-		if (GeneralMethods.isFakeEvent(event)) return;
+		if (fakeEvent) return;
 
 		if (entity instanceof Player && event.getCause() == DamageCause.ENTITY_ATTACK
 				&& event.getDamage(EntityDamageEvent.DamageModifier.BASE) == 0

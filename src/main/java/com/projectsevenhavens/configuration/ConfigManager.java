@@ -1971,8 +1971,8 @@ public class ConfigManager {
 			config.addDefault("Abilities.Chi.WarriorStance.Cooldown", 0);
 			config.addDefault("Abilities.Chi.WarriorStance.Duration", 0);
 			config.addDefault("Abilities.Chi.WarriorStance.UsePotionEffects", false);
-			config.addDefault("Abilities.Chi.WarriorStance.ReferenceBuffsEnabled", true);
-			config.addDefault("Abilities.Chi.WarriorStance.DamageMultipliersEnabled", false);
+			config.addDefault("Abilities.Chi.WarriorStance.ReferenceBuffsEnabled", false);
+			config.addDefault("Abilities.Chi.WarriorStance.DamageMultipliersEnabled", true);
 			config.addDefault("Abilities.Chi.WarriorStance.StrengthLevel", 1);
 			config.addDefault("Abilities.Chi.WarriorStance.ResistanceLevel", 1);
 			config.addDefault("Abilities.Chi.WarriorStance.OutgoingDamageMultiplier", 1.5);

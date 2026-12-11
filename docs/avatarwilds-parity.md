@@ -85,6 +85,11 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - **RapidPunch:** keeps one active sequence per caster, including when a server owner configures no cooldown. The existing target remains locked across hits; invalid damage/range or ineligible casters cannot begin a sequence. PSH keeps its configured hit gap, damage gate and ChiPassive behavior rather than overwriting them with NeoForge defaults.
 - **ChiAgility, ChiSaturation and Smokescreen** are explicitly retired in maintained AvatarWilds, with no mapped replacement IDs. They remain existing PSH abilities and are not removed or conflated with SmokeBomb. Reviewed `BendingStore.java:39–40` (SHA-256 `7cb7182843b34883a7650fc2688a4ecb71be618175d79740042e5c8967987eb2`) and `ChiMelee.java:533–572,621–632` (SHA-256 `37c132906cd27b4ea84bf7ed085ae44aa5f6858b54466ec83a9f0ae82bd41072`). No builds/tests/live changes.
 
+## Wave 14: WarriorStance combat damage
+
+- **WarriorStance:** the stock 1.5× outgoing and 1.2× incoming multipliers now apply only to real, non-canceled entity-attributed combat, including attributed projectiles. Falls, drowning, other unattributed damage, and self-sourced damage don't get a Warrior multiplier. Eligibility is checked when damage lands, not only on the next ability tick. Admin-specified duration uses game ticks; zero still means a toggle. Stock Java defaults now agree with the bundled rules while explicit potion and multiplier overrides stay unchanged.
+- Source: maintained AvatarWilds `ChiStances.java:43, 59–62, 98–101, 209–221, 275–285, 313–348` (SHA-256 `5fc077da6c792c1a024112e630ee0502da81b44c3a8b222ac676200a59f8555c`) and `warriorstance` catalog (8 activation, 2/sec, 1.5× outgoing, 1.2× incoming). No NPC stance behavior, native damage-stack synthesis with Berserker/ChiMelee, bind-removal semantics, build, player test, release, or server change.
+
 ## Pending order
 
 1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.
@@ -263,7 +268,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | Vortex | [Vortex.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/Vortex.java) | `vortex` (spirit/active) | Exact catalog ID; behavior review pending |
 | WallOfFire | [WallOfFire.java](../src/main/java/com/projectsevenhavens/firebending/WallOfFire.java) | `walloffire` (fire/active) | Exact catalog ID; behavior review pending |
 | WallRun | [WallRun.java](../src/main/java/com/projectsevenhavens/ability/passive/WallRun.java) | `wallrun` (chi/passive) | Exact catalog ID; behavior review pending |
-| WarriorStance | [WarriorStance.java](../src/main/java/com/projectsevenhavens/chiblocking/WarriorStance.java) | `warriorstance` (chi/active) | Exact catalog ID; behavior review pending |
+| WarriorStance | [WarriorStance.java](../src/main/java/com/projectsevenhavens/chiblocking/WarriorStance.java) | `warriorstance` (chi/active) | Adapted combat multipliers; explicit overrides retained (Wave 14) |
 | WaterArms | [WaterArms.java](../src/main/java/com/projectsevenhavens/waterbending/multiabilities/WaterArms.java) | `waterarms` (water/multi) | Exact catalog ID; behavior review pending |
 | WaterArmsFreeze | [WaterArmsFreeze.java](../src/main/java/com/projectsevenhavens/waterbending/multiabilities/WaterArmsFreeze.java) | `waterarms` (candidate) | Parent appears in catalog; mapping needs source review |
 | WaterArmsSpear | [WaterArmsSpear.java](../src/main/java/com/projectsevenhavens/waterbending/multiabilities/WaterArmsSpear.java) | `waterarms` (candidate) | Parent appears in catalog; mapping needs source review |

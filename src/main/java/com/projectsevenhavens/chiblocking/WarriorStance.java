@@ -2,6 +2,7 @@ package com.projectsevenhavens.chiblocking;
 
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.StanceAbility;
+import com.projectsevenhavens.ability.util.CastTiming;
 import org.bukkit.Location;
 import org.bukkit.Sound;
 import org.bukkit.entity.Player;
@@ -25,6 +26,7 @@ public class WarriorStance extends ChiAbility implements StanceAbility {
 	private double outgoingDamage, incomingDamage;
 	private boolean usePotionEffects;
 	private boolean referenceBuffs, damageMultipliers;
+	private org.bukkit.World castWorld;
 	private final StanceEffects effects = new StanceEffects();
 
 	public WarriorStance(final Player player) {
@@ -42,11 +44,11 @@ public class WarriorStance extends ChiAbility implements StanceAbility {
 		this.strength = getConfig().getInt("Abilities.Chi.WarriorStance.Strength") - 1;
 		this.resistance = getConfig().getInt("Abilities.Chi.WarriorStance.Resistance"); //intended to be negative
 
-		this.outgoingDamage = Math.max(0, getConfig().getDouble("Abilities.Chi.WarriorStance.OutgoingDamageMultiplier", 1.5));
-		this.incomingDamage = Math.max(0, getConfig().getDouble("Abilities.Chi.WarriorStance.IncomingDamageMultiplier", 1.2));
+		this.outgoingDamage = safeMultiplier(getConfig().getDouble("Abilities.Chi.WarriorStance.OutgoingDamageMultiplier", 1.5), 1.5);
+		this.incomingDamage = safeMultiplier(getConfig().getDouble("Abilities.Chi.WarriorStance.IncomingDamageMultiplier", 1.2), 1.2);
 		this.usePotionEffects = getConfig().getBoolean("Abilities.Chi.WarriorStance.UsePotionEffects");
-		this.referenceBuffs = !usePotionEffects && getConfig().getBoolean("Abilities.Chi.WarriorStance.ReferenceBuffsEnabled", true);
-		this.damageMultipliers = !usePotionEffects && getConfig().getBoolean("Abilities.Chi.WarriorStance.DamageMultipliersEnabled", false);
+		this.referenceBuffs = !usePotionEffects && getConfig().getBoolean("Abilities.Chi.WarriorStance.ReferenceBuffsEnabled", false);
+		this.damageMultipliers = !usePotionEffects && getConfig().getBoolean("Abilities.Chi.WarriorStance.DamageMultipliersEnabled", true);
 		if (referenceBuffs) {
 			this.strength = getConfig().getInt("Abilities.Chi.WarriorStance.StrengthLevel", 1) - 1;
 			this.resistance = getConfig().getInt("Abilities.Chi.WarriorStance.ResistanceLevel", 1) - 1;
@@ -54,16 +56,14 @@ public class WarriorStance extends ChiAbility implements StanceAbility {
 		this.start();
 		if (!isStarted() || isRemoved()) return;
 		if (stance instanceof CoreAbility previous) previous.remove();
+		this.castWorld = player.getWorld();
 		this.bPlayer.setStance(this);
 		player.playSound(player.getLocation(), Sound.ENTITY_ENDER_DRAGON_HURT, 0.5F, 2F);
 	}
 
 	@Override
 	public void progress() {
-		if (!this.bPlayer.canBendIgnoreBinds(this) || !this.bPlayer.hasElement(Element.CHI)) {
-			this.remove();
-			return;
-		} else if (this.duration != 0 && System.currentTimeMillis() > this.getStartTime() + this.duration) {
+		if (!canMaintainStance()) {
 			this.remove();
 			return;
 		}
@@ -126,8 +126,20 @@ public class WarriorStance extends ChiAbility implements StanceAbility {
 		return this.getName();
 	}
 
+	// Damage can arrive before the next ability tick after losing access or leaving the world.
 	public double damageMultiplier(boolean outgoing) {
-		return !damageMultipliers ? 1 : outgoing ? outgoingDamage : incomingDamage;
+		return !damageMultipliers || !canMaintainStance() ? 1 : outgoing ? outgoingDamage : incomingDamage;
+	}
+
+	private boolean canMaintainStance() {
+		return isStarted() && !isRemoved() && player != null && bPlayer != null && bPlayer.getStance() == this
+				&& player.isOnline() && !player.isDead() && player.getWorld() == castWorld
+				&& (duration == 0 || getRunningTicks() < CastTiming.ticksFromMillis(duration))
+				&& bPlayer.hasElement(Element.CHI) && bPlayer.canBendIgnoreBinds(this);
+	}
+
+	private static double safeMultiplier(double configured, double fallback) {
+		return Double.isFinite(configured) ? Math.max(0, configured) : fallback;
 	}
 
 	public int getStrength() {
