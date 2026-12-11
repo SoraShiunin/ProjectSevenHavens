@@ -143,8 +143,15 @@ public class Shadow extends DarkAbility {
 		}
 	}
 
-	public boolean protectsCaster() {
-        return isStarted() && isShadow;
+    @Override
+    public boolean isCollidable() {
+        return protectsCaster();
+    }
+
+    public boolean protectsCaster() {
+        return isStarted() && !isRemoved() && isShadow && player != null
+                && player.isOnline() && !player.isDead() && player.isSneaking()
+                && System.currentTimeMillis() <= time + duration;
     }
 
     @Override
