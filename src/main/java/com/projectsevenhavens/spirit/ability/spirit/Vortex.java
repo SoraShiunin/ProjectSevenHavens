@@ -78,11 +78,14 @@ public class Vortex extends SpiritAbility {
 
     private void pullTargets() {
         var world = origin.getWorld();
+        if (!permits(origin)) return;
         var from = origin.clone().add(0, 1, 0);
         var nearby = world.getNearbyEntities(origin, radius, radius, radius).stream()
                 .filter(this::eligible).sorted(Comparator.comparingDouble(e -> e.getLocation().distanceSquared(origin)))
                 .limit(128).toList();
         for (var entity : nearby) {
+            var struckAt = entity.getLocation();
+            if (!permits(struckAt)) continue;
             var center = entity.getBoundingBox().getCenter().toLocation(world);
             if (center.distanceSquared(origin) >= radius * radius) continue;
             var direction = center.toVector().subtract(from.toVector());
@@ -92,12 +95,34 @@ public class Vortex extends SpiritAbility {
             var event = new AbilityVelocityAffectEntityEvent(this, entity, proposal);
             player.getServer().getPluginManager().callEvent(event);
             var approved = event.getVelocity();
-            if (event.isCancelled() || approved == null || !Double.isFinite(approved.lengthSquared())) continue;
+            if (event.isCancelled() || event.getAffected() != entity || approved == null
+                    || !Double.isFinite(approved.lengthSquared())) continue;
             approved = new Vector(Math.clamp(approved.getX(), -4, 4), Math.clamp(approved.getY(), -1.5, 4),
                     Math.clamp(approved.getZ(), -4, 4));
+            if (!permitsPull(entity, struckAt, approved)) continue;
             entity.setVelocity(approved);
             if (entity instanceof LivingEntity living) living.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, pulseSlowTicks, effectLevel));
         }
+    }
+
+    private boolean permitsPull(Entity entity, Location struckAt, Vector impulse) {
+        final var world = struckAt.getWorld();
+        if (world == null || isRemoved() || origin == null || origin.getWorld() != world
+                || !player.isOnline() || player.isDead() || player.getWorld() != world
+                || entity.getWorld() != world || entity.getLocation().distanceSquared(struckAt) > .000001
+                || !permits(origin) || !permits(player.getLocation()) || !permits(struckAt) || !eligible(entity)) return false;
+        final int samples = Math.max(1, (int) Math.ceil(impulse.length() / .2));
+        for (int i = 1; i <= samples; i++) {
+            if (!permits(struckAt.clone().add(impulse.clone().multiply(i / (double) samples)))) return false;
+        }
+        return true;
+    }
+
+    private boolean permits(Location at) {
+        final var world = at.getWorld();
+        return world != null && at.getBlockY() >= world.getMinHeight() && at.getBlockY() < world.getMaxHeight()
+                && world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4)
+                && world.getWorldBorder().isInside(at) && !GeneralMethods.isRegionProtectedFromBuild(this, at);
     }
 
     static final class Motion {
