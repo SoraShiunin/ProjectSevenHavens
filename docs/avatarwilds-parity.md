@@ -276,6 +276,12 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - Source: SafirosPC maintained AvatarWilds NeoForge working files at base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; src/main/java/com/avatarwilds/bending/MetalBindings.java:110–121,139–147,323–345,365–395 SHA-256 0621b8e8fe6954bf342f0b5d5de1d7191cded09d9cb9a2e170b408d3ca19e774; BendingMotion.java:16–18,30–45,53–76 SHA-256 35b3c5809599c86e6b63005a99bd72889482f9a720ecb58a753f6648e0328d20; exact catalog row 216 SHA-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c.
 - No builds, tests, release or server changes.
 
+## Wave 46: HighJump game-tick follow-up lifecycle
+
+- **HighJump:** refreshes the current maneuver both on input and on ticks, clearing stale state after landing, a world change, or a failed liftoff. The independent lanes use game ticks for the four-tick input gate and discounted follow-up window. The optional shared cooldown, original protections, motion and particles are retained.
+- Source: SafirosPC maintained AvatarWilds NeoForge working files at base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; src/main/java/com/avatarwilds/bending/HighJump.java:23–32,35–65,69–83,114–118 SHA-256 eaf08475b6a8300d59cbfa45f249edccfbe8d5b43ce600116b77b383124d017e; exact catalog row 161 SHA-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c.
+- No builds, tests, release or server changes.
+
 ## Pending order
 
 1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.
@@ -365,7 +371,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | GracefulDescent | [GracefulDescent.java](../src/main/java/com/projectsevenhavens/airbending/passive/GracefulDescent.java) | `gracefuldescent` (air/passive) | Matched event cancellation and exhaustion gate |
 | HealingWaters | [HealingWaters.java](../src/main/java/com/projectsevenhavens/waterbending/healing/HealingWaters.java) | `healingwaters` (healing/active) | Adapted channel clocks, release and world boundary; local targeting retained (Wave 29) |
 | HeatControl | [HeatControl.java](../src/main/java/com/projectsevenhavens/firebending/HeatControl.java) | `heatcontrol` (fire/active) | Adapted cooking and held extinguishing; aimed thaw and solidify pending (Waves 27–28) |
-| HighJump | [HighJump.java](../src/main/java/com/projectsevenhavens/chiblocking/HighJump.java) | `highjump` (chi/active) | Exact catalog ID; behavior review pending |
+| HighJump | [HighJump.java](../src/main/java/com/projectsevenhavens/chiblocking/HighJump.java) | `highjump` (chi/active) | Adapted held maneuver cleanup and server tick follow-up timing; shared cooldown compatibility retained (Wave 46) |
 | HuntStance | [HuntStance.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/HuntStance.java) | `huntstance` (darkspirit/active) | Exact catalog ID; behavior review pending |
 | HydroSink | [HydroSink.java](../src/main/java/com/projectsevenhavens/waterbending/passive/HydroSink.java) | `hydrosink` (water/passive) | Matched common landing rules; ownership edges pending |
 | IceBlast | [IceBlast.java](../src/main/java/com/projectsevenhavens/waterbending/ice/IceBlast.java) | `iceblast` (ice/active) | Adapted protected vertical lift before launch; local impact and tuning retained (Wave 34) |
