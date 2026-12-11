@@ -252,6 +252,12 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - Source: SafirosPC maintained AvatarWilds NeoForge working files at base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; src/main/java/com/avatarwilds/bending/AirBurst.java:36–73,92–104,112–121 SHA-256 67d2ab46b9010c3e776d55e92d601609b257f0eb1c174fce485e419e2ea5ebe2; exact catalog row 12 SHA-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c.
 - No builds, tests, release or server changes.
 
+## Wave 42: OctopusForm ring-strike ownership
+
+- **OctopusForm:** the ring strike must come from the current, formed, held cast. Each eligible target is contacted once per punch and knockback checks the loaded, unprotected destination. Ring geometry, damage, cooldown and source/bottle logic are retained.
+- Source: SafirosPC maintained AvatarWilds NeoForge working files at base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; src/main/java/com/avatarwilds/bending/OctopusForm.java:89–101,166–184,372–407 SHA-256 41ab5be36ff395516bff761ae16af87af3a41d8570e524b53672f31887c058a2; exact catalog row 226 SHA-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c.
+- No builds, tests, release or server changes.
+
 ## Pending order
 
 1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.
@@ -376,7 +382,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | MetalClips | [MetalClips.java](../src/main/java/com/projectsevenhavens/earthbending/metal/MetalClips.java) | `metalclips` (metal/active) | Exact catalog ID; behavior review pending |
 | MomentumExchange | [MomentumExchange.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/MomentumExchange.java) | `momentumexchange` (spirit/active) | Exact catalog ID; behavior review pending |
 | Nightmare | [Nightmare.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/combo/Nightmare.java) | `nightmare` (darkspirit/combo) | Exact catalog ID; behavior review pending |
-| OctopusForm | [OctopusForm.java](../src/main/java/com/projectsevenhavens/waterbending/OctopusForm.java) | `octopusform` (water/active) | Exact catalog ID; behavior review pending |
+| OctopusForm | [OctopusForm.java](../src/main/java/com/projectsevenhavens/waterbending/OctopusForm.java) | `octopusform` (water/active) | Adapted held ring ownership, hit deduplication and protected knockback; source and geometry retained (Wave 42) |
 | Onslaught | [Onslaught.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/Onslaught.java) | `onslaught` (darkspirit/active) | Exact catalog ID; behavior review pending |
 | Orb | [Orb.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/Orb.java) | `orb` (lightspirit/active) | Exact catalog ID; behavior review pending |
 | Overtake | [Overtake.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/combo/Overtake.java) | `overtake` (darkspirit/combo) | Exact catalog ID; behavior review pending |

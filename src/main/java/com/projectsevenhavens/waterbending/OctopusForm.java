@@ -1,11 +1,16 @@
 package com.projectsevenhavens.waterbending;
 
 import com.projectsevenhavens.airbending.AirShield;
+import com.projectsevenhavens.airbending.AirWallImpact;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.Random;
+import java.util.Set;
+import java.util.UUID;
 
 import com.projectsevenhavens.attribute.markers.DayNightFactor;
+import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Particle;
@@ -44,6 +49,7 @@ public class OctopusForm extends WaterAbility {
 	private int stepCounter;
 	private int totalStepCount;
 	private long time;
+	private long lastAttackTick = Long.MIN_VALUE;
 	@Attribute("FormInterval") @DayNightFactor(invert = true)
 	private long interval;
 	@Attribute(Attribute.COOLDOWN) @DayNightFactor(invert = true)
@@ -183,16 +189,33 @@ public class OctopusForm extends WaterAbility {
     }
 
 	private void attack() {
-		if (!this.formed || this.bPlayer.isOnCooldown("OctopusAttack")) {
-			return;
-		}
-		this.bPlayer.addCooldown("OctopusAttack", this.usageCooldown);
-		final double tentacleAngle = facingAngle() + this.angleIncrement / 2;
+		final long now = getCurrentTick();
+		if (!this.canStrike() || now == this.lastAttackTick || this.bPlayer.isOnCooldown("OctopusAttack")
+				|| !Double.isFinite(this.angleIncrement) || this.angleIncrement <= 0) return;
 
-		for (double tangle = tentacleAngle; tangle < tentacleAngle + 360; tangle += this.angleIncrement) {
-			final double phi = Math.toRadians(tangle);
-			this.affect(this.player.getLocation().clone().add(new Vector(this.radius * Math.cos(phi), 1, this.radius * Math.sin(phi))));
+		this.lastAttackTick = now;
+		this.bPlayer.addCooldown("OctopusAttack", this.usageCooldown);
+		final Location center = this.player.getLocation();
+		final double firstAngle = facingAngle() + this.angleIncrement / 2;
+		final int points = Math.max(1, (int) Math.min(360, Math.ceil(360 / this.angleIncrement)));
+		final Set<UUID> contacted = new HashSet<>();
+
+		for (int arm = 0; arm < points && this.strikeHeld(center); arm++) {
+			final double phi = Math.toRadians(firstAngle + arm * this.angleIncrement);
+			this.affect(center.clone().add(this.radius * Math.cos(phi), 1, this.radius * Math.sin(phi)), center, contacted);
 		}
+	}
+
+	private boolean strikeHeld(final Location origin) {
+		return this.isStarted() && !this.isRemoved() && this.formed && this.player.isOnline() && !this.player.isDead()
+				&& this.player.isSneaking() && this.player.getWorld() == origin.getWorld()
+				&& getAbility(this.player, OctopusForm.class) == this;
+	}
+
+	private boolean canStrike() {
+		return this.sourceBlock != null && this.strikeHeld(this.sourceBlock.getLocation())
+				&& (this.duration == 0 || System.currentTimeMillis() <= this.getStartTime() + this.duration)
+				&& this.bPlayer.canBendIgnoreCooldowns(this);
 	}
 
 	private double facingAngle() {
@@ -200,24 +223,42 @@ public class OctopusForm extends WaterAbility {
         return Math.toDegrees(Math.atan2(direction.getZ(), direction.getX()));
     }
 
-    private void affect(final Location location) {
-        if (AirShield.blocksAttack(this, player.getEyeLocation(), location)) return;
+	private boolean mayStrikeTarget(final LivingEntity living) {
+		if (living == this.player || !living.isValid() || living.isDead() || living.isInvulnerable()
+				|| living.hasMetadata("BendingImmunity") || !AirWallImpact.allowed(this, living)) return false;
+		if (living instanceof Player victim) {
+			return victim.getGameMode() != GameMode.CREATIVE && victim.getGameMode() != GameMode.SPECTATOR
+					&& this.player.canSee(victim);
+		}
+		return true;
+	}
+
+	private static boolean loaded(final Location point) {
+		final var world = point.getWorld();
+		return point.getBlockY() >= world.getMinHeight() && point.getBlockY() < world.getMaxHeight()
+				&& world.isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4);
+	}
+
+	private void affect(final Location location, final Location origin, final Set<UUID> contacted) {
+		if (!loaded(location) || GeneralMethods.isRegionProtectedFromBuild(this, location)
+				|| AirShield.blocksAttack(this, this.player.getEyeLocation(), location)) return;
 		for (final Entity entity : GeneralMethods.getEntitiesAroundPoint(location, this.attackRange)) {
-			if (entity.getEntityId() == this.player.getEntityId()) {
-				continue;
-			} else if (GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation())) {
-				continue;
-			} else if (GeneralMethods.isObstructed(location, entity.getLocation())) {
-				continue;
-			}
+			if (!this.strikeHeld(origin)) return;
+			if (!(entity instanceof LivingEntity living) || contacted.contains(living.getUniqueId()) || !this.mayStrikeTarget(living)
+					|| !loaded(living.getLocation()) || GeneralMethods.isObstructed(location, living.getLocation())) continue;
+			contacted.add(living.getUniqueId());
 
+			DamageHandler.damageEntity(living, this.damage, this);
+			if (!this.strikeHeld(origin) || !this.mayStrikeTarget(living)) continue;
 			final double knock = this.bPlayer.isAvatarState() ? AvatarState.getValue(this.knockback) : this.knockback;
-			GeneralMethods.setVelocity(this, entity, GeneralMethods.getDirection(this.player.getLocation(), location).normalize().multiply(knock));
-
-			if (entity instanceof LivingEntity) {
-				DamageHandler.damageEntity(entity, this.damage, this);
+			if (Double.isFinite(knock) && !living.isInsideVehicle()) {
+				final Vector push = GeneralMethods.getDirection(origin, location).normalize().multiply(knock);
+				final Location destination = living.getLocation().add(push);
+				if (loaded(destination) && !GeneralMethods.isRegionProtectedFromBuild(this, destination)) {
+					GeneralMethods.setVelocity(this, living, push);
+				}
 			}
-			AirAbility.breakBreathbendingHold(entity);
+			AirAbility.breakBreathbendingHold(living);
 		}
 	}
 
