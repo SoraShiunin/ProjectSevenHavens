@@ -432,7 +432,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | EarthGrab | [EarthGrab.java](../src/main/java/com/projectsevenhavens/earthbending/EarthGrab.java) | `earthgrab` (earth/active) | Exact catalog ID; behavior review pending |
 | EarthPillars | [EarthPillars.java](../src/main/java/com/projectsevenhavens/earthbending/combo/EarthPillars.java) | `earthpillars` (earth/combo) | Adapted footing and motion protection; PSH physical columns retained (Wave 30) |
 | EarthSmash | [EarthSmash.java](../src/main/java/com/projectsevenhavens/earthbending/EarthSmash.java) | `earthsmash` (earth/active) | Exact catalog ID; behavior review pending |
-| EarthTunnel | [EarthTunnel.java](../src/main/java/com/projectsevenhavens/earthbending/EarthTunnel.java) | `earthtunnel` (earth/active) | Exact catalog ID; behavior review pending |
+| EarthTunnel | [EarthTunnel.java](../src/main/java/com/projectsevenhavens/earthbending/EarthTunnel.java) | `earthtunnel` (earth/active) | Source-adapted confirmed excavation / Burst recovery (Wave 71); native target and terrain lifecycle parity pending |
 | EnergyScreech | [EnergyScreech.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/EnergyScreech.java) | `energyscreech` (spirit/active) | Exact catalog ID; behavior review pending |
 | EnergyTransfer | [EnergyTransfer.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/EnergyTransfer.java) | `energytransfer` (lightspirit/active) | Exact catalog ID; behavior review pending |
 | EnergyVeil | [EnergyVeil.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/passive/EnergyVeil.java) | `energyveil` (spirit/passive) | Exact catalog ID; behavior review pending |
@@ -615,3 +615,9 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - [object Object]
 - Use the same loaded, permitted and unshielded footprint for visuals and damage, revalidating contact.
 - Retains PSH wall geometry, angle, timings, duration, cooldown, stamina, damage and ignition settings, and existing air/fire shield APIs. Bukkit ray tracing plus loaded point sampling adapts native collision sweep; native radius shape, disguise targets, NPC and source recovery lane remain unported. The generic PSH collision registration is unchanged. No builds/tests/releases/server or remote writes.
+
+### Wave 71: EarthTunnel confirmed excavation
+
+- [object Object]
+- Count actual block changes and grant Burst momentum/recovery only when a planned cell was removed.
+- Preserves PSH ore/ignored blocks, PvP/region checks, local terrain restore and optional natural drops, stamina activation and Burst costs, charging, existing 2×2 geometry, cooldown setting, 24-tick boost, cover handling and targeting. Does not port maintained terrain journal, aimed source scan or payment lane internals. No tests/builds/releases/server or remote writes.

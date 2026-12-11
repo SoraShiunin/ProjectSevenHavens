@@ -1,5 +1,6 @@
 package com.projectsevenhavens.earthbending;
 
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Set;
 
@@ -7,6 +8,7 @@ import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
+import org.bukkit.block.data.BlockData;
 import org.bukkit.entity.Player;
 import org.bukkit.util.Vector;
 
@@ -131,12 +133,16 @@ public class EarthTunnel extends EarthAbility {
 			}
 			if (!examined.add(cell) || shouldIgnoreBlock(cell) || TempBlock.isTempBlock(cell)) continue;
 			if (cell.isPassable()) continue;
-			if (!mayExcavate(cell) || !commitExcavation()) {
+			if (!mayExcavate(cell)) {
 				finishDrill();
 				return;
 			}
-			excavate(cell);
-			removed++;
+			final BlockData expected = cell.getBlockData();
+			if (!commitExcavation()) {
+				finishDrill();
+				return;
+			}
+			if (excavate(cell, expected)) removed++;
 		}
 	}
 
@@ -162,21 +168,36 @@ public class EarthTunnel extends EarthAbility {
 		return committed;
 	}
 
-	private void excavate(Block cell) {
-		if (revert) {
-			long duration = Math.clamp(revertTime, 50, 600000);
-			Block cover = cell.getRelative(BlockFace.UP);
-			Block upper = cover.getRelative(BlockFace.UP);
-			if (loaded(cover) && (isPlant(cover) || isSnow(cover)) && !TempBlock.isTempBlock(cover)
-					&& !GeneralMethods.isRegionProtectedFromBuild(this, cover.getLocation())) {
-				if (loaded(upper) && upper.getType() == Material.TALL_GRASS && !TempBlock.isTempBlock(upper)
-						&& !GeneralMethods.isRegionProtectedFromBuild(this, upper.getLocation()))
-					new TempBlock(upper, Material.AIR.createBlockData(), duration, this);
-				new TempBlock(cover, Material.AIR.createBlockData(), duration, this);
-			}
-			new TempBlock(cell, Material.AIR.createBlockData(), duration, this);
-		} else if (dropLootIfNotRevert) cell.breakNaturally();
-		else cell.setType(Material.AIR);
+	private boolean excavate(final Block cell, final BlockData expected) {
+		if (isRemoved() || cell.getWorld() != player.getWorld() || cell.getWorld() != location.getWorld()
+				|| !mayExcavate(cell) || isRemoved() || cell.getWorld() != player.getWorld()
+				|| !loaded(cell) || !cell.getBlockData().equals(expected)) return false;
+		if (!revert) {
+			if (dropLootIfNotRevert) return cell.breakNaturally() && !cell.getBlockData().equals(expected);
+			cell.setType(Material.AIR);
+			return !cell.getBlockData().equals(expected);
+		}
+
+		final long duration = Math.clamp(revertTime, 50, 600000);
+		final BlockData air = Material.AIR.createBlockData();
+		final TempBlock lease = new TempBlock(cell, air, duration, this);
+		if (TempBlock.get(cell) != lease || !cell.getBlockData().equals(air)) {
+			final var installed = TempBlock.getAll(cell);
+			if (installed != null && installed.contains(lease)) lease.revertBlock();
+			return false;
+		}
+		if (isRemoved() || cell.getWorld() != player.getWorld()) return true;
+
+		final Block cover = cell.getRelative(BlockFace.UP);
+		final Block upper = cover.getRelative(BlockFace.UP);
+		if (loaded(cover) && (isPlant(cover) || isSnow(cover)) && !TempBlock.isTempBlock(cover)
+				&& !GeneralMethods.isRegionProtectedFromBuild(this, cover.getLocation())) {
+			if (loaded(upper) && upper.getType() == Material.TALL_GRASS && !TempBlock.isTempBlock(upper)
+					&& !GeneralMethods.isRegionProtectedFromBuild(this, upper.getLocation()))
+				new TempBlock(upper, air, duration, this);
+			new TempBlock(cover, air, duration, this);
+		}
+		return true;
 	}
 
 	private void finishDrill() {
@@ -204,22 +225,33 @@ public class EarthTunnel extends EarthAbility {
 		return hit != null && mayExcavate(hit) && !bPlayer.isOnCooldown("EarthTunnel Burst");
 	}
 
+	private record Excavation(Block cell, BlockData before) {}
+
 	private void burst() {
-		if (!bPlayer.canBend(this) || !hasBurstTarget()) return;
-		Block hit = burstTarget();
-		Vector look = player.getEyeLocation().getDirection();
-		boolean horizontal = Math.abs(look.getY()) > .75;
-		boolean acrossX = Math.abs(look.getZ()) >= Math.abs(look.getX());
-		if (!commitExcavation() || !com.projectsevenhavens.ability.util.Stamina.spendForAction(this, "Burst")) return;
+		if (isRemoved() || !bPlayer.canBend(this) || bPlayer.isOnCooldown("EarthTunnel Burst")) return;
+		final Block hit = burstTarget();
+		if (hit == null || !mayExcavate(hit)) return;
+		final Vector look = player.getEyeLocation().getDirection();
+		final boolean horizontal = Math.abs(look.getY()) > .75;
+		final boolean acrossX = Math.abs(look.getZ()) >= Math.abs(look.getX());
+		final var plan = new ArrayList<Excavation>(4);
 		for (int a = 0; a < 2; a++) {
 			for (int b = 0; b < 2; b++) {
-				Block cell = hit.getRelative(horizontal || acrossX ? a : 0, horizontal ? 0 : b, horizontal ? b : acrossX ? 0 : a);
-				if (!mayExcavate(cell)) continue;
-				cell.getWorld().spawnParticle(org.bukkit.Particle.BLOCK, cell.getLocation().add(.5,.5,.5), 12, .3,.3,.3, cell.getBlockData());
-				excavate(cell);
+				final Block cell = hit.getRelative(horizontal || acrossX ? a : 0, horizontal ? 0 : b, horizontal ? b : acrossX ? 0 : a);
+				if (mayExcavate(cell)) plan.add(new Excavation(cell, cell.getBlockData()));
 			}
 		}
-		long tick = player.getTicksLived();
+		if (plan.isEmpty() || !commitExcavation() || !com.projectsevenhavens.ability.util.Stamina.spendForAction(this, "Burst")) return;
+		boolean changed = false;
+		for (Excavation step : plan) {
+			if (!excavate(step.cell(), step.before())) continue;
+			changed = true;
+			final Block cell = step.cell();
+			if (!isRemoved() && loaded(cell)) cell.getWorld().spawnParticle(org.bukkit.Particle.BLOCK,
+					cell.getLocation().add(.5, .5, .5), 12, .3, .3, .3, step.before());
+		}
+		if (!changed || isRemoved() || player.getWorld() != location.getWorld()) return;
+		final long tick = player.getTicksLived();
 		boost = tick < boostUntil ? Math.min(4, boost + 1) : 1;
 		boostUntil = tick + 24;
 		nextDrillTick = tick;
