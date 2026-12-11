@@ -38,7 +38,8 @@ public class AvatarState extends AvatarAbility {
 	private boolean glow;
 	@Attribute("DarkAvatar")
 	private boolean darkAvatar = false;
-	private boolean scaleCooldown, ownsGlow;
+	private boolean scaleCooldown, ownsGlow, closing;
+	private World castWorld;
 
 	public AvatarState(final Player player) {
 		super(player);
@@ -79,8 +80,13 @@ public class AvatarState extends AvatarAbility {
 		Element darkSpirit = Element.getElement("DarkSpirit");
 		this.darkAvatar = darkSpirit != null && bPlayer.hasElement(darkSpirit);
 
+		this.castWorld = player.getWorld();
 		this.start();
 		if (!isStarted() || isRemoved()) return;
+		if (!this.inCastWorld()) {
+			this.remove();
+			return;
+		}
 		ChatUtil.sendActionBar("Avatar State active: enhanced bending", player);
 		if (playSound) playAvatarSound(player.getLocation().add(0, 1, 0));
 
@@ -97,9 +103,18 @@ public class AvatarState extends AvatarAbility {
 		BendingBoardManager.updateAllSlots(player);
 	}
 
+	private boolean inCastWorld() {
+		return this.castWorld != null && this.castWorld == this.player.getWorld();
+	}
+
+	public static void worldChanged(final Player player) {
+		final AvatarState state = getAbility(player, AvatarState.class);
+		if (state != null && !state.inCastWorld()) state.remove();
+	}
+
 	@Override
 	public void progress() {
-		if (!this.bPlayer.canBendIgnoreBindsCooldowns(this)) {
+		if (!this.inCastWorld() || !this.bPlayer.canBendIgnoreBindsCooldowns(this)) {
 			this.remove();
 			return;
 		}
@@ -157,6 +172,9 @@ public class AvatarState extends AvatarAbility {
 				if (boostHealth) {
 					//Delay by 1 tick so the event doesn't override our changes
 					Bukkit.getScheduler().runTaskLater(ProjectSevenHavens.plugin, () -> {
+						final Player owner = player.getPlayer();
+						if (!owner.isOnline() || owner.isDead() || activated.closing || activated.isRemoved() || !activated.inCastWorld()
+								|| getAbility(owner, AvatarState.class) != activated) return;
 						if (yellowHearts) {
 							if (willDie) player.getPlayer().setHealth(0.5);
 							player.getPlayer().setAbsorptionAmount(amount);
@@ -175,13 +193,18 @@ public class AvatarState extends AvatarAbility {
 
 	@Override
 	public void remove() {
-		if (isRemoved()) return;
-		if (isStarted()) {
-			this.bPlayer.addCooldown(this, true);
-			if (ownsGlow) this.player.setGlowing(false);
+		if (this.closing || isRemoved()) return;
+		this.closing = true;
+		try {
+			if (isStarted()) {
+				this.bPlayer.addCooldown(this, true);
+				if (ownsGlow) this.player.setGlowing(false);
+			}
+			super.remove();
+			if (isStarted()) BendingBoardManager.updateAllSlots(player);
+		} finally {
+			this.closing = false;
 		}
-		super.remove();
-		if (isStarted()) BendingBoardManager.updateAllSlots(player);
 	}
 
 	private void addPotionEffects() {

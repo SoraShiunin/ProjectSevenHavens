@@ -1199,6 +1199,7 @@ public class BendingListener implements Listener {
 		AirSwipe.releaseCharge(event.getPlayer());
 		AirBreath.release(event.getPlayer());
 		HealingWaters.worldChanged(event.getPlayer());
+		AvatarState.worldChanged(event.getPlayer());
 		com.projectsevenhavens.waterbending.util.WaterReturn.discardRecoveredWater(event.getPlayer());
 		PassiveManager.registerPassives(event.getPlayer());
 		BendingBoardManager.changeWorld(event.getPlayer());

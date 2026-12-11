@@ -192,6 +192,12 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - Source: maintained AvatarWilds `SeismicSense.java:34–40,160–202,317–344,399–411` (SHA-256 `d3baffd918053f9cfc48809f35fc2fd000fc24d3ffe68377147406cfad83b0ee`); `BendingPassive.java:31,51–57` (SHA-256 `ddd75071ba8e7820ac55de8298411dcbfe699d58f9c1e07f45e95e51a585f227`); `ability_catalog.json:307; terrasense PASSIVE; no tremorsense/seismicsense IDs` (SHA-256 `a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c`).
 - Functional alias, not a rename or full port. Existing PSH glow and click-smoke only. Preserves earthbendable terrain, darkness, current configured scan depth/radius, grounded sticky range and permissions; blocks scans through unavailable/protected coordinates, requires private output and clears sight when airborne, disabled or changing world. No new contours, outlines, blinded mode, active seismic move or broader hidden information. No builds/tests/live/source-host writes.
 
+## Wave 32: AvatarState closes on world change
+
+- **AvatarState:** the state belongs to the cast’s original world. An accepted world change ends it with ordinary cooldown once, and a delayed low-health boost cannot affect a stale, departed, or offline session.
+- Source: SafirosPC maintained avatarwilds-neoforge working-tree base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; src/main/java/com/avatarwilds/bending/AvatarState.java:77–95,182–186,280–303,356–382 SHA-256 e47de1babfd8b28ede91ab509e22c1578c9dd5e1fe6164d7bbb9ba79f466c63d; src/main/resources/data/avatarwilds/ability_catalog.json:38 exact avatarstate PUNCH/no hotbar cancellation, SHA-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c. PSH global PlayerQuit cleanup is already BendingListener.java:1352–1357.
+- Current duration, tuning, permissions, binding behavior and quit cleanup remain local. No build, player test, release, or server change.
+
 ## Pending order
 
 1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.
@@ -221,7 +227,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | AirSweep | [AirSweep.java](../src/main/java/com/projectsevenhavens/airbending/combo/AirSweep.java) | `airsweep` (air/combo) | Exact catalog ID; behavior review pending |
 | AirSwipe | [AirSwipe.java](../src/main/java/com/projectsevenhavens/airbending/AirSwipe.java) | `airswipe` (air/active) | Adapted charge timing and release; ray effects and reservation differ (Wave 24) |
 | Alleviate | [Alleviate.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/Alleviate.java) | `alleviate` (lightspirit/active) | Exact catalog ID; behavior review pending |
-| AvatarState | [AvatarState.java](../src/main/java/com/projectsevenhavens/avatar/AvatarState.java) | `avatarstate` (avatar/active) | Exact catalog ID; behavior review pending |
+| AvatarState | [AvatarState.java](../src/main/java/com/projectsevenhavens/avatar/AvatarState.java) | `avatarstate` (avatar/active) | Adapted world-bound lifecycle; local activation and tuning retained (Wave 32) |
 | Awakening | [Awakening.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/combo/Awakening.java) | `awakening` (lightspirit/combo) | Exact catalog ID; behavior review pending |
 | Berserker | [Berserker.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/Berserker.java) | `berserker` (darkspirit/active) | Exact catalog ID; behavior review pending |
 | Blaze | [Blaze.java](../src/main/java/com/projectsevenhavens/firebending/Blaze.java), [BlazeArc.java](../src/main/java/com/projectsevenhavens/firebending/BlazeArc.java), [BlazeRing.java](../src/main/java/com/projectsevenhavens/firebending/BlazeRing.java) | `blaze` (fire/active) | Exact catalog ID; behavior review pending |
