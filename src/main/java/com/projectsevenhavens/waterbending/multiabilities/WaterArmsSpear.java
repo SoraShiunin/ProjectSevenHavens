@@ -31,6 +31,8 @@ public class WaterArmsSpear extends WaterAbility {
 	private static final Map<Block, Long> ICE_BLOCKS = new ConcurrentHashMap<Block, Long>();
 
 	private boolean hitEntity;
+	private LivingEntity impactTarget;
+	private Location impactProbe;
 	private boolean canFreeze;
 	private boolean usageCooldownEnabled;
 	@Attribute("DamageEnabled")
@@ -124,7 +126,7 @@ public class WaterArmsSpear extends WaterAbility {
 
 	@Override
 	public void progress() {
-		if (this.player.isDead() || !this.player.isOnline()) {
+		if (this.player.isDead() || !this.player.isOnline() || !loaded(this.location)) {
 			this.remove();
 			return;
 		} else if (this.distanceTravelled > this.spearRange) {
@@ -132,16 +134,21 @@ public class WaterArmsSpear extends WaterAbility {
 			return;
 		}
 
-		if (!this.hitEntity) {
-			this.progressSpear();
-            if (isRemoved()) return;
-		} else {
-			this.createIceBall();
+		if (this.hitEntity) {
+			if (this.canFreeze && this.bPlayer.canIcebend() && this.impactTarget != null
+					&& canContact(this.impactProbe, this.impactTarget)
+					&& !this.impactTarget.hasMetadata("BendingImmunity")) {
+				this.location = this.impactTarget.getLocation();
+				this.createIceBall();
+			}
 			this.remove();
+			return;
 		}
+		this.progressSpear();
+		if (this.isRemoved() || this.hitEntity) return;
 
-		if (!this.canPlaceBlock(this.location.getBlock())) {
-			if (this.canFreeze) {
+		if (!loaded(this.location) || !this.canPlaceBlock(this.location.getBlock())) {
+			if (loaded(this.location) && this.canFreeze && this.bPlayer.canIcebend()) {
 				this.createSpear();
 			}
 			this.remove();
@@ -155,18 +162,19 @@ public class WaterArmsSpear extends WaterAbility {
                 remove();
                 return;
             }
-            for (final Entity entity : GeneralMethods.getEntitiesAroundPoint(this.location, 2)) {
-                if (AirShield.blocksAttack(this, entity.getLocation())) continue;
-				if (entity instanceof LivingEntity && entity.getEntityId() != this.player.getEntityId() && !(entity instanceof ArmorStand)) {
-					this.hitEntity = true;
-					this.location = entity.getLocation();
-
-					if (this.spearDamageEnabled) {
-						DamageHandler.damageEntity(entity, this.spearDamage, this);
-					}
-
-					return;
+			if (!loaded(this.location) || !canPlaceBlock(this.location.getBlock())) return;
+			for (final Entity entity : GeneralMethods.getEntitiesAroundPoint(this.location, 2)) {
+				if (!(entity instanceof LivingEntity target) || !canContact(this.location, target)) continue;
+				this.hitEntity = true;
+				this.impactProbe = this.location.clone();
+				if (this.spearDamageEnabled && this.spearDamage > 0) {
+					final double health = target.getHealth() + target.getAbsorptionAmount();
+					DamageHandler.damageEntity(target, this.spearDamage, this);
+					if (isRemoved() || !canContact(this.impactProbe, target)
+							|| target.getHealth() + target.getAbsorptionAmount() >= health) return;
 				}
+				this.impactTarget = target;
+				return;
 			}
 
 			if (!this.canPlaceBlock(this.location.getBlock())) {
@@ -184,13 +192,48 @@ public class WaterArmsSpear extends WaterAbility {
 		}
 	}
 
+	private boolean loaded(final Location at) {
+		final World world = at == null ? null : at.getWorld();
+		return world != null && world == player.getWorld() && at.getBlockY() >= world.getMinHeight()
+				&& at.getBlockY() < world.getMaxHeight() && world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4);
+	}
+
+	private boolean canContact(final Location from, final LivingEntity target) {
+		if (!loaded(from) || target.equals(player) || target instanceof ArmorStand
+				|| target.isDead() || !target.isValid() || target.getWorld() != from.getWorld()) return false;
+		final Location feet = target.getLocation();
+		if (feet.distanceSquared(from) > 9 || !loaded(feet)
+				|| GeneralMethods.isRegionProtectedFromBuild(this, feet)) return false;
+		if (target instanceof Player other) {
+			final var team = player.getScoreboard().getEntryTeam(player.getName());
+			if (!from.getWorld().getPVP() || Commands.invincible.contains(other.getName())
+					|| other.getGameMode() == org.bukkit.GameMode.CREATIVE || other.getGameMode() == org.bukkit.GameMode.SPECTATOR
+					|| team != null && team.hasEntry(other.getName())) return false;
+		}
+		final Location center = target.getBoundingBox().getCenter().toLocation(target.getWorld());
+		if (!loaded(center) || GeneralMethods.isRegionProtectedFromBuild(this, center)
+				|| AirShield.blocksAttack(this, from, center)) return false;
+		for (int x = Math.min(from.getBlockX(), center.getBlockX()) >> 4;
+				x <= (Math.max(from.getBlockX(), center.getBlockX()) >> 4); x++) {
+			for (int z = Math.min(from.getBlockZ(), center.getBlockZ()) >> 4;
+					z <= (Math.max(from.getBlockZ(), center.getBlockZ()) >> 4); z++) {
+				if (!from.getWorld().isChunkLoaded(x, z)) return false;
+			}
+		}
+		final Vector delta = center.toVector().subtract(from.toVector());
+		return delta.lengthSquared() <= 1e-6 || from.getWorld().rayTraceBlocks(from, delta.clone().normalize(), delta.length(),
+				org.bukkit.FluidCollisionMode.NEVER, true) == null;
+	}
+
 	private void createSpear() {
 		waterBlocks.forEach(TempBlock::revertBlock);
 		waterBlocks.clear();
 
 		for (int i = this.spearLocations.size() - this.spearLength; i < this.spearLocations.size(); i++) {
 			if (i >= 0) {
-				final Block block = this.spearLocations.get(i).getBlock();
+				final Location point = this.spearLocations.get(i);
+				if (!loaded(point)) continue;
+				final Block block = point.getBlock();
 				if (this.canPlaceBlock(block)) {
 					playIcebendingSound(block.getLocation());
 					if (getIceBlocks().containsKey(block)) {
@@ -221,6 +264,7 @@ public class WaterArmsSpear extends WaterAbility {
 	}
 
 	private void createIceBall() {
+		if (!this.canFreeze || !this.bPlayer.canIcebend()) return;
 		if (this.spearSphereRadius <= 0) {
 			if (this.canFreeze) {
 				this.createSpear();
@@ -229,7 +273,9 @@ public class WaterArmsSpear extends WaterAbility {
 		}
 		final List<Entity> trapped = GeneralMethods.getEntitiesAroundPoint(this.location, this.spearSphereRadius);
 		ICE_SETTING: for (final Block block : GeneralMethods.getBlocksAroundPoint(this.location, this.spearSphereRadius)) {
-			if (isTransparent(this.player, block) && block.getType() != Material.ICE && !WaterArms.isUnbreakable(block)) {
+			if (loaded(block.getLocation()) && isTransparent(this.player, block) && block.getType() != Material.ICE
+					&& !WaterArms.isUnbreakable(block) && !TempBlock.isTempBlock(block)
+					&& !GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())) {
 				for (final Entity entity : trapped) {
 					if (entity instanceof Player) {
 						if (Commands.invincible.contains(((Player) entity).getName())) {

@@ -336,6 +336,12 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - Source: Maintained AvatarWilds NeoForge working Java on SafirosPC base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; LavaFlow.java:164–174,181–205,247–255 SHA-256 fedad29a78be19aaf551e31b96ae0b9d3f6eaaaee51285ec0cad013292b27669; LavaTerrain.java:39–55,109–111,153–165 SHA-256 ac023e6c8f6849ff85730b7d384dc5d47a015cab877c3e6a6a9b4290cca8fccb; exact existing lavaflow row ability_catalog.json:193 SHA-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c.
 - No builds, tests, release or server changes.
 
+## Wave 56: WaterArms Spear only traps on eligible ice impacts
+
+- Plain water shots cannot create an ice sphere. Ice Spears require a visible, permitted target and an accepted hit when damage is enabled; launch tuning and Freeze stay unchanged.
+- Source: Maintained AvatarWilds NeoForge working Java on SafirosPC base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; water/WaterArms.java:46–53,120–137,664–671,922–945,1002–1024,1054–1066,1146–1160 SHA-256 8595fb60fd37b1962604c3152b9b200cc3c7353f13eb063c29014da9c5ad5457; water/IceSpearTrap.java:39–45,63–96 SHA-256 29cae394b8abe8d65b8147480d40891cf7d90722f636f3d55c6473bd1abf4d29; exact waterarms multi catalog row ability_catalog.json:327 SHA-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c.
+- No builds, tests, release or server changes.
+
 ## Pending order
 
 1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.
@@ -517,7 +523,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | WarriorStance | [WarriorStance.java](../src/main/java/com/projectsevenhavens/chiblocking/WarriorStance.java) | `warriorstance` (chi/active) | Adapted combat multipliers; explicit overrides retained (Wave 14) |
 | WaterArms | [WaterArms.java](../src/main/java/com/projectsevenhavens/waterbending/multiabilities/WaterArms.java) | `waterarms` (water/multi) | Adapted existing Freeze sub-mode ownership and parent lifetime; other sub-modes still require review (Wave 37) |
 | WaterArmsFreeze | [WaterArmsFreeze.java](../src/main/java/com/projectsevenhavens/waterbending/multiabilities/WaterArmsFreeze.java) | `waterarms` (candidate) | Adapted existing Freeze shot ownership, launch price and last-shot completion; projectile effects retained (Wave 37) |
-| WaterArmsSpear | [WaterArmsSpear.java](../src/main/java/com/projectsevenhavens/waterbending/multiabilities/WaterArmsSpear.java) | `waterarms` (candidate) | Parent appears in catalog; mapping needs source review |
+| WaterArmsSpear | [WaterArmsSpear.java](../src/main/java/com/projectsevenhavens/waterbending/multiabilities/WaterArmsSpear.java) | `waterarms` (multi/Spear) | Exact existing Spear submode; ordinary water shot cannot capture; only legal/accepted ice impacts can form the sphere (Wave 56) |
 | WaterArmsWhip | [WaterArmsWhip.java](../src/main/java/com/projectsevenhavens/waterbending/multiabilities/WaterArmsWhip.java) | `waterarms` (candidate) | Parent appears in catalog; mapping needs source review |
 | WaterBubble | [WaterBubble.java](../src/main/java/com/projectsevenhavens/waterbending/WaterBubble.java) | `waterbubble` (water/active) | Exact catalog ID; behavior review pending |
 | WaterManipulation | [WaterManipulation.java](../src/main/java/com/projectsevenhavens/waterbending/WaterManipulation.java) | `watermanipulation` (water/active) | Adapted preparatory slot, expiry and source ownership; launched effects remain local (Wave 26) |
