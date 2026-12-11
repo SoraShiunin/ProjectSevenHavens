@@ -222,6 +222,12 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - Source: SafirosPC maintained AvatarWilds NeoForge working files at base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; src/main/java/com/avatarwilds/bending/WaterPassives.java:21–22,26–36,51–83 SHA-256 636704b86d6cfd88d74fd09a59a375763d20810d094b779338d952f5b3430401; BendingMotion.java:16–18,26–29,53–68 SHA-256 35b3c5809599c86e6b63005a99bd72889482f9a720ecb58a753f6648e0328d20; BendingPassive.java:25,51–57 SHA-256 ddd75071ba8e7820ac55de8298411dcbfe699d58f9c1e07f45e95e51a585f227; exact catalog row 122 SHA-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c.
 - No builds, tests, release or server changes.
 
+## Wave 37: WaterArms Freeze launch ownership and ammo
+
+- **WaterArms Freeze:** a shot checks the current formed arms, Icebending permission, available arm and valid origin/aim before spending one shot and the existing per-arm cooldown. The exact owner keeps the final launched shot alive until it finishes, unless manually dismissed. Rejected starts spend nothing. Spear, Whip and other move behavior and tuning are unchanged.
+- Source: SafirosPC maintained AvatarWilds NeoForge working files at base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; src/main/java/com/avatarwilds/water/WaterArms.java:120–138,631–638,861–893,1013–1025,1146–1162 SHA-256 8595fb60fd37b1962604c3152b9b200cc3c7353f13eb063c29014da9c5ad5457; exact WaterArms Freeze mode catalog row 327 SHA-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c.
+- No builds, tests, release or server changes.
+
 ## Pending order
 
 1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.
@@ -401,8 +407,8 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | WallOfFire | [WallOfFire.java](../src/main/java/com/projectsevenhavens/firebending/WallOfFire.java) | `walloffire` (fire/active) | Exact catalog ID; behavior review pending |
 | WallRun | [WallRun.java](../src/main/java/com/projectsevenhavens/ability/passive/WallRun.java) | `wallrun` (chi/passive) | Exact catalog ID; behavior review pending |
 | WarriorStance | [WarriorStance.java](../src/main/java/com/projectsevenhavens/chiblocking/WarriorStance.java) | `warriorstance` (chi/active) | Adapted combat multipliers; explicit overrides retained (Wave 14) |
-| WaterArms | [WaterArms.java](../src/main/java/com/projectsevenhavens/waterbending/multiabilities/WaterArms.java) | `waterarms` (water/multi) | Exact catalog ID; behavior review pending |
-| WaterArmsFreeze | [WaterArmsFreeze.java](../src/main/java/com/projectsevenhavens/waterbending/multiabilities/WaterArmsFreeze.java) | `waterarms` (candidate) | Parent appears in catalog; mapping needs source review |
+| WaterArms | [WaterArms.java](../src/main/java/com/projectsevenhavens/waterbending/multiabilities/WaterArms.java) | `waterarms` (water/multi) | Adapted existing Freeze sub-mode ownership and parent lifetime; other sub-modes still require review (Wave 37) |
+| WaterArmsFreeze | [WaterArmsFreeze.java](../src/main/java/com/projectsevenhavens/waterbending/multiabilities/WaterArmsFreeze.java) | `waterarms` (candidate) | Adapted existing Freeze shot ownership, launch price and last-shot completion; projectile effects retained (Wave 37) |
 | WaterArmsSpear | [WaterArmsSpear.java](../src/main/java/com/projectsevenhavens/waterbending/multiabilities/WaterArmsSpear.java) | `waterarms` (candidate) | Parent appears in catalog; mapping needs source review |
 | WaterArmsWhip | [WaterArmsWhip.java](../src/main/java/com/projectsevenhavens/waterbending/multiabilities/WaterArmsWhip.java) | `waterarms` (candidate) | Parent appears in catalog; mapping needs source review |
 | WaterBubble | [WaterBubble.java](../src/main/java/com/projectsevenhavens/waterbending/WaterBubble.java) | `waterbubble` (water/active) | Exact catalog ID; behavior review pending |

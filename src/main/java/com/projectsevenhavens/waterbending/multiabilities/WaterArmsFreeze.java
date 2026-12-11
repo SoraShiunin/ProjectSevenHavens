@@ -29,6 +29,8 @@ import com.projectsevenhavens.waterbending.multiabilities.WaterArms.Arm;
 public class WaterArmsFreeze extends IceAbility {
 
 	private boolean cancelled;
+	private boolean armReserved;
+	private boolean committed;
 	private boolean usageCooldownEnabled;
 	@Attribute(Attribute.RANGE) @DayNightFactor
 	private double iceRange;
@@ -44,6 +46,8 @@ public class WaterArmsFreeze extends IceAbility {
 
 	public WaterArmsFreeze(final Player player) {
 		super(player);
+		if (player == null || this.bPlayer == null || !this.bPlayer.canIcebend()
+				|| !player.hasPermission("bending.ability.WaterArms.Freeze")) return;
 
 		this.usageCooldownEnabled = getConfig().getBoolean("Abilities.Water.WaterArms.Arms.Cooldowns.UsageCooldown.Enabled");
 		this.iceRange = getConfig().getDouble("Abilities.Water.WaterArms.Freeze.Range");
@@ -56,66 +60,86 @@ public class WaterArmsFreeze extends IceAbility {
 
 	private void createInstance() {
 		this.waterArms = getAbility(this.player, WaterArms.class);
+		if (!this.ownsArms() || this.waterArms.getMaxIceBlasts() <= 0 || !Double.isFinite(this.iceRange)
+				|| this.iceRange <= 0) return;
 
-		if (this.waterArms != null) {
-			this.waterArms.switchPreferredArm();
-			this.arm = this.waterArms.getActiveArm();
+		final Arm previous = this.waterArms.getActiveArm();
+		final Arm preferred = previous == Arm.LEFT ? Arm.RIGHT : Arm.LEFT;
+		if (!this.chooseOrigin(preferred) && !this.chooseOrigin(previous)) return;
 
-			if (this.arm.equals(Arm.LEFT)) {
-				if (this.waterArms.isLeftArmCooldown() || this.bPlayer.isOnCooldown("WaterArms_LEFT")) {
-					return;
-				} else {
-					if (this.usageCooldownEnabled) {
-						this.bPlayer.addCooldown("WaterArms_LEFT", this.usageCooldown);
-					}
-					this.waterArms.setLeftArmCooldown(true);
-				}
-			}
-
-			if (this.arm.equals(Arm.RIGHT)) {
-				if (this.waterArms.isRightArmCooldown() || this.bPlayer.isOnCooldown("WaterArms_RIGHT")) {
-					return;
-				} else {
-					if (this.usageCooldownEnabled) {
-						this.bPlayer.addCooldown("WaterArms_RIGHT", this.usageCooldown);
-					}
-					this.waterArms.setRightArmCooldown(true);
-				}
-			}
-
-			final Vector dir = this.player.getLocation().getDirection();
-			this.location = this.waterArms.getActiveArmEnd().add(dir.normalize().multiply(1));
-			this.direction = GeneralMethods.getDirection(this.location, GeneralMethods.getTargetedLocation(this.player, this.iceRange, Material.WATER, Material.ICE, Material.PACKED_ICE)).normalize();
-		} else {
+		this.armReserved = true;
+		this.setArmBusy(true);
+		this.start();
+		if (!this.isStarted() || this.isRemoved()) {
+			this.releaseArm();
 			return;
 		}
-		this.start();
+		if (!this.ownsArms() || this.waterArms.getMaxIceBlasts() <= 0 || !this.bPlayer.canIcebend()
+				|| !this.player.hasPermission("bending.ability.WaterArms.Freeze")
+				|| !this.canPlaceBlock(this.location.getBlock()) || AirShield.blocksAttack(this, this.location)) {
+			this.remove();
+			return;
+		}
+
+		this.committed = true;
+		this.waterArms.setActiveArm(this.arm);
+		this.waterArms.setMaxIceBlasts(this.waterArms.getMaxIceBlasts() - 1);
+		if (this.usageCooldownEnabled) this.bPlayer.addCooldown(this.arm == Arm.LEFT ? "WaterArms_LEFT" : "WaterArms_RIGHT", this.usageCooldown);
+		if (this.ownsArms()) ActionBar.sendActionBar(Element.WATER.getSubColor() + "Ice Blasts Left: " + this.waterArms.getMaxIceBlasts(), this.player);
+	}
+
+	private boolean chooseOrigin(final Arm side) {
+		if (side == null) return false;
+		final boolean left = side == Arm.LEFT;
+		if (left ? this.waterArms.getLeftArmConsumed() || this.waterArms.isLeftArmCooldown() || this.bPlayer.isOnCooldown("WaterArms_LEFT")
+				: this.waterArms.getRightArmConsumed() || this.waterArms.isRightArmCooldown() || this.bPlayer.isOnCooldown("WaterArms_RIGHT")) return false;
+		final Location origin = (left ? this.waterArms.getLeftArmEnd() : this.waterArms.getRightArmEnd())
+				.add(this.player.getLocation().getDirection());
+		if (!this.canPlaceBlock(origin.getBlock()) || AirShield.blocksAttack(this, origin)) return false;
+		final Location aimed = GeneralMethods.getTargetedLocation(this.player, this.iceRange, Material.WATER, Material.ICE, Material.PACKED_ICE);
+		if (aimed == null || aimed.getWorld() != origin.getWorld()) return false;
+		final Vector aim = GeneralMethods.getDirection(origin, aimed);
+		if (!Double.isFinite(aim.lengthSquared()) || aim.lengthSquared() < 1e-8) return false;
+		this.arm = side;
+		this.location = origin;
+		this.direction = aim.normalize();
+		return true;
+	}
+
+	private boolean ownsArms() {
+		return this.waterArms != null && !this.waterArms.isRemoved() && this.waterArms.hasFormedFreezeArms()
+				&& getAbility(this.player, WaterArms.class) == this.waterArms;
+	}
+
+	private void setArmBusy(final boolean busy) {
+		if (this.arm == Arm.LEFT) this.waterArms.setLeftArmCooldown(busy);
+		else if (this.arm == Arm.RIGHT) this.waterArms.setRightArmCooldown(busy);
+	}
+
+	private void releaseArm() {
+		if (!this.armReserved) return;
+		this.armReserved = false;
+		this.cancelled = true;
+		if (this.ownsArms()) this.setArmBusy(false);
+	}
+
+	static boolean hasLaunchedShot(final WaterArms owner) {
+		return getAbilities(owner.getPlayer(), WaterArmsFreeze.class).stream()
+				.anyMatch(shot -> shot.committed && !shot.isRemoved() && shot.waterArms == owner);
 	}
 
 	@Override
 	public void progress() {
-		if (this.player.isDead() || !this.player.isOnline()) {
-			this.remove();
-			return;
-		} else if (this.distanceTravelled > this.iceRange) {
+		if (!this.committed || !this.ownsArms() || this.player.isDead() || !this.player.isOnline()
+				|| this.location == null || this.location.getWorld() != this.player.getWorld()
+				|| this.distanceTravelled > this.iceRange) {
 			this.remove();
 			return;
 		}
 
-		if (this.distanceTravelled >= 5 && !this.cancelled) {
-			this.cancelled = true;
-			if (hasAbility(this.player, WaterArms.class)) {
-				if (this.arm.equals(Arm.LEFT)) {
-					this.waterArms.setLeftArmCooldown(false);
-				} else {
-					this.waterArms.setRightArmCooldown(false);
-				}
-				this.waterArms.setMaxIceBlasts(this.waterArms.getMaxIceBlasts() - 1);
-				ActionBar.sendActionBar(Element.WATER.getSubColor() + "Ice Blasts Left: " + this.waterArms.getMaxIceBlasts(), this.player);
-			}
-		}
+		if (this.getRunningTicks() >= 4) this.releaseArm();
 
-		if (AirShield.blocksAttack(this, this.location) || !this.canPlaceBlock(this.location.getBlock())) {
+		if (!this.canPlaceBlock(this.location.getBlock()) || AirShield.blocksAttack(this, this.location)) {
 			this.remove();
 			return;
 		}
@@ -123,6 +147,9 @@ public class WaterArmsFreeze extends IceAbility {
 	}
 
 	private boolean canPlaceBlock(final Block block) {
+		final var world = block.getWorld();
+		if (world != this.player.getWorld() || block.getY() < world.getMinHeight() || block.getY() >= world.getMaxHeight()
+				|| !world.isChunkLoaded(block.getX() >> 4, block.getZ() >> 4)) return false;
 		if (!isTransparent(this.player, block) && !((isWater(block)) && TempBlock.isTempBlock(block))) {
 			return false;
 		} else if (GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())) {
@@ -155,7 +182,7 @@ public class WaterArmsFreeze extends IceAbility {
                 return;
             }
             this.location = next;
-			if (AirShield.blocksAttack(this, this.location) || !this.canPlaceBlock(this.location.getBlock())) {
+			if (!this.canPlaceBlock(this.location.getBlock()) || AirShield.blocksAttack(this, this.location)) {
 				return;
 			}
 			this.distanceTravelled++;
@@ -164,18 +191,9 @@ public class WaterArmsFreeze extends IceAbility {
 
 	@Override
 	public void remove() {
+		if (this.isRemoved()) return;
+		this.releaseArm();
 		super.remove();
-		if (hasAbility(this.player, WaterArms.class)) {
-			if (!this.cancelled) {
-				if (this.arm.equals(Arm.LEFT)) {
-					this.waterArms.setLeftArmCooldown(false);
-				} else {
-					this.waterArms.setRightArmCooldown(false);
-				}
-				this.waterArms.setMaxIceBlasts(this.waterArms.getMaxIceBlasts() - 1);
-				ActionBar.sendActionBar(Element.WATER.getSubColor() + "Ice Blasts Left: " + this.waterArms.getMaxIceBlasts(), this.player);
-			}
-		}
 	}
 
 	@Override

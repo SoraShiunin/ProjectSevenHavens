@@ -116,7 +116,9 @@ public class WaterArms extends WaterAbility {
 			if (player.isSneaking()) {
 				oldArms.prepareCancel();
 			} else {
-				switch (player.getInventory().getHeldItemSlot()) {
+				final int modeSlot = player.getInventory().getHeldItemSlot();
+				if (oldArms.maxIceBlasts <= 0 && modeSlot != 7) return;
+				switch (modeSlot) {
 					case 0:
 						if (player.hasPermission("bending.ability.WaterArms.Pull")) {
 							new WaterArmsWhip(player, Whip.PULL);
@@ -200,6 +202,10 @@ public class WaterArms extends WaterAbility {
 		return false;
 	}
 
+	boolean hasFormedFreezeArms() {
+		return this.formed && this.world == this.player.getWorld() && MultiAbilityManager.hasMultiAbilityBound(this.player, "WaterArms");
+	}
+
 	@Override
 	public void progress() {
 		if (!this.world.equals(this.player.getWorld()) || !this.bPlayer.canBendIgnoreBindsCooldowns(this) || !this.bPlayer.hasElement(Element.WATER)) {
@@ -214,7 +220,8 @@ public class WaterArms extends WaterAbility {
 		} else if (!MultiAbilityManager.hasMultiAbilityBound(this.player, "WaterArms")) {
 			this.remove();
 			return;
-		} else if (this.maxPunches == 0 || (this.maxUses == 0 && clingPoint == null) || this.maxIceBlasts == 0 || (this.leftArmConsumed && this.rightArmConsumed)) {
+		} else if (this.maxPunches == 0 || (this.maxUses == 0 && clingPoint == null)
+				|| (this.maxIceBlasts <= 0 && !WaterArmsFreeze.hasLaunchedShot(this)) || (this.leftArmConsumed && this.rightArmConsumed)) {
 			this.remove();
 			return;
 		}
