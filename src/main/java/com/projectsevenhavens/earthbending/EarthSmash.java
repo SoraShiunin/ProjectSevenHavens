@@ -6,6 +6,7 @@ import java.util.Random;
 
 import org.bukkit.Effect;
 import org.bukkit.Location;
+import org.bukkit.GameMode;
 import org.bukkit.Material;
 import org.bukkit.Particle;
 import org.bukkit.block.Block;
@@ -418,8 +419,9 @@ public class EarthSmash extends EarthAbility {
 				// Move any entities that are above the rock.
 				final List<Entity> entities = GeneralMethods.getEntitiesAroundPoint(this.location, this.liftRange);
 				for (final Entity entity : entities) {
-                    if (!(entity instanceof LivingEntity) || entity != player && !mayAffect(entity)) continue;
-                    GeneralMethods.setVelocity(this, entity, entity.getVelocity().add(new Vector(0, liftKnockup, 0)));
+                    if (entity instanceof LivingEntity living) {
+                        applyBoulderImpulse(living, living.getVelocity().add(new Vector(0, liftKnockup, 0)));
+                    }
 				}
 			}
 
@@ -459,6 +461,38 @@ public class EarthSmash extends EarthAbility {
         var team = player.getScoreboard().getEntryTeam(player.getName());
         return team == null || !team.hasEntry(target instanceof Player ? target.getName() : target.getUniqueId().toString());
     }
+    private void applyBoulderImpulse(final LivingEntity target, final Vector requested) {
+        if (!Double.isFinite(requested.lengthSquared())) return;
+        // Check the normal velocity cap before dispatch; validate the event's actual result independently.
+        final Vector bounded = requested.clone()
+                .setX(Math.clamp(requested.getX(), -4, 4))
+                .setY(Math.clamp(requested.getY(), -4, 4))
+                .setZ(Math.clamp(requested.getZ(), -4, 4));
+        if (permitsBoulderImpulse(target, bounded)) {
+            GeneralMethods.trySetVelocity(this, target, requested,
+                    (affected, motion) -> affected == target && permitsBoulderImpulse(target, motion));
+        }
+    }
+
+    private boolean permitsBoulderImpulse(final LivingEntity target, final Vector motion) {
+        final double distance = motion.length();
+        if (isRemoved() || location == null || !player.isOnline() || player.isDead()
+                || !target.isValid() || target.isDead() || !Double.isFinite(distance) || distance < .00001
+                || target.getWorld() != location.getWorld() || player.getWorld() != target.getWorld()) return false;
+        if (target != player && target instanceof Player other
+                && (other.getGameMode() == GameMode.CREATIVE || other.getGameMode() == GameMode.SPECTATOR)) return false;
+        final Location start = target.getLocation();
+        final var world = target.getWorld();
+        final int steps = Math.max(1, (int) Math.ceil(distance / .2));
+        for (int i = 0; i <= steps; i++) {
+            final Location point = start.clone().add(motion.clone().multiply(i / (double) steps));
+            if (point.getBlockY() < world.getMinHeight() || point.getBlockY() >= world.getMaxHeight()
+                    || !world.isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4)
+                    || !world.getWorldBorder().isInside(point) || GeneralMethods.isRegionProtectedFromBuild(this, point)) return false;
+        }
+        return target == player || mayAffect(target);
+    }
+
 	public void draw() {
 		if (this.currentBlocks.size() == 0) {
 			this.remove();
@@ -627,7 +661,7 @@ public class EarthSmash extends EarthAbility {
 				DamageHandler.damageEntity(entity, damage, this);
 				if (victim.getHealth() + victim.getAbsorptionAmount() >= health) continue;
 				final Vector travelVec = GeneralMethods.getDirection(this.location, entity.getLocation());
-				GeneralMethods.setVelocity(this, entity, travelVec.setY(this.knockup).normalize().multiply(this.knockback));
+				applyBoulderImpulse(victim, travelVec.setY(this.knockup).normalize().multiply(this.knockback));
 			}
 		}
 	}
