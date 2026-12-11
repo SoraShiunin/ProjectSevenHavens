@@ -7,6 +7,7 @@ import java.util.List;
 
 import com.projectsevenhavens.ability.util.ComboUtil;
 import com.projectsevenhavens.configuration.ConfigManager;
+import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Particle;
 import org.bukkit.block.BlockFace;
@@ -60,7 +61,7 @@ public class EarthPillars extends EarthAbility implements ComboAbility {
 			this.target = target;
 			for (int depth = 0; depth < HEIGHT; depth++) {
 				Block block = floor.getRelative(0, -depth, 0);
-				if (!isEarthbendable(block) || !canEdit(block)) break;
+				if (!canEdit(block) || !isEarthbendable(block)) break;
 				source.add(block.getBlockData());
 			}
 		}
@@ -79,8 +80,8 @@ public class EarthPillars extends EarthAbility implements ComboAbility {
 			}
 			var occupants = destination.getWorld().getNearbyEntities(BoundingBox.of(destination), entity -> entity instanceof LivingEntity);
 			if (!occupants.isEmpty()) {
-				if (++waits > 20 || occupants.stream().anyMatch(entity -> !(entity instanceof LivingEntity living) || !validTarget(living)
-						|| !living.getEyeLocation().clone().add(0, 1, 0).getBlock().isPassable())) {
+				if (++waits > 20 || occupants.stream().anyMatch(entity -> !(entity instanceof LivingEntity living)
+						|| !canLiftOccupant(living))) {
 					finished = true;
 					return;
 				}
@@ -110,9 +111,7 @@ public class EarthPillars extends EarthAbility implements ComboAbility {
 		}
 
 		private boolean canEdit(Block block) {
-			return block.getY() >= block.getWorld().getMinHeight() && block.getY() < block.getWorld().getMaxHeight()
-					&& block.getWorld().isChunkLoaded(block.getX() >> 4, block.getZ() >> 4)
-					&& !(block.getState() instanceof TileState) && !block.isLiquid()
+			return loaded(block.getLocation()) && !(block.getState() instanceof TileState) && !block.isLiquid()
 					&& (!TempBlock.isTempBlock(block) || changes.contains(TempBlock.get(block)))
 					&& !GeneralMethods.isRegionProtectedFromBuild(EarthPillars.this, block.getLocation());
 		}
@@ -125,8 +124,12 @@ public class EarthPillars extends EarthAbility implements ComboAbility {
 
 	public EarthPillars(final Player player, final boolean fall) {
 		super(player);
-		if (bPlayer == null || !bPlayer.canBendIgnoreBinds(this)
-				|| !isEarthbendable(player.getLocation().getBlock().getRelative(BlockFace.DOWN))) return;
+		if (bPlayer == null || !bPlayer.canBendIgnoreBinds(this)) return;
+		final Location feet = player.getLocation();
+		final Location support = feet.clone().subtract(0, 1, 0);
+		if (!loaded(support) || !loaded(feet) || !isEarthbendable(support.getBlock())
+				|| !feet.getBlock().isPassable() || feet.getBlock().isLiquid()
+				|| GeneralMethods.isRegionProtectedFromBuild(this, support)) return;
 		double threshold = getConfig().getDouble("Abilities.Earth.EarthPillars.FallThreshold");
 		if (fall && player.getFallDistance() < threshold) return;
 		radius = fall ? threshold : getConfig().getDouble("Abilities.Earth.EarthPillars.Radius");
@@ -143,10 +146,35 @@ public class EarthPillars extends EarthAbility implements ComboAbility {
 
 	private boolean validTarget(LivingEntity target) {
 		if (target == player || !target.isValid() || target.isDead() || target.getWorld() != player.getWorld()
-				|| GeneralMethods.isRegionProtectedFromBuild(this, target.getLocation())) return false;
-		if (target instanceof Player && (!target.getWorld().getPVP() || Commands.invincible.contains(target.getName()))) return false;
+				|| !loaded(target.getLocation()) || GeneralMethods.isRegionProtectedFromBuild(this, target.getLocation())) return false;
+		if (target instanceof Player other && (other.getGameMode() == GameMode.CREATIVE
+				|| other.getGameMode() == GameMode.SPECTATOR || !target.getWorld().getPVP()
+				|| Commands.invincible.contains(target.getName()))) return false;
 		var team = player.getScoreboard().getEntryTeam(player.getName());
 		return team == null || !team.hasEntry(target instanceof Player ? target.getName() : target.getUniqueId().toString());
+	}
+
+	private static boolean loaded(final Location at) {
+		var world = at.getWorld();
+		return world != null && at.getBlockY() >= world.getMinHeight() && at.getBlockY() < world.getMaxHeight()
+				&& world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4);
+	}
+
+	private boolean canLiftOccupant(final LivingEntity living) {
+		if (!this.canLift(living, .75)) return false;
+		final Location headroom = living.getEyeLocation().add(0, 1, 0);
+		return loaded(headroom) && headroom.getBlock().isPassable();
+	}
+
+	private boolean canLift(final LivingEntity target, final double lift) {
+		if (!Double.isFinite(lift) || lift <= 0 || !this.validTarget(target)) return false;
+		final Location feet = target.getLocation();
+		final int steps = Math.max(1, (int) Math.ceil(lift / .2));
+		for (int step = 1; step <= steps; ++step) {
+			final Location cell = feet.clone().add(0, lift * step / steps, 0);
+			if (!loaded(cell) || GeneralMethods.isRegionProtectedFromBuild(this, cell)) return false;
+		}
+		return true;
 	}
 
 	public void affect(final LivingEntity target) {
@@ -156,7 +184,8 @@ public class EarthPillars extends EarthAbility implements ComboAbility {
 			DamageHandler.damageEntity(target, damage, this);
 			if (target.getHealth() + target.getAbsorptionAmount() >= health) return;
 		}
-		GeneralMethods.setVelocity(this, target, new Vector(0, Math.clamp(knockup, 0, 3), 0));
+		final double lift = Math.clamp(knockup, 0, 3);
+		if (this.canLift(target, lift)) GeneralMethods.setVelocity(this, target, new Vector(0, lift, 0));
 	}
 
 	private static BlockData harden(BlockData source) {
@@ -174,7 +203,10 @@ public class EarthPillars extends EarthAbility implements ComboAbility {
 
 	@Override
 	public void progress() {
-		if (player.getWorld() != castWorld) { remove(); return; }
+		if (player.getWorld() != castWorld || (finishedAt < 0 && !bPlayer.canBendIgnoreBindsCooldowns(this))) {
+			remove();
+			return;
+		}
 		long now = System.currentTimeMillis();
 		if (firstTime) {
 			var columns = new java.util.HashSet<Block>();

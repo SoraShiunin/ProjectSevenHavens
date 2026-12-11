@@ -180,6 +180,12 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - Source: maintained AvatarWilds `WaterHealing.java:60–91,215–219,271–319,350–383` (SHA-256 `f0a790ea478ef75fbd2bd7b62b4e7badf2dca4c2b7c33cdaad019bd6bbc61e70`); `BendingBinds.java:230 (release)` (SHA-256 `ef7cc802453b527726c151184886a9d0b90d7dab083413b10595757c8688351d`); `ability_catalog.json:157 (charge and duration measured in ticks)` (SHA-256 `a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c`).
 - Existing HealingWaters channel lifecycle only. Maintains existing selected-slot gating instead of importing shared foreign-input reservation; keeps PSH configured pulse/charge/duration (normalizes milliseconds onto game ticks), early-release cooldown, Regeneration and Smokescreen behavior and exact existing same-world water source/refund rules. No slot ownership rewrite, portable volume rework, changed targeting, Mend changes, or new moves. No builds/tests/live/source-host writes.
 
+## Wave 30: EarthPillars rise and knock-up boundaries
+
+- **EarthPillars:** require loaded valid footing and continuing rise permission, and check protected vertical cells before rise-assist or final knock-up. Creative and Spectator players are not treated as hostile targets. Existing physical columns, timing, damage, and combo/fall paths remain.
+- Source: maintained AvatarWilds `EarthPillars.java:61–70,82–98,108–130` (SHA-256 `a7ac71d0ac78895c85d9bce1aa5e2168f71fe87cc0d7d56afa35a16ff48ffd68`); `EarthCastActor.java:60–62,73–76` (SHA-256 `ea463ffbebc9d0f6d0f86a6197e53c4537248d127c77215eb79674461be1224e`); `BendingTargets.java:25–49` (SHA-256 `9843cc9b5d6c40748881d5a91669c6a9139a2b0ac68033fe0fd70d5066959251`); `BendingMotion.java:16–18,30–45` (SHA-256 `35b3c5809599c86e6b63005a99bd72889482f9a720ecb58a753f6648e0328d20`).
+- Existing EarthPillars grounding and motion authorization only. Keeps physical PSH pillars and held duration, grounded hostile selection, damage/knockup amounts, combo/fall paths and cooldown; no client effect replacement, native town entry or new abilities. Uses PSH region hooks for sampled vertical travel. No builds/tests/live/source-host writes.
+
 ## Pending order
 
 1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.
@@ -238,7 +244,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | EarthDomeHidden | [EarthDome.java](../src/main/java/com/projectsevenhavens/earthbending/EarthDome.java) | `earthdome` (candidate) | Parent appears in catalog; mapping needs source review |
 | EarthDomeOthers | [EarthDomeOthers.java](../src/main/java/com/projectsevenhavens/earthbending/combo/EarthDomeOthers.java) | `earthdomeothers` (earth/combo) | Exact catalog ID; behavior review pending |
 | EarthGrab | [EarthGrab.java](../src/main/java/com/projectsevenhavens/earthbending/EarthGrab.java) | `earthgrab` (earth/active) | Exact catalog ID; behavior review pending |
-| EarthPillars | [EarthPillars.java](../src/main/java/com/projectsevenhavens/earthbending/combo/EarthPillars.java) | `earthpillars` (earth/combo) | Exact catalog ID; behavior review pending |
+| EarthPillars | [EarthPillars.java](../src/main/java/com/projectsevenhavens/earthbending/combo/EarthPillars.java) | `earthpillars` (earth/combo) | Adapted footing and motion protection; PSH physical columns retained (Wave 30) |
 | EarthSmash | [EarthSmash.java](../src/main/java/com/projectsevenhavens/earthbending/EarthSmash.java) | `earthsmash` (earth/active) | Exact catalog ID; behavior review pending |
 | EarthTunnel | [EarthTunnel.java](../src/main/java/com/projectsevenhavens/earthbending/EarthTunnel.java) | `earthtunnel` (earth/active) | Exact catalog ID; behavior review pending |
 | EnergyScreech | [EnergyScreech.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/EnergyScreech.java) | `energyscreech` (spirit/active) | Exact catalog ID; behavior review pending |
