@@ -1054,3 +1054,8 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 
 - Maintained AvatarWilds NeoForge working files at base `464ddf68`: `SpiritTethers.java` lines 245–260 and 348–351, SHA-256 `987c63d492b555c52efc98955347fc6f22a359b405736fb38f58f1414359d41e`. Primal casts select up to eight visible recipients, ordered by contact-center distance from the caster’s eye. Area links do not recheck line of sight during charge.
 - Existing PSH PrimalLightTether and PrimalDarkTether now use the same acquisition limit and nearest-first ordering with Bukkit body centers and line of sight. Preserve configured search radius, existing protected/hidden-target checks, charge and active-link rules, other tethers, and effect defaults. This does not port modeled hitboxes. No build, test, or deployment.
+
+### Wave 164: Existing Spirit tether hotbar preparation
+
+- Maintained AvatarWilds NeoForge working files at base `464ddf68`: `SpiritTethers.java` lines 90–104, 306–322 and 625–629, SHA-256 `987c63d492b555c52efc98955347fc6f22a359b405736fb38f58f1414359d41e`. Initial and replacement preparations pin the selected hotbar slot. An accepted slot change interrupts preparation, but not a formed link.
+- Existing PSH tethers now capture the starting slot, cancel windup when a different slot is selected even if it carries the same ability, and recheck the held slot before payment. Keep the existing bound-name check, retarget and release behavior, recovery, and active-link rules; cancellation on editing the original bind after activation is separate. No build, test, or deployment.

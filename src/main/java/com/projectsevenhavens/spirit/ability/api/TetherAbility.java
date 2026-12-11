@@ -35,6 +35,7 @@ public abstract class TetherAbility extends SpiritAbility {
     private final Map<PotionEffectType, Integer> configuredEffects = new HashMap<>();
     private boolean effectsConfigured;
     private final World castWorld;
+    private final int preparationSlot;
     private boolean charged;
     private long retargetUntil;
     private int retargets;
@@ -43,6 +44,7 @@ public abstract class TetherAbility extends SpiritAbility {
     protected TetherAbility(Player player) {
         super(player);
         castWorld = player == null ? null : player.getWorld();
+        preparationSlot = player == null ? -1 : player.getInventory().getHeldItemSlot();
         if (player == null || bPlayer == null || !bPlayer.canBend(this)) return;
         String path = configPath();
         loadEffects(path);
@@ -96,6 +98,15 @@ public abstract class TetherAbility extends SpiritAbility {
     protected boolean isAreaTether() { return false; }
     protected boolean sharesEffects() { return true; }
     protected boolean sharesHealth() { return false; }
+    public static void preparationSlotChanged(Player owner, int selectedSlot) {
+        final UUID ownerId = owner.getUniqueId();
+        ACTIVE.entrySet().stream()
+                .filter(entry -> entry.getKey().owner().equals(ownerId))
+                .map(Map.Entry::getValue)
+                .filter(tether -> !tether.charged && tether.preparationSlot != selectedSlot)
+                .toList().forEach(TetherAbility::remove);
+    }
+
     public static boolean hasChargedTether(String name, Player recipient) {
         if (recipient == null || !recipient.isOnline() || recipient.isDead() || recipient.hasMetadata("NPC")) return false;
         for (TetherAbility tether : ACTIVE.values()) {
@@ -251,7 +262,8 @@ public abstract class TetherAbility extends SpiritAbility {
                 || !bPlayer.canBendIgnoreBindsCooldowns(this)
                 || GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) { remove(); return; }
         if (!charged) {
-            if (!player.isSneaking() || !getName().equalsIgnoreCase(bPlayer.getBoundAbilityName())) { remove(); return; }
+            if (!player.isSneaking() || player.getInventory().getHeldItemSlot() != preparationSlot
+                    || !getName().equalsIgnoreCase(bPlayer.getBoundAbilityName())) { remove(); return; }
             links.removeIf(link -> !link.target.getWorld().equals(player.getWorld()) || !eligible(link.target)
                     || link.target.getLocation().distanceSquared(player.getLocation()) > range * range
                     || (!isAreaTether() && !player.hasLineOfSight(link.target)));

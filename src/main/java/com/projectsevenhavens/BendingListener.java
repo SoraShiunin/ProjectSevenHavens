@@ -52,6 +52,7 @@ import com.projectsevenhavens.chiblocking.RapidPunch;
 import com.projectsevenhavens.chiblocking.Smokescreen;
 import com.projectsevenhavens.chiblocking.SwiftKick;
 import com.projectsevenhavens.chiblocking.WarriorStance;
+import com.projectsevenhavens.spirit.ability.api.TetherAbility;
 import com.projectsevenhavens.spirit.ability.dark.Berserker;
 import com.projectsevenhavens.chiblocking.passive.Acrobatics;
 import com.projectsevenhavens.chiblocking.passive.ChiPassive;
@@ -1517,6 +1518,7 @@ public class BendingListener implements Listener {
         FireBlastCharged.slotChanged(event.getPlayer(), event.getNewSlot());
         Suffocate.slotChanged(event.getPlayer(), event.getNewSlot());
         Mend.slotChanged(event.getPlayer(), event.getNewSlot());
+        TetherAbility.preparationSlotChanged(event.getPlayer(), event.getNewSlot());
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
