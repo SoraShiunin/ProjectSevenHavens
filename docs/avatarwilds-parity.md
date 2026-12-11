@@ -306,6 +306,12 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - Source: SafirosPC maintained AvatarWilds NeoForge working files at base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; src/main/java/com/avatarwilds/bending/FireVision.java:171–176,209–211,223–273,286–296 SHA-256 4b8633351f2e9c5982fb637c732668c7d0bb8c8671f4069b9ce91d7165c964cd; exact catalog row 180 SHA-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c.
 - No builds, tests, release or server changes.
 
+## Wave 51: IceBullet held cavern firing window
+
+- **IceBullet:** the existing combo holds its original slot and binding. Shots wait for actual owned ice and a clear muzzle, then use game ticks for alternating and repeated inputs. Cooldown no longer charges when water was never drawn. Existing cavern shape, projectiles, and resource tuning remain.
+- Source: SafirosPC maintained AvatarWilds NeoForge working files at base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; src/main/java/com/avatarwilds/bending/IceConstruction.java:51–58,78–96,346–374,445–482,485–520 SHA-256 c4b0f3050d256b35de76b356724794ccbb386d00098a0a7b91f9893c1fc4f46b; exact catalog row 167 SHA-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c.
+- No builds, tests, release or server changes.
+
 ## Pending order
 
 1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.
@@ -399,7 +405,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | HuntStance | [HuntStance.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/HuntStance.java) | `huntstance` (darkspirit/active) | Exact catalog ID; behavior review pending |
 | HydroSink | [HydroSink.java](../src/main/java/com/projectsevenhavens/waterbending/passive/HydroSink.java) | `hydrosink` (water/passive) | Matched common landing rules; ownership edges pending |
 | IceBlast | [IceBlast.java](../src/main/java/com/projectsevenhavens/waterbending/ice/IceBlast.java) | `iceblast` (ice/active) | Adapted protected vertical lift before launch; local impact and tuning retained (Wave 34) |
-| IceBullet | [IceBullet.java](../src/main/java/com/projectsevenhavens/waterbending/combo/IceBullet.java) | `icebullet` (ice/combo) | Exact catalog ID; behavior review pending |
+| IceBullet | [IceBullet.java](../src/main/java/com/projectsevenhavens/waterbending/combo/IceBullet.java) | `icebullet` (ice/combo) | Adapted held cavern readiness, muzzle check and server-tick shot spacing; local geometry and projectiles retained (Wave 51) |
 | IceSpike | [IceSpikeBlast.java](../src/main/java/com/projectsevenhavens/waterbending/ice/IceSpikeBlast.java), [IceSpikePillar.java](../src/main/java/com/projectsevenhavens/waterbending/ice/IceSpikePillar.java), [IceSpikePillarField.java](../src/main/java/com/projectsevenhavens/waterbending/ice/IceSpikePillarField.java) | `icespike` (ice/active) | Adapted held pillar aim and legal source/placement; existing blast and field selection retained (Wave 44) |
 | IceWave | [IceWave.java](../src/main/java/com/projectsevenhavens/waterbending/combo/IceWave.java) | `icewave` (ice/combo) | Exact catalog ID; behavior review pending |
 | Illumination | [Illumination.java](../src/main/java/com/projectsevenhavens/firebending/Illumination.java) | `illumination` (fire/active) | Adapted world binding and exact temporary light ownership; optional passive and local tuning kept (Wave 50) |

@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
+import com.projectsevenhavens.ability.util.CastTiming;
 import com.projectsevenhavens.ability.util.ComboUtil;
 import com.projectsevenhavens.attribute.markers.DayNightFactor;
 import com.projectsevenhavens.configuration.ConfigManager;
@@ -15,6 +16,7 @@ import com.projectsevenhavens.region.RegionProtection;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Particle;
+import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.data.BlockData;
 import org.bukkit.entity.Entity;
@@ -66,6 +68,13 @@ public class IceBullet extends IceAbility implements ComboAbility {
 	@Attribute("ShotCooldown") @DayNightFactor(invert = true)
 	private long shotcooldown;
 	private long time;
+	private long drawnAtTick = -1;
+	private long readyAtTick = -1;
+	private long lastShotTick = -1;
+	private boolean lastShotWasUse;
+	private World castWorld;
+	private int castSlot;
+	private String castBinding;
 	private AbilityState state;
 	private Location origin;
 	private Location location;
@@ -81,7 +90,8 @@ public class IceBullet extends IceAbility implements ComboAbility {
 		this.tasks = new ArrayList<>();
 		this.affectedBlocks = new ConcurrentHashMap<>();
 
-		if (!this.bPlayer.canBendIgnoreBindsCooldowns(this)) {
+		if (this.bPlayer == null || !this.bPlayer.canBendIgnoreBindsCooldowns(this)
+				|| hasAbility(player, IceBullet.class)) {
 			return;
 		}
 
@@ -103,6 +113,9 @@ public class IceBullet extends IceAbility implements ComboAbility {
 			this.maxShots = AvatarState.getValue(this.maxShots);
 		}
 
+		this.castWorld = this.player.getWorld();
+		this.castSlot = this.player.getInventory().getHeldItemSlot();
+		this.castBinding = this.bPlayer.getBoundAbilityName();
 		this.start(false);
 	}
 
@@ -183,13 +196,47 @@ public class IceBullet extends IceAbility implements ComboAbility {
         int steps = Math.max(1, (int) Math.ceil(offset.length() / .1));
         for (int step = 0; step <= steps; step++) {
             Location location = eye.clone().add(offset.clone().multiply((double) step / steps));
+            if (!this.loaded(location) || RegionProtection.isRegionProtected(this, location)
+                    || AirShield.blocksAttack(this, location)) return false;
             Block block = location.getBlock();
             TempBlock owned = affectedBlocks.get(block);
-            if (RegionProtection.isRegionProtected(this, location)
-                    || !block.isPassable() && (owned == null || TempBlock.get(block) != owned)) return false;
+            if (!block.isPassable() && !this.exposedIce(block, owned)) return false;
         }
         return true;
     }
+    private boolean loaded(final Location at) {
+        World world = at.getWorld();
+        return world != null && world == this.castWorld && world == this.player.getWorld()
+                && at.getBlockY() >= world.getMinHeight() && at.getBlockY() < world.getMaxHeight()
+                && world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4);
+    }
+
+    private boolean exposedIce(final Block cell, final TempBlock owned) {
+        return owned != null && !owned.isReverted() && this.loaded(cell.getLocation())
+                && TempBlock.get(cell) == owned && cell.getType() == Material.ICE
+                && cell.getBlockData().equals(owned.getBlockData());
+    }
+
+    private boolean hasOwnedIce() {
+        return this.affectedBlocks.entrySet().stream().anyMatch(entry -> this.exposedIce(entry.getKey(), entry.getValue()));
+    }
+
+    private boolean held() {
+        return !this.isRemoved() && this.player.isOnline() && !this.player.isDead()
+                && this.player.getWorld() == this.castWorld && this.player.isSneaking()
+                && this.player.getInventory().getHeldItemSlot() == this.castSlot
+                && java.util.Objects.equals(this.castBinding, this.bPlayer.getBoundAbilityName())
+                && this.bPlayer.canBendIgnoreBindsCooldowns(this);
+    }
+
+    private boolean canFire(boolean use, long now) {
+        if (this.readyAtTick < 0 || this.shootTime <= 0 || this.shots >= this.maxShots
+                || now - this.readyAtTick >= CastTiming.ticksFromMillis(Math.round(this.shootTime))) return false;
+        long delay = CastTiming.ticksFromMillis(this.shotcooldown);
+        if (this.lastShotTick >= 0 && now - this.lastShotTick < delay * (use == this.lastShotWasUse ? 2 : 1)) return false;
+        return !this.bPlayer.isOnCooldown(use ? "IceBullet Right" : "IceBullet Left");
+    }
+
 	public void createBlock(final Block block, final Material mat) {
 		this.createBlock(block, mat, mat.createBlockData());
 	}
@@ -209,7 +256,9 @@ public class IceBullet extends IceAbility implements ComboAbility {
 		for (double i = 0; i < theta; i += increment) {
 			final Vector dir = GeneralMethods.rotateXZ(this.direction, i - theta / 2).normalize().multiply(radius);
 			dir.setY(0);
-			final Block block = loc.clone().add(dir).getBlock();
+			final Location candidate = loc.clone().add(dir);
+			if (!this.loaded(candidate)) continue;
+			final Block block = candidate.getBlock();
 			this.location = block.getLocation();
 
 			if (affectedBlocks.size() < 384 && ElementalAbility.isAir(block.getType()) && !TempBlock.isTempBlock(block)
@@ -223,12 +272,7 @@ public class IceBullet extends IceAbility implements ComboAbility {
 
 	@Override
 	public void progress() {
-		if (this.player.isDead() || !this.player.isOnline()) {
-			this.remove();
-			return;
-		}
-
-		if (this.shots >= this.maxShots || !this.player.isSneaking()) {
+		if (!this.held() || this.shots >= this.maxShots) {
 			this.remove();
 			return;
 		}
@@ -240,7 +284,8 @@ public class IceBullet extends IceAbility implements ComboAbility {
 			}
 
 			final Block waterBlock = BlockSource.getWaterSourceBlock(this.player, this.range, ClickType.SHIFT_DOWN, true, true, this.bPlayer.canPlantbend());
-			if (waterBlock == null || !com.projectsevenhavens.waterbending.util.WaterSourceVolume.canDraw(this, waterBlock, SOURCE_UNITS)) {
+			if (waterBlock == null || !this.loaded(waterBlock.getLocation())
+					|| !com.projectsevenhavens.waterbending.util.WaterSourceVolume.canDraw(this, waterBlock, SOURCE_UNITS)) {
 				this.remove();
 				return;
 			}
@@ -255,15 +300,17 @@ public class IceBullet extends IceAbility implements ComboAbility {
 			this.remove();
 			return;
 		} else if (this.waterGrabber.getState() == WaterSourceGrabber.AnimationState.FINISHED) {
-			if (this.time == 0) {
-				if (!com.projectsevenhavens.waterbending.util.WaterSourceVolume.draw(this, origin.getBlock(), SOURCE_UNITS, () -> com.projectsevenhavens.ability.util.Stamina.spend(this, false))) {
+			if (this.drawnAtTick < 0) {
+				if (!this.loaded(this.origin) || !com.projectsevenhavens.waterbending.util.WaterSourceVolume.draw(this, origin.getBlock(), SOURCE_UNITS, () -> com.projectsevenhavens.ability.util.Stamina.spend(this, false))) {
 					remove();
 					return;
 				}
 				this.time = System.currentTimeMillis();
+				this.drawnAtTick = getCurrentTick();
 			}
 
-			final long timeDiff = System.currentTimeMillis() - this.time;
+			final long now = getCurrentTick();
+			final long timeDiff = (now - this.drawnAtTick) * 50;
 			if (this.state == AbilityState.ICE_BULLET_FORMING) {
 				if (timeDiff < 1000 * this.animationSpeed) {
 					final double steps = this.radius * ((timeDiff + 100) / (1000.0 * this.animationSpeed));
@@ -272,7 +319,8 @@ public class IceBullet extends IceAbility implements ComboAbility {
 						this.drawWaterCircle(this.player.getEyeLocation().clone().add(0, i, 0), 360, 5, this.radius - i);
 						this.drawWaterCircle(this.player.getEyeLocation().clone().add(0, -i, 0), 360, 5, this.radius - i);
 					}
-				} else if (timeDiff < 2500 * this.animationSpeed) {
+				} else if (timeDiff < 2500 * this.animationSpeed
+						&& (timeDiff + 50 < 2500 * this.animationSpeed || !this.hasOwnedIce())) {
 					this.revertBlocks();
 					for (double i = 0; i < this.radius; i++) {
 						this.drawWaterCircle(this.player.getEyeLocation().clone().add(0, i, 0), 360, 5, this.radius - i, Material.ICE, Material.ICE.createBlockData());
@@ -280,63 +328,61 @@ public class IceBullet extends IceAbility implements ComboAbility {
 					}
 				}
 
-				if (timeDiff < this.shootTime) {
-					if (this.rightClicks > 0 || this.leftClicks > 0) {
-						final Location eye = player.getEyeLocation();
-						final Vector vec = eye.getDirection();
-						final Location loc = eye.clone().add(vec.clone().multiply(radius + 1.3));
-						if (!clearMuzzle(eye, loc) || tasks.size() >= 32) {
-							leftClicks = 0;
-							rightClicks = 0;
-							return;
-						}
+				if (this.readyAtTick < 0) {
+					if (timeDiff < 2500 * this.animationSpeed) return;
+					if (!this.hasOwnedIce()) {
+						this.remove();
+						return;
+					}
+					this.readyAtTick = now;
+				}
+				if (this.shootTime <= 0 || now - this.readyAtTick >= CastTiming.ticksFromMillis(Math.round(this.shootTime))) {
+					this.remove();
+					return;
+				}
+
+				if (this.rightClicks > 0 || this.leftClicks > 0) {
+					final boolean use = this.leftClicks <= 0;
+					this.leftClicks = 0;
+					this.rightClicks = 0;
+					final Location eye = player.getEyeLocation();
+					final Vector vec = eye.getDirection();
+					final Location loc = eye.clone().add(vec.clone().multiply(radius + 1.3));
+					if (this.canFire(use, now) && tasks.size() < 32 && this.clearMuzzle(eye, loc)) {
 						if (!com.projectsevenhavens.ability.util.Stamina.spendForAction(this, "Shot")) {
-							remove();
+							this.remove();
 							return;
 						}
-						if (this.leftClicks > 0) {
-							this.leftClicks = 0;
-							this.bPlayer.addCooldown("IceBullet Left", this.shotcooldown);
-						} else if (this.rightClicks > 0) {
-							this.rightClicks = 0;
-							this.bPlayer.addCooldown("IceBullet Right", this.shotcooldown);
-						}
-
-						this.shots++;
-
 						final FireComboStream fs = new FireComboStream(this.player, this, vec, loc, this.range, this.speed);
-
 						fs.setDensity(10);
 						fs.setSpread(0.1F);
 						fs.setUseNewParticles(true);
 						fs.setParticle(Particle.SNOWFLAKE);
 						fs.setCollides(false);
-						fs.runTaskTimer(ProjectSevenHavens.plugin, (0), 1L);
+						fs.runTaskTimer(ProjectSevenHavens.plugin, 0, 1L);
 						this.tasks.add(fs);
+						this.shots++;
+						this.lastShotTick = now;
+						this.lastShotWasUse = use;
+						this.bPlayer.addCooldown(use ? "IceBullet Right" : "IceBullet Left", this.shotcooldown);
 					}
-					this.manageShots();
-				} else {
-					this.remove();
-					return;
 				}
+				this.manageShots();
 			}
+
 		} else {
 			this.waterGrabber.progress();
 		}
 	}
 
 	public void doLeftClick() {
-		if (this.bPlayer.isOnCooldown("IceBullet Left")) {
-			return;
-		}
-		this.leftClicks++;
+		if (this.held() && this.canFire(false, getCurrentTick()) && this.leftClicks == 0 && this.rightClicks == 0)
+			this.leftClicks = 1;
 	}
 
 	public void doRightClick() {
-		if (this.bPlayer.isOnCooldown("IceBullet Right")) {
-			return;
-		}
-		this.rightClicks++;
+		if (this.held() && this.canFire(true, getCurrentTick()) && this.leftClicks == 0 && this.rightClicks == 0)
+			this.rightClicks = 1;
 	}
 
 	@Override
@@ -380,7 +426,7 @@ public class IceBullet extends IceAbility implements ComboAbility {
 			this.waterGrabber.remove();
 		}
 
-		this.bPlayer.addCooldown(this);
+		if (this.drawnAtTick >= 0) this.bPlayer.addCooldown(this);
 
 	}
 
