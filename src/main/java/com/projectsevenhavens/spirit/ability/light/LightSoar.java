@@ -4,7 +4,6 @@ import org.bukkit.Location;
 import org.bukkit.Sound;
 import org.bukkit.World;
 import org.bukkit.entity.Player;
-import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 
 import com.projectsevenhavens.GeneralMethods;
@@ -16,11 +15,13 @@ import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.LightAbility;
 import com.projectsevenhavens.spirit.ability.spirit.combo.Levitation;
 import com.projectsevenhavens.spirit.utilities.Methods;
+import com.projectsevenhavens.spirit.utilities.TemporarySpiritEffects;
 
 public class LightSoar extends LightAbility {
 
     private final int castSlot;
     private final World castWorld;
+    private final TemporarySpiritEffects effects = new TemporarySpiritEffects();
 
     //TODO: Update sounds.
 
@@ -81,13 +82,14 @@ public class LightSoar extends LightAbility {
                     player.getWorld().playSound(player.getLocation(), Sound.ENTITY_ELDER_GUARDIAN_AMBIENT, 0.3F, 5F);
                 }
                 com.projectsevenhavens.spirit.utilities.Methods.agilityTrail(player, this, 2);
-                player.addPotionEffect(new PotionEffect(PotionEffectType.RESISTANCE, 15, 0));
+                effects.maintain(player, PotionEffectType.RESISTANCE, 0);
             }
         }
     }
 
     @Override
     public void remove() {
+        if (player != null) effects.release(player);
         bPlayer.addCooldown("LightSoar", cooldown);
         super.remove();
     }
