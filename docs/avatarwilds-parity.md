@@ -408,7 +408,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | Bloodbending | [Bloodbending.java](../src/main/java/com/projectsevenhavens/waterbending/blood/Bloodbending.java) | `bloodbending` (blood/active) | Adapted owned mob aim restoration on Bloodbending release or invalidation (Wave 83); local force/selection and controls remain |
 | Bottlebending | [WaterReturn.java](../src/main/java/com/projectsevenhavens/waterbending/util/WaterReturn.java) | — | Resolve alias, technical entry or PSH-only behavior |
 | Calling | [Calling.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/Calling.java) | `calling` (spirit/active) | Exact active; loaded origin and two-cell summon clearance (Wave 130); local count retained |
-| CallingRift | [CallingRift.java](../src/main/java/com/projectsevenhavens/spirit/ability/primal/CallingRift.java) | `callingrift` (primal/active) | Exact catalog ID; behavior review pending |
+| CallingRift | [CallingRift.java](../src/main/java/com/projectsevenhavens/spirit/ability/primal/CallingRift.java) | `callingrift` (primal/active) | Exact original primal route; loaded spawn clearance and world border (Wave 131) |
 | CallingRift2 | [CallingRift2.java](../src/main/java/com/projectsevenhavens/spirit/ability/primal/CallingRift2.java) | `callingrift2` (primal/active) | Exact separate active; safe spawn terrain and border guards (Wave 129); portable effects retained |
 | Catapult | [Catapult.java](../src/main/java/com/projectsevenhavens/earthbending/Catapult.java) | `catapult` (earth/active) | Source-adapted atomic Catapult soil shift (Wave 65); post-launch retry and cast ownership parity pending |
 | ChiAgility | [ChiAgility.java](../src/main/java/com/projectsevenhavens/chiblocking/passive/ChiAgility.java) | — | PSH-only; explicitly retired in maintained AvatarWilds (Wave 13) |
@@ -960,3 +960,8 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 
 - Maintained AvatarWilds NeoForge working files at base 464ddf68: Calling.java lines 82–109 and 269–298 SHA-256 2c8e09aaf368c6d6beb94ba900d48de55ac7984f434f102978d527032f9e03bf; BoundAbility.java line 184 SHA-256 4e8ee1d04cfd31cb9b5faa633c93a9a872248f31f8854ca59245fe916f693702. This is the neutral sneak-punch cast, not either primal route.
 - Existing PSH Calling checks loaded, in-height origin before its first portal terrain read and closes on origin unload. Each summon needs two passable protected cells, the world border and prior ray clearance. Preserve configured summon count, cast delay, health debit timing, target/damage and recovery behavior. No build, test, or deployment.
+
+### Wave 131: CallingRift original summon clearance
+
+- Maintained AvatarWilds NeoForge working files at base 464ddf68: Calling.java lines 82–109 and 269–298 SHA-256 2c8e09aaf368c6d6beb94ba900d48de55ac7984f434f102978d527032f9e03bf; BoundAbility.java line 185 SHA-256 4e8ee1d04cfd31cb9b5faa633c93a9a872248f31f8854ca59245fe916f693702. Native original rift keeps its random near-owner spawns but checks loaded cells, height, border and two-cell clearance.
+- Existing PSH original CallingRift now validates its loaded origin and each candidate's loaded, protected, two-cell spawn space within the border. Keep spawn randomization, owner-centered targeting, health costs, time and effects as configured. No build, test, new move, or deployment.

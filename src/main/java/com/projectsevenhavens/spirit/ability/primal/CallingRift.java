@@ -59,7 +59,7 @@ public class CallingRift extends PrimalAbility {
     public CallingRift(Player player, boolean largeRift) {
         super(player);
 		time = System.currentTimeMillis();
-		if (!this.bPlayer.canBend(this)) {
+		if (this.bPlayer == null || !this.bPlayer.canBend(this)) {
 			return;
 		}
 		this.target = player;
@@ -74,7 +74,7 @@ public class CallingRift extends PrimalAbility {
         this.attackYRadius = SpiritModule.getConfig().getInt("Abilities.Spirits.Primal.CallingRift.AttackYRadius");
         this.spiritDamage = SpiritModule.getConfig().getInt("Abilities.Spirits.Primal.CallingRift.SpiritDamage");
         this.selfDamage = SpiritModule.getConfig().getInt("Abilities.Spirits.Primal.CallingRift.SelfDamage");
-		if (GeneralMethods.isRegionProtectedFromBuild(player, "CallingRift", origin)) {
+		if (!loaded(origin) || GeneralMethods.isRegionProtectedFromBuild(player, "CallingRift", origin)) {
 			return;
 		}
 
@@ -99,7 +99,7 @@ public class CallingRift extends PrimalAbility {
 			return;
 		}
 		
-		if (!player.isOnline() || player.isDead() || !origin.getWorld().equals(player.getWorld())) {
+		if (!player.isOnline() || player.isDead() || !origin.getWorld().equals(player.getWorld()) || !loaded(origin)) {
 			remove();
 			return;
 		}
@@ -113,6 +113,21 @@ public class CallingRift extends PrimalAbility {
 		
 	}
 
+    private static boolean loaded(Location at) {
+        var world = at.getWorld();
+        return world != null && at.getBlockY() >= world.getMinHeight() && at.getBlockY() < world.getMaxHeight()
+                && world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4);
+    }
+
+    private boolean summonSpace(Location at) {
+        var world = at.getWorld();
+        if (!loaded(at) || at.getBlockY() <= world.getMinHeight() || at.getBlockY() >= world.getMaxHeight() - 4
+                || !world.getWorldBorder().isInside(at) || GeneralMethods.isRegionProtectedFromBuild(this, at)) return false;
+        var above = at.clone().add(0, 1, 0);
+        return loaded(above) && !GeneralMethods.isRegionProtectedFromBuild(this, above)
+                && at.getBlock().isPassable() && above.getBlock().isPassable();
+    }
+
 	private void startCallingRiftloop() {
 		if (GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) {
 			remove();
@@ -122,7 +137,7 @@ public class CallingRift extends PrimalAbility {
 			spawned = true;
 			for (int i = 0; i < amount; i++) {
 				Location at = origin.clone().add(rand.nextDouble() * 3 - 1.5, 1, rand.nextDouble() * 3 - 1.5);
-				if (!at.getBlock().isPassable() || GeneralMethods.isRegionProtectedFromBuild(this, at)) continue;
+				if (!summonSpace(at)) continue;
 				Mob spirit = (Mob) at.getWorld().spawnEntity(at, bigRift ? EntityType.WARDEN : EntityType.WITHER);
 				entities.add(spirit);
 				SpiritSummon = spirit;
