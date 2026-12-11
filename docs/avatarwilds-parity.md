@@ -186,6 +186,12 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - Source: maintained AvatarWilds `EarthPillars.java:61–70,82–98,108–130` (SHA-256 `a7ac71d0ac78895c85d9bce1aa5e2168f71fe87cc0d7d56afa35a16ff48ffd68`); `EarthCastActor.java:60–62,73–76` (SHA-256 `ea463ffbebc9d0f6d0f86a6197e53c4537248d127c77215eb79674461be1224e`); `BendingTargets.java:25–49` (SHA-256 `9843cc9b5d6c40748881d5a91669c6a9139a2b0ac68033fe0fd70d5066959251`); `BendingMotion.java:16–18,30–45` (SHA-256 `35b3c5809599c86e6b63005a99bd72889482f9a720ecb58a753f6648e0328d20`).
 - Existing EarthPillars grounding and motion authorization only. Keeps physical PSH pillars and held duration, grounded hostile selection, damage/knockup amounts, combo/fall paths and cooldown; no client effect replacement, native town entry or new abilities. Uses PSH region hooks for sampled vertical travel. No builds/tests/live/source-host writes.
 
+## Wave 31: Tremorsense maps to TerraSense
+
+- **Tremorsense:** functionally maps to TerraSense without renaming. Grounded, loaded and permitted contact is required for the existing glow/smoke; the scan stops at unavailable or protected cells, and the caster is the only recipient of a marker.
+- Source: maintained AvatarWilds `SeismicSense.java:34–40,160–202,317–344,399–411` (SHA-256 `d3baffd918053f9cfc48809f35fc2fd000fc24d3ffe68377147406cfad83b0ee`); `BendingPassive.java:31,51–57` (SHA-256 `ddd75071ba8e7820ac55de8298411dcbfe699d58f9c1e07f45e95e51a585f227`); `ability_catalog.json:307; terrasense PASSIVE; no tremorsense/seismicsense IDs` (SHA-256 `a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c`).
+- Functional alias, not a rename or full port. Existing PSH glow and click-smoke only. Preserves earthbendable terrain, darkness, current configured scan depth/radius, grounded sticky range and permissions; blocks scans through unavailable/protected coordinates, requires private output and clears sight when airborne, disabled or changing world. No new contours, outlines, blinded mode, active seismic move or broader hidden information. No builds/tests/live/source-host writes.
+
 ## Pending order
 
 1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.
@@ -357,7 +363,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | SwiftKick | [SwiftKick.java](../src/main/java/com/projectsevenhavens/chiblocking/SwiftKick.java) | `swiftkick` (chi/active) | Exact catalog ID; behavior review pending |
 | Tornado | [Tornado.java](../src/main/java/com/projectsevenhavens/airbending/Tornado.java) | `tornado` (air/active) | Exact catalog ID; behavior review pending |
 | Torrent | [Torrent.java](../src/main/java/com/projectsevenhavens/waterbending/Torrent.java), [TorrentWave.java](../src/main/java/com/projectsevenhavens/waterbending/TorrentWave.java) | `torrent` (water/active) | Exact catalog ID; behavior review pending |
-| Tremorsense | [Tremorsense.java](../src/main/java/com/projectsevenhavens/earthbending/Tremorsense.java) | — | Resolve alias, technical entry or PSH-only behavior |
+| Tremorsense | [Tremorsense.java](../src/main/java/com/projectsevenhavens/earthbending/Tremorsense.java) | `terrasense` (functional earth/passive alias) | Adapted grounded authorized contact and private output; local glow/scan kept (Wave 31) |
 | TrueConnections | [TrueConnections.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/combo/TrueConnections.java) | `trueconnections` (spirit/combo) | Exact catalog ID; behavior review pending |
 | Twister | [Twister.java](../src/main/java/com/projectsevenhavens/airbending/combo/Twister.java) | `twister` (air/combo) | Exact catalog ID; behavior review pending |
 | Vanish | [Vanish.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/Vanish.java) | `vanish` (spirit/active) | Exact catalog ID; behavior review pending |

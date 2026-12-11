@@ -13,7 +13,6 @@ import org.bukkit.block.data.type.Slab;
 import org.bukkit.entity.Player;
 
 import com.projectsevenhavens.BendingPlayer;
-import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.EarthAbility;
 import com.projectsevenhavens.ability.ElementalAbility;
 import com.projectsevenhavens.attribute.Attribute;
@@ -38,19 +37,17 @@ public class Tremorsense extends EarthAbility {
 	public Tremorsense(final Player player, final boolean clicked) {
 		super(player);
 
-		if (!this.bPlayer.canBendIgnoreBinds(this)) {
-			return;
-		}
+		if (this.bPlayer == null || (clicked ? !this.bPlayer.canBendIgnoreBinds(this) : !this.canGlow())) return;
 
 		this.setFields();
-		final byte lightLevel = player.getLocation().getBlock().getLightLevel();
+		final Location feet = player.getLocation();
+		if (!loaded(feet) || !player.isOnGround() || feet.getBlock().getLightLevel() >= this.lightThreshold
+				|| !this.validSupport(feet.clone().subtract(0, 1, 0).getBlock())) return;
 
-		if (lightLevel < this.lightThreshold && this.isEarthbendable(player.getLocation().getBlock().getRelative(BlockFace.DOWN))) {
-			if (clicked) {
-				this.bPlayer.addCooldown(this);
-				this.activate();
-			}
-			this.start();
+		this.start();
+		if (clicked && this.isStarted() && !this.isRemoved()) {
+			this.bPlayer.addCooldown(this);
+			this.activate();
 		}
 	}
 
@@ -63,7 +60,8 @@ public class Tremorsense extends EarthAbility {
 	}
 
 	private void activate() {
-		final Block block = this.player.getLocation().getBlock().getRelative(BlockFace.DOWN);
+		final Block block = this.player.getLocation().subtract(0, 1, 0).getBlock();
+		if (!this.player.isOnGround() || !this.validSupport(block)) return;
 		for (int i = -this.radius; i <= this.radius; i++) {
 			for (int j = -this.radius; j <= this.radius; j++) {
 				boolean earth = false;
@@ -72,8 +70,9 @@ public class Tremorsense extends EarthAbility {
 
 				for (int k = 0; k <= this.maxDepth; k++) {
 					final Block blocki = block.getRelative(BlockFace.EAST, i).getRelative(BlockFace.NORTH, j).getRelative(BlockFace.DOWN, k);
-					if (RegionProtection.isRegionProtected(this, blocki.getLocation())) {
-						continue;
+					// An unavailable or protected cell stops this column; it cannot reveal what is beneath.
+					if (!loaded(blocki.getLocation()) || RegionProtection.isRegionProtected(this, blocki.getLocation())) {
+						break;
 					}
 					if (this.isEarthbendable(blocki) && !earth) {
 						earth = true;
@@ -85,51 +84,68 @@ public class Tremorsense extends EarthAbility {
 						break;
 					}
 				}
-				if (foundAir) {
-					smokeBlock.getWorld().playEffect(smokeBlock.getRelative(BlockFace.UP).getLocation(), Effect.SMOKE, 4, this.radius);
+				if (foundAir && smokeBlock != null) {
+					final Location marker = smokeBlock.getLocation().add(0, 1, 0);
+					if (loaded(marker) && !RegionProtection.isRegionProtected(this, marker)) {
+						this.player.playEffect(marker, Effect.SMOKE, 4);
+					}
 				}
 			}
 		}
 	}
 
+	private static boolean loaded(final Location at) {
+		var world = at.getWorld();
+		return world != null && at.getBlockY() >= world.getMinHeight() && at.getBlockY() < world.getMaxHeight()
+				&& world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4);
+	}
+
+	private boolean validSupport(final Block support) {
+		final Location at = support.getLocation();
+		return loaded(at) && support.getWorld().equals(this.player.getWorld()) && support.getType().isSolid()
+				&& !support.isLiquid() && this.isEarthbendable(support) && !RegionProtection.isRegionProtected(this, at);
+	}
+
+	private boolean canGlow() {
+		return this.isEnabled() && this.bPlayer != null && this.bPlayer.isTremorSensing() && this.bPlayer.canBendPassive(this)
+				&& this.bPlayer.canBind(this) && this.bPlayer.isElementToggled(this.getElement())
+				&& (this.bPlayer.isToggled()
+					|| !ConfigManager.defaultConfig.get().getBoolean("Properties.TogglePassivesWithAllBending"))
+				&& !this.bPlayer.isChiBlocked() && !this.bPlayer.isParalyzed() && !this.bPlayer.isBloodbent()
+				&& !this.bPlayer.isControlledByMetalClips();
+	}
+
 	private void tryToSetGlowBlock() {
-		final Block standBlock = this.player.getLocation().getBlock().getRelative(BlockFace.DOWN);
-		if (!this.bPlayer.isTremorSensing()) {
-			if (this.block != null) {
-				this.remove();
-			}
-			return;
-		}
-
-		final boolean isBendable = this.isEarthbendable(standBlock);
-
-		if (standBlock.getBlockData() instanceof Slab) {
-			return;
-		}
-		
-		if (isBendable && this.block == null) {
-			this.block = standBlock;
-			showGlowBlock();
-		} else if (isBendable && !this.block.equals(standBlock)) {
-			this.revertGlowBlock();
-			this.block = standBlock;
-			showGlowBlock();
-		} else if (this.block == null) {
-			return;
-		} else if (!this.player.getWorld().equals(this.block.getWorld())) {
+		if (this.block != null && !this.player.getWorld().equals(this.block.getWorld())) {
 			this.remove();
 			return;
-		} else if (!isBendable) {
-			if (this.stickyRange > 0) {
-				if (standBlock.getLocation().distanceSquared(this.block.getLocation()) > this.stickyRange * this.stickyRange) {
-					this.revertGlowBlock();
-				}
-			} else {
-				this.revertGlowBlock();
-			}
-
+		}
+		if (!this.player.isOnGround()) {
+			this.discardGlowBlock();
 			return;
 		}
+		final Location at = this.player.getLocation().subtract(0, 1, 0);
+		if (!loaded(at) || RegionProtection.isRegionProtected(this, at)) {
+			this.discardGlowBlock();
+			return;
+		}
+		final Block standBlock = at.getBlock();
+		if (this.validSupport(standBlock) && !(standBlock.getBlockData() instanceof Slab)) {
+			if (!standBlock.equals(this.block)) {
+				this.revertGlowBlock();
+				this.block = standBlock;
+			}
+			if (!this.glowing) this.showGlowBlock();
+		} else if (this.block != null
+				&& (!this.validSupport(this.block) || this.stickyRange <= 0
+					|| at.distanceSquared(this.block.getLocation()) > (double)this.stickyRange * this.stickyRange)) {
+			this.discardGlowBlock();
+		}
+	}
+
+	private void discardGlowBlock() {
+		this.revertGlowBlock();
+		this.block = null;
 	}
 
 	public boolean canBreak() {
@@ -143,14 +159,15 @@ public class Tremorsense extends EarthAbility {
 	}
 
 	public void revertGlowBlock() {
-		if (this.block != null) {
+		if (this.glowing && this.block != null && this.player.isOnline() && this.player.getWorld().equals(this.block.getWorld())
+				&& loaded(this.block.getLocation())) {
 			this.player.sendBlockChange(this.block.getLocation(), this.block.getBlockData());
-			this.glowing = false;
 		}
+		this.glowing = false;
 	}
 
 	public void showGlowBlock() {
-		if (this.block != null) {
+		if (this.block != null && this.player.isOnGround() && this.validSupport(this.block)) {
 			if (this.canBreak && this.block.getX() == this.breakBlock.getX() && this.block.getZ() == this.breakBlock.getZ()) {
 				return;
 			}
@@ -175,12 +192,8 @@ public class Tremorsense extends EarthAbility {
 
 	@Override
 	public void progress() {
-		//A replacement for the canBendIgnoreBindsCooldowns. Since this is used a passive, it should not turn off when bending is toggled.
-		if (!this.bPlayer.canBind(this) || this.bPlayer.isChiBlocked() || this.bPlayer.isParalyzed()
-				|| this.bPlayer.isBloodbent() || this.bPlayer.isControlledByMetalClips()
-				|| ConfigManager.ownerSettings().getStringList("Properties.DisabledWorlds").contains(player.getLocation().getWorld().getName())) {
-			this.remove();
-		} else if (this.player.getLocation().getBlock().getLightLevel() > this.lightThreshold) {
+		final Location feet = this.player.getLocation();
+		if (!this.canGlow() || !loaded(feet) || feet.getBlock().getLightLevel() > this.lightThreshold) {
 			this.remove();
 		} else {
 			this.tryToSetGlowBlock();
