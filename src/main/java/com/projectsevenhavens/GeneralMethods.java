@@ -1506,15 +1506,21 @@ public class GeneralMethods {
 	}
 	
 	public static void setVelocity(Ability ability, Entity entity, Vector vector) {
+		trySetVelocity(ability, entity, vector, null);
+	}
+
+	/** Applies the legacy velocity event, with optional validation of the final affected entity and clamped vector. */
+	public static boolean trySetVelocity(Ability ability, Entity entity, Vector vector,
+			java.util.function.BiPredicate<Entity, Vector> allowed) {
 		final AbilityVelocityAffectEntityEvent event = new AbilityVelocityAffectEntityEvent(ability, entity, vector);
 		Bukkit.getServer().getPluginManager().callEvent(event);
 		if (event.isCancelled()) {
-			return;
+			return false;
 		}
 		
 		Vector velocity = event.getVelocity();
 		if (velocity == null || Double.isNaN(velocity.length())) {
-			return;
+			return false;
 		}
 		
 		if (entity instanceof TNTPrimed) {
@@ -1531,7 +1537,10 @@ public class GeneralMethods {
 		velocity.setX(Math.clamp(velocity.getX(), -4, 4));
 		velocity.setY(Math.clamp(velocity.getY(), -4, 4));
 		velocity.setZ(Math.clamp(velocity.getZ(), -4, 4));
-		event.getAffected().setVelocity(velocity);
+		final Entity affected = event.getAffected();
+		if (allowed != null && (affected == null || !allowed.test(affected, velocity))) return false;
+		affected.setVelocity(velocity);
+		return true;
 	}
 
 	// no longer used, but updated to match the 26.x pattern anyways

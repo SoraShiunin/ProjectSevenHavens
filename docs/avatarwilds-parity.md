@@ -396,7 +396,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | AirScooter | [AirScooter.java](../src/main/java/com/projectsevenhavens/airbending/AirScooter.java) | `airscooter` (air/active) | Adapted loaded mount and immediate dismount; optional seating remains local (Wave 22) |
 | AirShield | [AirShield.java](../src/main/java/com/projectsevenhavens/airbending/AirShield.java) | `airshield` (air/active) | Exact catalog ID; behavior review pending |
 | AirSpout | [AirSpout.java](../src/main/java/com/projectsevenhavens/airbending/AirSpout.java) | `airspout` (air/active) | Exact catalog ID; behavior review pending |
-| AirStream | [AirStream.java](../src/main/java/com/projectsevenhavens/airbending/combo/AirStream.java) | `airstream` (air/combo) | Exact catalog ID; behavior review pending |
+| AirStream | [AirStream.java](../src/main/java/com/projectsevenhavens/airbending/combo/AirStream.java) | `airstream` (air/combo) | Source-adapted carry ownership and impulse authorization (Wave 63); complete channel/aim parity pending |
 | AirSuction | [AirSuction.java](../src/main/java/com/projectsevenhavens/airbending/AirSuction.java) | `airsuction` (air/active) | Exact catalog ID; behavior review pending |
 | AirSweep | [AirSweep.java](../src/main/java/com/projectsevenhavens/airbending/combo/AirSweep.java) | `airsweep` (air/combo) | Adapted loaded stream motion, cover and protected contact; existing geometry and wall-impact tuning retained (Wave 48) |
 | AirSwipe | [AirSwipe.java](../src/main/java/com/projectsevenhavens/airbending/AirSwipe.java) | `airswipe` (air/active) | Adapted charge timing and release; ray effects and reservation differ (Wave 24) |
@@ -567,3 +567,9 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - Maintained AvatarWilds NeoForge working Java on SafirosPC base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; WaterSpout.java:345–356,373–393,418–456,550–576 SHA-256 accfeed354711695af47f7499091069c1aaef16e47a6e5644cbe1dc25ac0359d; exact waterspout active catalog row ability_catalog.json:335 SHA-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c.
 - The existing vertical column probes loaded, permitted terrain consistently and ignores only its own currently exposed water. It revalidates support when the old base is cleared. Wave-first routing and wave motion remain unchanged.
 - Existing vertical WaterSpout column support probe, anchoring and terrain bounds only; does not change wave-first order, WaterSpoutWave, IceWave, finite source amount, config, flight/control, or global TempBlock cleanup/reuse. No tests, builds, deploy, local source/server.
+
+### Wave 63: AirStream carry targets and movement
+
+- [object Object]
+- Preserves legacy velocity callers. AirStream checks the final approved target and a nonzero impulse before applying it, then clears fall distance only for living entities it moved.
+- Uses existing PSH region, player PvP and scoreboard protections instead of porting native relationship/encounter/control providers. Leaves capture geometry, recast/activation, aim, first-capture timer/config, sustain, recovery and origin progression unchanged. Existing callers and void velocity API are unchanged. No build/test/release or source host writes.

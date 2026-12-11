@@ -6,10 +6,12 @@ import java.util.ArrayList;
 
 import com.projectsevenhavens.ability.util.ComboUtil;
 import com.projectsevenhavens.configuration.ConfigManager;
+import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
+import org.bukkit.entity.Projectile;
 import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.util.Vector;
 
@@ -159,19 +161,52 @@ public class AirStream extends AirAbility implements ComboAbility {
 				if (time == 0) time = System.currentTimeMillis();
 			}
 		}
-		for (final Entity entity : affectedEntities) {
-			final Vector force = GeneralMethods.getDirection(entity.getLocation(), this.currentLoc);
-			if (force.lengthSquared() > 1e-10) GeneralMethods.setVelocity(this, entity, force.normalize().multiply(Math.clamp(this.speed, 0, 4)));
-			entity.setFallDistance(0F);
+		for (final Entity body : java.util.List.copyOf(affectedEntities)) {
+			if (!canCarry(body)) continue;
+			final Vector force = GeneralMethods.getDirection(body.getLocation(), this.currentLoc);
+			if (force.lengthSquared() <= 1e-10) continue;
+			final Vector impulse = force.normalize().multiply(Math.clamp(this.speed, 0, 4));
+			if (!allowedImpulse(body.getLocation(), impulse)) continue;
+			final boolean applied = GeneralMethods.trySetVelocity(this, body, impulse, (target, motion) ->
+					target == body && !isRemoved() && motion.lengthSquared() > 1e-10 && canCarry(body) && allowedImpulse(body.getLocation(), motion));
+			if (isRemoved()) return;
+			if (applied && body instanceof LivingEntity living && canCarry(living)) living.setFallDistance(0F);
 		}
 	}
 
-	private boolean canCarry(Entity entity) {
-		return entity != player && entity.isValid() && !entity.isDead() && entity.getWorld() == player.getWorld()
-				&& !entity.isInsideVehicle() && entity.getPassengers().isEmpty()
-				&& !(entity instanceof org.bukkit.entity.Display) && !(entity instanceof org.bukkit.entity.Interaction)
-				&& (!(entity instanceof LivingEntity living) || com.projectsevenhavens.airbending.AirWallImpact.allowed(this, living))
-				&& !GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation());
+	private boolean canCarry(final Entity entity) {
+		if (entity == player || !entity.isValid() || entity.isDead() || entity.getWorld() != player.getWorld()
+				|| entity.getLocation().distanceSquared(player.getLocation()) > 128 * 128
+				|| entity.isInsideVehicle() || !entity.getPassengers().isEmpty()
+				|| entity instanceof org.bukkit.entity.Display || entity instanceof org.bukkit.entity.Interaction
+				|| !allowedCarryPoint(entity.getLocation())) return false;
+		if (entity instanceof LivingEntity living) {
+			return (!(living instanceof Player target) || target.getGameMode() != GameMode.SPECTATOR)
+					&& com.projectsevenhavens.airbending.AirWallImpact.allowed(this, living);
+		}
+		if (entity instanceof Projectile projectile && projectile.getShooter() instanceof Player shooter) {
+			final var team = player.getServer().getScoreboardManager().getMainScoreboard().getEntryTeam(player.getName());
+			return !player.getUniqueId().equals(shooter.getUniqueId()) && player.getWorld().getPVP()
+					&& (team == null || !team.hasEntry(shooter.getName())) && !Commands.invincible.contains(shooter.getName());
+		}
+		return true;
+	}
+
+	private boolean allowedImpulse(final Location from, final Vector motion) {
+		final double lengthSquared = motion.lengthSquared();
+		if (!Double.isFinite(lengthSquared)) return false;
+		final int steps = Math.max(1, (int) Math.ceil(Math.sqrt(lengthSquared) / .2));
+		for (int i = 0; i <= steps; i++) {
+			if (!allowedCarryPoint(from.clone().add(motion.clone().multiply((double) i / steps)))) return false;
+		}
+		return true;
+	}
+
+	private boolean allowedCarryPoint(final Location point) {
+		final var world = point.getWorld();
+		return world == player.getWorld() && point.getBlockY() >= world.getMinHeight() && point.getBlockY() < world.getMaxHeight()
+				&& world.isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4)
+				&& !GeneralMethods.isRegionProtectedFromBuild(this, point);
 	}
 	@Override
 	public void remove() {
