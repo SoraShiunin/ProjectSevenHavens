@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import org.bukkit.Location;
+import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.BlockDisplay;
@@ -214,12 +215,41 @@ public class Shockwave extends EarthAbility {
 			if (team != null && team.hasEntry(entity instanceof Player ? entity.getName() : entity.getUniqueId().toString())) continue;
 			Vector line = victim.getLocation().add(0, victim.getHeight() / 2, 0).toVector().subtract(at.clone().add(0,.3,0).toVector());
 			if (line.lengthSquared() > .001 && at.getWorld().rayTraceBlocks(at.clone().add(0,.3,0), line.clone().normalize(), line.length(), org.bukkit.FluidCollisionMode.NEVER, true) != null) continue;
+			final Player caster = player;
+			final Location struckAt = victim.getLocation();
 			double health = victim.getHealth() + victim.getAbsorptionAmount();
 			DamageHandler.damageEntity(victim, getConfig().getDouble("Abilities.Earth.Shockwave.Damage"), this);
 			if (victim.getHealth() + victim.getAbsorptionAmount() >= health) continue;
 			hit.add(victim.getUniqueId());
-			GeneralMethods.setVelocity(this, victim, ray.heading().clone().multiply(getConfig().getDouble("Abilities.Earth.Shockwave.Knockback")).setY(.3));
+			applyHitImpulse(this, caster, at.getWorld(), victim, struckAt,
+					ray.heading().clone().multiply(getConfig().getDouble("Abilities.Earth.Shockwave.Knockback")).setY(.3));
 			com.projectsevenhavens.ability.AirAbility.breakBreathbendingHold(victim);
+		}
+		return true;
+	}
+
+	static void applyHitImpulse(final EarthAbility source, final Player caster, final World world,
+			final LivingEntity victim, final Location struckAt, final Vector impulse) {
+		if (!permitsHitImpulse(source, caster, world, victim, struckAt, impulse)) return;
+		GeneralMethods.trySetVelocity(source, victim, impulse, (affected, actual) ->
+				affected == victim && permitsHitImpulse(source, caster, world, victim, struckAt, actual));
+	}
+
+	private static boolean permitsHitImpulse(final EarthAbility source, final Player caster, final World world,
+			final LivingEntity victim, final Location struckAt, final Vector impulse) {
+		if (source.isRemoved() || source.getPlayer() != caster || caster == null || !caster.isOnline() || caster.isDead()
+				|| caster.getWorld() != world || struckAt.getWorld() != world || victim.getWorld() != world
+				|| !victim.isValid() || victim.isDead() || victim.hasMetadata("BendingMovementImmunity")
+				|| victim.getLocation().distanceSquared(struckAt) > .000001 || !Double.isFinite(impulse.lengthSquared())) return false;
+		// Check the direction actually sent after Spigot's velocity cap, including event modifications.
+		final Vector applied = new Vector(Math.clamp(impulse.getX(), -4, 4), Math.clamp(impulse.getY(), -4, 4),
+				Math.clamp(impulse.getZ(), -4, 4));
+		final int samples = Math.max(1, (int) Math.ceil(applied.length() / .2));
+		for (int i = 0; i <= samples; ++i) {
+			final Location at = struckAt.clone().add(applied.clone().multiply(i / (double) samples));
+			final int y = at.getBlockY();
+			if (y < world.getMinHeight() || y >= world.getMaxHeight() || !world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4)
+					|| !world.getWorldBorder().isInside(at) || GeneralMethods.isRegionProtectedFromBuild(source, at)) return false;
 		}
 		return true;
 	}

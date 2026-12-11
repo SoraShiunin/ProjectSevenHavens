@@ -271,10 +271,13 @@ public class Ripple extends EarthAbility {
 		long tick = getCurrentTick();
 		if (lastHit.getOrDefault(entity.getUniqueId(), -1L) == tick) return;
 		lastHit.put(entity.getUniqueId(), tick);
+		final Player caster = player;
+		final Location struckAt = victim.getLocation();
 		double vitality = victim.getHealth() + victim.getAbsorptionAmount();
 		DamageHandler.damageEntity(entity, damage, this);
 		if (victim.getHealth() + victim.getAbsorptionAmount() >= vitality) return;
-		GeneralMethods.setVelocity(this, entity, direction.clone().setY(.5).normalize().multiply(knockback));
+		Shockwave.applyHitImpulse(this, caster, origin.getWorld(), victim, struckAt,
+				direction.clone().setY(.5).normalize().multiply(knockback));
 		AirAbility.breakBreathbendingHold(entity);
 	}
 
