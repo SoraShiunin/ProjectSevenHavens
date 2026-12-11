@@ -282,6 +282,12 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - Source: SafirosPC maintained AvatarWilds NeoForge working files at base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; src/main/java/com/avatarwilds/bending/HighJump.java:23–32,35–65,69–83,114–118 SHA-256 eaf08475b6a8300d59cbfa45f249edccfbe8d5b43ce600116b77b383124d017e; exact catalog row 161 SHA-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c.
 - No builds, tests, release or server changes.
 
+## Wave 47: FireKick and pending FireBlast charge hand-off
+
+- **FireKick:** the existing delayed combo reserves the exact pending charged FireBlast and consumes it only after the kick starts. A failed kick allows the previously valid release to proceed only if still legal. Active projectiles, unrelated casts, ribbon geometry, and recipe are untouched.
+- Source: SafirosPC maintained AvatarWilds NeoForge working files at base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; src/main/java/com/avatarwilds/bending/FireRibbon.java:52–75,91–106 SHA-256 a843c878fcc41b8cdd40db487e4372a98a71dc3f0f30eb21502f9646eabf1277; FireBlast.java:78–90 SHA-256 a2ca98e4a9f8606ed7299260ff272a2c99f7e8cb23dfe79808458602319c59a9; BendingCombos.java:70 SHA-256 9a4b666d9fc518a1a13b9aeb52189e246f355c5b49e0fd06685969480278e0b2; exact catalog row 132 SHA-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c.
+- No builds, tests, release or server changes.
+
 ## Pending order
 
 1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.
@@ -357,7 +363,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | FireBreath | [FireBreath.java](../src/main/java/com/projectsevenhavens/firebending/FireBreath.java) | `firebreath` (fire/active) | Exact catalog ID; behavior review pending |
 | FireBurst | [FireBurst.java](../src/main/java/com/projectsevenhavens/firebending/FireBurst.java) | `fireburst` (fire/active) | Exact catalog ID; behavior review pending |
 | FireJet | [FireJet.java](../src/main/java/com/projectsevenhavens/firebending/FireJet.java) | `firejet` (fire/active) | Adapted flight/boost clocks and upkeep; local taper/cancel retained (Wave 16) |
-| FireKick | [FireKick.java](../src/main/java/com/projectsevenhavens/firebending/combo/FireKick.java) | `firekick` (fire/combo) | Exact catalog ID; behavior review pending |
+| FireKick | [FireKick.java](../src/main/java/com/projectsevenhavens/firebending/combo/FireKick.java) | `firekick` (fire/combo) | Adapted pending charged FireBlast hand-off and activation checks; ribbon and recipe retained (Wave 47) |
 | FireManipulation | [FireManipulation.java](../src/main/java/com/projectsevenhavens/firebending/FireManipulation.java) | `firemanipulation` (fire/active) | Exact catalog ID; behavior review pending |
 | FireShield | [FireShield.java](../src/main/java/com/projectsevenhavens/firebending/FireShield.java) | `fireshield` (fire/active) | Adapted active lifetime and fire contact; local registry retained (Wave 15) |
 | FireShots | [FireShots.java](../src/main/java/com/projectsevenhavens/firebending/FireShots.java) | `fireshots` (fire/active) | Exact catalog ID; behavior review pending |

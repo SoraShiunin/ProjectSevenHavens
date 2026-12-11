@@ -20,6 +20,7 @@ import com.projectsevenhavens.ability.FireAbility;
 import com.projectsevenhavens.ability.util.Collision;
 import com.projectsevenhavens.ability.util.ComboManager.AbilityInformation;
 import com.projectsevenhavens.attribute.Attribute;
+import com.projectsevenhavens.firebending.FireBlastCharged;
 import com.projectsevenhavens.util.ClickType;
 
 public class FireKick extends FireAbility implements ComboAbility {
@@ -43,9 +44,11 @@ public class FireKick extends FireAbility implements ComboAbility {
 	public FireKick(final Player player) {
 		super(player);
 
-		if (!this.bPlayer.canBendIgnoreBindsCooldowns(this)) {
-			return;
-		}
+		if (this.bPlayer == null || !this.bPlayer.canBendIgnoreBindsCooldowns(this)
+				|| (this.bPlayer.isOnCooldown(this) && !this.bPlayer.isAvatarState())) return;
+		final Location start = player.getLocation().add(0, .75, 0);
+		if (!this.allowedOrigin(start)) return;
+
 
 		this.affectedEntities = new ArrayList<>();
 		this.tasks = new ArrayList<>();
@@ -55,7 +58,32 @@ public class FireKick extends FireAbility implements ComboAbility {
 		this.cooldown = getConfig().getLong("Abilities.Fire.FireKick.Cooldown");
 		this.speed = getConfig().getDouble("Abilities.Fire.FireKick.Speed");
 
+		this.destination = start;
+		this.aim = player.getEyeLocation().getDirection();
 		this.start();
+		if (this.isStarted() && !this.isRemoved()) {
+			this.bPlayer.addCooldown(this);
+			start.getWorld().playSound(start, Sound.ITEM_FIRECHARGE_USE, .55F, 1.15F);
+		}
+	}
+
+	private boolean allowedOrigin(final Location start) {
+		var world = start.getWorld();
+		return world != null && world == player.getWorld()
+				&& start.getBlockY() >= world.getMinHeight() && start.getBlockY() < world.getMaxHeight()
+				&& world.isChunkLoaded(start.getBlockX() >> 4, start.getBlockZ() >> 4)
+				&& !GeneralMethods.isRegionProtectedFromBuild(this, start);
+	}
+
+	public static FireKick completeCombo(final Player player, final FireBlastCharged reservation) {
+		boolean started = false;
+		try {
+			FireKick kick = new FireKick(player);
+			started = kick.isStarted() && !kick.isRemoved();
+			return kick;
+		} finally {
+			if (reservation != null) reservation.completeKickReservation(started);
+		}
 	}
 
 	@Override
@@ -76,14 +104,7 @@ public class FireKick extends FireAbility implements ComboAbility {
 	@Override
 	public void progress() {
 		this.tasks.removeIf(task -> task instanceof FireComboStream stream && stream.isCancelled());
-		if (destination == null) {
-			if (bPlayer.isOnCooldown(this) && !bPlayer.isAvatarState()) { remove(); return; }
-			bPlayer.addCooldown(this);
-			destination = player.getLocation().add(0, 0.75, 0);
-			aim = player.getEyeLocation().getDirection();
-			player.getWorld().playSound(destination, Sound.ITEM_FIRECHARGE_USE, .55F, 1.15F);
-		}
-		if (++age > 180 || !destination.getWorld().equals(player.getWorld()) || GeneralMethods.isRegionProtectedFromBuild(this, destination)) { remove(); return; }
+		if (++age > 180 || !this.bPlayer.canBendIgnoreBindsCooldowns(this) || !this.allowedOrigin(destination)) { remove(); return; }
 		Vector desired = player.getEyeLocation().getDirection();
 		double angle = aim.angle(desired);
 		if (angle <= Math.toRadians(8)) aim.copy(desired);
@@ -171,7 +192,7 @@ public class FireKick extends FireAbility implements ComboAbility {
 
 	@Override
 	public Object createNewComboInstance(final Player player) {
-		return new FireKick(player);
+		return completeCombo(player, FireBlastCharged.reserveForKick(player));
 	}
 
 	@Override

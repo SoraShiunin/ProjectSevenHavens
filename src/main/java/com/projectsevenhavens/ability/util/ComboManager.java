@@ -20,6 +20,8 @@ import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.chiblocking.combo.Immobilize;
 import com.projectsevenhavens.configuration.ConfigManager;
 import com.projectsevenhavens.earthbending.combo.EarthDomeOthers;
+import com.projectsevenhavens.firebending.FireBlastCharged;
+import com.projectsevenhavens.firebending.combo.FireKick;
 import com.projectsevenhavens.util.ClickType;
 import com.projectsevenhavens.util.ReflectionHandler;
 
@@ -70,11 +72,15 @@ public class ComboManager {
 
 		final boolean immobilize = "Immobilize".equalsIgnoreCase(comboAbil.getName());
 		final Entity contact = immobilize ? Immobilize.findContact(player) : null;
+		final boolean nativeFireKick = comboAbil.getComboType() instanceof FireKick;
+		final FireBlastCharged kickReservation = nativeFireKick ? FireBlastCharged.reserveForKick(player) : null;
 		new BukkitRunnable() {
 			@Override
 			public void run() {
 				if (immobilize) {
 					new Immobilize(player, contact);
+				} else if (nativeFireKick) {
+					FireKick.completeCombo(player, kickReservation);
 				} else if (comboAbil.getComboType() instanceof Class) {
 					final Class<?> clazz = (Class<?>) comboAbil.getComboType();
 					try {

@@ -33,6 +33,9 @@ public class FireBlastCharged extends FireAbility {
 
 	private boolean charged;
 	private boolean launched;
+	private long kickReservationUntil = -1;
+	private boolean deferredKickRelease;
+	private boolean deferredKickReleaseReady;
 	private int preparedSlot;
 	private World preparedWorld;
 	private boolean canDamageBlocks;
@@ -131,6 +134,33 @@ public class FireBlastCharged extends FireAbility {
 	public static void release(final Player player) {
 		for (final FireBlastCharged charge : getAbilities(player, FireBlastCharged.class)) {
 			if (!charge.launched && !charge.isRemoved()) charge.releaseCharge();
+		}
+	}
+
+	/** Keep this exact preparation pending for the already-matched FireKick combo task. */
+	public static FireBlastCharged reserveForKick(final Player player) {
+		for (FireBlastCharged charge : getAbilities(player, FireBlastCharged.class)) {
+			if (!charge.launched && !charge.isRemoved() && charge.kickReservationUntil < 0 && charge.preparedEligible()) {
+				charge.kickReservationUntil = getCurrentTick() + 2;
+				return charge;
+			}
+		}
+		return null;
+	}
+
+	public void completeKickReservation(final boolean kickStarted) {
+		if (this.kickReservationUntil < 0) return;
+		this.kickReservationUntil = -1;
+		boolean resume = this.deferredKickRelease;
+		boolean wasReady = this.deferredKickReleaseReady;
+		this.deferredKickRelease = false;
+		this.deferredKickReleaseReady = false;
+		if (this.launched || this.isRemoved()) return;
+		if (kickStarted || (resume && !wasReady)) {
+			this.charged = false;
+			this.remove();
+		} else if (resume) {
+			this.releaseCharge();
 		}
 	}
 
@@ -281,6 +311,21 @@ public class FireBlastCharged extends FireAbility {
 	}
 
 	private void releaseCharge() {
+		if (this.kickReservationUntil >= getCurrentTick()) {
+			if (!this.deferredKickRelease) {
+				this.deferredKickRelease = true;
+				this.deferredKickReleaseReady = this.preparedEligible() && this.hasReachedCharge()
+						&& this.hasLaunchClearance(player.getEyeLocation());
+			}
+			return;
+		}
+		if (this.kickReservationUntil >= 0 && this.deferredKickRelease) {
+			this.completeKickReservation(false);
+			return;
+		}
+		this.kickReservationUntil = -1;
+		this.deferredKickRelease = false;
+		this.deferredKickReleaseReady = false;
 		final Location eye = player.getEyeLocation();
 		if (!preparedEligible() || !hasReachedCharge() || !hasLaunchClearance(eye)
 				|| !com.projectsevenhavens.ability.util.Stamina.spend(this, false)) {
@@ -299,6 +344,10 @@ public class FireBlastCharged extends FireAbility {
 
 	@Override
 	public void progress() {
+		if (this.kickReservationUntil >= 0 && getCurrentTick() > this.kickReservationUntil) {
+			this.completeKickReservation(false);
+			if (this.isRemoved()) return;
+		}
 		if (!this.launched) {
 			if (!preparedEligible()) {
 				remove();
