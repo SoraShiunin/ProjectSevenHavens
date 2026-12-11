@@ -67,7 +67,6 @@ public class HeatControl extends FireAbility {
 	private double meltRange;
 	@Attribute("Melt" + Attribute.RADIUS) @DayNightFactor
 	private double meltRadius;
-	private Location meltLocation;
 	private static final Map<Block, TempBlock> MELTED_BLOCKS = new HashMap<>();
 
 	// HeatControl Solidify variables.
@@ -109,15 +108,7 @@ public class HeatControl extends FireAbility {
 
 		} else if (this.heatControlType == HeatControlType.MELT) {
 			if (!bPlayer.canBend(this)) return;
-			this.meltLocation = GeneralMethods.getTargetedLocation(player, this.meltRange);
-			for (final Block block : GeneralMethods.getBlocksAroundPoint(this.meltLocation, this.meltRadius)) {
-
-				if (isMeltable(block) && !RegionProtection.isRegionProtected(this, block.getLocation())) {
-					if (!commit()) return;
-					if (!payCell()) return;
-					melt(player, block);
-				}
-			}
+			meltAimed();
 
 		} else if (this.heatControlType == HeatControlType.SOLIDIFY) {
 			if (!this.bPlayer.canBend(this)) {
@@ -265,6 +256,63 @@ public class HeatControl extends FireAbility {
 				}
 			}
 		}
+	}
+
+	private void meltAimed() {
+		if (!Double.isFinite(meltRange) || !Double.isFinite(meltRadius)) return;
+		final Location center = aimedThawCenter(Math.clamp(meltRange, 0, 32));
+		if (center == null) return;
+		final World world = center.getWorld();
+		final double radius = Math.clamp(meltRadius, 0, 6);
+		final int extent = (int) Math.ceil(radius);
+		for (int x = center.getBlockX() - extent; x <= center.getBlockX() + extent; x++) {
+			for (int y = center.getBlockY() - extent; y <= center.getBlockY() + extent; y++) {
+				for (int z = center.getBlockZ() - extent; z <= center.getBlockZ() + extent; z++) {
+					final double dx = x - center.getX(), dy = y - center.getY(), dz = z - center.getZ();
+					if (dx * dx + dy * dy + dz * dz > radius * radius || !canReadThaw(world, x, y, z)) continue;
+					final Block block = world.getBlockAt(x, y, z);
+					if (!isMeltable(block) || RegionProtection.isRegionProtected(this, block.getLocation())) continue;
+					final TempBlock layer = TempBlock.get(block);
+					if (layer != null && !layer.isExposed()) continue;
+					final var before = block.getBlockData();
+					if (!payCell()) return;
+					if (!player.isOnline() || player.isDead() || player.getWorld() != world) return;
+					if (!canReadThaw(world, x, y, z) || !before.equals(block.getBlockData())
+							|| TempBlock.get(block) != layer || layer != null && !layer.isExposed()
+							|| RegionProtection.isRegionProtected(this, block.getLocation())) continue;
+					melt(player, block);
+				}
+			}
+		}
+	}
+
+	private Location aimedThawCenter(final double range) {
+		final Location eye = player.getEyeLocation();
+		final World world = eye.getWorld();
+		if (!canReadThaw(world, eye.getBlockX(), eye.getBlockY(), eye.getBlockZ())) return null;
+		if (range == 0) return eye;
+		final Vector direction = eye.getDirection();
+		double reached = 0;
+		int lastX = eye.getBlockX() >> 4, lastZ = eye.getBlockZ() >> 4;
+		while (reached < range) {
+			final double distance = Math.min(range, reached + .25);
+			final Location sample = eye.clone().add(direction.clone().multiply(distance));
+			final int x = sample.getBlockX(), z = sample.getBlockZ();
+			final int chunkX = x >> 4, chunkZ = z >> 4;
+			if (!canReadThaw(world, x, sample.getBlockY(), z) || chunkX != lastX && chunkZ != lastZ
+					&& (!world.isChunkLoaded(lastX, chunkZ) || !world.isChunkLoaded(chunkX, lastZ))) break;
+			lastX = chunkX;
+			lastZ = chunkZ;
+			reached = distance;
+		}
+		if (reached <= 0) return null;
+		final var hit = world.rayTraceBlocks(eye, direction, reached, FluidCollisionMode.ALWAYS, false);
+		if (hit != null && hit.getHitBlock() != null) return hit.getHitBlock().getLocation();
+		return reached == range ? eye.clone().add(direction.multiply(range)) : null;
+	}
+
+	private static boolean canReadThaw(final World world, final int x, final int y, final int z) {
+		return y >= world.getMinHeight() && y < world.getMaxHeight() && world.isChunkLoaded(x >> 4, z >> 4);
 	}
 
 	private static boolean canDrySponge(final Block block) {
