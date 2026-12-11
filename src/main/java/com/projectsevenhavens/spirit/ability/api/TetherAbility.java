@@ -33,6 +33,7 @@ public abstract class TetherAbility extends SpiritAbility {
     private boolean effectsConfigured;
     private final World castWorld;
     private boolean charged;
+    private long retargetUntil;
     private long chargeStartedAt;
     private long chargeMillis;
     protected TetherAbility(Player player) {
@@ -47,6 +48,7 @@ public abstract class TetherAbility extends SpiritAbility {
         chargeMillis = Math.clamp(SpiritModule.getConfig().getLong(path + "ChargeTime", 1500), 50, 10000);
         range = Double.isFinite(configured) ? Math.max(1, Math.min(64, configured)) : 16;
         TetherAbility old = ACTIVE.get(key());
+        if (old != null && (!old.charged || old.cleaned || getCurrentTick() < old.retargetUntil)) return;
         if (isAreaTether()) {
             if (old != null) { old.remove(); bPlayer.addCooldown(this); return; }
             double radius = SpiritModule.getConfig().getDouble(path + "SelectionRange", 12);
@@ -61,7 +63,8 @@ public abstract class TetherAbility extends SpiritAbility {
                     entity -> entity instanceof LivingEntity living && eligible(living));
             LivingEntity selected = hit != null && hit.getHitEntity() instanceof LivingEntity living ? living : null;
             if (old != null && selected != null && old.links.stream().anyMatch(link -> link.target.equals(selected))) {
-                bPlayer.addCooldown(this); return; // Keep the existing lease; repeated activation cannot refresh effects faster.
+                old.retargetUntil = getCurrentTick() + 10;
+                return; // Keep the link and its effects without restarting recovery.
             }
             if (old != null) { old.remove(); bPlayer.addCooldown(this); }
             if (selected != null) links.add(new Link(selected));
@@ -236,6 +239,7 @@ public abstract class TetherAbility extends SpiritAbility {
             long elapsed = System.currentTimeMillis() - chargeStartedAt;
             if (elapsed < chargeMillis) { chargeParticles(elapsed); return; }
             charged = true;
+            retargetUntil = getCurrentTick() + 10;
             bPlayer.addCooldown(this);
         }
         for (Link link : new ArrayList<>(links)) {

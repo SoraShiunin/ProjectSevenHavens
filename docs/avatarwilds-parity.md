@@ -1034,3 +1034,8 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 
 - Maintained AvatarWilds NeoForge working files at base 464ddf68: SpiritTethers.java lines 324–342 and 417–431, SHA-256 987c63d492b555c52efc98955347fc6f22a359b405736FB38F58F1414359D41E. Each owner and link remain pinned to their original level, not just to each other's current level.
 - Existing PSH tether sessions now pin the original world. Simultaneous world changes cannot preserve a link, and event-time link queries reject it before the next progress cleanup. Keep local bindings, leases, slot rules and current NPC behavior; no new moves, testing, build, or deployment.
+
+### Wave 160: Existing Spirit tether repeat input
+
+- Maintained AvatarWilds NeoForge working files at base 464ddf68: SpiritTethers.java lines 306–322 and 348–369, SHA-256 987c63d492b555c52efc98955347fc6f22a359b405736fb38f58f1414359d41e. Pending charge ignores repeat input. Activation and same-recipient taps each protect the link for ten ticks.
+- PSH now uses the shared ability tick for that guard across all five existing tethers. Same-target taps keep the original link and do not restart recovery. Preserve PSH’s configured cooldown gate, area disconnect and replacement routes; activation/sustain payment timing and retarget count are separate follow-ups. No build, test or deployment.
