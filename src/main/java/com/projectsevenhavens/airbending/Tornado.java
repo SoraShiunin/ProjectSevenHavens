@@ -10,6 +10,7 @@ import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
+import org.bukkit.util.BoundingBox;
 import org.bukkit.util.Vector;
 
 import com.projectsevenhavens.GeneralMethods;
@@ -172,29 +173,73 @@ public class Tornado extends AirAbility {
                     || !clear(origin.clone().add(0, Math.max(.2, y), 0), origin.clone().add(offset))) continue;
 
             double push = Math.clamp(entity instanceof Player ? playerPushFactor : npcPushFactor, 0, 4);
-            Vector tangent = horizontal > .00001
-                    ? new Vector(-offset.getZ() / horizontal, 0, offset.getX() / horizontal)
-                    : new Vector();
-            Vector inward = new Vector(-offset.getX(), 0, -offset.getZ());
-            if (inward.lengthSquared() > .18 * .18) inward.normalize().multiply(.18);
-            Vector motion = tangent.multiply(.25 * push).add(inward).setY(.35 * push);
-            GeneralMethods.setVelocity(this, entity, motion);
+            GeneralMethods.setVelocity(this, entity, spin(offset, push));
             entity.setFallDistance(0);
             breakBreathbendingHold(entity);
 		}
 
-        Location feet = player.getLocation();
-        Location eye = player.getEyeLocation();
-        Vector lift = new Vector(0, .45, 0);
-        if (!player.isInsideVehicle()
-                && feet.distanceSquared(origin) < Math.pow(Math.max(1, currentRadius * .6), 2)
-                && !GeneralMethods.isRegionProtectedFromBuild(this, feet.clone().add(lift))
-                && !GeneralMethods.isRegionProtectedFromBuild(this, eye.clone().add(lift))
-                && clear(eye, eye.clone().add(lift))) {
-            GeneralMethods.setVelocity(this, player, lift);
-            player.setFallDistance(0);
+        final Vector own = player.getLocation().toVector().subtract(origin.toVector());
+        if (own.lengthSquared() < Math.pow(Math.max(1, currentRadius * .6), 2)) {
+            moveCaster(new Vector(0, .45, 0));
+        } else {
+            final double y = own.getY() + player.getEyeHeight() * .5;
+            final double funnel = Math.max(.5, currentRadius * (y + 1) / Math.max(1, currentHeight));
+            if (y >= -.5 && y <= currentHeight && Math.hypot(own.getX(), own.getZ()) <= funnel) {
+                moveCaster(spin(own, Math.clamp(playerPushFactor, 0, 4)));
+            }
         }
 	}
+
+    private static Vector spin(final Vector offset, final double push) {
+        final double horizontal = Math.hypot(offset.getX(), offset.getZ());
+        final Vector tangent = horizontal > .00001
+                ? new Vector(-offset.getZ() / horizontal, 0, offset.getX() / horizontal)
+                : new Vector();
+        final Vector inward = new Vector(-offset.getX(), 0, -offset.getZ());
+        if (inward.lengthSquared() > .18 * .18) inward.normalize().multiply(.18);
+        return tangent.multiply(.25 * push).add(inward).setY(.35 * push);
+    }
+
+    private void moveCaster(final Vector velocity) {
+        if (canMoveCaster(player, velocity)
+                && GeneralMethods.trySetVelocity(this, player, velocity, this::canMoveCaster)) {
+            player.setFallDistance(0);
+        }
+    }
+
+    private boolean canMoveCaster(final Entity affected, final Vector velocity) {
+        final double magnitude = velocity.length();
+        if (affected != player || isRemoved() || origin == null || !player.isOnline() || player.isDead()
+                || !player.isSneaking() || player.isInsideVehicle() || player.getWorld() != origin.getWorld()
+                || !Double.isFinite(magnitude) || magnitude < .00001) return false;
+        final var world = player.getWorld();
+        final Location feet = player.getLocation();
+        final Location eye = player.getEyeLocation();
+        final int steps = Math.max(1, (int) Math.ceil(magnitude / .2));
+        for (int step = 0; step <= steps; step++) {
+            final Vector delta = velocity.clone().multiply(step / (double) steps);
+            final Location footSample = feet.clone().add(delta);
+            final Location eyeSample = eye.clone().add(delta);
+            final BoundingBox eyeSpace = BoundingBox.of(eyeSample.toVector(), .24, .24, .24);
+            if (footSample.getBlockY() < world.getMinHeight() || footSample.getBlockY() >= world.getMaxHeight()
+                    || !world.isChunkLoaded(footSample.getBlockX() >> 4, footSample.getBlockZ() >> 4)
+                    || Math.floor(eyeSpace.getMinY()) < world.getMinHeight()
+                    || Math.floor(eyeSpace.getMaxY()) >= world.getMaxHeight()
+                    || GeneralMethods.isRegionProtectedFromBuild(this, footSample)) return false;
+            for (int x = (int) Math.floor(eyeSpace.getMinX()); x <= Math.floor(eyeSpace.getMaxX()); x++) {
+                for (int z = (int) Math.floor(eyeSpace.getMinZ()); z <= Math.floor(eyeSpace.getMaxZ()); z++) {
+                    if (!world.isChunkLoaded(x >> 4, z >> 4)) return false;
+                    if (step == 0) continue;
+                    for (int y = (int) Math.floor(eyeSpace.getMinY()); y <= Math.floor(eyeSpace.getMaxY()); y++) {
+                        final Block block = world.getBlockAt(x, y, z);
+                        if (!block.isPassable() && block.getBoundingBox().overlaps(eyeSpace)) return false;
+                    }
+                }
+            }
+            if (GeneralMethods.isRegionProtectedFromBuild(this, eyeSample)) return false;
+        }
+        return true;
+    }
 
 	@Override
 	public String getName() {
