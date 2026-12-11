@@ -1,6 +1,7 @@
 package com.projectsevenhavens.chiblocking;
 
 import org.bukkit.Location;
+import org.bukkit.World;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
@@ -17,6 +18,11 @@ public class QuickStrike extends ChiAbility {
 	@Attribute("ChiBlockChance")
 	private int blockChance;
 	private Entity target;
+	private Entity reservedTarget;
+	private World castWorld;
+	private boolean committed;
+	private boolean resolving;
+	private boolean closing;
 	private double range;
 	private long chiDuration;
 	@Attribute(Attribute.COOLDOWN)
@@ -24,7 +30,7 @@ public class QuickStrike extends ChiAbility {
 
 	public QuickStrike(final Player sourceplayer, final Entity targetentity) {
 		super(sourceplayer);
-		if (bPlayer == null || !this.bPlayer.canBend(this) || hasAbility(player, QuickStrike.class)) {
+		if (bPlayer == null || !this.bPlayer.canBend(this) || hasAbility(player, QuickStrike.class) || hasAbility(player, RapidPunch.class)) {
 			return;
 		}
 		this.damage = getConfig().getDouble("Abilities.Chi.QuickStrike.Damage");
@@ -34,33 +40,47 @@ public class QuickStrike extends ChiAbility {
 		this.chiDuration = getConfig().getLong("Abilities.Chi.QuickStrike.ChiDuration");
 		if (!canReachMeleeTarget(targetentity, range)) return;
 		this.target = targetentity;
+		this.reservedTarget = targetentity;
+		this.castWorld = player.getWorld();
 		this.start();
+		this.committed = isStarted() && !isRemoved();
 	}
 
 	@Override
 	public void progress() {
-		if (!this.bPlayer.canBendIgnoreBinds(this)) {
-			this.remove();
-			return;
-		}
-
-		if (!canReachMeleeTarget(this.target, range)) {
-			this.remove();
-			return;
-		}
-
-		this.bPlayer.addCooldown(this);
-		LivingEntity victim = (LivingEntity) target;
-		double previousHealth = victim.getHealth() + victim.getAbsorptionAmount();
-		DamageHandler.damageEntity(target, damage, this);
-		if (victim.getHealth() + victim.getAbsorptionAmount() < previousHealth) {
-
-			if (target instanceof Player hitPlayer && ChiPassive.willAbilityChiBlock(player, hitPlayer, blockChance)) {
+		if (closing || resolving || isRemoved()) return;
+		resolving = true;
+		try {
+			if (!committed || !player.isOnline() || player.getWorld() != castWorld
+					|| target != reservedTarget || !bPlayer.canBendIgnoreBinds(this)
+					|| !canReachMeleeTarget(reservedTarget, range) || isRemoved() || target != reservedTarget) return;
+			final LivingEntity victim = (LivingEntity) reservedTarget;
+			final double previousHealth = victim.getHealth() + victim.getAbsorptionAmount();
+			DamageHandler.damageEntity(victim, damage, this);
+			if (!isRemoved() && target == victim && player.getWorld() == castWorld
+					&& victim instanceof Player hitPlayer && canAffectTarget(hitPlayer)
+					&& hitPlayer.getHealth() + hitPlayer.getAbsorptionAmount() < previousHealth
+					&& ChiPassive.willAbilityChiBlock(player, hitPlayer, blockChance)
+					&& !isRemoved() && target == victim && player.getWorld() == castWorld && hitPlayer.getWorld() == castWorld) {
 				ChiPassive.blockChi(hitPlayer, chiDuration);
 			}
+		} finally {
+			resolving = false;
+			remove();
 		}
+	}
 
-		this.remove();
+	@Override
+	public void remove() {
+		if (closing || isRemoved()) return;
+		closing = true;
+		final boolean recover = committed;
+		committed = false;
+		try {
+			if (recover) bPlayer.addCooldown(this);
+		} finally {
+			super.remove();
+		}
 	}
 
 	@Override

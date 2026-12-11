@@ -515,7 +515,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | PrimalLink | [PrimalLink.java](../src/main/java/com/projectsevenhavens/spirit/ability/primal/PrimalLink.java) | `primallink` (primal/combo) | Exact catalog ID; behavior review pending |
 | PrimalLink2 | [PrimalLink2.java](../src/main/java/com/projectsevenhavens/spirit/ability/primal/PrimalLink2.java) | `primallink2` (primal/combo) | Exact catalog ID; behavior review pending |
 | Purify | [Purify.java](../src/main/java/com/projectsevenhavens/spirit/ability/water/Purify.java) | `purify` (water/active) | Exact catalog ID; behavior review pending |
-| QuickStrike | [QuickStrike.java](../src/main/java/com/projectsevenhavens/chiblocking/QuickStrike.java) | `quickstrike` (chi/active) | Exact catalog ID; behavior review pending |
+| QuickStrike | [QuickStrike.java](../src/main/java/com/projectsevenhavens/chiblocking/QuickStrike.java) | `quickstrike` (chi/active) | Source-adapted one-contact ownership and recovery, including misses (Wave 68); full input and contact geometry parity pending |
 | RadiantCorruption | [RadiantCorruption.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/combo/RadiantCorruption.java) | `radiantcorruption` (lightspirit/combo) | Exact catalog ID; behavior review pending |
 | RaiseEarth | [RaiseEarth.java](../src/main/java/com/projectsevenhavens/earthbending/RaiseEarth.java), [RaiseEarthWall.java](../src/main/java/com/projectsevenhavens/earthbending/RaiseEarthWall.java) | `raiseearth` (earth/active) | Adapted contiguous dry source and upward checks; local wall shape retained (Wave 33) |
 | RapidPunch | [RapidPunch.java](../src/main/java/com/projectsevenhavens/chiblocking/RapidPunch.java) | `rapidpunch` (chi/active) | Adapted sequence ownership; configured hit timing retained (Wave 13) |
@@ -597,3 +597,9 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - [object Object]
 - Apply chi blocking after taking the restraint, keep the target tied to the original cast, and start cooldown on release.
 - Retains existing PSH combo steps/selection, range, clamp/units, FootRestraint motion, ChiPassive timer/ownership, stamina activation path and PvP/region policy. Does not port maintained disguise/ChiContact geometry, NPC control-resistance registry, or shared hold limits; no changes to Paralyze or QuickStrike. No tests/builds/releases/server or remote writes.
+
+### Wave 68: QuickStrike contact and cooldown
+
+- [object Object]
+- Preserve the accepted original target and apply cooldown on release even after a miss.
+- Retains existing QuickStrike input/vanilla-hit replacement, stamina activation, damage, chance, duration, permissions, range, cooldown setting and existing PSH health+absorption hit confirmation. Maintained cast accounting, NPC gesture/disguise contact and shared event damage confirmation are not ported. No tests/builds/releases/server or remote writes.
