@@ -34,6 +34,7 @@ public class IceBlast extends IceAbility {
 	private boolean prepared;
 	private boolean settingUp;
 	private boolean progressing;
+	private boolean lifting;
 	private byte data;
 	private long time;
 	@Attribute(Attribute.COOLDOWN) @DayNightFactor(invert = true)
@@ -114,7 +115,7 @@ public class IceBlast extends IceAbility {
 		for (final IceBlast iceBlast : getAbilities(IceBlast.class)) {
 			if (!iceBlast.location.getWorld().equals(player.getWorld())) {
 				continue;
-			} else if (!iceBlast.progressing) {
+			} else if (!iceBlast.isCollidable()) {
 				continue;
 			} else if (iceBlast.getPlayer().equals(player)) {
 				continue;
@@ -136,7 +137,8 @@ public class IceBlast extends IceAbility {
 		final IceBlast ice = getAbility(player, IceBlast.class);
 		if (ice == null) return;
 		if (ice.progressing) {
-			ice.destination = ice.location.clone().add(player.getEyeLocation().getDirection().multiply(ice.range));
+			final Location steerFrom = ice.lifting ? ice.firstDestination : ice.location;
+			ice.destination = steerFrom.clone().add(player.getEyeLocation().getDirection().multiply(ice.range));
 			ice.settingUp = false;
 		} else if (ice.prepared && !ice.bPlayer.isOnCooldown("IceBlast")) ice.throwIce();
 	}
@@ -147,6 +149,7 @@ public class IceBlast extends IceAbility {
 		if (display != null) { display.remove(); display = null; }
 		if (source != null) { source.revertBlock(); source = null; }
 		progressing = false;
+		lifting = false;
 	}
 
 	private void returnWater() {
@@ -172,7 +175,11 @@ public class IceBlast extends IceAbility {
                 Material.BLUE_ICE.createBlockData());
     }
 	private void throwIce() {
-		if (!this.prepared) {
+		if (!this.prepared) return;
+		if (this.sourceBlock == null || this.sourceBlock.getWorld() != player.getWorld()
+				|| !isLoaded(this.sourceBlock.getLocation()) || !this.bPlayer.canBendIgnoreBindsCooldowns(this)
+				|| !(isIce(this.sourceBlock) || this.allowSnow && isSnow(this.sourceBlock))) {
+			remove();
 			return;
 		}
 
@@ -188,21 +195,21 @@ public class IceBlast extends IceAbility {
 			return;
 		}
 
-		this.firstDestination = this.location.clone();
-		if (this.destination.getY() - this.location.getY() > 2) {
-			this.firstDestination.setY(this.destination.getY() - 1);
-		} else {
-			this.firstDestination.add(0, 2, 0);
-		}
-
+		final Location start = this.location.clone().add(.5, 1.05, .5);
+		final Location sourceCenter = this.location.clone().add(.5, .5, .5);
+		final double liftLimit = Math.clamp(getConfig().getDouble("Abilities.Water.IceBlast.SelectRange", 16), 2, 128);
+		final double rise = Math.clamp(this.destination.getY() - sourceCenter.getY() - 1, 2, liftLimit);
+		this.firstDestination = sourceCenter.add(0, rise, 0);
+		if (this.destination.distanceSquared(this.firstDestination) < .001
+				|| GeneralMethods.isRegionProtectedFromBuild(this, this.location) || !this.canLiftThrough(start, this.firstDestination)
+				|| !com.projectsevenhavens.ability.util.Stamina.spend(this, false)) { remove(); return; }
 		this.destination = GeneralMethods.getPointOnLine(this.firstDestination, this.destination, this.range);
-		if (GeneralMethods.isRegionProtectedFromBuild(this, location) || !com.projectsevenhavens.ability.util.Stamina.spend(this, false)) { remove(); return; }
 		this.progressing = true;
+		this.lifting = true;
 		this.settingUp = false;
 		this.prepared = false;
 		bPlayer.addCooldown(this);
-		location = sourceBlock.getLocation().add(.5, 1.05, .5);
-		location.getWorld().playSound(location, org.bukkit.Sound.BLOCK_GLASS_BREAK, .55f, 1.4f);
+		this.location = start;
 		if (org.bukkit.entity.EntityType.fromName("block_display") != null && getConfig().getBoolean("Abilities.Water.IceBlast.BlockDisplays", true)) {
 			display = location.getWorld().spawn(location.clone().subtract(.325,.325,.325), org.bukkit.entity.BlockDisplay.class);
 			display.setPersistent(false);
@@ -210,6 +217,40 @@ public class IceBlast extends IceAbility {
 			var transform = display.getTransformation();
 			transform.getScale().set(.65F);
 			display.setTransformation(transform);
+		}
+	}
+
+	private static boolean isLoaded(final Location at) {
+		final var world = at.getWorld();
+		return world != null && Double.isFinite(at.getY()) && at.getBlockY() >= world.getMinHeight()
+				&& at.getBlockY() < world.getMaxHeight() && world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4);
+	}
+
+	private boolean canLiftThrough(final Location from, final Location to) {
+		if (to == null || !isLoaded(from) || !isLoaded(to) || from.getWorld() != to.getWorld()
+				|| from.getBlockX() != to.getBlockX() || from.getBlockZ() != to.getBlockZ()
+				|| to.getY() < from.getY() || to.getY() - from.getY() > 128) return false;
+		final Location cell = from.clone();
+		for (int y = from.getBlockY(); y <= to.getBlockY(); y++) {
+			cell.setY(y + .5);
+			if (GeneralMethods.isRegionProtectedFromBuild(this, cell) || !cell.getBlock().isPassable()) return false;
+		}
+		final double height = to.getY() - from.getY();
+		return height < .001 || from.getWorld().rayTraceBlocks(from, new Vector(0, 1, 0), height,
+				org.bukkit.FluidCollisionMode.NEVER, true) == null;
+	}
+
+	private void progressLift() {
+		if (this.firstDestination == null) { remove(); return; }
+		final double remaining = this.firstDestination.getY() - this.location.getY();
+		final Location next = this.location.clone().add(0, Math.min(.8, remaining), 0);
+		if (!this.canLiftThrough(this.location, next)) { remove(); return; }
+		this.location = next;
+		if (this.display != null) this.display.teleport(next.clone().subtract(.325, .325, .325));
+		else next.getWorld().spawnParticle(Particle.SNOWFLAKE, next, 4, .1, .1, .1, 0);
+		if (remaining <= .8) {
+			this.lifting = false;
+			next.getWorld().playSound(next, Sound.BLOCK_GLASS_BREAK, .55f, 1.4f);
 		}
 	}
 
@@ -236,8 +277,14 @@ public class IceBlast extends IceAbility {
 			this.remove();
 			return;
 		}
-		if (this.prepared && !(isIce(this.sourceBlock) || allowSnow && isSnow(this.sourceBlock))) {
+		if (this.prepared && (this.sourceBlock == null || !isLoaded(this.sourceBlock.getLocation())
+				|| !(isIce(this.sourceBlock) || allowSnow && isSnow(this.sourceBlock)))) {
 			this.remove();
+			return;
+		}
+
+		if (this.lifting) {
+			this.progressLift();
 			return;
 		}
 
@@ -321,7 +368,7 @@ public class IceBlast extends IceAbility {
 
 	@Override
 	public boolean isCollidable() {
-		return this.progressing;
+		return this.progressing && !this.lifting;
 	}
 
 	@Override
