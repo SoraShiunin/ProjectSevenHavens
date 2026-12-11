@@ -40,7 +40,8 @@ public class Berserker extends DarkAbility {
     public Berserker(Player player) {
         super(player);
 
-        if (!bPlayer.canBend(this) || CoreAbility.hasAbility(player, Levitation.class)
+        if (bPlayer == null || !bPlayer.canBend(this) || CoreAbility.hasAbility(player, Levitation.class)
+                || CoreAbility.hasAbility(player, Berserker.class)
                 || player.getHealth() < player.getMaxHealth() * .5
                 || GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) {
             return;
@@ -75,12 +76,22 @@ public class Berserker extends DarkAbility {
                 remove();
                 return;
             }
-            double sacrifice = player.getHealth() * .99;
+            double before = player.getHealth();
+            double cost = Math.min(before - 2, before * .75);
+            if (!Double.isFinite(cost) || cost <= 0) {
+                remove();
+                return;
+            }
             activated = true;
+            player.setHealth(Math.max(2, before - cost));
+            double sacrifice = Math.max(0, before - player.getHealth());
+            if (sacrifice <= 0) {
+                remove();
+                return;
+            }
             bPlayer.addCooldown(this);
-            player.setHealth(player.getHealth() - sacrifice);
             int points = (int) Math.floor(sacrifice);
-            int ticks = Math.clamp((long) points * 10, 1, 120000);
+            int ticks = Math.clamp((long) points * 10, 1, 1200);
             buff(PotionEffectType.GLOWING, ticks, 0);
             buff(PotionEffectType.STRENGTH, ticks, points / 10);
             buff(PotionEffectType.SPEED, ticks, points / 3);
@@ -121,7 +132,7 @@ public class Berserker extends DarkAbility {
     }
 
     private void buff(PotionEffectType effect, int ticks, int level) {
-        player.addPotionEffect(new PotionEffect(effect, ticks, Math.min(255, level)));
+        player.addPotionEffect(new PotionEffect(effect, ticks, Math.clamp(level, 0, 16)));
     }
 
     @Override
