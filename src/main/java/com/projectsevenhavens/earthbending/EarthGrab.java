@@ -30,6 +30,7 @@ import com.projectsevenhavens.ProjectSevenHavens;
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.EarthAbility;
 import com.projectsevenhavens.ability.ElementalAbility;
+import com.projectsevenhavens.ability.util.MultiAbilityManager;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.avatar.AvatarState;
 import com.projectsevenhavens.util.MovementHandler;
@@ -39,6 +40,7 @@ import com.projectsevenhavens.util.TempBlock;
 
 public class EarthGrab extends EarthAbility {
 
+	private final int castSlot;
 	private LivingEntity target;
 	@Attribute(Attribute.COOLDOWN)
 	private long cooldown;
@@ -67,6 +69,7 @@ public class EarthGrab extends EarthAbility {
 
 	public EarthGrab(final Player player, final GrabMode mode) {
 		super(player);
+		this.castSlot = bPlayer == null ? 0 : bPlayer.getCurrentSlot() + 1;
 
 		if (hasAbility(player, EarthGrab.class)) {
 			getAbility(player, EarthGrab.class).remove();
@@ -103,9 +106,18 @@ public class EarthGrab extends EarthAbility {
 		this.lastHit = 0;
 	}
 
+	private boolean ownsCastBinding() {
+		if (bPlayer == null || origin == null || isRemoved() || !player.isOnline() || player.isDead()
+				|| player.getWorld() != origin.getWorld() || mode == GrabMode.DRAG && !player.isSneaking()) return false;
+		final var saved = MultiAbilityManager.playerAbilities.get(player);
+		final var binds = saved != null ? saved : bPlayer.getAbilities();
+		return getName().equalsIgnoreCase(binds.get(castSlot));
+	}
+
 	@Override
 	public void progress() {
-		if (!this.player.isOnline() || this.player.isDead() || !this.player.getWorld().equals(origin.getWorld())) {
+		if (!this.player.isOnline() || this.player.isDead() || !this.player.getWorld().equals(origin.getWorld())
+				|| mode != GrabMode.TRAP && (!ownsCastBinding() || !bPlayer.canBendIgnoreBindsCooldowns(this))) {
 			this.remove();
 			return;
 		}
@@ -189,7 +201,10 @@ public class EarthGrab extends EarthAbility {
 			final var extinguish = new org.bukkit.event.block.BlockBreakEvent(top, player);
 			extinguish.setDropItems(false);
 			org.bukkit.Bukkit.getPluginManager().callEvent(extinguish);
-			if (extinguish.isCancelled() || TempBlock.isTempBlock(top)) { remove(); return; }
+			if (extinguish.isCancelled() || TempBlock.isTempBlock(top) || !ownsCastBinding()) {
+				if (!isRemoved()) remove();
+				return;
+			}
 			if (top.getType() == Material.FIRE || top.getType() == Material.SOUL_FIRE) top.setType(Material.AIR);
 		}
 
@@ -382,7 +397,7 @@ public class EarthGrab extends EarthAbility {
 				if (pickup.getType().isAir() || pickup.getAmount() != 1 || !commitDrag()) continue;
 				final Item drop = at.getWorld().dropItem(at, pickup.clone());
 				// Spawn callbacks can veto the drop or alter the original. Never retire the arrow first.
-				if (!drop.isValid() || !arrow.isValid() || !arrow.isInBlock()
+				if (!ownsCastBinding() || !drop.isValid() || !arrow.isValid() || !arrow.isInBlock()
 						|| arrow.getPickupStatus() != Arrow.PickupStatus.ALLOWED || !pickup.equals(arrow.getItem())
 						|| !samePoint(at, arrow.getLocation()) || !samePoint(at, drop.getLocation()) || !pickup.equals(drop.getItemStack())
 						|| !mayPullAcross(at, motion)) {
@@ -416,7 +431,8 @@ public class EarthGrab extends EarthAbility {
 			case WHEAT, BEETROOTS, CARROTS, POTATOES -> before instanceof Ageable age && age.getAge() == age.getMaximumAge();
 			default -> false;
 		};
-		if (!mature || TempBlock.isTempBlock(crop) || GeneralMethods.isRegionProtectedFromBuild(this, crop.getLocation())) return false;
+		if (!mature || !ownsCastBinding() || TempBlock.isTempBlock(crop)
+				|| GeneralMethods.isRegionProtectedFromBuild(this, crop.getLocation())) return false;
 		final var event = new org.bukkit.event.block.BlockBreakEvent(crop, player);
 		org.bukkit.Bukkit.getPluginManager().callEvent(event);
 		if (event.isCancelled() || loadedBlock(crop.getLocation()) == null || !before.equals(crop.getBlockData())
@@ -428,6 +444,7 @@ public class EarthGrab extends EarthAbility {
 	}
 
 	private boolean commitDrag() {
+		if (!ownsCastBinding()) return false;
 		if (!committed) committed = com.projectsevenhavens.ability.util.Stamina.spend(this, false);
 		return committed;
 	}
