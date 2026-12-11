@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.Random;
 
 import org.bukkit.Particle;
+import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Sound;
@@ -272,14 +273,16 @@ public class Enlightenment extends LightAbility {
 			if (!(entity instanceof LivingEntity living) || living.equals(player) || !living.isValid() || !player.hasLineOfSight(living)
 					|| GeneralMethods.isRegionProtectedFromBuild(this, living.getLocation())) continue;
 			if (living instanceof Player p) {
+                if (!p.isOnline() || p.isDead() || p.getGameMode() == GameMode.SPECTATOR || p.getGameMode() == GameMode.CREATIVE) continue;
 				BendingPlayer profile = BendingPlayer.getBendingPlayer(p);
 				if (profile == null || !(profile.hasElement(SpiritElement.LIGHT)
 						|| profile.hasElement(SpiritElement.NEUTRAL) && !profile.hasElement(SpiritElement.DARK))) continue;
 			} else if (!(living instanceof Sheep)) continue;
 			result.add(living);
-			if (result.size() == 8) break;
 		}
-		return result;
+        var center = player.getLocation();
+        return result.stream().sorted(java.util.Comparator.comparingDouble(target -> center.distanceSquared(target.getLocation())))
+                .limit(8).toList();
 	}
 
 	private void enlighten() {

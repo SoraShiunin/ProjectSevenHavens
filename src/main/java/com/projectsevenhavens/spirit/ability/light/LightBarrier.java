@@ -17,6 +17,7 @@ import com.projectsevenhavens.spirit.ability.api.LightAbility;
 import com.projectsevenhavens.spirit.ability.api.SpiritAbility;
 import com.projectsevenhavens.util.DamageHandler;
 import org.bukkit.Bukkit;
+import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
@@ -60,7 +61,7 @@ public final class LightBarrier extends LightAbility {
     }
 
     private boolean eligible(Player target) {
-        if (target == null || !target.isOnline() || !target.isValid() || target.isDead() || world != target.getWorld()
+        if (target == null || !target.isOnline() || !target.isValid() || target.isDead() || target.getGameMode() == GameMode.SPECTATOR || world != target.getWorld()
                 || GeneralMethods.isRegionProtectedFromBuild(this, target.getLocation())) return false;
         var profile = BendingPlayer.getBendingPlayer(target);
         return profile != null && !profile.isChiBlocked() && (target == player
@@ -96,7 +97,8 @@ public final class LightBarrier extends LightAbility {
             double radius = Math.clamp(config.getDouble(PATH + "ShareRadius", 1.5), 0, 8);
             Location center = player.getLocation();
             if (radius > 0) world.getPlayers().stream()
-                    .filter(target -> target != player && eligible(target) && player.canSee(target)
+                    .filter(target -> target != player && eligible(target) && target.getGameMode() != GameMode.CREATIVE
+                        && player.canSee(target) && player.hasLineOfSight(target)
                         && center.distanceSquared(target.getLocation()) <= radius * radius)
                     .sorted(Comparator.comparingDouble(target -> center.distanceSquared(target.getLocation())))
                     .limit(8).forEach(target -> recipients.put(target.getUniqueId(), new HashMap<>()));
