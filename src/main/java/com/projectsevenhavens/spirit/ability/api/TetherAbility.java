@@ -5,6 +5,7 @@ import org.bukkit.*;
 import org.bukkit.entity.*;
 import org.bukkit.potion.*;
 import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.ability.util.Stamina;
 import org.bukkit.util.Transformation;
 import org.bukkit.util.Vector;
 import com.projectsevenhavens.spirit.SpiritElement;
@@ -70,7 +71,7 @@ public abstract class TetherAbility extends SpiritAbility {
             if (selected != null) links.add(new Link(selected));
         }
         if (links.isEmpty()) return;
-        start();
+        start(false);
         if (!isStarted() || isRemoved() || cleaned) return;
         chargeStartedAt = System.currentTimeMillis();
         ACTIVE.put(key(), this);
@@ -225,6 +226,8 @@ public abstract class TetherAbility extends SpiritAbility {
     }
     protected abstract PotionEffectType intrinsicEffect();
     protected abstract Color tetherColor();
+    @Override public boolean consumesSustainedStamina() { return charged; }
+
     @Override public void progress() {
         if (cleaned || links.isEmpty()) return;
         if (!player.isOnline() || player.isDead() || player.getWorld() != castWorld
@@ -238,6 +241,7 @@ public abstract class TetherAbility extends SpiritAbility {
             if (links.isEmpty()) { remove(); return; }
             long elapsed = System.currentTimeMillis() - chargeStartedAt;
             if (elapsed < chargeMillis) { chargeParticles(elapsed); return; }
+            if (!Stamina.spend(this, false)) { remove(); return; }
             charged = true;
             retargetUntil = getCurrentTick() + 10;
             bPlayer.addCooldown(this);
