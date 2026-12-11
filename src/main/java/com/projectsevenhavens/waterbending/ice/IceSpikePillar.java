@@ -7,10 +7,13 @@ import java.util.Random;
 
 import com.projectsevenhavens.attribute.markers.DayNightFactor;
 import com.projectsevenhavens.region.RegionProtection;
+import org.bukkit.FluidCollisionMode;
+import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
+import org.bukkit.block.TileState;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
@@ -20,10 +23,10 @@ import org.bukkit.util.Vector;
 
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.AirAbility;
-import com.projectsevenhavens.ability.ElementalAbility;
 import com.projectsevenhavens.ability.IceAbility;
 import com.projectsevenhavens.ability.WaterAbility;
 import com.projectsevenhavens.attribute.Attribute;
+import com.projectsevenhavens.command.Commands;
 import com.projectsevenhavens.util.DamageHandler;
 import com.projectsevenhavens.util.TempBlock;
 import com.projectsevenhavens.util.TempPotionEffect;
@@ -71,51 +74,86 @@ public class IceSpikePillar extends IceAbility {
 		super(player);
 		this.setFields();
 
-		if (this.bPlayer.isOnCooldown("IceSpikePillar")) {
-			return;
-		}
+		if (this.bPlayer == null || !this.bPlayer.canBendIgnoreCooldowns(this)
+				|| this.bPlayer.isOnCooldown("IceSpikePillar")) return;
 
 		this.recalculateAttributes();
+		if (this.height <= 0 || !Double.isFinite(this.range) || this.range <= 0) return;
 
-		try {
-			double lowestDistance = this.range + 1;
-			Entity closestEntity = null;
-			for (final Entity entity : GeneralMethods.getEntitiesAroundPoint(player.getLocation(), this.range)) {
-				if (GeneralMethods.getDistanceFromLine(player.getLocation().getDirection(), player.getLocation(), entity.getLocation()) <= 2 && (entity instanceof LivingEntity) && (entity.getEntityId() != player.getEntityId())) {
-					double distance = 0;
-					if (player.getWorld().equals(entity.getWorld())) {
-						distance = player.getLocation().distance(entity.getLocation());
-					}
-					if (distance < lowestDistance) {
-						closestEntity = entity;
-						lowestDistance = distance;
-					}
-				}
-			}
-
-			if (closestEntity != null) {
-				final Block tempTestingBlock = closestEntity.getLocation().getBlock().getRelative(BlockFace.DOWN, 1);
-				this.source_block = tempTestingBlock;
-			} else {
-				this.source_block = WaterAbility.getIceSourceBlock(player, this.range);
-				if (this.source_block == null) {
-					return;
-				}
-			}
-			this.origin = this.source_block.getLocation();
-			this.location = this.origin.clone();
-		} catch (final IllegalStateException e) {
-			return;
+		final Location eye = player.getEyeLocation();
+		final Vector look = eye.getDirection().normalize();
+		final double reach = Math.min(this.range, 64);
+		LivingEntity closest = this.aimedVictim(eye, look, reach);
+		Block base = closest == null ? null : closest.getLocation().getBlock().getRelative(BlockFace.DOWN);
+		if (!this.canInstantiate(base)) {
+			double loadedReach = loadedReach(eye, look, reach);
+			if (loadedReach <= 0) return;
+			var hit = eye.getWorld().rayTraceBlocks(eye, look, loadedReach, FluidCollisionMode.ALWAYS, false);
+			base = hit == null ? null : hit.getHitBlock();
+			if (!this.canInstantiate(base)) return;
 		}
-
-		if (this.height != 0) {
-			if (this.canInstantiate()) {
-				this.start();
-				this.time = System.currentTimeMillis() - this.interval;
-				this.bPlayer.addCooldown("IceSpikePillar", this.cooldown);
-			}
+		this.source_block = base;
+		this.origin = base.getLocation();
+		this.location = this.origin.clone();
+		this.start();
+		if (this.isStarted() && !this.isRemoved()) {
+			this.time = System.currentTimeMillis() - this.interval;
+			this.bPlayer.addCooldown("IceSpikePillar", this.cooldown);
 		}
 	}
+
+	private LivingEntity aimedVictim(final Location eye, final Vector look, final double reach) {
+		LivingEntity closest = null;
+		double best = reach * reach;
+		for (Entity entity : GeneralMethods.getEntitiesAroundPoint(eye, reach)) {
+			if (!(entity instanceof LivingEntity target) || !canAimAt(target)) continue;
+			var body = target.getBoundingBox();
+			var center = body.getCenter().toLocation(target.getWorld());
+			Vector delta = center.toVector().subtract(eye.toVector());
+			double along = delta.dot(look);
+			double squared = delta.lengthSquared();
+			double width = Math.max(.8, body.getWidthX() / 2);
+			if (along <= 0 || along > reach || squared > best
+					|| delta.clone().subtract(look.clone().multiply(along)).lengthSquared() > width * width
+					|| !loaded(center) || RegionProtection.isRegionProtected(this, center)) continue;
+			double distance = Math.sqrt(squared);
+			Vector direction = delta.multiply(1 / distance);
+			if (loadedReach(eye, direction, distance) < distance
+					|| eye.getWorld().rayTraceBlocks(eye, direction, distance, FluidCollisionMode.NEVER, true) != null) continue;
+			closest = target;
+			best = squared;
+		}
+		return closest;
+	}
+
+	private boolean canAimAt(final LivingEntity target) {
+		if (target.equals(this.player) || !target.isValid() || target.isDead() || target.getWorld() != this.player.getWorld()
+				|| target.hasMetadata("BendingImmunity") || !loaded(target.getLocation())
+				|| RegionProtection.isRegionProtected(this, target.getLocation())) return false;
+		if (target instanceof Player other && (!this.player.getWorld().getPVP()
+				|| other.getGameMode() == GameMode.CREATIVE || other.getGameMode() == GameMode.SPECTATOR
+				|| Commands.invincible.contains(other.getName()))) return false;
+		var team = this.player.getScoreboard().getEntryTeam(this.player.getName());
+		return team == null || !team.hasEntry(target instanceof Player ? target.getName() : target.getUniqueId().toString());
+	}
+
+	private static boolean loaded(final Location at) {
+		var world = at.getWorld();
+		return world != null && at.getBlockY() >= world.getMinHeight() && at.getBlockY() < world.getMaxHeight()
+				&& world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4);
+	}
+
+	private static double loadedReach(final Location from, final Vector direction, final double reach) {
+		if (!loaded(from)) return 0;
+		double last = 0;
+		for (double at = Math.min(reach, .25); at > 0; at = Math.min(reach, at + .25)) {
+			if (!loaded(from.clone().add(direction.clone().multiply(at)))) break;
+			last = at;
+			if (at >= reach) break;
+		}
+		return last;
+	}
+
 
 	public IceSpikePillar(final Player player, final Location origin, final int damage, final double throwing, final long aoecooldown) {
 		super(player);
@@ -129,11 +167,9 @@ public class IceSpikePillar extends IceAbility {
 		this.location = origin.clone();
 		this.source_block = this.location.getBlock();
 
-		if (this.isIcebendable(this.source_block)) {
-			if (this.canInstantiate()) {
-				this.start();
-				this.time = System.currentTimeMillis() - this.interval;
-			}
+		if (this.canInstantiate(this.source_block)) {
+			this.start();
+			this.time = System.currentTimeMillis() - this.interval;
 		}
 	}
 
@@ -174,25 +210,28 @@ public class IceSpikePillar extends IceAbility {
 	 * Checks to see if this move can start. Checks things like if there is
 	 * enough space to form, if the source isn't a TempBlock, etc.
 	 */
-	private boolean canInstantiate() {
-		if (!this.isIcebendable(this.source_block.getType())) {
-			return false;
-		}
+	private boolean canInstantiate(final Block base) {
+		if (base == null || this.height <= 0 || base.getWorld() != this.player.getWorld()
+				|| !loaded(base.getLocation()) || RegionProtection.isRegionProtected(this, base.getLocation())
+				|| !this.isIcebendable(base.getType()) || base.getType() == Material.POWDER_SNOW_CAULDRON
+				|| base.getState() instanceof TileState) return false;
+		TempBlock temporary = TempBlock.get(base);
+		if (temporary != null && !(temporary.isBendableSource() || WaterAbility.isBendableWaterTempBlock(temporary))) return false;
 
-		Block b;
+		final Location eye = this.player.getEyeLocation();
+		if (base.getX() == eye.getBlockX() && base.getZ() == eye.getBlockZ()) return false;
 		for (int i = 1; i <= this.height; i++) {
-			b = this.source_block.getWorld().getBlockAt(this.location.clone().add(this.direction.clone().multiply(i)));
-			if (!ElementalAbility.isAir(b.getType()) || TempBlock.isTempBlock(b)
-					|| RegionProtection.isRegionProtected(this, b.getLocation())) {
-				return false;
-			}
-
-			if (b.getX() == this.player.getEyeLocation().getBlock().getX() && b.getZ() == this.player.getEyeLocation().getBlock().getZ()) {
-				return false;
-			}
+			if (!this.canPlacePillarCell(base.getRelative(BlockFace.UP, i))) return false;
 		}
 		return true;
 	}
+
+	private boolean canPlacePillarCell(final Block cell) {
+		final Location at = cell.getLocation();
+		return cell.getWorld() == this.player.getWorld() && loaded(at)
+				&& !RegionProtection.isRegionProtected(this, at) && cell.getType().isAir() && !TempBlock.isTempBlock(cell);
+	}
+
 
 	@Override
 	public void progress() {
@@ -222,8 +261,7 @@ public class IceSpikePillar extends IceAbility {
 	private boolean risePillar() {
 		final Block affectedBlock = this.location.clone().add(this.direction).getBlock();
 
-		if (!affectedBlock.getType().isAir() || TempBlock.isTempBlock(affectedBlock)
-				|| RegionProtection.isRegionProtected(this, affectedBlock.getLocation())) {
+		if (!this.canPlacePillarCell(affectedBlock)) {
 			retracting = true;
 			return false;
 		}

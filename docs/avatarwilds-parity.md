@@ -264,6 +264,12 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - Source: SafirosPC maintained AvatarWilds NeoForge working files at base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; src/main/java/com/avatarwilds/bending/EarthColumns.java:119–139,171–200,220–261,335–358 SHA-256 942e1a7cbe27059d3026bd0437382c31e94644e3f37503c6d5644365719f0e18; exact catalog row 61 SHA-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c.
 - No builds, tests, release or server changes.
 
+## Wave 44: IceSpike pillar aim and source
+
+- **IceSpike Pillar:** soft aim selects a visible forward hostile, using solid cover and protected terrain before accepting it. If that target’s floor cannot host a pillar, aim falls back to the first actual terrain hit rather than finding ice through rock. Loaded and legal conditions apply as the pillar grows. Blast, field selection, native contact and recovery remain.
+- Source: SafirosPC maintained AvatarWilds NeoForge working files at base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; src/main/java/com/avatarwilds/bending/IceSpike.java:55–77,109–129,238–251 SHA-256 b3ce90faf3d453c17295aec9b5365dad5c051c5e9547950c9915e5d93e0c23e3; BendingTargets.java:87–115 SHA-256 9843cc9b5d6c40748881d5a91669c6a9139a2b0ac68033fe0fd70d5066959251; WaterSource.java:87–113 SHA-256 0af4fa67faf3b71da0f557939d1024fd2f7c3c69ac1dbe11c1703edf325dc31f; exact catalog row 173 SHA-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c.
+- No builds, tests, release or server changes.
+
 ## Pending order
 
 1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.
@@ -358,7 +364,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | HydroSink | [HydroSink.java](../src/main/java/com/projectsevenhavens/waterbending/passive/HydroSink.java) | `hydrosink` (water/passive) | Matched common landing rules; ownership edges pending |
 | IceBlast | [IceBlast.java](../src/main/java/com/projectsevenhavens/waterbending/ice/IceBlast.java) | `iceblast` (ice/active) | Adapted protected vertical lift before launch; local impact and tuning retained (Wave 34) |
 | IceBullet | [IceBullet.java](../src/main/java/com/projectsevenhavens/waterbending/combo/IceBullet.java) | `icebullet` (ice/combo) | Exact catalog ID; behavior review pending |
-| IceSpike | [IceSpikeBlast.java](../src/main/java/com/projectsevenhavens/waterbending/ice/IceSpikeBlast.java), [IceSpikePillar.java](../src/main/java/com/projectsevenhavens/waterbending/ice/IceSpikePillar.java), [IceSpikePillarField.java](../src/main/java/com/projectsevenhavens/waterbending/ice/IceSpikePillarField.java) | `icespike` (ice/active) | Exact catalog ID; behavior review pending |
+| IceSpike | [IceSpikeBlast.java](../src/main/java/com/projectsevenhavens/waterbending/ice/IceSpikeBlast.java), [IceSpikePillar.java](../src/main/java/com/projectsevenhavens/waterbending/ice/IceSpikePillar.java), [IceSpikePillarField.java](../src/main/java/com/projectsevenhavens/waterbending/ice/IceSpikePillarField.java) | `icespike` (ice/active) | Adapted held pillar aim and legal source/placement; existing blast and field selection retained (Wave 44) |
 | IceWave | [IceWave.java](../src/main/java/com/projectsevenhavens/waterbending/combo/IceWave.java) | `icewave` (ice/combo) | Exact catalog ID; behavior review pending |
 | Illumination | [Illumination.java](../src/main/java/com/projectsevenhavens/firebending/Illumination.java) | `illumination` (fire/active) | Exact catalog ID; behavior review pending |
 | Immobilize | [Immobilize.java](../src/main/java/com/projectsevenhavens/chiblocking/combo/Immobilize.java) | `immobilize` (chi/combo) | Exact catalog ID; behavior review pending |
