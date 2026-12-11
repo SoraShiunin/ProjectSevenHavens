@@ -2,10 +2,12 @@ package com.projectsevenhavens.spirit.ability.dark;
 
 import org.bukkit.Location;
 import org.bukkit.Sound;
+import org.bukkit.World;
 import org.bukkit.entity.Player;
 
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.CoreAbility;
+import com.projectsevenhavens.ability.util.MultiAbilityManager;
 import com.projectsevenhavens.attribute.Attribute;
 
 import com.projectsevenhavens.spirit.SpiritModule;
@@ -14,6 +16,9 @@ import com.projectsevenhavens.spirit.ability.spirit.combo.Levitation;
 import com.projectsevenhavens.spirit.utilities.Methods;
 
 public class DarkSoar extends DarkAbility {
+
+    private final int castSlot;
+    private final World castWorld;
 
     //TODO: Update sounds.
 
@@ -26,8 +31,10 @@ public class DarkSoar extends DarkAbility {
 
     public DarkSoar(Player player) {
         super(player);
+        castSlot = bPlayer == null ? 0 : bPlayer.getCurrentSlot() + 1;
+        castWorld = player == null ? null : player.getWorld();
 
-        if (!bPlayer.canBend(this) || CoreAbility.hasAbility(player, Levitation.class)) {
+        if (bPlayer == null || !bPlayer.canBend(this) || CoreAbility.hasAbility(player, Levitation.class)) {
             return;
         }
         setFields();
@@ -41,9 +48,16 @@ public class DarkSoar extends DarkAbility {
         this.speed = SpiritModule.getConfig().getDouble("Abilities.Spirits.DarkSpirit.DarkAgility.DarkSoar.Speed");
     }
 
+    private boolean ownsSoar() {
+        if (bPlayer == null || castWorld == null || castWorld != player.getWorld()) return false;
+        var saved = MultiAbilityManager.playerAbilities.get(player);
+        var binds = saved != null ? saved : bPlayer.getAbilities();
+        return getName().equalsIgnoreCase(binds.get(castSlot)) && bPlayer.canBendIgnoreBinds(this);
+    }
+
     @Override
     public void progress() {
-        if (!player.isSneaking() || !bPlayer.canBend(this)) {
+        if (!player.isOnline() || player.isDead() || !player.isSneaking() || !ownsSoar()) {
             remove();
             return;
         }
