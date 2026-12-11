@@ -84,15 +84,14 @@ public class Berserker extends DarkAbility {
                 remove();
                 return;
             }
-            activated = true;
             player.setHealth(Math.max(2, before - cost));
             double sacrifice = Math.max(0, before - player.getHealth());
             if (sacrifice <= 0) {
                 remove();
                 return;
             }
+            activated = true;
             power = 1 + Math.min(1.5, sacrifice / Math.max(1, player.getMaxHealth()) * 2);
-            bPlayer.addCooldown(this);
             int points = (int) Math.floor(sacrifice);
             int ticks = Math.clamp((long) points * 10, 1, 1200);
             buff(PotionEffectType.GLOWING, ticks, 0);
@@ -163,6 +162,10 @@ public class Berserker extends DarkAbility {
 
     @Override
     public void remove() {
+        if (activated) {
+            activated = false;
+            bPlayer.addCooldown(this);
+        }
         clearFragments();
         super.remove();
     }
