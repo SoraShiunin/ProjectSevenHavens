@@ -366,6 +366,12 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - Source: Maintained AvatarWilds NeoForge working Java on SafirosPC base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; Extraction.java:178–196,214–237 SHA-256 c8555b81738bc3979123b3d125f49e50d11493bf300d3b452977aac7297e0bf9; BendingMotion.java:53–76 SHA-256 35b3c5809599c86e6b63005a99bd72889482f9a720ecb58a753f6648e0328d20; WaterSource.java:87–113 SHA-256 0af4fa67faf3b71da0f557939d1024fd2f7c3c69ac1dbe11c1703edf325dc31f; exact extraction catalog row ability_catalog.json:121 SHA-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c.
 - No builds, tests, release or server changes.
 
+## Wave 61: FrostBreath respects loaded terrain and its own ice
+
+- The sweep stops at unloaded cells or foreign ice. A live owned ice layer may be renewed without shortening its lifetime. Damage, snow settings, and timing are unchanged.
+- Source: Maintained AvatarWilds NeoForge working Java on SafirosPC base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; FrostBreath.java:190–202,229–277,280–303 SHA-256 0bd58c80ad8b9f95c475b30b36d8847b79ac5e34285e6c23b473fd66d4339738; exact frostbreath catalog row ability_catalog.json:153 SHA-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c.
+- No builds, tests, release or server changes.
+
 ## Pending order
 
 1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.
@@ -451,7 +457,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | Flight | [FlightMultiAbility.java](../src/main/java/com/projectsevenhavens/airbending/flight/FlightMultiAbility.java) | `flight` (flight/multi) | Exact catalog ID; behavior review pending |
 | Float | [Float.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/Float.java) | `float` (spirit/active) | Exact catalog ID; behavior review pending |
 | Float2 | [Float2.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/Float2.java) | `float2` (spirit/active) | Exact catalog ID; behavior review pending |
-| FrostBreath | [FrostBreath.java](../src/main/java/com/projectsevenhavens/waterbending/ice/FrostBreath.java) | `frostbreath` (ice/active) | Exact catalog ID; behavior review pending |
+| FrostBreath | [FrostBreath.java](../src/main/java/com/projectsevenhavens/waterbending/ice/FrostBreath.java) | `frostbreath` (ice/active) | Exact same-ID FrostBreath; loaded contact, exact live owned ice and non-shortening lease renewal adapted; local damage, channel and tuning retained (Wave 61) |
 | GracefulDescent | [GracefulDescent.java](../src/main/java/com/projectsevenhavens/airbending/passive/GracefulDescent.java) | `gracefuldescent` (air/passive) | Matched event cancellation and exhaustion gate |
 | HealingWaters | [HealingWaters.java](../src/main/java/com/projectsevenhavens/waterbending/healing/HealingWaters.java) | `healingwaters` (healing/active) | Adapted channel clocks, release and world boundary; local targeting retained (Wave 29) |
 | HeatControl | [HeatControl.java](../src/main/java/com/projectsevenhavens/firebending/HeatControl.java) | `heatcontrol` (fire/active) | Adapted cooking and held extinguishing; aimed thaw and solidify pending (Waves 27–28) |

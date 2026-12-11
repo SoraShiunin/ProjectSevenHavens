@@ -73,9 +73,10 @@ public class FrostBreath extends IceAbility implements SubAbility {
     public FrostBreath(Player player) {
         super(player);
 
-        if (bPlayer.canBend(this) && !hasAbility(player, FrostBreath.class)) {
+        if (bPlayer != null && bPlayer.canBend(this) && !hasAbility(player, FrostBreath.class)) {
             setFields();
-            if(!biomeList.contains(player.getEyeLocation().getBlock().getBiome().toString().toUpperCase())){
+            final Location eye = player.getEyeLocation();
+            if (loaded(eye.getBlock()) && !biomeList.contains(eye.getBlock().getBiome().toString().toUpperCase())) {
 
                 start();
             }
@@ -113,16 +114,37 @@ public class FrostBreath extends IceAbility implements SubAbility {
         }
     }
 
+    private boolean loaded(final Block block) {
+        final World world = block.getWorld();
+        return world == player.getWorld() && block.getY() >= world.getMinHeight() && block.getY() < world.getMaxHeight()
+                && world.isChunkLoaded(block.getX() >> 4, block.getZ() >> 4);
+    }
+
+    private boolean liveIce(final Block block, final TempBlock lease) {
+        return lease != null && TempBlock.get(block) == lease && block.getType() == Material.ICE
+                && block.getBlockData().equals(lease.getBlockData());
+    }
+
     private boolean clear(Location from, Location to) {
+        final World world = from.getWorld();
+        if (world == null || world != to.getWorld() || world != player.getWorld() || !loaded(from.getBlock())) return false;
         org.bukkit.util.Vector offset = to.toVector().subtract(from.toVector());
         int steps = Math.max(1, (int) Math.ceil(offset.length() / .15));
         Location at = from.clone();
         offset.multiply(1.0 / steps);
         for (int i = 0; i < steps; i++) {
-            Block block = at.add(offset).getBlock();
-            if (!block.isPassable() && (!frozen.containsKey(block) || TempBlock.get(block) != frozen.get(block))) {
-                BoundingBox sample = BoundingBox.of(at.toVector(), .03, .03, .03);
-                if (block.getBoundingBox().overlaps(sample)) return false;
+            at.add(offset);
+            final BoundingBox sample = BoundingBox.of(at.toVector(), .03, .03, .03);
+            for (int x = Location.locToBlock(sample.getMinX()); x <= Location.locToBlock(sample.getMaxX()); x++) {
+                for (int z = Location.locToBlock(sample.getMinZ()); z <= Location.locToBlock(sample.getMaxZ()); z++) {
+                    if (!world.isChunkLoaded(x >> 4, z >> 4)) return false;
+                    for (int y = Location.locToBlock(sample.getMinY()); y <= Location.locToBlock(sample.getMaxY()); y++) {
+                        if (y < world.getMinHeight() || y >= world.getMaxHeight()) return false;
+                        final Block block = world.getBlockAt(x, y, z);
+                        if (!block.isPassable() && !liveIce(block, this.frozen.get(block))
+                                && block.getBoundingBox().overlaps(sample)) return false;
+                    }
+                }
             }
         }
         return true;
@@ -134,14 +156,18 @@ public class FrostBreath extends IceAbility implements SubAbility {
     }
 
     private void freeze(Block block, long duration, boolean water) {
-        if (GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation()) || block.getState() instanceof org.bukkit.block.TileState) return;
-        TempBlock old = frozen.get(block);
+        if (isRemoved() || !loaded(block) || GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())
+                || block.getState() instanceof org.bukkit.block.TileState) return;
+        final TempBlock old = frozen.get(block);
+        final long now = System.currentTimeMillis();
+        final long lifetime = Math.clamp(duration, 1, Long.MAX_VALUE - now - 1000);
         if (old != null) {
-            if (TempBlock.get(block) == old) old.setRevertTime(Math.max(1, duration));
+            if (liveIce(block, old) && old.getRevertTime() - now < lifetime) old.setRevertTime(lifetime);
             return;
         }
         if (frozen.size() >= 512 || TempBlock.isTempBlock(block) || !block.isPassable()) return;
-        TempBlock ice = new TempBlock(block, Material.ICE.createBlockData(), Math.max(1, duration), this);
+        final TempBlock ice = new TempBlock(block, Material.ICE.createBlockData(), lifetime, this);
+        if (!liveIce(block, ice)) return;
         ice.setCanSuffocate(!water && iceDamage);
         ice.setBendableSource(water);
         frozen.put(block, ice);
@@ -153,7 +179,7 @@ public class FrostBreath extends IceAbility implements SubAbility {
         for (int x = -1; x <= 1; x++) for (int y = -1; y <= 2; y++) for (int z = -1; z <= 1; z++) {
             if (y == 2 ? x != 0 || z != 0 : x != 0 && y != 0 && z != 0) continue;
             Block block = feet.getRelative(x,y,z);
-            if (!occupied(block)) freeze(block, iceDuration, false);
+            if (loaded(block) && !occupied(block)) freeze(block, iceDuration, false);
         }
     }
 
@@ -161,6 +187,7 @@ public class FrostBreath extends IceAbility implements SubAbility {
         for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++) for (int z = -1; z <= 1; z++) {
             if (x * x + y * y + z * z >= 4) continue;
             Block block = point.getBlock().getRelative(x,y,z);
+            if (!loaded(block)) continue;
             if (block.getType() == Material.WATER || frozenWater.contains(block)) {
                 freeze(block, snowDuration, true);
                 continue;
@@ -169,6 +196,7 @@ public class FrostBreath extends IceAbility implements SubAbility {
                     || TempBlock.isTempBlock(block) || GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())
                     || !block.getType().isAir() && block.getType() != Material.SNOW || occupied(block)) continue;
             Block below = block.getRelative(0,-1,0);
+            if (!loaded(below)) continue;
             if (!below.getType().isSolid() || isIce(below) || below.getType() == Material.LAVA) continue;
             var layer = block.getBlockData() instanceof org.bukkit.block.data.type.Snow existing
                     ? existing : (org.bukkit.block.data.type.Snow) Material.SNOW.createBlockData();
@@ -194,7 +222,8 @@ public class FrostBreath extends IceAbility implements SubAbility {
         var hit = new java.util.HashSet<Entity>();
         for (int distance = 1; distance <= Math.min(range, 16); distance++) {
             Location point = eye.clone().add(eye.getDirection().multiply(distance));
-            if (GeneralMethods.isRegionProtectedFromBuild(this, point) || AirShield.blocksAttack(this, previous, point) || !clear(previous, point)) break;
+            if (!loaded(point.getBlock()) || GeneralMethods.isRegionProtectedFromBuild(this, point)
+                    || AirShield.blocksAttack(this, previous, point) || !clear(previous, point)) break;
             previous = point;
             abilLoc = point;
             for (Entity entity : GeneralMethods.getEntitiesAroundPoint(point, 1.5 + distance * .01)) {
@@ -206,14 +235,17 @@ public class FrostBreath extends IceAbility implements SubAbility {
                 if (frostEffect) {
                     living.addPotionEffect(new org.bukkit.potion.PotionEffect(org.bukkit.potion.PotionEffectType.SLOWNESS,
                             Math.clamp(getConfig().getInt("Abilities.Water.FrostBreath.SlowTicks", 80), 1, 12000), 5));
+                    if (isRemoved()) return;
                     if (breathTime.getOrDefault(living, -10L) + 10 <= age) {
                         living.setFreezeTicks(Math.max(139, living.getFreezeTicks()));
                         breathTime.put(living, (long) age);
                         if (frostDamage > 0) DamageHandler.damageEntity(living, frostDamage, this);
                     }
                 }
+                if (isRemoved()) return;
                 living.setFireTicks(0);
             }
+            if (isRemoved()) return;
             ground(point);
             double spread = Math.max(0, particleExpansion);
             point.getWorld().spawnParticle(Particle.SNOWFLAKE, point, particleCount, spread, spread, spread, 0);
