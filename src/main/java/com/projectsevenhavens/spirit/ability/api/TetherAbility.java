@@ -61,7 +61,6 @@ public abstract class TetherAbility extends SpiritAbility {
     private boolean charged;
     private long retargetUntil;
     private int retargets;
-    private long chargeStartedAt;
     private long chargeMillis;
     protected TetherAbility(Player player) {
         super(player);
@@ -123,7 +122,6 @@ public abstract class TetherAbility extends SpiritAbility {
         start(false);
         if (!isStarted() || isRemoved() || cleaned) return;
         if (!hasOwnerCapacity(player.getUniqueId())) { remove(); return; }
-        chargeStartedAt = System.currentTimeMillis();
         ACTIVE.put(key(), this);
     }
     protected boolean isAreaTether() { return false; }
@@ -322,7 +320,7 @@ public abstract class TetherAbility extends SpiritAbility {
                     || link.target.getLocation().distanceSquared(player.getLocation()) > range * range
                     || (!isAreaTether() && !player.hasLineOfSight(link.target)));
             if (links.isEmpty()) { remove(); return; }
-            long elapsed = System.currentTimeMillis() - chargeStartedAt;
+            long elapsed = getRunningTicks() * 50L;
             if (elapsed < chargeMillis) { chargeParticles(elapsed); return; }
             if (!Stamina.spend(this, false)) { remove(); return; }
             charged = true;

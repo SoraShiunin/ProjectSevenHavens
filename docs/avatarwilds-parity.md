@@ -1089,3 +1089,8 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 
 - Maintained AvatarWilds NeoForge working files at base `464ddf68`: `SpiritTethers.java` lines 62–63, 157–176 and 595–603, SHA-256 `987c63d492b555c52efc98955347fc6f22a359b405736fb38f58f1414359d41e`. At 256 simultaneous owners new owners cannot start tether sessions; an owner already represented can still cast a different tether or retarget.
 - Existing PSH tethers now apply the same capacity across pending and formed sessions, counted once per caster UUID instead of once per ability or link. Owner capacity frees when the final session closes. No new resource defaults, permissions, effects, or NPC casting behavior. No build, test, or deployment.
+
+### Wave 171: Existing Spirit tether windup clock
+
+- Maintained AvatarWilds NeoForge working files at base 464ddf68: SpiritTethers.java lines 97–104, 313–321, 343–355 and 381–396, SHA-256 987c63d492b555c52efc98955347fc6f22a359b405736fb38f58f1414359d41e. Both initial and retarget windups age in world ticks, and charge-visual timing comes from the same clock.
+- Existing PSH tethers now advance preparation and its visual phase using elapsed ability ticks at the nominal 50 ms conversion. Keep the owner’s millisecond ChargeTime values and bounds, permission and target checks, same-target/area behavior, resource rules and existing configured cooldown/recovery. The default 1500 ms corresponds to 30 ticks; lag no longer consumes windup time between ticks. No build, test, or deployment.
