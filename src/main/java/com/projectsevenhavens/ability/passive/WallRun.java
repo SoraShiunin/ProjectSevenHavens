@@ -16,6 +16,7 @@ import org.bukkit.Particle;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
+import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 import org.bukkit.util.Vector;
 
@@ -76,19 +77,29 @@ public final class WallRun extends CoreAbility implements PassiveAbility {
         final double configuredSpeed = getConfig().getDouble(CONFIG + "Speed", 1.15);
         final double speed = Double.isFinite(configuredSpeed) ? Math.clamp(configuredSpeed, 0, 4) : 1.15;
         final Vector velocity = at.getDirection().multiply(speed);
-        final Location destination = at.clone().add(velocity);
-        if (!originWorld.isChunkLoaded(destination.getBlockX() >> 4, destination.getBlockZ() >> 4)
-                || RegionProtection.isRegionProtected(this, destination)) {
-            remove();
+        if (age > 1) bPlayer.addCooldown("WallRun", getCooldown());
+        if (!acceptsBurst(player, at, velocity) || !GeneralMethods.trySetVelocity(this, player, velocity,
+                (affected, actual) -> acceptsBurst(affected, at, actual))) {
+            if (!isRemoved()) remove();
             return;
         }
-        if (age > 1) bPlayer.addCooldown("WallRun", getCooldown());
-        GeneralMethods.setVelocity(this, player, velocity);
         if (getConfig().getBoolean(CONFIG + "Particles", true)) {
             originWorld.spawnParticle(Particle.CRIT, at, 4, .4, .4, .4, 0);
             originWorld.spawnParticle(Particle.BLOCK, at, 3, .4, .4, .4, .1, Material.STONE.createBlockData());
             originWorld.spawnParticle(Particle.CLOUD, at, 5, .4, .4, .4, 0);
         }
+    }
+
+    private boolean acceptsBurst(final Entity affected, final Location start, final Vector velocity) {
+        if (affected != player || isRemoved() || player.getWorld() != originWorld
+                || !Double.isFinite(velocity.lengthSquared())) return false;
+        final Location at = player.getLocation();
+        if (at.distanceSquared(start) >= .000001 || !canMove(at)) return false;
+        final Location destination = at.clone().add(velocity);
+        return destination.getBlockY() >= originWorld.getMinHeight() && destination.getBlockY() < originWorld.getMaxHeight()
+                && originWorld.isChunkLoaded(destination.getBlockX() >> 4, destination.getBlockZ() >> 4)
+                && originWorld.getWorldBorder().isInside(destination)
+                && !RegionProtection.isRegionProtected(this, destination);
     }
 
     @Override public boolean isInstantiable() { return false; }
