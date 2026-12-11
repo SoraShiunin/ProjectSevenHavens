@@ -149,7 +149,10 @@ public final class Wish2 extends LightAbility {
             }
         }
         if ((age - releaseTick) * 50 >= Math.min(60000, Math.max(0, waitDuration))) {
-            if (!GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) grantWish();
+            if (bPlayer != null && bPlayer.canBendIgnoreBindsCooldowns(this)
+                    && !GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) {
+                grantWish();
+            }
             remove();
         }
     }

@@ -558,8 +558,8 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | WaterBubble | [WaterBubble.java](../src/main/java/com/projectsevenhavens/waterbending/WaterBubble.java) | `waterbubble` (water/active) | Adapted owned slot lifetime and usable air (Wave 9), then live displacement and external-edit recovery (Wave 74); shared overlap/layer journal remains local |
 | WaterManipulation | [WaterManipulation.java](../src/main/java/com/projectsevenhavens/waterbending/WaterManipulation.java) | `watermanipulation` (water/active) | Adapted preparatory slot, expiry and source ownership; launched effects remain local (Wave 26) |
 | WaterSpout | [WaterSpout.java](../src/main/java/com/projectsevenhavens/waterbending/WaterSpout.java), [WaterSpoutWave.java](../src/main/java/com/projectsevenhavens/waterbending/WaterSpoutWave.java) | `waterspout` (water/active) | Wave-first ownership, wave terrain/ring (Waves 2/5/8/19), and locally owned loaded/permitted column support (Wave 62) adapted; accepted wave release and current-look transition adapted (Wave 72); authorized ride impulses and loaded trails adapted (Wave 73); broader shared terrain/NPC gestures remain |
-| Wish | [Wish.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/Wish.java) | `wish` (lightspirit/active) | Exact variant; preparation ownership/world (Wave 120) and one charge per caster (Wave 121) |
-| Wish2 | [Wish2.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/Wish2.java) | `wish2` (lightspirit/active) | Exact variant; preparation ownership/world (Wave 120) and one charge per caster (Wave 121) |
+| Wish | [Wish.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/Wish.java) | `wish` (lightspirit/active) | Exact variant; original bind/world, shared charging, and eligible payout (Waves 120–122) |
+| Wish2 | [Wish2.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/Wish2.java) | `wish2` (lightspirit/active) | Exact variant; original bind/world, shared charging, and eligible payout (Waves 120–122) |
 | WishfulThinking | [WishfulThinking.java](../src/main/java/com/projectsevenhavens/spirit/ability/lightspirit/passive/WishfulThinking.java) | `wishfulthinking` (lightspirit/passive) | Exact catalog ID; behavior review pending |
 
 ### Wave 62: WaterSpout column support
@@ -915,3 +915,8 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 
 - Maintained AvatarWilds NeoForge working files at base 464ddf68: SpiritWishes.java lines 30–34, 60–80, 92–104 SHA-256 1a783c9e4a6cb793168da32028e357af32f314803ac3a825e57f6763fba4a736. The two Wish forms share one preparation per caster, and a pending same-form reward prevents duplication. A different form may begin charging after the first form releases.
 - Both existing PSH variants reject starting while the other form is still charging or their own session is active. Keep different-form delayed reward coexistence, each form’s timings, stamina, cooldown, and reward rules. Additional hard global caps were not introduced. No build, test, or deployment.
+
+### Wave 122: Wish delayed payout eligibility
+
+- Maintained AvatarWilds NeoForge working files at base 464ddf68: SpiritWishes.java lines 119–151 SHA-256 1a783c9e4a6cb793168da32028e357af32f314803AC3A825E57F6763FBA4A736; SustainedCast.java lines 249–261 SHA-256 09833f287744dd7173bfcdb3499d395c75fc6267ac4eeae1cd5ad9c973846d55. Delayed reward checks current cast eligibility before applying effects.
+- Both existing PSH variants recheck current ability-use eligibility at payout in addition to the preexisting region check. Ignore selected bind and the already-paid cast's own recovery at this stage; do not make a second resource transaction. Preserve prepare/release, configured timing, distinct reward values and effects. No build, test, or deployment.
