@@ -7,6 +7,7 @@ import com.projectsevenhavens.configuration.ConfigManager;
 import com.projectsevenhavens.util.FootRestraint;
 import com.projectsevenhavens.chiblocking.passive.ChiPassive;
 import org.bukkit.Location;
+import org.bukkit.World;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
@@ -25,6 +26,12 @@ public class Immobilize extends ChiAbility implements ComboAbility {
 	private long cooldown;
 	private Entity target;
 	private FootRestraint hold;
+	private World castWorld;
+	private Entity heldTarget;
+	private Runnable releaseChi;
+	private long holdTicks;
+	private boolean holdReleased;
+	private boolean closing;
 
 	public Immobilize(final Player player) {
 		this(player, findContact(player));
@@ -36,18 +43,36 @@ public class Immobilize extends ChiAbility implements ComboAbility {
 		this.cooldown = getConfig().getLong("Abilities.Chi.Immobilize.Cooldown");
 		this.duration = getConfig().getLong("Abilities.Chi.Immobilize.ParalyzeDuration");
 		this.target = target;
-		if (bPlayer == null || !this.bPlayer.canBendIgnoreBinds(this) || !canReachMeleeTarget(target, getRange()) || !canRestrain()) return;
+		if (bPlayer == null || hasAbility(player, Immobilize.class) || !this.bPlayer.canBendIgnoreBinds(this)
+				|| !canReachMeleeTarget(target, getRange()) || !canRestrain()) return;
+		this.castWorld = player.getWorld();
 		start();
 		if (!isStarted() || isRemoved()) return;
-		Runnable releaseChi = target instanceof Player victim
-				? ChiPassive.blockChiFor(victim, Math.clamp(duration / 50, 1, 600) * 50) : () -> {};
-		hold = FootRestraint.apply((LivingEntity) target, releaseChi);
-		if (hold == null) {
-			releaseChi.run();
+		if (this.target != target || !canMaintain() || !canReachMeleeTarget(target, getRange())
+				|| getAbilities(player, Immobilize.class).stream().anyMatch(other -> other != this && other.hold != null)) {
 			remove();
 			return;
 		}
-		bPlayer.addCooldown(this);
+
+		holdTicks = Math.clamp(duration / 50, 1, 600);
+		final FootRestraint acquired = FootRestraint.apply((LivingEntity) target, this::releaseHeldChi);
+		if (acquired == null || !canMaintain() || this.target != target) {
+			if (acquired != null) acquired.close();
+			remove();
+			return;
+		}
+		this.hold = acquired;
+		this.heldTarget = target;
+
+		if (target instanceof Player victim) {
+			final Runnable cleanup = ChiPassive.blockChiFor(victim, holdTicks * 50);
+			if (holdReleased || isRemoved() || this.hold != acquired || !canMaintain()) {
+				cleanup.run();
+				remove();
+				return;
+			}
+			this.releaseChi = cleanup;
+		}
 	}
 
 	private static double getRange() {
@@ -72,17 +97,44 @@ public class Immobilize extends ChiAbility implements ComboAbility {
 		return "Immobilize";
 	}
 
+	private boolean canMaintain() {
+		final Entity victim = target;
+		return !closing && !isRemoved() && !holdReleased && player.isOnline() && !player.isDead()
+				&& player.getWorld() == castWorld && (heldTarget == null || victim == heldTarget)
+				&& bPlayer.canBendIgnoreBindsCooldowns(this) && canAffectTarget(victim) && target == victim
+				&& canRestrain() && victim.getWorld() == castWorld && player.getWorld() == castWorld
+				&& victim.getLocation().distanceSquared(player.getLocation()) <= 128 * 128
+				&& !closing && !isRemoved() && !holdReleased;
+	}
+
 	@Override
 	public void progress() {
-		if (hold == null || !player.isOnline() || player.isDead() || !canAffectTarget(target) || !canRestrain()
-				|| target.getLocation().distanceSquared(player.getLocation()) > 128 * 128
-				|| getRunningTicks() >= Math.clamp(duration / 50, 1, 600) || !hold.progress()) remove();
+		if (hold == null || !canMaintain() || getRunningTicks() >= holdTicks || !hold.progress()) remove();
+	}
+
+	private void releaseHeldChi() {
+		holdReleased = true;
+		final Runnable cleanup = this.releaseChi;
+		this.releaseChi = null;
+		if (cleanup != null) cleanup.run();
 	}
 
 	@Override
 	public void remove() {
-		if (hold != null) hold.close();
-		super.remove();
+		if (closing || isRemoved()) return;
+		closing = true;
+		final FootRestraint released = hold;
+		hold = null;
+		heldTarget = null;
+		try {
+			if (released != null) released.close();
+		} finally {
+			try {
+				if (released != null) bPlayer.addCooldown(this);
+			} finally {
+				super.remove();
+			}
+		}
 	}
 
 	@Override

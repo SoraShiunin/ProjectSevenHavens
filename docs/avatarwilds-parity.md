@@ -469,7 +469,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | IceSpike | [IceSpikeBlast.java](../src/main/java/com/projectsevenhavens/waterbending/ice/IceSpikeBlast.java), [IceSpikePillar.java](../src/main/java/com/projectsevenhavens/waterbending/ice/IceSpikePillar.java), [IceSpikePillarField.java](../src/main/java/com/projectsevenhavens/waterbending/ice/IceSpikePillarField.java) | `icespike` (ice/active) | Adapted held pillar aim and legal source/placement; existing blast and field selection retained (Wave 44) |
 | IceWave | [IceWave.java](../src/main/java/com/projectsevenhavens/waterbending/combo/IceWave.java) | `icewave` (ice/combo) | Exact catalog ID; behavior review pending |
 | Illumination | [Illumination.java](../src/main/java/com/projectsevenhavens/firebending/Illumination.java) | `illumination` (fire/active) | Adapted world binding and exact temporary light ownership; optional passive and local tuning kept (Wave 50) |
-| Immobilize | [Immobilize.java](../src/main/java/com/projectsevenhavens/chiblocking/combo/Immobilize.java) | `immobilize` (chi/combo) | Exact catalog ID; behavior review pending |
+| Immobilize | [Immobilize.java](../src/main/java/com/projectsevenhavens/chiblocking/combo/Immobilize.java) | `immobilize` (chi/combo) | Source-adapted single pin ownership and release-based recovery (Wave 67); full Chi contact parity pending |
 | Infest | [Infest.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/combo/Infest.java) | `infest` (darkspirit/combo) | Exact catalog ID; behavior review pending |
 | Intoxicate | [Intoxicate.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/Intoxicate.java) | `intoxicate` (darkspirit/active) | Exact catalog ID; behavior review pending |
 | JetBlast | [JetBlast.java](../src/main/java/com/projectsevenhavens/firebending/combo/JetBlast.java) | `jetblast` (fire/combo) | Exact catalog ID; behavior review pending |
@@ -591,3 +591,9 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - [object Object]
 - Require loaded, in-height dry clearance over solid non-container support, and stop on caster world change.
 - Keeps Bukkit passability and collision checks, older PSH combo migration, tuning, formation curve/steering/range, damage and fire timing, protections/defenses, start/recovery behavior. Engine-specific collision, disguise support and native actor exclusivity not ported. No tests/builds/releases/server or remote writes.
+
+### Wave 67: Immobilize hold lifecycle
+
+- [object Object]
+- Apply chi blocking after taking the restraint, keep the target tied to the original cast, and start cooldown on release.
+- Retains existing PSH combo steps/selection, range, clamp/units, FootRestraint motion, ChiPassive timer/ownership, stamina activation path and PvP/region policy. Does not port maintained disguise/ChiContact geometry, NPC control-resistance registry, or shared hold limits; no changes to Paralyze or QuickStrike. No tests/builds/releases/server or remote writes.
