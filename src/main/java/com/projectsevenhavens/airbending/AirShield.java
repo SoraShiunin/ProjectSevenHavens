@@ -195,6 +195,15 @@ public class AirShield extends AirAbility {
 		this.rotateShield();
 	}
 
+    private boolean allowsRepulsion(final Location start, final Vector impulse) {
+        if (!loadedAt(start) || !Double.isFinite(impulse.lengthSquared())
+                || RegionProtection.isRegionProtected(player, start, getName())) return false;
+        // Match the packet cap that trySetVelocity applies before accepting an impulse.
+        final Location end = start.clone().add(Math.clamp(impulse.getX(), -4, 4),
+                Math.clamp(impulse.getY(), -4, 4), Math.clamp(impulse.getZ(), -4, 4));
+        return loadedAt(end) && !RegionProtection.isRegionProtected(player, end, getName());
+    }
+
 	private void rotateShield() {
 		final Location origin = this.player.getLocation();
 		int considered = 0;
@@ -210,16 +219,15 @@ public class AirShield extends AirAbility {
                 if (projectile.getShooter() == player) continue;
                 if (projectile.getShooter() instanceof Player shooter && !AirWallImpact.allowed(this, shooter)) continue;
             }
-            if (RegionProtection.isRegionProtected(this.player, entity.getLocation(), "AirShield")) {
-				continue;
-			}
-			if (origin.distanceSquared(entity.getLocation()) > 4) {
+            final Location contact = entity.getLocation();
+            if (!loadedAt(contact) || !entity.isValid() || entity.isDead()) continue;
+			if (origin.distanceSquared(contact) > 4) {
 				double x, z, vx, vz, mag;
 				double angle = 50;
 				angle = Math.toRadians(angle);
 
-				x = entity.getLocation().getX() - origin.getX();
-				z = entity.getLocation().getZ() - origin.getZ();
+				x = contact.getX() - origin.getX();
+				z = contact.getZ() - origin.getZ();
 
 				mag = Math.hypot(x, z);
 				if (mag < 1e-8) continue;
@@ -239,8 +247,14 @@ public class AirShield extends AirAbility {
 				}
 
 				velocity.multiply(Math.clamp(this.pushFactor, 0, 4));
-				GeneralMethods.setVelocity(this, entity, velocity);
-				entity.setFallDistance(0);
+				if (allowsRepulsion(contact, velocity) && GeneralMethods.trySetVelocity(this, entity, velocity,
+                        (affected, actual) -> affected == entity && affected.isValid() && !affected.isDead()
+                                && affected.getWorld() == castWorld && isCollidable()
+                                && player.getLocation().distanceSquared(origin) < .000001
+                                && affected.getLocation().distanceSquared(contact) < .000001
+                                && allowsRepulsion(affected.getLocation(), actual))) {
+                    entity.setFallDistance(0);
+                }
 			}
 		}
 
