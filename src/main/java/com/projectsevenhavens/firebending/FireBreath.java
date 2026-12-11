@@ -42,6 +42,7 @@ public final class FireBreath extends FireAbility {
     private final long durationTicks;
     private final long meltInterval;
     private final long cooldown;
+    private final World castWorld;
     private Location location;
 
     public FireBreath(final Player player) {
@@ -52,8 +53,9 @@ public final class FireBreath extends FireAbility {
         this.durationTicks = Math.clamp(getConfig().getLong(CONFIG + "DurationTicks", 40), 1, 1200);
         this.meltInterval = Math.clamp(getConfig().getLong(CONFIG + "MeltIntervalTicks", 3), 1, 100);
         this.cooldown = Math.max(0, getConfig().getLong(CONFIG + "Cooldown", 3000));
+        this.castWorld = player == null ? null : player.getWorld();
         if (player == null || this.bPlayer == null || !this.bPlayer.canBend(this)
-                || RegionProtection.isRegionProtected(this, player.getEyeLocation())
+                || !this.loaded(player.getEyeLocation()) || RegionProtection.isRegionProtected(this, player.getEyeLocation())
                 || CoreAbility.hasAbility(player, FireBreath.class)) {
             return;
         }
@@ -70,7 +72,7 @@ public final class FireBreath extends FireAbility {
         final long tick = CoreAbility.getCurrentTick();
         final long age = tick - this.getStartTick();
         if (!this.player.isSneaking() || !this.player.isOnline() || this.player.isDead()
-                || !this.bPlayer.canBendIgnoreCooldowns(this) || !this.bPlayer.canCurrentlyBendWithWeapons()
+                || this.player.getWorld() != this.castWorld || !this.bPlayer.canBendIgnoreCooldowns(this) || !this.bPlayer.canCurrentlyBendWithWeapons()
                 || age > this.durationTicks) {
             this.remove();
             return;
@@ -78,7 +80,7 @@ public final class FireBreath extends FireAbility {
 
         final Location origin = this.player.getEyeLocation();
         this.location = origin;
-        if (RegionProtection.isRegionProtected(this, origin)) {
+        if (!this.loaded(origin) || RegionProtection.isRegionProtected(this, origin)) {
             this.remove();
             return;
         }
@@ -94,8 +96,8 @@ public final class FireBreath extends FireAbility {
         Location previous = origin;
         for (double distance = STEP; distance < this.range; distance += STEP) {
             final Location point = origin.clone().add(direction.clone().multiply(distance));
-            if (RegionProtection.isRegionProtected(this, point)
-                    || AirShield.blocksAttack(this, point) || FireShield.isWithinShield(point, this.player)) {
+            if (!this.loadedAlong(previous, point) || RegionProtection.isRegionProtected(this, point)
+                    || AirShield.blocksAttack(this, previous, point) || FireShield.isWithinShield(point, this.player)) {
                 break;
             }
 
@@ -129,7 +131,7 @@ public final class FireBreath extends FireAbility {
                     continue;
                 }
                 final Location center = target.getBoundingBox().getCenter().toLocation(world);
-                if (center.distanceSquared(point) >= reach * reach
+                if (center.distanceSquared(point) >= reach * reach || !this.loadedAlong(point, center)
                         || RegionProtection.isRegionProtected(this, target.getLocation())
                         || RegionProtection.isRegionProtected(this, center)
                         || target instanceof Player targetPlayer && (!world.getPVP() || targetPlayer.getGameMode() == GameMode.CREATIVE || targetPlayer.getGameMode() == GameMode.SPECTATOR)
@@ -144,6 +146,7 @@ public final class FireBreath extends FireAbility {
                 final double health = target.getHealth();
                 final double absorption = target.getAbsorptionAmount();
                 DamageHandler.damageEntity(target, contactDamage, this);
+                if (this.isRemoved()) return;
                 if (target.getHealth() >= health && target.getAbsorptionAmount() >= absorption) {
                     continue;
                 }
@@ -154,6 +157,28 @@ public final class FireBreath extends FireAbility {
                 }
             }
         }
+    }
+
+    private boolean loaded(final Location at) {
+        final World world = at.getWorld();
+        return world != null && world == this.castWorld && at.getBlockY() >= world.getMinHeight()
+                && at.getBlockY() < world.getMaxHeight()
+                && world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4);
+    }
+
+    private boolean loadedAlong(final Location from, final Location to) {
+        if (!this.loaded(from) || !this.loaded(to)) return false;
+        final double edge = .1;
+        if (Math.min(from.getY(), to.getY()) - edge < this.castWorld.getMinHeight()
+                || Math.max(from.getY(), to.getY()) + edge >= this.castWorld.getMaxHeight()) return false;
+        final int minX = Location.locToBlock(Math.min(from.getX(), to.getX()) - edge) >> 4;
+        final int maxX = Location.locToBlock(Math.max(from.getX(), to.getX()) + edge) >> 4;
+        final int minZ = Location.locToBlock(Math.min(from.getZ(), to.getZ()) - edge) >> 4;
+        final int maxZ = Location.locToBlock(Math.max(from.getZ(), to.getZ()) + edge) >> 4;
+        for (int x = minX; x <= maxX; x++) {
+            for (int z = minZ; z <= maxZ; z++) if (!this.castWorld.isChunkLoaded(x, z)) return false;
+        }
+        return true;
     }
 
     private boolean meltPhaseIce(final Block cell) {
