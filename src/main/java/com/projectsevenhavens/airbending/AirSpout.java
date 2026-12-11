@@ -7,7 +7,9 @@ import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.data.Waterlogged;
+import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
+import org.bukkit.util.Vector;
 
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.AirAbility;
@@ -178,13 +180,6 @@ public class AirSpout extends AirAbility {
 			return;
 		}
 
-		this.player.setFallDistance(0);
-		if (!this.bPlayer.isAvatarState()) //Enforce this only when they aren't in the avatarstate
-			this.player.setSprinting(false);
-		if (++hoverTicks % 12 == 0 && getConfig().getBoolean("Properties.Air.PlaySound")) {
-			player.getWorld().playSound(player.getLocation(), org.bukkit.Sound.ENTITY_BREEZE_IDLE_AIR, .5f, 1f);
-		}
-
 		final double dy = this.player.getLocation().getY() - support.getY();
 		if (controlledHover) {
 			if (!moveColumn(support)) {
@@ -196,6 +191,13 @@ public class AirSpout extends AirAbility {
 		} else {
 			this.allowFlight();
 		}
+		this.player.setFallDistance(0);
+		if (!this.bPlayer.isAvatarState()) //Enforce this only when they aren't in the avatarstate
+			this.player.setSprinting(false);
+		if (++hoverTicks % 12 == 0 && getConfig().getBoolean("Properties.Air.PlaySound")) {
+			player.getWorld().playSound(player.getLocation(), org.bukkit.Sound.ENTITY_BREEZE_IDLE_AIR, .5f, 1f);
+		}
+
 		this.rotateAirColumn(support);
 	}
 
@@ -223,15 +225,37 @@ public class AirSpout extends AirAbility {
 		double forward = (input.isForward() ? 1 : 0) - (input.isBackward() ? 1 : 0);
 		double left = (input.isLeft() ? 1 : 0) - (input.isRight() ? 1 : 0);
 		double yaw = Math.toRadians(feet.getYaw());
-		org.bukkit.util.Vector motion = new org.bukkit.util.Vector(
+		Vector motion = new Vector(
 				left * Math.cos(yaw) - forward * Math.sin(yaw), 0,
 				forward * Math.cos(yaw) + left * Math.sin(yaw));
 		if (motion.lengthSquared() > 0) motion.normalize().multiply(.2);
 		motion.setY(Math.clamp((targetY - feet.getY()) * .5, -.4, .4));
-		if (RegionProtection.isRegionProtected(this, feet.clone().add(motion))) return false;
-		if (!AirMovementRoute.clear(this, player.getEyeLocation(), motion, .3)) return false;
-        GeneralMethods.setVelocity(this, player, motion);
-		return true;
+		return allowsColumnMotion(player, motion)
+				&& GeneralMethods.trySetVelocity(this, player, motion, this::allowsColumnMotion);
+	}
+
+	private boolean allowsColumnMotion(final Entity affected, final Vector motion) {
+		final double distance = motion.length();
+		if (affected != player || !controlledHover || isRemoved() || !player.isOnline() || player.isDead()
+				|| player.getWorld() != castWorld || !Double.isFinite(distance)
+				|| !getName().equalsIgnoreCase(bPlayer.getAbilities().get(preparedSlot))
+				|| !bPlayer.canBendIgnoreBindsCooldowns(this) || !bPlayer.canBind(this)) return false;
+		final Location feet = player.getLocation();
+		final Location eye = player.getEyeLocation();
+		if (!motionPointAllowed(eye) || waterLike(eye.getBlock()) || GeneralMethods.isSolid(eye.getBlock())) return false;
+		final int steps = Math.max(1, (int) Math.ceil(distance / .2));
+		for (int step = 0; step <= steps; step++) {
+			if (!motionPointAllowed(feet.clone().add(motion.clone().multiply(step / (double) steps)))) return false;
+		}
+		return AirMovementRoute.clear(this, eye, motion, .3);
+	}
+
+	private boolean motionPointAllowed(final Location at) {
+		final World world = at.getWorld();
+		return world != null && world == castWorld
+				&& at.getBlockY() >= world.getMinHeight() && at.getBlockY() < world.getMaxHeight()
+				&& world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4)
+				&& !RegionProtection.isRegionProtected(this, at);
 	}
 
 	private void rotateAirColumn(final Block block) {
