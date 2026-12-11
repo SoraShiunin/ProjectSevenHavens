@@ -1010,3 +1010,8 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 
 - Maintained AvatarWilds NeoForge working files at base 464ddf68: SpiritWaterConversion.java, `apply` fallback, lines 258–280, SHA-256 dc5c374ccf22c09524039dbead616403c04f943cf30dc394c0d4352b7588e674. It requires positive, accepted direct damage before Corrupt's fallback slowness or success particles.
 - Existing PSH Corrupt now uses the established confirmed-hit pipeline and applies fallback slowness only to a surviving target. Keep the existing payment, recovery, conversion, protection and Purify buff behavior; no new moves, build, test, or deployment.
+
+### Wave 155: Water conversion transformation gate
+
+- Maintained AvatarWilds NeoForge working files at base 464ddf68: SpiritWaterConversion.java `apply`, SHA-256 dc5c374ccf22c09524039dbead616403c04f943cf30dc394c0d4352b7588e674; SpiritWaterTransforms.java, player and ordinary mob permission and callback gates, SHA-256 e844b6ac9d277b4e548751082e48a8665baa6ce5264dd75ea555868494db6e57.
+- Existing PSH Corrupt/Purify now use the same configured maximum-health ratio and hostile-target gate for both player polarity mutation and mob replacement. Check gesture, eligibility, health and hostility again after the Bukkit spawn callback before removing the original. Purify's ordinary beneficial fallback still permits eligible non-hostile targets. Distinct NeoForge fake-player, profile revision, modeled spirit, and named mob-spawn policy remain platform-specific; no new feature, build, test, or deployment.

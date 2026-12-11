@@ -66,7 +66,7 @@ abstract class SpiritConversion extends WaterAbility {
         configure(Math.clamp(config.getDouble(path + "Range", 10), 1, 32), duration, config.getLong(path + "Cooldown", 2000));
         charge = Math.clamp(config.getLong(path + "Charge", duration / 2), 1, duration);
         setElement = config.getBoolean(path + "SetElement", true);
-        maximumHealthRatio = Math.clamp(config.getDouble(path + "MaximumHealthRatio", 1), .01, 1);
+        maximumHealthRatio = Math.clamp(config.getDouble(path + "MaximumHealthRatio", 1), 0, 1);
         effectDuration = Math.clamp(config.getInt(path + "PotionDuration", 200), 1, 12000);
         effectLevel = Math.clamp(config.getInt(path + "PotionLevel", 1), 0, 10);
         playerEffectDuration = Math.clamp(config.getInt(path + "PlayerPotionDuration", 300), 1, 12000);
@@ -159,10 +159,14 @@ abstract class SpiritConversion extends WaterAbility {
         at.getWorld().spawnParticle(light ? Particle.FIREWORK : Particle.WITCH, at, 3, .5, .5, .5, 0);
     }
 
+    private boolean canTransformTarget() {
+        if (!ownsGesture() || !eligible(target) || !Methods.canTargetOpponent(player, target, this)) return false;
+        var health = target.getAttribute(Attribute.MAX_HEALTH);
+        return health != null && target.getHealth() <= health.getValue() * maximumHealthRatio;
+    }
+
     private boolean convertPlayer(Player recipient) {
-        var health = recipient.getAttribute(Attribute.MAX_HEALTH);
-        if (!Methods.canTargetOpponent(player, recipient, this) || health == null
-                || recipient.getHealth() > health.getValue() * maximumHealthRatio) return false;
+        if (!canTransformTarget()) return false;
         BendingPlayer bending = BendingPlayer.getBendingPlayer(recipient);
         var previous = light ? SpiritElement.DARK : SpiritElement.LIGHT;
         var next = light ? SpiritElement.LIGHT : SpiritElement.DARK;
@@ -176,9 +180,9 @@ abstract class SpiritConversion extends WaterAbility {
     }
 
     private boolean convertMob() {
-        if (!canReplaceMob()) return false;
+        if (!canTransformTarget() || !canReplaceMob()) return false;
         Entity replacement = target.getWorld().spawnEntity(target.getLocation(), replacementType());
-        if (!(replacement instanceof LivingEntity next) || !next.isValid() || next.isDead() || !canReplaceMob() || !eligible(target)) {
+        if (!(replacement instanceof LivingEntity next) || !next.isValid() || next.isDead() || !canTransformTarget() || !canReplaceMob()) {
             replacement.remove();
             return false;
         }
