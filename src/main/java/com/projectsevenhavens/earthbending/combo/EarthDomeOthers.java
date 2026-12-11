@@ -5,10 +5,14 @@ import com.projectsevenhavens.ability.util.ComboManager;
 import com.projectsevenhavens.ability.util.ComboUtil;
 import com.projectsevenhavens.configuration.ConfigManager;
 import com.projectsevenhavens.region.RegionProtection;
+import com.projectsevenhavens.util.TempBlock;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Particle;
 import org.bukkit.block.Block;
+import org.bukkit.block.TileState;
+import org.bukkit.block.data.BlockData;
+import org.bukkit.block.data.Waterlogged;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
@@ -39,13 +43,8 @@ public class EarthDomeOthers extends EarthAbility implements ComboAbility {
 		this.loc = player.getLocation().clone();
 
 		final Location source = this.loc.clone().subtract(0, 1, 0);
-		if (!source.getWorld().getWorldBorder().isInside(source) || RegionProtection.isRegionProtected(player, this.loc)
-				|| source.getBlockY() < source.getWorld().getMinHeight() || source.getBlockY() >= source.getWorld().getMaxHeight()
-				|| !source.getWorld().isChunkLoaded(source.getBlockX() >> 4, source.getBlockZ() >> 4)
-				|| source.getBlock().isLiquid() || !isEarthbendable(source.getBlock())
-				|| GeneralMethods.isRegionProtectedFromBuild(this, source)) {
-			return;
-		}
+		final BlockData expected = openingState(source);
+		if (expected == null) return;
 
 		this.range = 0;
 		this.direction = this.loc.getDirection().setY(0);
@@ -54,11 +53,31 @@ public class EarthDomeOthers extends EarthAbility implements ComboAbility {
 		this.direction.normalize();
 		this.start(false);
 		if (!isStarted() || isRemoved()) return;
-		if (!com.projectsevenhavens.ability.util.Stamina.spendCombo(player, "EarthDomeOthers")) {
+		if (bPlayer.isOnCooldown("EarthDome") || !bPlayer.canBendIgnoreBinds(this)
+				|| !expected.equals(openingState(source))
+				|| !com.projectsevenhavens.ability.util.Stamina.spendCombo(player, "EarthDomeOthers")) {
 			remove(false);
 			return;
 		}
 		bPlayer.addCooldown("EarthDome", getConfig().getLong("Abilities.Earth.EarthDome.Cooldown"));
+	}
+
+	private BlockData openingState(final Location source) {
+		final var world = source.getWorld();
+		final Location feet = player.getLocation();
+		if (!player.isOnline() || player.isDead() || world == null || feet.getWorld() != world
+				|| feet.getBlockX() != source.getBlockX() || feet.getBlockY() - 1 != source.getBlockY()
+				|| feet.getBlockZ() != source.getBlockZ() || !world.getWorldBorder().isInside(source)
+				|| source.getBlockY() < world.getMinHeight() || source.getBlockY() >= world.getMaxHeight()
+				|| !world.isChunkLoaded(source.getBlockX() >> 4, source.getBlockZ() >> 4)
+				|| RegionProtection.isRegionProtected(player, feet)
+				|| GeneralMethods.isRegionProtectedFromBuild(this, source)) return null;
+		final Block block = source.getBlock();
+		final BlockData data = block.getBlockData();
+		if (block.isLiquid() || data instanceof Waterlogged wet && wet.isWaterlogged()
+				|| block.getState() instanceof TileState || !isEarthbendable(block)) return null;
+		final TempBlock layer = TempBlock.get(block);
+		return layer == null || layer.isExposed() ? data : null;
 	}
 
 	@Override
