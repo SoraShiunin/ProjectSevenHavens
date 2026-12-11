@@ -1024,3 +1024,8 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 ### Wave 157: Corrupt and Purify command help
 
 - Refresh stock descriptions and inputs for the verified held lock, conditional player polarity/mob transformation, and normal fallback effects. Migrate only exact old stock values; preserve administrator customization. Mark both reviewed with explicit platform differences, not full parity. No build, test, or deployment.
+
+### Wave 158: Existing Spirit tether recipient contact
+
+- Maintained AvatarWilds NeoForge working files at base 464ddf68: SpiritTethers.java lines 245–299 and 348–377, SHA-256 987c63d492b555c52efc98955347fc6f22a359b405736fb38f58f1414359d41e. Existing linked recipients must remain visible to the caster and have a loaded, permitted contact point.
+- Existing PSH tether recipient checks now reject another world, unloaded or protected body contact, and hidden ordinary players throughout acquisition and ongoing links. Preserve existing local NPC handling, harmful/health-sharing rules and special permissions. This does not port modeled hitboxes, new variants or unrelated NPC behavior. No build, test, or deployment.

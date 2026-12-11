@@ -159,9 +159,19 @@ public abstract class TetherAbility extends SpiritAbility {
         result.remove(source);
         return result;
     }
+    private static boolean loadedContact(Location at) {
+        World world = at.getWorld();
+        return world != null && at.getBlockY() >= world.getMinHeight() && at.getBlockY() < world.getMaxHeight()
+                && world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4);
+    }
+
     private boolean eligible(LivingEntity entity) {
+        if (entity.getWorld() != player.getWorld()) return false;
+        Location contact = entity.getBoundingBox().getCenter().toLocation(entity.getWorld());
         return !entity.equals(player) && entity.isValid() && !entity.isDead() && !(entity instanceof ArmorStand)
-                && !(entity instanceof Player other && ((!other.isOnline() && !other.hasMetadata("NPC")) || other.getGameMode() == GameMode.SPECTATOR))
+                && loadedContact(contact) && !GeneralMethods.isRegionProtectedFromBuild(this, contact)
+                && !(entity instanceof Player other && (other.getGameMode() == GameMode.SPECTATOR
+                    || !other.hasMetadata("NPC") && (!other.isOnline() || !player.canSee(other))))
                 && !((hasHarmfulEffects() || sharesHealth()) && entity instanceof Player other
                     && (other.getGameMode() == GameMode.CREATIVE || com.projectsevenhavens.command.Commands.invincible.contains(other.getName())))
                 && (!(entity instanceof Player) || !(hasHarmfulEffects() || sharesHealth()) || entity.getWorld().getPVP())
