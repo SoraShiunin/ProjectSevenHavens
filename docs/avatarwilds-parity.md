@@ -228,6 +228,12 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - Source: SafirosPC maintained AvatarWilds NeoForge working files at base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; src/main/java/com/avatarwilds/water/WaterArms.java:120–138,631–638,861–893,1013–1025,1146–1162 SHA-256 8595fb60fd37b1962604c3152b9b200cc3c7353f13eb063c29014da9c5ad5457; exact WaterArms Freeze mode catalog row 327 SHA-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c.
 - No builds, tests, release or server changes.
 
+## Wave 38: Paralyze held restraint and recovery
+
+- **Paralyze:** an acquired restraint revalidates the caster, exact target and cast world on every tick; invalid or expired holds release their own restraint. Recovery starts once when an acquired hold ends, not when it starts. A failed acquisition or canceled startup has no recovery. Existing melee attribution, configured hold duration, gravity and overlapping restraint behavior are preserved.
+- Source: SafirosPC maintained AvatarWilds NeoForge working files at base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; src/main/java/com/avatarwilds/bending/ChiMelee.java:288–333 SHA-256 37c132906cd27b4ea84bf7ed085ae44aa5f6858b54466ec83a9f0ae82bd41072; FootRestraints.java:10,16–39,41–50,62–65 SHA-256 7d59acfe5e0cd4c05e9cee53bdbc2a4b78f01ec2d72c239816427ad5a846460; exact `paralyze` catalog row 234 SHA-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c.
+- No builds, tests, release or server changes.
+
 ## Pending order
 
 1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.
@@ -358,7 +364,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | Overtake | [Overtake.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/combo/Overtake.java) | `overtake` (darkspirit/combo) | Exact catalog ID; behavior review pending |
 | Paint | [Paint.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/Paint.java), [PaintChangeColor.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/PaintChangeColor.java) | `paint` (spirit/active) | Exact catalog ID; behavior review pending |
 | Pandemonium | [Pandemonium.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/combo/Pandemonium.java) | `pandemonium` (darkspirit/combo) | Exact catalog ID; behavior review pending |
-| Paralyze | [Paralyze.java](../src/main/java/com/projectsevenhavens/chiblocking/Paralyze.java) | `paralyze` (chi/active) | Exact catalog ID; behavior review pending |
+| Paralyze | [Paralyze.java](../src/main/java/com/projectsevenhavens/chiblocking/Paralyze.java) | `paralyze` (chi/active) | Adapted held target and caster revalidation and release-time recovery; existing damage and restraint retained (Wave 38) |
 | Phase | [Phase.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/combo/Phase.java) | `phase` (spirit/combo) | Exact catalog ID; behavior review pending |
 | PhaseChange | [PhaseChange.java](../src/main/java/com/projectsevenhavens/waterbending/ice/PhaseChange.java) | `phasechange` (ice/active) | Adapted Melt release, terrain credit and cooldown; Freeze and other local behavior retained (Wave 35) |
 | PlantRegrowth | [PlantRegrowth.java](../src/main/java/com/projectsevenhavens/waterbending/plant/PlantRegrowth.java) | — | Resolve alias, technical entry or PSH-only behavior |

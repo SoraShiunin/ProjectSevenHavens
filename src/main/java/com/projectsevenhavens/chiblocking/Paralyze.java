@@ -2,11 +2,13 @@ package com.projectsevenhavens.chiblocking;
 
 import org.bukkit.Location;
 import org.bukkit.Sound;
+import org.bukkit.World;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 
 import com.projectsevenhavens.ability.ChiAbility;
+import com.projectsevenhavens.ability.util.CastTiming;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.chiblocking.passive.ChiPassive;
 import com.projectsevenhavens.util.FootRestraint;
@@ -20,6 +22,10 @@ public class Paralyze extends ChiAbility {
 	private Entity target;
 	private FootRestraint hold;
 	private long heldAt;
+	private long holdTicks;
+	private World castWorld;
+	private Entity heldTarget;
+	private boolean closing;
 
 	public Paralyze(final Player sourceplayer, final Entity targetentity) {
 		super(sourceplayer);
@@ -33,35 +39,52 @@ public class Paralyze extends ChiAbility {
 		}
 		this.cooldown = getConfig().getLong("Abilities.Chi.Paralyze.Cooldown");
 		this.duration = getConfig().getLong("Abilities.Chi.Paralyze.Duration");
+		this.castWorld = this.player.getWorld();
 		this.start();
 	}
 
 	@Override
 	public void progress() {
-		if (!player.isOnline() || player.isDead() || !canAffectTarget(target) || !canRestrain()
-				|| target.getLocation().distanceSquared(player.getLocation()) > 128 * 128) {
-			remove();
+		if (!this.canMaintain()) {
+			this.remove();
 			return;
 		}
-		long holdTicks = Math.clamp(duration / 50, 1, 600);
-		if (hold == null) {
-			if (!bPlayer.canBendIgnoreBinds(this)) {
-				remove();
-				return;
-			}
-			Runnable releaseChi = target instanceof Player victim ? ChiPassive.blockChiFor(victim, holdTicks * 50) : () -> {};
-			hold = FootRestraint.apply((LivingEntity) target, releaseChi);
-			if (hold == null) {
+
+		if (this.hold == null) {
+			final LivingEntity victim = (LivingEntity) this.target;
+			final long ticks = Math.clamp(CastTiming.ticksFromMillis(this.duration), 1, 600);
+			final Runnable releaseChi = victim instanceof Player targetPlayer ? ChiPassive.blockChiFor(targetPlayer, ticks * 50) : () -> {};
+			if (this.isRemoved() || this.target != victim || !this.canMaintain()) {
 				releaseChi.run();
-				remove();
+				this.remove();
 				return;
 			}
-			heldAt = getRunningTicks();
-			bPlayer.addCooldown(this);
-			if (!(target instanceof Player)) target.getWorld().playSound(target.getLocation(), Sound.ENTITY_ENDER_DRAGON_HURT, 2, 0);
-		} else if (getRunningTicks() - heldAt >= holdTicks || !hold.progress()) {
-			remove();
+			final FootRestraint acquired = FootRestraint.apply(victim, releaseChi);
+			if (acquired == null) {
+				releaseChi.run();
+				this.remove();
+				return;
+			}
+			if (this.isRemoved() || this.target != victim || !this.canMaintain()) {
+				acquired.close();
+				this.remove();
+				return;
+			}
+			this.hold = acquired;
+			this.heldTarget = victim;
+			this.holdTicks = ticks;
+			this.heldAt = this.getRunningTicks();
+			if (!(victim instanceof Player)) victim.getWorld().playSound(victim.getLocation(), Sound.ENTITY_ENDER_DRAGON_HURT, 2, 0);
+		} else if (this.getRunningTicks() - this.heldAt >= this.holdTicks || !this.hold.progress()) {
+			this.remove();
 		}
+	}
+
+	private boolean canMaintain() {
+		return !this.closing && this.player.isOnline() && !this.player.isDead() && this.player.getWorld() == this.castWorld
+				&& (this.hold == null || this.target == this.heldTarget)
+				&& this.bPlayer.canBendIgnoreBindsCooldowns(this) && this.canAffectTarget(this.target) && this.canRestrain()
+				&& this.target.getLocation().distanceSquared(this.player.getLocation()) <= 128 * 128;
 	}
 
 	private boolean canRestrain() {
@@ -70,8 +93,21 @@ public class Paralyze extends ChiAbility {
 
 	@Override
 	public void remove() {
-		if (hold != null) hold.close();
-		super.remove();
+		if (this.closing || this.isRemoved()) return;
+		this.closing = true;
+		final FootRestraint released = this.hold;
+		this.hold = null;
+		this.heldTarget = null;
+		try {
+			try {
+				if (released != null) released.close();
+			} finally {
+				super.remove();
+				if (released != null) this.bPlayer.addCooldown(this);
+			}
+		} finally {
+			this.closing = false;
+		}
 	}
 
 	@Override
