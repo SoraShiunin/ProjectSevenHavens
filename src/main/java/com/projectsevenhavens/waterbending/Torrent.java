@@ -315,8 +315,10 @@ public class Torrent extends WaterAbility {
 					loc.subtract(dx, dy, dz);
 				}
 				if (this.angle < 220) {
-					this.angle += 20;
-				} else {
+					this.angle = Math.min(220, this.angle + 20);
+				}
+				// The same update that fills the ring makes its punch/release actions ready.
+				if (this.angle >= 220) {
 					this.forming = false;
 					this.formed = true;
 				}
