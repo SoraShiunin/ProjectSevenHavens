@@ -224,6 +224,14 @@ public class FlightMultiAbility extends FlightAbility implements MultiAbility {
 			player.setAllowFlight(true);
 			player.setFlying(true);
 			player.setFlySpeed(levitateSpeed);
+			if (oldMode != FlightMode.LEVITATE) {
+				final Location start = player.getLocation();
+				// Stop inherited Soar/Glide momentum once; don't overwrite controlled flight each tick.
+				GeneralMethods.trySetVelocity(this, player, new Vector(),
+						(affected, actual) -> actual.lengthSquared() == 0
+								&& acceptsSteering(affected, actual, start, FlightMode.LEVITATE));
+				if (isRemoved()) return;
+			}
 		} else {
 			player.setGliding(true);
 			player.setFlying(false);
