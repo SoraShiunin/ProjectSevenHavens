@@ -114,6 +114,12 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - Charge and active durations are counted in game ticks using the existing millisecond config keys. The launch rechecks the owner and age at the actual punch rather than using a stale per-tick charged flag. Canceled preparation still uses no activation cost; configured charge/duration, protections, names, rates and clash behavior remain. The existing public direct programmatic constructors remain separate from player-origin slot ownership. The maintained reference's foreign-input reservation and 200-tick default preparation limit are not part of this wave.
 - Source: maintained AvatarWilds `SpiritBeams.java:56–69, 110–132, 155–177` (SHA-256 `96c2dd36debaaa3e1abf858a53c51ab5ceb19cbbdb31dbde1dbb66667c490e5d`) and `BoundAbility.java:164–165`, plus `lightbeam` and `darkbeam` catalog entries. No build, player test, release, or server change.
 
+## Wave 19: WaterSpout ring terrain ownership
+
+- **WaterSpoutWave ring ownership:** the formed and shrinking ring now updates only the changed cells each tick. Overlapping cells remain in place while they still expose the wave's own matching TempBlock; protected, unloaded, replaced or no-longer-selected cells are no longer retained. Cleanup releases the wave's exact tracked TempBlock rather than reverting by coordinate or restoring an already detached layer. Ring water lasts for its frame membership; the moving trail keeps its existing configured expiry.
+- Scope is limited to the PSH WaterSpout ring's owned cells. Wave-first click priority, gathering, existing IceWave and its trail/enclosures, finite-source tuning, stamina and recovery are unchanged. Cross-ability terrain lease reuse and the remaining gesture/recovery differences were not ported.
+- Source: maintained AvatarWilds `WaterSpout.java:396–415, 494–516, 550–587` (SHA-256 `accfeed354711695af47f7499091069c1aaef16e47a6e5644cbe1dc25ac0359d`), particularly the two-phase applyFrame cell retention and release semantics. No build, player test, release, or server change.
+
 ## Pending order
 
 1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.

@@ -1,7 +1,7 @@
 package com.projectsevenhavens.waterbending;
 
 import java.util.ArrayList;
-import java.util.Enumeration;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
@@ -379,7 +379,7 @@ public class WaterSpoutWave extends WaterAbility {
 
 	public void drawCircle(final double theta, final double increment) {
 		final double rotateSpeed = 45;
-		this.revertBlocks();
+		final var nextFrame = new LinkedHashSet<Block>();
 		this.direction = GeneralMethods.rotateXZ(this.direction, rotateSpeed);
 		for (double i = 0; i < theta; i += increment) {
 			final Vector dir = GeneralMethods.rotateXZ(this.direction, i - theta / 2).normalize().multiply(this.radius);
@@ -388,10 +388,28 @@ public class WaterSpoutWave extends WaterAbility {
 			if (!loaded(ringPoint)) continue;
 			final Block block = ringPoint.getBlock();
 			this.location = block.getLocation();
-			if (ElementalAbility.isAir(block.getType()) && !GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())) {
-				this.createBlock(block, Material.WATER);
+			if (GeneralMethods.isRegionProtectedFromBuild(this, this.location)) continue;
+			final TempBlock retained = affectedBlocks.get(block);
+			if (retained != null ? exposedRingWater(block, retained)
+					: ElementalAbility.isAir(block.getType()) && !TempBlock.isTempBlock(block)) {
+				nextFrame.add(block);
 			}
 		}
+
+		// Expire the difference only. A cell shared with the last frame never has to become air again.
+		for (final var entry : affectedBlocks.entrySet()) {
+			if (!nextFrame.contains(entry.getKey())) releaseBlock(entry.getKey(), entry.getValue());
+		}
+		for (final Block block : nextFrame) {
+			// Ring water is owned by the current frame. The moving trail still uses its configured expiry.
+			if (loaded(block.getLocation()) && ElementalAbility.isAir(block.getType())) createOwnedBlock(block, Material.WATER, 0);
+		}
+	}
+
+	private boolean exposedRingWater(Block block, TempBlock lease) {
+		return !lease.isReverted() && TempBlock.get(block) == lease
+				&& lease.getBlockData().getMaterial() == Material.WATER
+				&& block.getBlockData().equals(lease.getBlockData());
 	}
 
 	@Override
@@ -427,21 +445,27 @@ public class WaterSpoutWave extends WaterAbility {
 	}
 
 	public void createBlock(final Block block, final Material mat) {
+		createOwnedBlock(block, mat, this.trailRevertTime);
+	}
+
+	private void createOwnedBlock(final Block block, final Material mat, final long lifetime) {
 		if (!loaded(block.getLocation()) || affectedBlocks.size() >= 128 || affectedBlocks.containsKey(block) || TempBlock.isTempBlock(block)
 				|| !block.isPassable() || block.getState() instanceof org.bukkit.block.TileState
 				|| RegionProtection.isRegionProtected(this, block.getLocation())) return;
-		TempBlock tb = new TempBlock(block, mat.createBlockData(), this.trailRevertTime);
+		TempBlock tb = new TempBlock(block, mat.createBlockData(), lifetime);
 		tb.setRevertTask(() -> this.affectedBlocks.remove(block, tb));
 		this.affectedBlocks.put(block, tb);
 	}
 
 	public void revertBlocks() {
-		final Enumeration<Block> keys = this.affectedBlocks.keys();
-		while (keys.hasMoreElements()) {
-			final Block block = keys.nextElement();
-			this.affectedBlocks.get(block).revertBlock();
-			this.affectedBlocks.remove(block);
-		}
+		for (final var entry : affectedBlocks.entrySet()) releaseBlock(entry.getKey(), entry.getValue());
+	}
+
+	private void releaseBlock(Block block, TempBlock lease) {
+		if (!affectedBlocks.remove(block, lease)) return;
+		// Do not ever use the coordinate-only revert; it would release other abilities' layers.
+		final var layers = TempBlock.getAll(block);
+		if (!lease.isReverted() && layers != null && layers.contains(lease)) lease.revertBlock();
 	}
 
     private boolean iceTarget(LivingEntity target) {
