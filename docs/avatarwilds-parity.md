@@ -558,8 +558,8 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | WaterBubble | [WaterBubble.java](../src/main/java/com/projectsevenhavens/waterbending/WaterBubble.java) | `waterbubble` (water/active) | Adapted owned slot lifetime and usable air (Wave 9), then live displacement and external-edit recovery (Wave 74); shared overlap/layer journal remains local |
 | WaterManipulation | [WaterManipulation.java](../src/main/java/com/projectsevenhavens/waterbending/WaterManipulation.java) | `watermanipulation` (water/active) | Adapted preparatory slot, expiry and source ownership; launched effects remain local (Wave 26) |
 | WaterSpout | [WaterSpout.java](../src/main/java/com/projectsevenhavens/waterbending/WaterSpout.java), [WaterSpoutWave.java](../src/main/java/com/projectsevenhavens/waterbending/WaterSpoutWave.java) | `waterspout` (water/active) | Wave-first ownership, wave terrain/ring (Waves 2/5/8/19), and locally owned loaded/permitted column support (Wave 62) adapted; accepted wave release and current-look transition adapted (Wave 72); authorized ride impulses and loaded trails adapted (Wave 73); broader shared terrain/NPC gestures remain |
-| Wish | [Wish.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/Wish.java) | `wish` (lightspirit/active) | Exact catalog ID; behavior review pending |
-| Wish2 | [Wish2.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/Wish2.java) | `wish2` (lightspirit/active) | Exact catalog ID; behavior review pending |
+| Wish | [Wish.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/Wish.java) | `wish` (lightspirit/active) | Exact variant; preparation owns original bind; reward keeps original world (Wave 120) |
+| Wish2 | [Wish2.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/Wish2.java) | `wish2` (lightspirit/active) | Exact variant; preparation owns original bind; reward keeps original world (Wave 120) |
 | WishfulThinking | [WishfulThinking.java](../src/main/java/com/projectsevenhavens/spirit/ability/lightspirit/passive/WishfulThinking.java) | `wishfulthinking` (lightspirit/passive) | Exact catalog ID; behavior review pending |
 
 ### Wave 62: WaterSpout column support
@@ -905,3 +905,8 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 
 - Maintained AvatarWilds NeoForge working files at base 464ddf68: SpiritMobility.java lines 57–65, 159–173 and 293–315 SHA-256 15b8e84e5b672f42da673df4c696cecd91c53f4e4ee71151978a0e21873fdd32. Unlike the alternate forms, changing the selected slot ends base Agility; same-name duplicate binds do not let an active cast survive a slot change.
 - Both existing neutral PSH carriers preserve this selected-slot rule and end on actual original bind/world loss. An overlay does not replace the original permanent bind if the selected slot has not changed. Existing activation, separate cooldowns, speed, route checks and effects remain; no new move, build, test, or deployment.
+
+### Wave 120: Wish and Wish2 preparation ownership
+
+- Maintained AvatarWilds NeoForge working files at base 464ddf68: SpiritWishes.java lines 30–65, 83–103, 119–149 SHA-256 1a783c9e4a6cb793168da32028e357af32f314803ac3a825e57f6763fba4a736; BoundAbility.java lines 166–167 SHA-256 4e8ee1d04cfd31cb9b5faa633c93a9a872248f31f8854ca59245fe916f693702. They are distinct enabled routes. Maintained preparation is tied to the original bind, not selected slot, and only the origin world can pay out.
+- Both existing PSH variants cancel before committing on original bind loss or failed existing bend eligibility. Paid and released wishes may outlast ordinary binding edits but end through existing cleanup on world loss. Preserve separate charge thresholds, rewards, absorption, visuals and recovery. No new ability, prepare slot listener, wider NPC mechanisms, build, test, or deployment.

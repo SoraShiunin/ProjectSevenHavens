@@ -3,6 +3,7 @@ package com.projectsevenhavens.spirit.ability.light;
 import org.bukkit.Particle;
 import org.bukkit.Location;
 import org.bukkit.Sound;
+import org.bukkit.World;
 import org.bukkit.attribute.Attribute;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.entity.BlockDisplay;
@@ -14,6 +15,7 @@ import org.bukkit.entity.Player;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.ability.util.MultiAbilityManager;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -34,6 +36,8 @@ public final class Wish2 extends LightAbility {
 	private long waitDuration;
 
 
+    private final int castSlot;
+    private final World castWorld;
     private final List<BlockDisplay> fragments = new ArrayList<>();
     private long releaseTick = -1;
     private Location releaseOrigin;
@@ -46,6 +50,8 @@ public final class Wish2 extends LightAbility {
 
 	public Wish2(Player player) {
 		super(player);
+        castSlot = bPlayer == null ? 0 : bPlayer.getCurrentSlot() + 1;
+        castWorld = player == null ? null : player.getWorld();
 
 		if (bPlayer == null || hasAbility(player, getClass()) || !bPlayer.canBend(this)) {
 			return;
@@ -88,15 +94,22 @@ public final class Wish2 extends LightAbility {
 		return true;
 	}
 
+    private boolean ownsPreparation() {
+        if (bPlayer == null) return false;
+        var saved = MultiAbilityManager.playerAbilities.get(player);
+        var binds = saved != null ? saved : bPlayer.getAbilities();
+        return getName().equalsIgnoreCase(binds.get(castSlot)) && bPlayer.canBendIgnoreBinds(this);
+    }
+
 	@Override
 	public void progress() {
-        if (!player.isOnline() || player.isDead()) {
+        if (!player.isOnline() || player.isDead() || castWorld != player.getWorld()) {
             remove();
             return;
         }
         long age = getRunningTicks();
         if (releaseTick < 0) {
-            if (GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation()) || age > 1200) {
+            if (!ownsPreparation() || GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation()) || age > 1200) {
                 remove();
                 return;
             }
