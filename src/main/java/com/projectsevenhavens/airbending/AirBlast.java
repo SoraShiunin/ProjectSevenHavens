@@ -36,7 +36,7 @@ import com.projectsevenhavens.util.TempBlock;
 public class AirBlast extends AirAbility {
 
 	private static final int MAX_TICKS = 400;
-	private record Selection(Location location, long expires) {}
+	private record Selection(Location location, long expires, int slot) {}
     private static final Map<Player, Selection> ORIGINS = new ConcurrentHashMap<>();
 	public static final Material[] DOORS = Tag.WOODEN_DOORS.getValues().toArray(new Material[0]);
 	public static final Material[] TDOORS = Tag.WOODEN_TRAPDOORS.getValues().toArray(new Material[0]);
@@ -77,7 +77,7 @@ public class AirBlast extends AirAbility {
 		super(player);
 		if (this.bPlayer == null || !this.bPlayer.canBend(this)) {
 			return;
-		} else if (player.getEyeLocation().getBlock().isLiquid()) {
+		} else if (!loaded(player.getEyeLocation()) || player.getEyeLocation().getBlock().isLiquid()) {
 			return;
 		}
 
@@ -106,7 +106,7 @@ public class AirBlast extends AirAbility {
 
 	public AirBlast(final Player player, final Location location, final Vector direction, final double modifiedPushFactor, final AirBurst burst) {
 		super(player);
-		if (location.getBlock().isLiquid()) {
+		if (!loaded(location) || location.getBlock().isLiquid()) {
 			return;
 		}
 		this.source = burst;
@@ -159,14 +159,27 @@ public class AirBlast extends AirAbility {
         Location origin = selection.location();
         BendingPlayer bender = BendingPlayer.getBendingPlayer(player);
         return selection.expires() > System.currentTimeMillis() && bender != null && player.isOnline() && !player.isDead()
-                && origin.getWorld() == player.getWorld() && origin.distanceSquared(player.getEyeLocation()) <= Math.pow(getSelectRange(), 2)
+                && selection.slot() == player.getInventory().getHeldItemSlot() + 1
+                && "AirBlast".equalsIgnoreCase(bender.getAbilities().get(selection.slot()))
+                && loaded(origin) && origin.getWorld() == player.getWorld()
+                && origin.distanceSquared(player.getEyeLocation()) <= Math.pow(Math.clamp(getSelectRange(), .5, 64), 2)
                 && bender.canBendIgnoreCooldowns(getAbility("AirBlast")) && !RegionProtection.isRegionProtected(player, origin, "AirBlast");
     }
 
     static Location aimed(Player player, double range) {
         Location eye = player.getEyeLocation();
         Vector direction = eye.getDirection();
-        double distance = Math.clamp(range, .25, 128);
+        if (!loaded(eye) || !Double.isFinite(range)) return eye;
+        final double maximum = Math.clamp(range, .25, 128);
+        final int samples = Math.max(1, (int) Math.ceil(maximum / .2));
+        double distance = 0;
+        for (int step = 1; step <= samples; step++) {
+            final double reach = maximum * step / samples;
+            final Location point = eye.clone().add(direction.clone().multiply(reach));
+            if (!loaded(point) || RegionProtection.isRegionProtected(player, point, "AirBlast")) break;
+            distance = reach;
+        }
+        if (distance <= .001) return eye;
         var hit = player.getWorld().rayTraceBlocks(eye, direction, distance, org.bukkit.FluidCollisionMode.ALWAYS, true);
         if (hit != null) distance = Math.max(0, hit.getHitPosition().distance(eye.toVector()) - .05);
         return eye.add(direction.multiply(distance));
@@ -183,10 +196,10 @@ public class AirBlast extends AirAbility {
     }
 
     public static void setOrigin(final Player player) {
-        Location location = aimed(player, getSelectRange());
-        if (location.getBlock().isLiquid() || !location.getBlock().isPassable()
+        Location location = aimed(player, Math.clamp(getSelectRange(), .5, 64));
+        if (!loaded(location) || location.getBlock().isLiquid() || !location.getBlock().isPassable()
                 || RegionProtection.isRegionProtected(player, location, "AirBlast")) return;
-        ORIGINS.put(player, new Selection(location, System.currentTimeMillis() + 30000L));
+        ORIGINS.put(player, new Selection(location, System.currentTimeMillis() + 30000L, player.getInventory().getHeldItemSlot() + 1));
     }
 
     private static boolean loaded(Location at) {

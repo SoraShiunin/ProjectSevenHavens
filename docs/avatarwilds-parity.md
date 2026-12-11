@@ -75,6 +75,11 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - **AirSuction:** a prepared origin belongs to its selected slot and cannot be carried to a second bind. A launched pull rechecks caster eligibility. Affected nonliving entities are limited to loose items and falling blocks; they must remain near the caster and have a loaded, permitted and unobstructed pull path. Existing self-pull, contact radius, strengths, wall impact and mechanisms stay in place.
 - Compared maintained `AirGusts.java:50–93,124–201,221–290` (SHA-256 `521781dcecae802ef0c593f6a7315bfe158c2d4270d3d0e52d519ccfd86e1e77`) and `BoundAbility.java:79`. Shared NeoForge projectile registry remains separate; no build, player test, release, or server change.
 
+## Wave 12: AirBlast origin and aim boundaries
+
+- **AirBlast:** a selected origin now expires on a slot change or replacement and is ignored if its chunk is no longer loaded. The aim scan clips at protected or unloaded terrain before tracing cover. The direct projectile and AirBurst child check origin availability before reading fluid state. Preserve the existing tap/aim flow, selection expiry, cooldown and mechanism settings.
+- Compared maintained `AirGusts.java:50–93,124–151,177–192` (SHA-256 `521781dcecae802ef0c593f6a7315bfe158c2d4270d3d0e52d519ccfd86e1e77`) and `BoundAbility.java:78`. Shared projectile and terrain leases remain separate. No build, player test, release, or server change.
+
 ## Pending order
 
 1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.
