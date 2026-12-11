@@ -309,7 +309,13 @@ public abstract class CoreAbility implements Ability {
 				}
 			}
 		}
-		currentTick++;
+		try {
+			com.projectsevenhavens.spirit.ability.api.SpiritBeam.resolvePending();
+		} catch (RuntimeException failure) {
+			Bukkit.getLogger().log(java.util.logging.Level.SEVERE, "Unable to finish the Spirit Beam frame", failure);
+		} finally {
+			currentTick++;
+		}
 	}
 
 	/**

@@ -102,6 +102,12 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - Keep PSH's existing punch-to-cancel, thrust taper, AvatarState and optional gliding behavior, native cooldown/stamina, and existing full-body travel check; FireSki and combo move registrations are unchanged. The maintained reference's separate RagingFire support and NPC propulsion were not introduced.
 - Source: maintained AvatarWilds `FirePropulsion.java:70–81, 92–127, 214–229, 279–307` (SHA-256 `6f64d14d95921e182eccdd927970c854ecb5c7c4025272904d5ba7d8cf22bc4a`), plus the `firejet` catalog rule (`cancelOnSlotChange: false`) and `SustainedCast.java:115–123`. The current PSH taper and punch cancel deliberately differ from the maintained reference's constant base thrust and repeated-punch behavior. No build, player test, release, or server change.
 
+## Wave 17: LightBeam and DarkBeam clash order
+
+- **LightBeam / DarkBeam:** prepare both current beam paths, resolve any opposing clash at their permitted contact, then let surviving beams render and hit. The result no longer depends on which ability ticked first or where the other beam was aiming on its previous tick. Both beams use their normal removal/cooldown on clash. Cleared or newly ineligible frames are skipped; resolution failures are isolated to the affected beam, with displays and pending entries cleaned.
+- Existing charge and activation gestures, ranges, damage, duration, re-hit interval, particles, and PSH terrain/AirShield/FireShield checks remain; DarkBeam still dispels only after a confirmed hit and rechecks the target's protection. The maintained port's beam bind-slot ownership, game-tick charge/duration and foreign-input reservation remain separate; no NPC/client sync work or additional moves.
+- Source: maintained AvatarWilds `BoundAbility.java:164–165`, `SpiritBeams.java:155–218, 242–261` (SHA-256 `96c2dd36debaaa3e1abf858a53c51ab5ceb19cbbdb31dbde1dbb66667c490e5d`) and exact catalog IDs `lightbeam` and `darkbeam`. No build, player test, release, or server change.
+
 ## Pending order
 
 1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.
@@ -149,8 +155,8 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | Corruption | [Corruption.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/Corruption.java) | `corruption` (darkspirit/active) | Exact catalog ID; behavior review pending |
 | DarkAgility | [DarkDash.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/DarkDash.java), [DarkSoar.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/DarkSoar.java) | `darkagility` (darkspirit/active) | Exact catalog ID; behavior review pending |
 | DarkAlliance | [DarkAlliance.java](../src/main/java/com/projectsevenhavens/spirit/ability/darkspirit/passive/DarkAlliance.java) | — | Resolve alias, technical entry or PSH-only behavior |
-| DarkBeam | [DarkBeam.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/DarkBeam.java) | `darkbeam` (darkspirit/active) | Exact catalog ID; behavior review pending |
-| DarkBeamCharge | [DarkBeamCharge.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/DarkBeamCharge.java) | `darkbeam` (candidate) | Parent appears in catalog; mapping needs source review |
+| DarkBeam | [DarkBeam.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/DarkBeam.java) | `darkbeam` (darkspirit/active) | Adapted current-tick clashes; bind ownership and timers pending (Wave 17) |
+| DarkBeamCharge | [DarkBeamCharge.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/DarkBeamCharge.java) | `darkbeam` (candidate) | Verified internal parent charge helper; bind and tick timing pending (Wave 17) |
 | DarkBlast | [DarkBlast.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/DarkBlast.java) | — | Resolve alias, technical entry or PSH-only behavior |
 | DarkTether | [DarkTether.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/DarkTether.java) | `darktether` (darkspirit/active) | Exact catalog ID; behavior review pending |
 | DensityShift | [DensityShift.java](../src/main/java/com/projectsevenhavens/earthbending/passive/DensityShift.java) | `densityshift` (earth/passive) | Initial ownership and landing patch; playtesting deferred |
@@ -211,8 +217,8 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | Levitation | [Levitation.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/combo/Levitation.java) | `levitation` (spirit/combo) | Exact catalog ID; behavior review pending |
 | LightAgility | [LightDash.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/LightDash.java), [LightSoar.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/LightSoar.java) | `lightagility` (lightspirit/active) | Exact catalog ID; behavior review pending |
 | LightBarrier | [LightBarrier.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/LightBarrier.java) | `lightbarrier` (lightspirit/active) | Exact catalog ID; behavior review pending |
-| LightBeam | [LightBeam.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/LightBeam.java) | `lightbeam` (lightspirit/active) | Exact catalog ID; behavior review pending |
-| LightBeamCharge | [LightBeamCharge.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/LightBeamCharge.java) | `lightbeam` (candidate) | Parent appears in catalog; mapping needs source review |
+| LightBeam | [LightBeam.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/LightBeam.java) | `lightbeam` (lightspirit/active) | Adapted current-tick clashes; bind ownership and timers pending (Wave 17) |
+| LightBeamCharge | [LightBeamCharge.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/LightBeamCharge.java) | `lightbeam` (candidate) | Verified internal parent charge helper; bind and tick timing pending (Wave 17) |
 | LightBlast | [LightBlast.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/LightBlast.java) | — | Resolve alias, technical entry or PSH-only behavior |
 | LightDome | [LightDome.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/LightDome.java) | `lightdome` (lightspirit/active) | Exact catalog ID; behavior review pending |
 | LightForm | [LightForm.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/LightForm.java) | `lightform` (lightspirit/multi) | Exact catalog ID; behavior review pending |
