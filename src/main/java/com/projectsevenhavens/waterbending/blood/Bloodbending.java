@@ -2,6 +2,7 @@ package com.projectsevenhavens.waterbending.blood;
 
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -54,7 +55,11 @@ public class Bloodbending extends BloodAbility {
 	private Entity target;
 	private Vector vector;
 	private final java.util.Map<Entity, Vector> movement = new java.util.HashMap<>();
+	private final Map<Creature, PriorTarget> suppressedTargets = new IdentityHashMap<>();
+	private boolean closing;
 	private String actionBarMessage;
+
+	private record PriorTarget(LivingEntity previous, boolean cleared) {}
 
 	public Bloodbending(final Player player) {
 		super(player);
@@ -121,7 +126,7 @@ public class Bloodbending extends BloodAbility {
 
 	public static void launch(final Player player) {
 		final Bloodbending bloodbending = getAbility(player, Bloodbending.class);
-		if (bloodbending != null) {
+		if (bloodbending != null && !bloodbending.closing) {
 			Location eye = player.getEyeLocation();
             var hit = eye.getWorld().rayTraceEntities(eye, eye.getDirection(), Math.clamp(bloodbending.range, 0, 64),
                     .45, entity -> bloodbending.eligible(entity) && !TARGETED_ENTITIES.containsKey(entity));
@@ -193,7 +198,7 @@ public class Bloodbending extends BloodAbility {
 		if (!this.canBeUsedOnUndeadMobs) {
 			for (final Entity entity : TARGETED_ENTITIES.keySet()) {
 				if (TARGETED_ENTITIES.get(entity) == player && GeneralMethods.isUndead(entity)) {
-					TARGETED_ENTITIES.remove(entity);
+					releaseTarget(entity);
 				}
 			}
 		}
@@ -234,15 +239,13 @@ public class Bloodbending extends BloodAbility {
 				}
 
 				if (this.player.getWorld() != entity.getLocation().getWorld()) {
-					TARGETED_ENTITIES.remove(entity);
+					releaseTarget(entity);
 					continue;
 				}
                 GeneralMethods.setVelocity(this, entity, this.vector);
                 new TempPotionEffect((LivingEntity) entity, effect);
                 entity.setFallDistance(0);
-                if (entity instanceof Creature) {
-                    ((Creature) entity).setTarget(null);
-                }
+                if (entity instanceof Creature creature) suppressCreatureTarget(creature);
                 if (entity instanceof Player) {
                     ChatUtil.sendActionBar(Element.BLOOD.getColor() + this.actionBarMessage, (Player) entity);
                 }
@@ -251,7 +254,7 @@ public class Bloodbending extends BloodAbility {
 
 			for (final Entity entity : TARGETED_ENTITIES.keySet()) {
 				if (!entities.contains(entity) && TARGETED_ENTITIES.get(entity) == this.player) {
-					TARGETED_ENTITIES.remove(entity);
+					releaseTarget(entity);
 				}
 			}
 		} else {
@@ -259,8 +262,7 @@ public class Bloodbending extends BloodAbility {
             for (Entity entity : TARGETED_ENTITIES.keySet()) {
                 if (TARGETED_ENTITIES.get(entity) != player) continue;
                 if (!eligible(entity) || player.getLocation().distanceSquared(entity.getLocation()) > range * range) {
-                    TARGETED_ENTITIES.remove(entity);
-                    movement.remove(entity);
+                    releaseTarget(entity);
                     continue;
                 }
                 group.add(entity);
@@ -282,8 +284,7 @@ public class Bloodbending extends BloodAbility {
                 Entity entity = group.get(i);
                 Location desired = center.clone().add(offsets.get(i));
                 if (RegionProtection.isRegionProtected(this, desired)) {
-                    TARGETED_ENTITIES.remove(entity);
-                    movement.remove(entity);
+                    releaseTarget(entity);
                     continue;
                 }
                 Vector delta = desired.toVector().subtract(entity.getLocation().toVector());
@@ -294,7 +295,7 @@ public class Bloodbending extends BloodAbility {
                 GeneralMethods.setVelocity(this, entity, vector);
                 new TempPotionEffect((LivingEntity) entity, effect);
                 entity.setFallDistance(0);
-                if (entity instanceof Creature creature) creature.setTarget(null);
+                if (entity instanceof Creature creature) suppressCreatureTarget(creature);
                 if (entity instanceof Player held) ChatUtil.sendActionBar(Element.BLOOD.getColor() + actionBarMessage, held);
                 AirAbility.breakBreathbendingHold(entity);
             }
@@ -348,16 +349,50 @@ public class Bloodbending extends BloodAbility {
 		loadFromConfig(BLOODLESS_ENTITIES);
 	}
 
+	private void suppressCreatureTarget(final Creature creature) {
+		if (closing || TARGETED_ENTITIES.get(creature) != this.player) return;
+		final PriorTarget before = suppressedTargets.computeIfAbsent(creature,
+				mob -> new PriorTarget(mob.getTarget(), false));
+		if (creature.getTarget() == null) return;
+		creature.setTarget(null);
+		if (!before.cleared() && suppressedTargets.get(creature) == before
+				&& TARGETED_ENTITIES.get(creature) == this.player && creature.getTarget() == null) {
+			suppressedTargets.put(creature, new PriorTarget(before.previous(), true));
+		}
+	}
+
+	private void releaseTarget(final Entity entity) {
+		final boolean released = TARGETED_ENTITIES.get(entity) == this.player
+				&& TARGETED_ENTITIES.remove(entity, this.player);
+		movement.remove(entity);
+		if (!(entity instanceof Creature creature)) return;
+		final PriorTarget saved = suppressedTargets.remove(creature);
+		if (!released || saved == null || !saved.cleared() || !creature.isValid() || creature.isDead()
+				|| creature.getTarget() != null || TARGETED_ENTITIES.containsKey(creature)) return;
+		final LivingEntity prior = saved.previous();
+		if (prior == null || !prior.isValid() || prior.isDead() || prior.getWorld() != creature.getWorld()) return;
+		try {
+			creature.setTarget(prior);
+		} catch (RuntimeException failure) {
+			org.bukkit.Bukkit.getLogger().log(java.util.logging.Level.WARNING,
+					"Could not restore a released Bloodbending creature target", failure);
+		}
+	}
+
 	@Override
 	public void remove() {
-		if (isStarted() && target != null) bPlayer.addCooldown(this);
-		for (final Entity e : TARGETED_ENTITIES.keySet()) {
-			if (TARGETED_ENTITIES.get(e) == this.player) {
-				TARGETED_ENTITIES.remove(e);
+		if (isRemoved() || closing) return;
+		closing = true;
+		try {
+			if (isStarted() && target != null) bPlayer.addCooldown(this);
+		} finally {
+			for (final Entity entity : TARGETED_ENTITIES.keySet()) {
+				if (TARGETED_ENTITIES.get(entity) == this.player) releaseTarget(entity);
 			}
+			suppressedTargets.clear();
+			movement.clear();
+			super.remove();
 		}
-
-		super.remove();
 	}
 
 	public static boolean isBloodbent(final Entity entity) {
