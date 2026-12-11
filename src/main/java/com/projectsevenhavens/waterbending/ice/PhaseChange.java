@@ -52,6 +52,7 @@ public class PhaseChange extends IceAbility {
 	private static List<Block> BLOCKS = new ArrayList<>();
 	private final CopyOnWriteArrayList<TempBlock> blocks = new CopyOnWriteArrayList<>();
 	private final Random r = new Random();
+	private final World castWorld;
 
 	@Attribute(Attribute.SELECT_RANGE)
 	private double sourceRange = 7;
@@ -79,18 +80,20 @@ public class PhaseChange extends IceAbility {
 	@Attribute("Melt" + Attribute.SPEED) @DayNightFactor
 	private double meltSpeed = 8;
 	private double meltTicks = 0;
+	private boolean meltChanged;
 	private boolean allowMeltFlow;
 	private final CopyOnWriteArrayList<Block> melted_blocks = new CopyOnWriteArrayList<>();
 
 	public PhaseChange(final Player player, final PhaseChangeType type) {
 		super(player);
+		this.castWorld = player == null ? null : player.getWorld();
 		this.startNewType(type);
 		this.start();
 	}
 
 	@Override
 	public void progress() {
-		if (++age > 2400 || !this.player.isOnline() || this.player.isDead()) {
+		if (++age > 2400 || !this.player.isOnline() || this.player.isDead() || this.player.getWorld() != this.castWorld) {
 			this.remove();
 			return;
 		}
@@ -118,17 +121,14 @@ public class PhaseChange extends IceAbility {
 
 		if (this.active_types.contains(PhaseChangeType.MELT)) {
 			if (!this.player.isSneaking() || !this.bPlayer.canBend(this)) {
-				this.active_types.remove(PhaseChangeType.MELT);
-				this.bPlayer.addCooldown("PhaseChangeMelt", this.meltCooldown);
-				this.meltRadius = 1;
-				this.meltTicks = 0;
+				this.finishMelt();
 				return;
 			}
 			if (this.meltRadius > this.meltMaxRadius) {
 				this.meltRadius = 1;
 			}
 			final Block aimed = aimedBlock();
-			if (aimed != null && (isIce(aimed) || isSnow(aimed))) this.resetMeltLocation(aimed.getLocation());
+			if (this.loadedMeltCell(aimed) && (isIce(aimed) || isSnow(aimed))) this.resetMeltLocation(aimed.getLocation());
 			if (this.meltLoc != null) this.meltArea(this.meltLoc, this.meltRadius);
 		}
 
@@ -159,8 +159,9 @@ public class PhaseChange extends IceAbility {
 	}
 
 	public void startNewType(final PhaseChangeType type) {
+		if (this.player == null || this.player.getWorld() != this.castWorld) return;
 		if (type == PhaseChangeType.MELT) {
-			if (this.bPlayer.isOnCooldown("PhaseChangeMelt")) {
+			if (this.active_types.contains(PhaseChangeType.MELT) || this.bPlayer.isOnCooldown("PhaseChangeMelt")) {
 				return;
 			}
 		}
@@ -183,6 +184,7 @@ public class PhaseChange extends IceAbility {
 				if (aimed != null) this.freezeArea(aimed.getLocation());
 				return;
 			case MELT:
+				this.meltChanged = false;
 				this.meltRadius = 1;
 				this.meltTicks = 1;
 				this.meltLoc = null;
@@ -340,7 +342,35 @@ public class PhaseChange extends IceAbility {
 		playIcebendingSound(b.getLocation());
 	}
 
+	public static void releaseMelt(final Player player) {
+		final PhaseChange phase = getAbility(player, PhaseChange.class);
+		if (phase != null) phase.finishMelt();
+	}
+
+	public static void worldChanged(final Player player) {
+		final PhaseChange phase = getAbility(player, PhaseChange.class);
+		if (phase != null && phase.castWorld != player.getWorld()) phase.remove();
+	}
+
+	private void finishMelt() {
+		if (!this.active_types.remove(PhaseChangeType.MELT)) return;
+		final boolean changed = this.meltChanged;
+		this.meltChanged = false;
+		this.meltLoc = null;
+		this.meltShell.clear();
+		this.meltRadius = 1;
+		this.meltTicks = 0;
+		if (changed) this.bPlayer.addCooldown("PhaseChangeMelt", this.meltCooldown);
+	}
+
+	private boolean loadedMeltCell(final Block block) {
+		return block != null && this.castWorld != null && block.getWorld() == this.castWorld
+				&& this.player.getWorld() == this.castWorld && block.getY() >= this.castWorld.getMinHeight()
+				&& block.getY() < this.castWorld.getMaxHeight() && this.castWorld.isChunkLoaded(block.getX() >> 4, block.getZ() >> 4);
+	}
+
 	public void meltArea(final Location center, final int radius) {
+		if (center == null || center.getWorld() != this.castWorld || !this.loadedMeltCell(center.getBlock())) return;
 		int r = Math.clamp(radius, 1, 12);
 		if (meltShell.isEmpty()) {
 			var cells = new ArrayList<Block>();
@@ -354,9 +384,14 @@ public class PhaseChange extends IceAbility {
 		meltTicks = Math.min(8, meltTicks + Math.clamp(meltSpeed, .01, 128) / 20);
 		for (int inspected = 0; inspected < 32 && meltTicks >= 1 && !meltShell.isEmpty(); inspected++) {
 			Block cell = meltShell.removeFirst();
-			if (!isIce(cell) && !isSnow(cell)) continue;
+			if (!this.loadedMeltCell(cell) || (!isIce(cell) && !isSnow(cell))) continue;
+			final TempBlock beforeLayer = TempBlock.get(cell);
+			final var beforeData = cell.getBlockData();
 			melt(cell);
-			meltTicks--;
+			if (TempBlock.get(cell) != beforeLayer || !beforeData.equals(cell.getBlockData())) {
+				if (this.active_types.contains(PhaseChangeType.MELT)) this.meltChanged = true;
+				meltTicks--;
+			}
 		}
 		if (meltShell.isEmpty()) meltRadius = r >= Math.min(12, meltMaxRadius) ? 1 : r + 1;
 	}
@@ -366,7 +401,7 @@ public class PhaseChange extends IceAbility {
 	}
 
 	public void melt(final Block b) {
-		if (b.getWorld() != this.player.getWorld()) {
+		if (!this.loadedMeltCell(b)) {
 			return;
 		}
 		if (b.getLocation().distanceSquared(this.player.getLocation()) > this.controlRadius * this.controlRadius) {
@@ -494,6 +529,8 @@ public class PhaseChange extends IceAbility {
 
 	@Override
 	public void remove() {
+		if (this.isRemoved()) return;
+		if (this.isStarted()) this.finishMelt();
 		super.remove();
 		this.revertFrozenBlocks();
 		this.revertMeltedBlocks();

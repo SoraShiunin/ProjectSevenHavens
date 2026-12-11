@@ -210,6 +210,12 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - Source: SafirosPC maintained AvatarWilds NeoForge working files at base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; src/main/java/com/avatarwilds/bending/IceBlast.java:89–107,249–275 SHA-256 1f98045e2bc0a8f31349f19a373be426bc9598810eb17a71e5d542b203477430; WaterSource.java:365–370 SHA-256 0af4fa67faf3b71da0f557939d1024fd2f7c3c69ac1dbe11c1703edf325dc31f; exact catalog row 166, SHA-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c.
 - No build, player test, release, or server change.
 
+## Wave 35: PhaseChange melt recovery
+
+- **PhaseChange (Melt):** releasing Sneak ends the held cast immediately. Recovery and melt progress count only terrain that actually changes; protected, out-of-world, and unloaded cells do not consume melt progress. A world change ends the old session.
+- Source: SafirosPC maintained AvatarWilds NeoForge working files at base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; src/main/java/com/avatarwilds/bending/PhaseChange.java:45–47,66–89,146–169,176–204,206–227,245–252 SHA-256 b7f27b8d428501ad383988122c4c009b1da76aed00104e0dea7f91ceb9529aaa; exact catalog row 236 SHA-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c.
+- Freeze, startup stamina, tuning, and platform-specific aim/lease behavior are retained. No build, player test, release, or server change.
+
 ## Pending order
 
 1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.
@@ -342,7 +348,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | Pandemonium | [Pandemonium.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/combo/Pandemonium.java) | `pandemonium` (darkspirit/combo) | Exact catalog ID; behavior review pending |
 | Paralyze | [Paralyze.java](../src/main/java/com/projectsevenhavens/chiblocking/Paralyze.java) | `paralyze` (chi/active) | Exact catalog ID; behavior review pending |
 | Phase | [Phase.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/combo/Phase.java) | `phase` (spirit/combo) | Exact catalog ID; behavior review pending |
-| PhaseChange | [PhaseChange.java](../src/main/java/com/projectsevenhavens/waterbending/ice/PhaseChange.java) | `phasechange` (ice/active) | Exact catalog ID; behavior review pending |
+| PhaseChange | [PhaseChange.java](../src/main/java/com/projectsevenhavens/waterbending/ice/PhaseChange.java) | `phasechange` (ice/active) | Adapted Melt release, terrain credit and cooldown; Freeze and other local behavior retained (Wave 35) |
 | PlantRegrowth | [PlantRegrowth.java](../src/main/java/com/projectsevenhavens/waterbending/plant/PlantRegrowth.java) | — | Resolve alias, technical entry or PSH-only behavior |
 | PlantTether | [PlantTether.java](../src/main/java/com/projectsevenhavens/waterbending/plant/PlantTether.java) | — | Resolve alias, technical entry or PSH-only behavior |
 | Possess | [Possess.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/Possess.java) | `possess` (spirit/active) | Exact catalog ID; behavior review pending |
