@@ -150,6 +150,12 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - Source: maintained AvatarWilds `AirSwipe.java:24–44,48–104,112–118` (SHA-256 `bf70e24d82aa012e1f878f2aa5285fb24aabd8b037980583c55528607072dbc2`); `BendingBinds.java:216–228` (SHA-256 `ef7cc802453b527726c151184886a9d0b90d7dab083413b10595757c8688351d`); `SustainedCast.java:211–220,232–259 (world/cast eligibility at commit)` (SHA-256 `09833f287744dd7173bfcdb3499d395c75fc6267ac4eeae1cd5ad9c973846d55`); `ability_catalog.json:34 (slot change false; charge in ticks)` (SHA-256 `a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c`).
 - Scope: existing charge prep/use only. Keeps PSH binding changes via existing ability ownership, prep timeout, max factor override, protection/stamina/cooldown and all in-flight ray mechanics. Does not add reference's 1200-tick preparation timeout, cross-ability gesture reservation or bind-edit broadcast. Slot switches remain possible while charging, including away/back if Sneak is kept held. No build, player test, release, or server change.
 
+## Wave 25: AirBreath duration and immediate release
+
+- **AirBreath:** the existing channel measures duration and growth in game ticks. Accepted release of Sneak or a world change clears the channel and applies the existing cooldown once, without changing damage, recoil, tuning, or terrain behavior.
+- Source: maintained AvatarWilds `WindChannels.java:43–49,60–86,111–153,197–216,318–334` (SHA-256 `2fe65d53daf363d1a779d6935760ef14d8f56aa6a54eb76edc8ede39f811d4ce`); `BendingBinds.java:200 (release)` (SHA-256 `ef7cc802453b527726c151184886a9d0b90d7dab083413b10595757c8688351d`); `BoundAbility.java:76 (start)` (SHA-256 `4e8ee1d04cfd31cb9b5faa633c93a9a872248f31f8854ca59245fe916f693702`); `ability_catalog.json:11 (20 ticks, held Sneak, cancelOnSlotChange=false)` (SHA-256 `a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c`).
+- AirBreath timing and explicit release only. Retains selected-slot gating until PSH can replicate the maintained engine's exclusive input ownership; permitting off-slot breath without that would permit unintended concurrent casts. Cooldown, costs, partial grow setting, region and other permissions remain PSH policy. Damage, launch/contacts and optional PSH terrain actions untouched; no NeoForge 40-tick retained cooled-terrain lease. No builds/tests/live/source-host writes/new abilities.
+
 ## Pending order
 
 1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.
@@ -168,7 +174,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | Agility2 | [Agility2.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/Agility2.java) | `agility2` (spirit/active) | Exact catalog ID; behavior review pending |
 | AirAgility | [AirAgility.java](../src/main/java/com/projectsevenhavens/airbending/passive/AirAgility.java) | `airjumpflow` + `airspeedflow` (split air/passives) | Adapted external effect ownership; PSH combined config and pulse retained (Wave 23) |
 | AirBlast | [AirBlast.java](../src/main/java/com/projectsevenhavens/airbending/AirBlast.java) | `airblast` (air/active) | Exact catalog ID; behavior review pending |
-| AirBreath | [AirBreath.java](../src/main/java/com/projectsevenhavens/airbending/AirBreath.java) | `airbreath` (air/active) | Exact catalog ID; behavior review pending |
+| AirBreath | [AirBreath.java](../src/main/java/com/projectsevenhavens/airbending/AirBreath.java) | `airbreath` (air/active) | Adapted channel clocks and release; off-slot input ownership remains local (Wave 25) |
 | AirBurst | [AirBurst.java](../src/main/java/com/projectsevenhavens/airbending/AirBurst.java) | `airburst` (air/active) | Exact catalog ID; behavior review pending |
 | AirSaturation | [AirSaturation.java](../src/main/java/com/projectsevenhavens/airbending/passive/AirSaturation.java) | `airsaturation` (air/passive) | Matched event-time gate and stock multiplier |
 | AirScooter | [AirScooter.java](../src/main/java/com/projectsevenhavens/airbending/AirScooter.java) | `airscooter` (air/active) | Adapted loaded mount and immediate dismount; optional seating remains local (Wave 22) |

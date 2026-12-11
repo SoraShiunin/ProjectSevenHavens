@@ -78,6 +78,8 @@ public class AirBreath extends AirAbility {
     private long growTime;
     private static final Particle.DustOptions WHITE_DUST = new Particle.DustOptions(org.bukkit.Color.WHITE, .7f);
     private int breathTicks;
+    private World channelWorld;
+    private boolean closing;
     private long tempBlockRevertTime;
     private double knockBackFallOffRangeFactor;
     private double knockBackVerticalLift;
@@ -120,6 +122,7 @@ public class AirBreath extends AirAbility {
         this.knockBackFallOffRangeFactor = getConfig().getDouble(CONFIG_ROOT_PATH + "KnockBackFallOffRangeFactor");
         this.knockBackVerticalLift = getConfig().getDouble(CONFIG_ROOT_PATH + "KnockBackVerticalLift");
         this.exitBurstFactor =  getConfig().getDouble(CONFIG_ROOT_PATH + "ExitBurstFactor");
+        this.channelWorld = player.getWorld();
 
         start();
     }
@@ -155,9 +158,24 @@ public class AirBreath extends AirAbility {
 
     @Override
     public void remove() {
-        clearLavaWave();
-        previouslyInCone.clear();
-        super.remove();
+        finish(false);
+    }
+
+    public static void release(final Player player) {
+        final AirBreath breath = CoreAbility.getAbility(player, AirBreath.class);
+        if (breath != null) breath.removeWithCooldown();
+    }
+
+    private void finish(final boolean applyCooldown) {
+        if (this.closing) return;
+        this.closing = true;
+        try {
+            if (applyCooldown) this.bPlayer.addCooldown(this);
+        } finally {
+            clearLavaWave();
+            previouslyInCone.clear();
+            super.remove();
+        }
     }
 
     private boolean shouldRemoveImmediately() {
@@ -165,7 +183,8 @@ public class AirBreath extends AirAbility {
     }
 
     private boolean shouldRemoveWithCooldown() {
-        return !bPlayer.canBend(this)
+        return !this.channelWorld.equals(player.getWorld())
+                || !bPlayer.canBend(this)
                 || !player.isSneaking()
                 || hasExpired()
                 || isInvalidEffectLocation(getMouthLocation());
@@ -795,12 +814,11 @@ public class AirBreath extends AirAbility {
     }
 
     private void removeWithCooldown() {
-        bPlayer.addCooldown(this);
-        remove();
+        finish(true);
     }
 
     private boolean hasExpired() {
-        return System.currentTimeMillis() - getStartTime() > duration;
+        return getRunningTicks() >= Math.max(0L, Math.round(duration / 50.0));
     }
 
     // How far the breath currently reaches, grows linearly from 0 to range over given growtime
@@ -809,9 +827,9 @@ public class AirBreath extends AirAbility {
             return range;
         }
 
-        double elapsed = System.currentTimeMillis() - getStartTime();
-        double progress = elapsed / growTime;
-        return Math.min(range, range * progress);
+        double elapsed = getRunningTicks() * 50.0;
+        double progress = Math.clamp(elapsed / growTime, 0, 1);
+        return range * progress;
     }
 
     public double getSelfPushFactor() {
