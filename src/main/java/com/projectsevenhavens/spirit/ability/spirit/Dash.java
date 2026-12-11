@@ -24,10 +24,6 @@ public class Dash extends SpiritAbility {
     private final int castSlot;
     private final World castWorld;
 
-    //TODO: Update sounds.
-
-    private Location location;
-
     @Attribute(Attribute.COOLDOWN)
     private long cooldown;
 
@@ -46,7 +42,7 @@ public class Dash extends SpiritAbility {
         setFields();
         if (!com.projectsevenhavens.spirit.ability.spirit.Dash.clearRoute(this, player, player.getLocation().getDirection().multiply(Math.clamp(distance, 0, 3)).setY(.2))) return;
         //Even though this is just a dash ability, we do it via start() so that attribute modifiers can work
-        start();
+        Methods.startAgility(this);
 
     }
 
@@ -58,7 +54,6 @@ public class Dash extends SpiritAbility {
     private void setFields() {
         this.cooldown = SpiritModule.getConfig().getLong("Abilities.Spirits.Neutral.Agility.Dash.Cooldown");
         this.distance = SpiritModule.getConfig().getDouble("Abilities.Spirits.Neutral.Agility.Dash.Distance");
-        this.location = player.getLocation();
     }
 
     private boolean ownsSelectedCast() {
@@ -74,19 +69,20 @@ public class Dash extends SpiritAbility {
             remove();
             return;
         }
-        Vector velocity = Methods.setVelocity(player, (float) Math.min(3, distance), 0.2);
+        Vector velocity = Methods.setVelocity(player, (float) Math.clamp(distance, 0, 3), 0.2);
         if (!clearRoute(this, player, velocity)) {
             super.remove();
             return;
         }
         progressDash(velocity);
-        player.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 40, 7));
     }
 
     public static boolean clearRoute(SpiritAbility ability, Player player, Vector velocity) {
+        if (!Double.isFinite(velocity.lengthSquared()) || velocity.lengthSquared() < 1e-8) return false;
         Location feet = player.getLocation();
         if (GeneralMethods.isRegionProtectedFromBuild(ability, feet.clone().add(velocity))) return false;
-        return clearPath(player.getEyeLocation(), velocity, .25) && clearPath(feet.add(0, .2, 0), velocity, .3);
+        // Keep the bottom of the sweep above the supporting block when launching horizontally.
+        return clearPath(player.getEyeLocation(), velocity, .25) && clearPath(feet.add(0, .300001, 0), velocity, .3);
     }
 
     private static boolean clearPath(Location start, Vector velocity, double radius) {
@@ -109,17 +105,14 @@ public class Dash extends SpiritAbility {
         return true;
     }
     private void progressDash(Vector velocity) {
+        bPlayer.addCooldown("Dash", cooldown);
         GeneralMethods.setVelocity(this, player, velocity);
+        Location location = player.getLocation();
         location.getWorld().playSound(location, Sound.ENTITY_ELDER_GUARDIAN_HURT, 1.5F, 0.5F);
         location.getWorld().playSound(location, Sound.ENTITY_PLAYER_ATTACK_SWEEP, 0.3F, 0.5F);
-        com.projectsevenhavens.spirit.utilities.Methods.agilityTrail(player, this, 10);
+        Methods.agilityTrail(player, this, 10);
+        player.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 40, 7));
         remove();
-    }
-
-    @Override
-    public void remove() {
-        bPlayer.addCooldown("Dash", cooldown);
-        super.remove();
     }
 
     @Override

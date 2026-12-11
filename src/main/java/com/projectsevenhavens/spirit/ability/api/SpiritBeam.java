@@ -3,6 +3,10 @@ package com.projectsevenhavens.spirit.ability.api;
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.airbending.AirMovementRoute;
 import com.projectsevenhavens.airbending.AirShield;
+import com.projectsevenhavens.spirit.ability.dark.DarkBeam;
+import com.projectsevenhavens.spirit.ability.dark.DarkBeamCharge;
+import com.projectsevenhavens.spirit.ability.light.LightBeam;
+import com.projectsevenhavens.spirit.ability.light.LightBeamCharge;
 import com.projectsevenhavens.util.DamageHandler;
 
 import java.util.ArrayList;
@@ -25,6 +29,10 @@ import org.joml.Vector3f;
 import com.projectsevenhavens.GeneralMethods;
 
 public final class SpiritBeam {
+    private static final int MAX_OWNERS = 256;
+    private static final int MAX_RECENT_HITS = 128;
+    private static final int REHIT_TICKS = 10;
+    private static final Map<UUID, String> starting = new HashMap<>();
     private static final Set<SpiritBeam> pending = new LinkedHashSet<>();
     private final SpiritAbility ability;
     private final CastOrigin castOrigin;
@@ -52,10 +60,50 @@ public final class SpiritBeam {
 
     /** Light and dark preparations and their released beams share the same held-input lane. */
     public static boolean hasCast(Player player) {
-        return CoreAbility.hasAbility(player, com.projectsevenhavens.spirit.ability.light.LightBeam.class)
-                || CoreAbility.hasAbility(player, com.projectsevenhavens.spirit.ability.dark.DarkBeam.class)
-                || CoreAbility.hasAbility(player, com.projectsevenhavens.spirit.ability.light.LightBeamCharge.class)
-                || CoreAbility.hasAbility(player, com.projectsevenhavens.spirit.ability.dark.DarkBeamCharge.class);
+        return heldBeam(player) != null;
+    }
+
+    public static boolean reserves(Player player, String boundName) {
+        String held = heldBeam(player);
+        return held != null && !held.equalsIgnoreCase(boundName);
+    }
+
+    public static void release(Player player) {
+        for (var type : List.of(LightBeamCharge.class, DarkBeamCharge.class, LightBeam.class, DarkBeam.class)) {
+            var active = CoreAbility.getAbility(player, type);
+            if (active != null && !active.isRemoved()) active.remove();
+        }
+    }
+
+    private static String heldBeam(Player player) {
+        if (player == null) return null;
+        String opening = starting.get(player.getUniqueId());
+        if (opening != null) return opening;
+        if (CoreAbility.hasAbility(player, LightBeam.class) || CoreAbility.hasAbility(player, LightBeamCharge.class)) return "LightBeam";
+        if (CoreAbility.hasAbility(player, DarkBeam.class) || CoreAbility.hasAbility(player, DarkBeamCharge.class)) return "DarkBeam";
+        return null;
+    }
+
+    /** Reserve capacity across synchronous start events, before CoreAbility registers the instance. */
+    public static void startIfAvailable(SpiritAbility cast, Runnable start) {
+        Player player = cast.getPlayer();
+        if (player == null || hasCast(player)) return;
+        int owners = starting.size() + CoreAbility.getAbilities(LightBeam.class).size()
+                + CoreAbility.getAbilities(DarkBeam.class).size() + CoreAbility.getAbilities(LightBeamCharge.class).size()
+                + CoreAbility.getAbilities(DarkBeamCharge.class).size();
+        if (owners >= MAX_OWNERS) return;
+        UUID owner = player.getUniqueId();
+        starting.put(owner, cast instanceof DarkBeam || cast instanceof DarkBeamCharge ? "DarkBeam" : "LightBeam");
+        try {
+            start.run();
+        } finally {
+            starting.remove(owner);
+        }
+    }
+
+    /** The normal window includes tick 200. Allow one second to punch even with a long custom charge. */
+    public static boolean preparationExpired(long age, long chargeTicks) {
+        return age > Math.max(200L, chargeTicks + 20L);
     }
 
     public SpiritBeam(SpiritAbility ability, boolean dark) {
@@ -130,21 +178,33 @@ public final class SpiritBeam {
         return false;
     }
 
+    /** Project onto each finite beam. A beam stopped at its origin can still clash at that point. */
+    private Location contact(SpiritBeam other) {
+        Vector offset = other.start.toVector().subtract(start.toVector());
+        double length = start.distance(end);
+        double otherLength = other.start.distance(other.end);
+        double along = offset.dot(aim);
+        double across = offset.dot(other.aim);
+        double cosine = aim.dot(other.aim);
+        double denominator = 1 - cosine * cosine;
+        double first = denominator * length * length * otherLength * otherLength < 1e-9
+                ? 0 : Math.clamp((along - cosine * across) / denominator, 0, length);
+        double second = Math.clamp(cosine * first - across, 0, otherLength);
+        first = Math.clamp(along + cosine * second, 0, length);
+        Vector a = aim.clone().multiply(first);
+        Vector b = offset.add(other.aim.clone().multiply(second));
+        return a.distanceSquared(b) > .55 * .55 ? null : start.clone().add(a.midpoint(b));
+    }
+
     private boolean clash(SpiritBeam other) {
         if (dark == other.dark || !start.getWorld().equals(other.start.getWorld())
-                || end.distanceSquared(start) < 1e-8 || other.end.distanceSquared(other.start) < 1e-8
                 || !org.bukkit.util.BoundingBox.of(start, end).expand(.55)
                         .overlaps(org.bukkit.util.BoundingBox.of(other.start, other.end))) return false;
-        var a = new Vector3f();
-        var b = new Vector3f();
-        float separationSquared = org.joml.Intersectionf.findClosestPointsLineSegments(
-                0, 0, 0, (float)(end.getX()-start.getX()), (float)(end.getY()-start.getY()), (float)(end.getZ()-start.getZ()),
-                (float)(other.start.getX()-start.getX()), (float)(other.start.getY()-start.getY()), (float)(other.start.getZ()-start.getZ()),
-                (float)(other.end.getX()-start.getX()), (float)(other.end.getY()-start.getY()), (float)(other.end.getZ()-start.getZ()), a, b);
-        if (separationSquared > .55 * .55 || !other.readyToResolve()) return false;
-        Location impact = start.clone().add((a.x+b.x)/2, (a.y+b.y)/2, (a.z+b.z)/2);
+        Location impact = contact(other);
+        if (impact == null || !other.readyToResolve()) return false;
         if (GeneralMethods.isRegionProtectedFromBuild(ability, impact)
-                || GeneralMethods.isRegionProtectedFromBuild(other.ability, impact)) return false;
+                || GeneralMethods.isRegionProtectedFromBuild(other.ability, impact)
+                || !ready() || !other.ready()) return false;
         impact.getWorld().spawnParticle(Particle.FLASH, impact, 1, org.bukkit.Color.WHITE);
         impact.getWorld().spawnParticle(Particle.END_ROD, impact, 20, .5, .5, .5, 0);
         // Retire both frames before invoking either ability's normal cleanup/cooldown.
@@ -174,12 +234,13 @@ public final class SpiritBeam {
         double length = start.distance(end);
         render(length, aim, width);
         if (length == 0) return;
-        hits.values().removeIf(hit -> hit + 10 <= age);
+        hits.values().removeIf(hit -> hit <= age);
+        if (hits.size() >= MAX_RECENT_HITS) return;
         var bounds = org.bukkit.util.BoundingBox.of(start, end).expand(.8);
         for (var entity : start.getWorld().getNearbyEntities(bounds)) {
-            if (!ready()) return;
+            if (!ready() || hits.size() >= MAX_RECENT_HITS) return;
             if (!(entity instanceof org.bukkit.entity.LivingEntity living)
-                    || living instanceof org.bukkit.entity.ArmorStand || hits.getOrDefault(living.getUniqueId(), -10) + 10 > age
+                    || living instanceof org.bukkit.entity.ArmorStand || hits.containsKey(living.getUniqueId())
                     || !com.projectsevenhavens.spirit.utilities.Methods.canTargetOpponent(player, living, ability)) continue;
             var box = living.getBoundingBox().expand(.8);
             if (!box.contains(start.toVector()) && box.rayTrace(start.toVector(), aim, length) == null) continue;
@@ -189,7 +250,7 @@ public final class SpiritBeam {
             DamageHandler.damageEntity(living, damage, ability);
             if (!ready()) return;
             if (living.getHealth() + living.getAbsorptionAmount() >= healthBefore) continue;
-            hits.put(living.getUniqueId(), age);
+            hits.put(living.getUniqueId(), age + REHIT_TICKS);
             if (dark && !GeneralMethods.isRegionProtectedFromBuild(ability, living.getLocation())) {
                 for (var effect : List.copyOf(living.getActivePotionEffects())) living.removePotionEffect(effect.getType());
             }

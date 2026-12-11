@@ -39,6 +39,6 @@ extends TetherAbility {
 
     @Override
     public String getDescription() {
-        return "Bind your spirit to another living entity. Damage taken and health recovered by either partner are mirrored in full to the other, without splitting the original amount.";
+        return "Bind your spirit to another living entity. Each partner shares damage and healing with the other while the link holds. The original amount is unchanged. The receiving partner's defenses still apply.";
     }
 }

@@ -40,7 +40,7 @@ public class DarkBeam extends DarkAbility {
 		
 		if (player != null && player.isSneaking() && beam.retainsOrigin()
 				&& !GeneralMethods.isRegionProtectedFromBuild(this, player.getEyeLocation())) {
-			start();
+			SpiritBeam.startIfAvailable(this, this::start);
 		}
 	}
 

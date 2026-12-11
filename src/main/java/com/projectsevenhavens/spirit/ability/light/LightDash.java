@@ -1,10 +1,8 @@
 package com.projectsevenhavens.spirit.ability.light;
 
 import org.bukkit.Location;
-import org.bukkit.Sound;
 import org.bukkit.entity.Player;
-import org.bukkit.potion.PotionEffect;
-import org.bukkit.potion.PotionEffectType;
+import org.bukkit.util.Vector;
 
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.CoreAbility;
@@ -12,12 +10,11 @@ import com.projectsevenhavens.attribute.Attribute;
 
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.LightAbility;
+import com.projectsevenhavens.spirit.ability.spirit.Dash;
 import com.projectsevenhavens.spirit.ability.spirit.combo.Levitation;
 import com.projectsevenhavens.spirit.utilities.Methods;
 
 public class LightDash extends LightAbility {
-
-    //TODO: Update sounds.
 
     private Location location;
 
@@ -30,15 +27,12 @@ public class LightDash extends LightAbility {
     public LightDash(Player player) {
         super(player);
 
-        if (!bPlayer.canBend(this) || CoreAbility.hasAbility(player, Levitation.class)) {
+        if (bPlayer == null || !bPlayer.canBend(this) || CoreAbility.hasAbility(player, Levitation.class)) {
             return;
         }
 
         setFields();
-        if (!com.projectsevenhavens.spirit.ability.spirit.Dash.clearRoute(this, player, player.getLocation().getDirection().multiply(Math.clamp(distance, 0, 3)).setY(.2))) return;
-        //Even though this is just a dash ability, we do it via start() so that attribute modifiers can work
-        start();
-
+        if (Dash.clearRoute(this, player, velocity()) && Methods.startAgility(this)) progress();
     }
 
     @Override
@@ -52,35 +46,22 @@ public class LightDash extends LightAbility {
         this.location = player.getLocation();
     }
 
+    private Vector velocity() {
+        return player.getEyeLocation().getDirection().multiply(Math.clamp(distance, 0, 3));
+    }
+
     @Override
     public void progress() {
-        if (!bPlayer.canBend(this)) {
+        if (isRemoved()) return;
+        try {
+            if (!player.isOnline() || player.isDead() || location.getWorld() != player.getWorld() || !bPlayer.canBend(this)) return;
+            Vector motion = velocity();
+            if (!Dash.clearRoute(this, player, motion)) return;
+            bPlayer.addCooldown("LightDash", cooldown);
+            GeneralMethods.setVelocity(this, player, motion);
+        } finally {
             remove();
-            return;
         }
-        var velocity = player.getEyeLocation().getDirection().multiply(Math.clamp(distance, 0, 3)).setY(.2);
-        if (!com.projectsevenhavens.spirit.ability.spirit.Dash.clearRoute(this, player, velocity)) {
-            super.remove();
-            return;
-        }
-        progressDash(velocity);
-        player.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 40, 2));
-        player.addPotionEffect(new PotionEffect(PotionEffectType.RESISTANCE, 40, 0));
-        player.addPotionEffect(new PotionEffect(PotionEffectType.SLOW_FALLING, 40, 0));
-    }
-
-    private void progressDash(org.bukkit.util.Vector velocity) {
-        GeneralMethods.setVelocity(this, player, velocity);
-        location.getWorld().playSound(location, Sound.ENTITY_ELDER_GUARDIAN_HURT, 1.5F, 0.5F);
-        location.getWorld().playSound(location, Sound.ENTITY_PLAYER_ATTACK_SWEEP, 0.3F, 0.5F);
-        com.projectsevenhavens.spirit.utilities.Methods.agilityTrail(player, this, 10);
-        remove();
-    }
-
-    @Override
-    public void remove() {
-        bPlayer.addCooldown("LightDash", cooldown);
-        super.remove();
     }
 
     @Override

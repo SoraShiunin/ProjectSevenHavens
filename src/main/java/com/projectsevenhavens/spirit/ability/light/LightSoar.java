@@ -15,13 +15,12 @@ import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.LightAbility;
 import com.projectsevenhavens.spirit.ability.spirit.combo.Levitation;
 import com.projectsevenhavens.spirit.utilities.Methods;
-import com.projectsevenhavens.spirit.utilities.TemporarySpiritEffects;
+import com.projectsevenhavens.spirit.ability.api.SpiritBuffs;
 
 public class LightSoar extends LightAbility {
 
     private final int castSlot;
     private final World castWorld;
-    private final TemporarySpiritEffects effects = new TemporarySpiritEffects();
 
     //TODO: Update sounds.
 
@@ -42,7 +41,7 @@ public class LightSoar extends LightAbility {
         }
         setFields();
         if (!com.projectsevenhavens.spirit.ability.spirit.Dash.clearRoute(this, player, player.getLocation().getDirection().multiply(Math.clamp(speed, 0, 3)))) return;
-        start();
+        Methods.startAgility(this);
     }
 
     private void setFields() {
@@ -69,7 +68,7 @@ public class LightSoar extends LightAbility {
 
     private void progressSoar() {
         if (player.isSneaking()) {
-            if (System.currentTimeMillis() > getStartTime() + duration) {
+            if (getRunningTicks() * 50L > duration) {
                 remove();
             } else {
                 var velocity = player.getEyeLocation().getDirection().multiply(Math.clamp(speed, 0, 3));
@@ -79,18 +78,18 @@ public class LightSoar extends LightAbility {
                 }
                 GeneralMethods.setVelocity(this, player, velocity);
                 if (getRunningTicks() % 5 == 0) {
-                    player.getWorld().playSound(player.getLocation(), Sound.ENTITY_ELDER_GUARDIAN_AMBIENT, 0.3F, 5F);
+                    player.getWorld().playSound(player.getLocation(), Sound.ENTITY_ELDER_GUARDIAN_AMBIENT, 0.3F, 2F);
                 }
-                com.projectsevenhavens.spirit.utilities.Methods.agilityTrail(player, this, 2);
-                effects.maintain(player, PotionEffectType.RESISTANCE, 0);
+                Methods.alternateSoarTrail(player, this);
+                if (!isRemoved()) SpiritBuffs.maintain(player, this, PotionEffectType.RESISTANCE, 0);
             }
         }
     }
 
     @Override
     public void remove() {
-        if (player != null) effects.release(player);
-        bPlayer.addCooldown("LightSoar", cooldown);
+        if (player != null) SpiritBuffs.release(player, this, PotionEffectType.RESISTANCE);
+        if (isStarted() && !isRemoved()) bPlayer.addCooldown("LightSoar", cooldown);
         super.remove();
     }
 

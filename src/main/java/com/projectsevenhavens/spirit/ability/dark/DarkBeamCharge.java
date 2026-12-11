@@ -23,6 +23,7 @@ public class DarkBeamCharge extends DarkAbility {
 	
 	private final long chargeTicks;
 	private final SpiritBeam.CastOrigin origin;
+	private boolean launching;
 	private long cooldown;
 	
 	public boolean charged;
@@ -36,7 +37,9 @@ public class DarkBeamCharge extends DarkAbility {
 		chargeTicks = configuredCharge <= 0 ? 0 : CastTiming.ticksFromMillis(configuredCharge);
 		cooldown = config.getLong(path + "Cooldown");
 		origin = SpiritBeam.CastOrigin.take(player);
-		if (origin != null && origin.owns(this, "DarkBeam")) start(false);
+		if (origin != null && origin.owns(this, "DarkBeam")) {
+			SpiritBeam.startIfAvailable(this, () -> start(false));
+		}
 	}
 	
     @Override
@@ -85,7 +88,9 @@ public class DarkBeamCharge extends DarkAbility {
 	}
 
 	private boolean canContinue() {
-		return isStarted() && !isRemoved() && origin != null && origin.owns(this, "DarkBeam")
+		return isStarted() && !isRemoved() && !launching
+				&& !SpiritBeam.preparationExpired(getRunningTicks(), chargeTicks)
+				&& origin != null && origin.owns(this, "DarkBeam")
 				&& player.isOnline() && !player.isDead() && player.isSneaking()
 				&& bPlayer.canBendIgnoreBinds(this)
 				&& bPlayer.canBendIgnoreBinds(CoreAbility.getAbility("DarkBeam"));
@@ -95,6 +100,7 @@ public class DarkBeamCharge extends DarkAbility {
 	public boolean launch() {
 		if (!canContinue() || getRunningTicks() < chargeTicks
 				|| !"DarkBeam".equalsIgnoreCase(bPlayer.getBoundAbilityName())) return false;
+		launching = true;
 		remove();
 		final DarkBeam beam = new DarkBeam(player, origin);
 		return beam.isStarted() && !beam.isRemoved();

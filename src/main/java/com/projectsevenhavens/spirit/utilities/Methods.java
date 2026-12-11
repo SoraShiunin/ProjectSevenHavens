@@ -1,7 +1,10 @@
 package com.projectsevenhavens.spirit.utilities;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.UUID;
 
 import com.projectsevenhavens.spirit.SpiritModule;
 import org.bukkit.Location;
@@ -14,7 +17,18 @@ import org.bukkit.util.Vector;
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.Element;
 
+import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.spirit.SpiritElement;
+import com.projectsevenhavens.spirit.ability.api.SpiritAbility;
+import com.projectsevenhavens.spirit.ability.dark.DarkDash;
+import com.projectsevenhavens.spirit.ability.dark.DarkSoar;
+import com.projectsevenhavens.spirit.ability.light.LightDash;
+import com.projectsevenhavens.spirit.ability.light.LightSoar;
+import com.projectsevenhavens.spirit.ability.spirit.Agility2;
+import com.projectsevenhavens.spirit.ability.spirit.Dash;
+import com.projectsevenhavens.spirit.ability.spirit.Float;
+import com.projectsevenhavens.spirit.ability.spirit.Float2;
+import com.projectsevenhavens.spirit.ability.spirit.Soar;
 
 public class Methods {
 
@@ -28,18 +42,88 @@ public class Methods {
                 && !com.projectsevenhavens.command.Commands.invincible.contains(other.getName());
     }
 
-    public static void agilityTrail(Player player, com.projectsevenhavens.ability.CoreAbility ability, int count) {
-        SpiritElement element = getSpiritType(player);
-        Location at = player.getLocation();
+    private static final List<Class<? extends SpiritAbility>> AGILITY_MOVES = List.of(
+            Dash.class, Soar.class, Agility2.class, LightDash.class, LightSoar.class, DarkDash.class, DarkSoar.class);
+    private static final Set<UUID> startingAgility = new HashSet<>();
+
+    public static boolean agilityReserves(Player player, boolean releasingSneak) {
+        if (player == null) return false;
+        if (CoreAbility.hasAbility(player, Dash.class)) return true;
+        return !releasingSneak && (CoreAbility.hasAbility(player, Soar.class)
+                || CoreAbility.hasAbility(player, LightSoar.class) || CoreAbility.hasAbility(player, DarkSoar.class)
+                || CoreAbility.hasAbility(player, Agility2.class));
+    }
+
+    public static void releaseSoar(Player player) {
+        for (var type : List.of(Soar.class, LightSoar.class, DarkSoar.class, Agility2.class)) {
+            var active = CoreAbility.getAbility(player, type);
+            if (active != null && (!(active instanceof Agility2 alternate) || alternate.consumesSustainedStamina()))
+                active.remove();
+        }
+    }
+
+    public static void neutralSlotChanged(Player player, int newSlot) {
+        if (player.getInventory().getHeldItemSlot() == newSlot) return;
+        var dash = CoreAbility.getAbility(player, Dash.class);
+        if (dash != null) dash.remove();
+        var soar = CoreAbility.getAbility(player, Soar.class);
+        if (soar != null) soar.remove();
+    }
+
+    private static final List<Class<? extends SpiritAbility>> FLOAT_MOVES = List.of(Float.class, Float2.class);
+    private static final Set<UUID> startingFloat = new HashSet<>();
+
+    public static boolean startAgility(SpiritAbility motion) {
+        return startMotion(motion, AGILITY_MOVES, startingAgility, true);
+    }
+
+    public static boolean startFloat(SpiritAbility motion) {
+        return startMotion(motion, FLOAT_MOVES, startingFloat, false);
+    }
+
+    // Each family has 256 owner slots. Float and Float2 can share one, while agility is exclusive.
+    private static boolean startMotion(SpiritAbility motion, List<Class<? extends SpiritAbility>> family,
+            Set<UUID> starting, boolean exclusive) {
+        UUID owner = motion.getPlayer().getUniqueId();
+        if (starting.contains(owner)) return false;
+        var owners = new HashSet<>(starting);
+        for (var type : family) {
+            for (var active : CoreAbility.getAbilities(type)) {
+                UUID id = active.getPlayer().getUniqueId();
+                if (owner.equals(id) && (exclusive || type == motion.getClass())) return false;
+                owners.add(id);
+            }
+        }
+        if (owners.size() >= 256 && !owners.contains(owner)) return false;
+        starting.add(owner);
+        try {
+            motion.start();
+            return motion.isStarted() && !motion.isRemoved();
+        } finally {
+            starting.remove(owner);
+        }
+    }
+
+    public static void agilityTrail(Player player, CoreAbility ability, int count) {
+        agilityTrail(player.getLocation(), ability, getSpiritType(player), count, .5);
+    }
+
+    public static void alternateSoarTrail(Player player, SpiritAbility ability) {
+        if (ability.getRunningTicks() % 2 == 0) {
+            agilityTrail(player.getLocation().add(0, .7, 0), ability, ability.getElement(), 3, .2);
+        }
+    }
+
+    private static void agilityTrail(Location at, CoreAbility ability, Element element, int count, double radius) {
         Particle kind = element == SpiritElement.DARK ? Particle.WITCH :
                 element == SpiritElement.LIGHT || element == SpiritElement.PRIMAL ? Particle.ENCHANT : Particle.ENCHANTED_HIT;
         int color = element == SpiritElement.DARK || element == SpiritElement.PRIMAL ? 0x4f00cf :
                 element == SpiritElement.LIGHT ? 0xfffa63 : 0x408fff;
-        at.getWorld().spawnParticle(kind, at, count, .5, .5, .5, 0);
+        at.getWorld().spawnParticle(kind, at, count, radius, radius, radius, 0);
         var dust = new DustOptions(org.bukkit.Color.fromRGB(color), 2f);
         for (int i = 0; i < count; i++) {
             double angle = i * 2.3999632297 + ability.getRunningTicks() * .1;
-            Location point = at.clone().add(Math.cos(angle) * .5, (i % 3 - 1) * .3, Math.sin(angle) * .5);
+            Location point = at.clone().add(Math.cos(angle) * radius, (i % 3 - 1) * radius * .6, Math.sin(angle) * radius);
             if (!com.projectsevenhavens.GeneralMethods.isRegionProtectedFromBuild(ability, point))
                 point.getWorld().spawnParticle(Particle.DUST, point, 1, 0, 0, 0, 0, dust);
         }

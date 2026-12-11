@@ -38,10 +38,10 @@ public final class Agility2 extends SpiritAbility {
         duration = Math.clamp(config.getInt(PATH + "SoarDurationTicks", 400), 1, 1200);
         cooldown = Math.clamp(config.getLong(PATH + (soaring ? "SoarCooldown" : "DashCooldown"), soaring ? 500 : 2000), 0, 60_000);
         if (bPlayer == null || !bPlayer.canBend(this) || bPlayer.isOnCooldown(recovery())
-                || hasAbility(player, Agility2.class) || hasAbility(player, Levitation.class)
+                || hasAbility(player, Levitation.class)
                 || !validRoute(velocity())) return;
-        start();
-        committed = isStarted() && !isRemoved();
+        committed = Methods.startAgility(this);
+        if (committed && !soaring) progress();
     }
 
     private Vector velocity() {
@@ -61,7 +61,8 @@ public final class Agility2 extends SpiritAbility {
     }
 
     @Override public void progress() {
-        if (!committed || !player.isOnline() || player.isDead() || (soaring ? !ownsSoar() : !bPlayer.canBend(this))
+        if (!committed || !player.isOnline() || player.isDead() || player.getWorld() != castWorld
+                || (soaring ? !ownsSoar() : !bPlayer.canBend(this))
                 || (soaring && (!player.isSneaking() || getRunningTicks() > duration))) {
             remove();
             return;
@@ -71,15 +72,20 @@ public final class Agility2 extends SpiritAbility {
             remove();
             return;
         }
-        GeneralMethods.setVelocity(this, player, velocity);
         if (!soaring) {
-            remove();
+            try {
+                bPlayer.addCooldown(DASH_RECOVERY, cooldown, false);
+                GeneralMethods.setVelocity(this, player, velocity);
+            } finally {
+                remove();
+            }
             return;
         }
+        GeneralMethods.setVelocity(this, player, velocity);
         if (getRunningTicks() % 5 == 0) {
             player.getWorld().playSound(player.getLocation(), Sound.ENTITY_ELDER_GUARDIAN_AMBIENT, .3f, 2f);
         }
-        if (getRunningTicks() % 2 == 0) Methods.agilityTrail(player, this, 3);
+        Methods.alternateSoarTrail(player, this);
     }
 
     private String recovery() { return soaring ? SOAR_RECOVERY : DASH_RECOVERY; }
@@ -87,7 +93,7 @@ public final class Agility2 extends SpiritAbility {
     @Override public void remove() {
         if (committed) {
             committed = false;
-            bPlayer.addCooldown(recovery(), cooldown, false);
+            if (soaring) bPlayer.addCooldown(SOAR_RECOVERY, cooldown, false);
         }
         super.remove();
     }

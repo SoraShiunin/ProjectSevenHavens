@@ -45,6 +45,7 @@ import com.projectsevenhavens.spirit.ability.spirit.EnergyScreech;
 import com.projectsevenhavens.spirit.ability.spirit.MomentumExchange;
 import com.projectsevenhavens.spirit.ability.spirit.Float2;
 import com.projectsevenhavens.spirit.ability.spirit.Agility2;
+import com.projectsevenhavens.BendingListener;
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.ability.Ability;
 import com.projectsevenhavens.ability.CoreAbility;
@@ -185,7 +186,8 @@ public class Abilities implements Listener {
 		if (sourceBPlayer == null) {
 			return;
 		}
-        if (e.getCause() == DamageCause.ENTITY_ATTACK && entity instanceof LivingEntity living
+        final boolean reserved = BendingListener.spiritInputReserved(sourcePlayer, sourceBPlayer.getBoundAbilityName());
+        if (!reserved && e.getCause() == DamageCause.ENTITY_ATTACK && entity instanceof LivingEntity living
                 && "Lumen".equalsIgnoreCase(sourceBPlayer.getBoundAbilityName())
                 && Lumen.punch(sourcePlayer, living)) {
             e.setCancelled(true);
@@ -193,7 +195,7 @@ public class Abilities implements Listener {
         }
 		final Ability boundAbil = sourceBPlayer.getBoundAbility();
 		if (e.getDamage() == 0) return;
-		if (sourceBPlayer.getBoundAbility() != null) {
+		if (!reserved && sourceBPlayer.getBoundAbility() != null) {
 			if (!sourceBPlayer.isOnCooldown(boundAbil)) {
 				if (sourceBPlayer.canBendPassive(sourceBPlayer.getBoundAbility())) {
 					if (e.getCause() == DamageCause.ENTITY_ATTACK) {
@@ -322,6 +324,12 @@ public class Abilities implements Listener {
         Possess.punchPossessing(event.getPlayer());
 
         if (event.isCancelled() || bPlayer == null) return;
+        if (BendingListener.spiritInputReserved(player, bPlayer.getBoundAbilityName())) {
+            // An active dive still owns the gesture before ordinary bound attacks.
+            if (!com.projectsevenhavens.spirit.ability.spirit.SelfScale.ownsModeInput(player)
+                    && !com.projectsevenhavens.spirit.ability.light.LightForm.ownsModeInput(player)) Skyrocket.dive(player);
+            return;
+        }
 			
 	
         if ("Lumen".equalsIgnoreCase(bPlayer.getBoundAbilityName())) {
@@ -342,7 +350,8 @@ public class Abilities implements Listener {
         if ("Agility2".equalsIgnoreCase(bPlayer.getBoundAbilityName())) {
             // A completed combo claims this punch before starting the ordinary dash.
             player.getServer().getScheduler().runTaskLater(SpiritModule.plugin, () -> {
-                if (player.isOnline() && !CoreAbility.hasAbility(player, Skyrocket.class)) new Agility2(player, false);
+                if (player.isOnline() && !CoreAbility.hasAbility(player, Skyrocket.class)
+                        && !BendingListener.spiritInputReserved(player, "Agility2")) new Agility2(player, false);
             }, 2L);
             return;
         }
@@ -414,6 +423,7 @@ public class Abilities implements Listener {
 
         // Release is handled by each active cast during progress.
         if (!event.isSneaking() || com.projectsevenhavens.spirit.ability.spirit.SelfScale.ownsModeInput(player) || com.projectsevenhavens.spirit.ability.light.LightForm.ownsModeInput(player) || Skyrocket.dive(player)) return;
+        if (BendingListener.spiritInputReserved(player, bPlayer.getBoundAbilityName())) return;
 
         switch (bPlayer.getBoundAbilityName().toLowerCase(java.util.Locale.ROOT)) {
             case "energyscreech" -> { new EnergyScreech(player); return; }
@@ -520,7 +530,7 @@ public class Abilities implements Listener {
 		Player player = event.getPlayer();
 		BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(player);
 
-		if (bPlayer == null) {
+		if (bPlayer == null || BendingListener.spiritInputReserved(player, bPlayer.getBoundAbilityName())) {
 			return;
 		}
         if ("MomentumExchange".equalsIgnoreCase(bPlayer.getBoundAbilityName())) {
@@ -587,7 +597,8 @@ public class Abilities implements Listener {
     public void onPaintSample(PlayerInteractEvent event) {
         if (event.getHand() != EquipmentSlot.HAND || event.getAction() != Action.RIGHT_CLICK_BLOCK) return;
         var profile = BendingPlayer.getBendingPlayer(event.getPlayer());
-        if (profile != null && "Paint".equalsIgnoreCase(profile.getBoundAbilityName()) && event.getClickedBlock() != null)
+        if (profile != null && "Paint".equalsIgnoreCase(profile.getBoundAbilityName()) && event.getClickedBlock() != null
+                && !BendingListener.spiritInputReserved(event.getPlayer(), profile.getBoundAbilityName()))
             Paint.sample(event.getPlayer(), event.getClickedBlock());
     }
 //WIP

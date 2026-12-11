@@ -281,7 +281,8 @@ public final class SelfScale extends SpiritAbility {
             var active = getAbility(player, SelfScale.class);
             if (active != null) { if (active.mode() != Mode.NONE) active.punch(); return; }
             var bender = com.projectsevenhavens.BendingPlayer.getBendingPlayer(player);
-            if (bender != null && "SelfScale".equalsIgnoreCase(bender.getBoundAbilityName())) new SelfScale(player);
+            if (bender != null && "SelfScale".equalsIgnoreCase(bender.getBoundAbilityName())
+                    && !com.projectsevenhavens.BendingListener.spiritInputReserved(player, bender.getBoundAbilityName())) new SelfScale(player);
         }
 
         @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)

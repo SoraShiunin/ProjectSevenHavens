@@ -307,7 +307,8 @@ public final class LightForm extends LightAbility {
             var active = getAbility(player, LightForm.class);
             if (active != null) { active.punch(); return; }
             var bender = BendingPlayer.getBendingPlayer(player);
-            if (bender != null && "LightForm".equalsIgnoreCase(bender.getBoundAbilityName())) new LightForm(player);
+            if (bender != null && "LightForm".equalsIgnoreCase(bender.getBoundAbilityName())
+                    && !com.projectsevenhavens.BendingListener.spiritInputReserved(player, bender.getBoundAbilityName())) new LightForm(player);
         }
     }
 }

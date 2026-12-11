@@ -23,6 +23,7 @@ public class LightBeamCharge extends LightAbility {
 	
 	private final long chargeTicks;
 	private final SpiritBeam.CastOrigin origin;
+	private boolean launching;
 	private long cooldown;
 	
 	public boolean charged;
@@ -36,7 +37,9 @@ public class LightBeamCharge extends LightAbility {
 		chargeTicks = configuredCharge <= 0 ? 0 : CastTiming.ticksFromMillis(configuredCharge);
 		cooldown = config.getLong(path + "Cooldown");
 		origin = SpiritBeam.CastOrigin.take(player);
-		if (origin != null && origin.owns(this, "LightBeam")) start(false);
+		if (origin != null && origin.owns(this, "LightBeam")) {
+			SpiritBeam.startIfAvailable(this, () -> start(false));
+		}
 	}
     @Override
     public boolean isEnabled() {
@@ -68,7 +71,9 @@ public class LightBeamCharge extends LightAbility {
 	}
 
 	private boolean canContinue() {
-		return isStarted() && !isRemoved() && origin != null && origin.owns(this, "LightBeam")
+		return isStarted() && !isRemoved() && !launching
+				&& !SpiritBeam.preparationExpired(getRunningTicks(), chargeTicks)
+				&& origin != null && origin.owns(this, "LightBeam")
 				&& player.isOnline() && !player.isDead() && player.isSneaking()
 				&& bPlayer.canBendIgnoreBinds(this)
 				&& bPlayer.canBendIgnoreBinds(CoreAbility.getAbility("LightBeam"));
@@ -78,6 +83,7 @@ public class LightBeamCharge extends LightAbility {
 	public boolean launch() {
 		if (!canContinue() || getRunningTicks() < chargeTicks
 				|| !"LightBeam".equalsIgnoreCase(bPlayer.getBoundAbilityName())) return false;
+		launching = true;
 		remove();
 		final LightBeam beam = new LightBeam(player, origin);
 		return beam.isStarted() && !beam.isRemoved();

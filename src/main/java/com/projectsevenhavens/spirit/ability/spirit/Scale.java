@@ -141,6 +141,7 @@ public final class Scale extends SpiritAbility {
             var bender = BendingPlayer.getBendingPlayer(player);
             var ability = getAbility(Scale.class);
             return bender != null && ability != null && !SelfScale.ownsModeInput(player)
+                    && !com.projectsevenhavens.BendingListener.spiritInputReserved(player, bender.getBoundAbilityName())
                     && "Scale".equalsIgnoreCase(bender.getBoundAbilityName()) && bender.canBend(ability);
         }
 

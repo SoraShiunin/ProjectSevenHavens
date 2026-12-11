@@ -173,7 +173,8 @@ public final class CallingRift2 extends PrimalAbility {
     public static final class Controls implements Listener {
         private boolean bound(Player player) {
             var profile = BendingPlayer.getBendingPlayer(player);
-            return profile != null && "CallingRift2".equalsIgnoreCase(profile.getBoundAbilityName());
+            return profile != null && "CallingRift2".equalsIgnoreCase(profile.getBoundAbilityName())
+                    && !com.projectsevenhavens.BendingListener.spiritInputReserved(player, profile.getBoundAbilityName());
         }
         @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
         public void punch(PlayerAnimationEvent event) {

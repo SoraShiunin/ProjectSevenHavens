@@ -37,7 +37,7 @@ public class Config {
         language.addDefault("Chat.Prefixes.Primal", "[Primal]");
 
         //Descriptions & Instructions
-        config.addDefault("Language.Abilities.Spirit.Agility.Description", "This ability offers you 2 modes of mobility. The first being the ability to dash forward very quickly. The second being the ability to soar through the skies as if gravity is non-existant.");
+        refreshStockHelp(config, "Language.Abilities.Spirit.Agility.Description", "This ability offers you 2 modes of mobility. The first being the ability to dash forward very quickly. The second being the ability to soar through the skies as if gravity is non-existant.", "Dash forward with a short speed boost, or soar in the direction you look. Switching slots ends this flight.");
         config.addDefault("Language.Abilities.Spirit.Agility.Instructions", "Left-Click: Dash ⏐ Hold shift: Soar");
         
         config.addDefault("Language.Abilities.Spirit.Swap.Description", "Conjure a makeshift portal, which swaps places of creatures hit.");
@@ -66,7 +66,7 @@ public class Config {
         config.addDefault("Language.Abilities.Primal.SummonSheepOnABoatAndPiston.Description", "Unleash either terror or nurture those around you");
         config.addDefault("Language.Abilities.Primal.SummonSheepOnABoatAndPiston.Instructions", "Terror: Left-Click. Nurture: Hold Sneak");
         
-        config.addDefault("Language.Abilities.LightSpirit.LightAgility.Description", "Just like a Spirits Agility, except... the landing is much rougher and you can't really keep it as long.");
+        refreshStockHelp(config, "Language.Abilities.LightSpirit.LightAgility.Description", "Just like a Spirits Agility, except... the landing is much rougher and you can't really keep it as long.", "Dash where you aim, or steer while soaring with Resistance I. Release sneak to land.");
         config.addDefault("Language.Abilities.LightSpirit.LightAgility.Instructions", "Left-Click: Dash ⏐ Hold shift: Soar");
  
         config.addDefault("Language.Abilities.LightSpirit.LuminousCorruption.Description", "Speed up and Invert the natural healing component of a creature by touching them. Inflict Hunger and Damage based on saturation levels to a Player . Deals a base amount to creatures. Converts Absorption, Health Boost, Regeneration effects into Wither.");
@@ -75,7 +75,7 @@ public class Config {
         config.addDefault("Language.Abilities.LightSpirit.LightShot.Description", "Spend health (8 by default, leaving at least 2) to launch a light orb. On impact or at maximum range, it grants Regeneration, Resistance, and Health Boost to exposed targets in the blast, including you if nearby.");
         config.addDefault("Language.Abilities.LightSpirit.LightShot.Instructions", "Hold Sneak, then punch to fire.");
         
-        config.addDefault("Language.Abilities.DarkSpirit.DarkAgility.Description", "You gave in to the earthly tethers, you are not as free but your Dash is strong");
+        refreshStockHelp(config, "Language.Abilities.DarkSpirit.DarkAgility.Description", "You gave in to the earthly tethers, you are not as free but your Dash is strong", "Dash where you aim, including up or down. Hold sneak to steer in flight and release to land.");
         config.addDefault("Language.Abilities.DarkSpirit.DarkAgility.Instructions", "Left-Click: Dash ⏐ Hold shift: Soar");
 
         refreshStockHelp(config, "Language.Abilities.DarkSpirit.Berserker.Description", "Sacrifice your spirit in exchange of a massive power surge. You need atleast half health to activate this ability and you will lose most of it, power depends on life sacrificed.", "Sacrifice up to 75% of your current health for a brief outgoing damage surge. Start with at least half health and retain at least two health points. The more health you spend, the stronger the surge.");
@@ -644,7 +644,7 @@ public class Config {
         config.addDefault("Abilities.Spirits.LightSpirit.Combo.RadiantCorruption.playerDamage", 0);
         config.addDefault("Abilities.Spirits.LightSpirit.Combo.RadiantCorruption.radiantcorruptionMobDamage", 1);
 
-        config.addDefault("Language.Abilities.Spirit.Combo.TrueConnections.Description", "A companion with both a charged LightTether and DarkTether can use permitted basic air, water, earth and fire abilities while both links remain active.");
+        refreshStockHelp(config, "Language.Abilities.Spirit.Combo.TrueConnections.Description", "A companion with both a charged LightTether and DarkTether can use permitted basic air, water, earth and fire abilities while both links remain active.", "A companion linked by both LightTether and DarkTether can borrow enabled basic elements while both links hold. Normal ability permissions still apply. Up to 128 companions can connect at once.");
         config.addDefault("Language.Abilities.Spirit.Combo.TrueConnections.Instructions", "Connect LightTether and DarkTether to the same companion. This activates automatically; no extra input is needed.");
         config.addDefault("Abilities.Spirits.Neutral.Combo.TrueConnections.Enabled", true);
         config.addDefault("Abilities.Spirits.Neutral.Combo.TrueConnections.Lend.Air", true);
@@ -704,7 +704,7 @@ public class Config {
         config.addDefault("Language.Abilities.Spirit.MomentumExchange.Description", "Exchange the current momentum of two selected creatures, without changing their positions.");
         config.addDefault("Language.Abilities.Spirit.MomentumExchange.Instructions", "Left-click while aiming at the first creature, then left-click at a different creature. Press sneak or switch slots to cancel.");
         config.addDefault("Language.Abilities.Spirit.Float2.Description", "Levitate briefly in a separately bindable version of Float.");
-        config.addDefault("Language.Abilities.Spirit.Float2.Instructions", "Left-click to start. Left-click again or press sneak with Float2 selected to stop.");
+        refreshStockHelp(config, "Language.Abilities.Spirit.Float2.Instructions", "Left-click to start. Left-click again or press sneak with Float2 selected to stop.", "Left-click to start. Left-click again or sneak with Float2 selected to stop. The last pulse fades within three ticks.");
         config.addDefault("Language.Abilities.Spirit.EnergyScreech.Description", "Send repeated spirit pulses through a short cone. Landed hits also drain a little experience from player targets.");
         config.addDefault("Language.Abilities.Spirit.EnergyScreech.Instructions", "Hold sneak while looking at your targets. Release sneak or switch slots to stop.");
         config.addDefault("Language.Abilities.DarkSpirit.MaliceStance.Description", "Surround yourself with dark shards that deter nearby mobs already targeting you.");
@@ -717,8 +717,8 @@ public class Config {
         config.addDefault("Language.Abilities.DarkSpirit.Sap.Instructions", "Hold sneak to channel. Release sneak, change slots, or run out of supplies to stop.");
         config.addDefault("Language.Abilities.DarkSpirit.Overtake.Description", "Temporarily redirect eligible nearby mobs against a target.");
         config.addDefault("Language.Abilities.DarkSpirit.Overtake.Instructions", "Follow the combo recipe. Repeating the combo releases controlled mobs.");
-        config.addDefault("Language.Abilities.Spirit.Float.Description", "Some spirits are able to levitate and even fly through the air! The physiology of these spirits allow them to float for a while.");
-        config.addDefault("Language.Abilities.Spirit.Float.Instructions", "To use this ability, left click and you are able to float.");
+        refreshStockHelp(config, "Language.Abilities.Spirit.Float.Description", "Some spirits are able to levitate and even fly through the air! The physiology of these spirits allow them to float for a while.", "Levitate briefly. An existing levitation effect takes priority.");
+        refreshStockHelp(config, "Language.Abilities.Spirit.Float.Instructions", "To use this ability, left click and you are able to float.", "Left-click once to rise. You can switch slots while floating.");
 
         //Dark
         //Corruption
@@ -752,7 +752,7 @@ public class Config {
         config.addDefault("Abilities.Spirits.DarkSpirit.DarkBeam.Range", 30);
         config.addDefault("Language.Abilities.DarkSpirit.DarkBeam.Description", "By channeling all the stored energy within the bodies of "
                 + "Dark spirits, they are able to release it in the form of a deadly beam!");
-        config.addDefault("Language.Abilities.DarkSpirit.DarkBeam.Instructions", "To use, hold sneak until purple spell particles appear and left click.");
+        refreshStockHelp(config, "Language.Abilities.DarkSpirit.DarkBeam.Instructions", "To use, hold sneak until purple spell particles appear and left click.", "Hold sneak until purple spell particles appear, then left-click while still sneaking. Release sneak to stop. The charge expires after 10 seconds at normal tick speed by default.");
 
         //Onslaught
         config.addDefault("Abilities.Spirits.DarkSpirit.Onslaught.Enabled", true);
@@ -810,7 +810,7 @@ public class Config {
         config.addDefault("Abilities.Spirits.LightSpirit.LightBeam.Range", 8);
         config.addDefault("Language.Abilities.LightSpirit.LightBeam.Description", "By channeling all the stored energy within the bodies of "
                 + "Light spirits, they are able to release it in the form of a bright beam!");
-        config.addDefault("Language.Abilities.LightSpirit.LightBeam.Instructions", "To use, hold sneak until white spell particles appear and left click.");
+        refreshStockHelp(config, "Language.Abilities.LightSpirit.LightBeam.Instructions", "To use, hold sneak until white spell particles appear and left click.", "Hold sneak until white spell particles appear, then left-click while still sneaking. Release sneak to stop. The charge expires after 10 seconds at normal tick speed by default.");
 
         //Safeguard
         config.addDefault("Abilities.Spirits.LightSpirit.Safeguard.Enabled", true);

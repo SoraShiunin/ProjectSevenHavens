@@ -52,7 +52,10 @@ import com.projectsevenhavens.chiblocking.RapidPunch;
 import com.projectsevenhavens.chiblocking.Smokescreen;
 import com.projectsevenhavens.chiblocking.SwiftKick;
 import com.projectsevenhavens.chiblocking.WarriorStance;
+import com.projectsevenhavens.spirit.ability.api.SpiritBeam;
 import com.projectsevenhavens.spirit.ability.api.TetherAbility;
+import com.projectsevenhavens.spirit.ability.api.SpiritBuffs;
+import com.projectsevenhavens.spirit.utilities.Methods;
 import com.projectsevenhavens.spirit.ability.dark.Berserker;
 import com.projectsevenhavens.chiblocking.passive.Acrobatics;
 import com.projectsevenhavens.chiblocking.passive.ChiPassive;
@@ -236,6 +239,16 @@ public class BendingListener implements Listener {
 	private static final Set<UUID> RIGHT_CLICK_INTERACT = new HashSet<>(); // Player right click block.
 	private static final Set<Player> PLAYER_DROPPED_ITEM = new HashSet<>(); // Player dropped an item.
 	private static final Map<Player, Integer> JUMPS = new HashMap<>();
+
+	/** Reserve ordinary binding gestures without cancelling vanilla input or active mode controls. */
+	public static boolean spiritInputReserved(final Player player, final String boundName) {
+		return Methods.agilityReserves(player, false) || SpiritBeam.reserves(player, boundName)
+				|| TetherAbility.reserves(player, boundName);
+	}
+
+	private static boolean allowsComboInput(final Player player, final BendingPlayer bPlayer) {
+		return MultiAbilityManager.hasMultiAbilityBound(player) || !spiritInputReserved(player, bPlayer.getBoundAbilityName());
+	}
 
 	@EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
 	public void onSuffocateInterrupted(EntityDamageEvent event) {
@@ -922,6 +935,7 @@ public class BendingListener implements Listener {
 	@EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
 	public void onHealingPotionChanged(org.bukkit.event.entity.EntityPotionEffectEvent event) {
 		HealingWaters.potionChanged(event);
+		SpiritBuffs.potionChanged(event);
 	}
 
 	@EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -980,7 +994,8 @@ public class BendingListener implements Listener {
             return;
         }
 
-		final boolean chi = bPLayer.canCurrentlyBendWithWeapons() && bPLayer.isElementToggled(Element.CHI);
+		final boolean chi = !spiritInputReserved(sourcePlayer, bPLayer.getBoundAbilityName())
+				&& bPLayer.canCurrentlyBendWithWeapons() && bPLayer.isElementToggled(Element.CHI);
         final CoreAbility ability = bPLayer.getBoundAbility();
         if (chi && ability instanceof ChiAbility && !bPLayer.isOnCooldown(ability) && bPLayer.canBendPassive(ability)) {
 			if (ability instanceof Paralyze) {
@@ -1067,7 +1082,7 @@ public class BendingListener implements Listener {
 		if (event.getAction() != Action.RIGHT_CLICK_AIR || event.getHand() != EquipmentSlot.HAND) return;
 		final Player player = event.getPlayer();
 		final BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(player);
-		if (bPlayer != null && bPlayer.canBendInWorld() && bPlayer.canCurrentlyBendWithWeapons()
+		if (bPlayer != null && bPlayer.canBendInWorld() && bPlayer.canCurrentlyBendWithWeapons() && allowsComboInput(player, bPlayer)
 				&& !MovementHandler.isStopped(player) && !Bloodbending.isBloodbent(player) && !Suffocate.isBreathbent(player)) {
 			ComboManager.addComboAbility(player, ClickType.RIGHT_CLICK);
 		}
@@ -1087,7 +1102,7 @@ public class BendingListener implements Listener {
 				Bukkit.getScheduler().runTaskLater(plugin, () -> RIGHT_CLICK_INTERACT.remove(uuid), 2L);
 			}
 
-			if (event.getHand() == EquipmentSlot.HAND && bPlayer.canCurrentlyBendWithWeapons()) {
+			if (event.getHand() == EquipmentSlot.HAND && bPlayer.canCurrentlyBendWithWeapons() && allowsComboInput(player, bPlayer)) {
 				ComboManager.addComboAbility(player, event.getClickedBlock() != null ? ClickType.RIGHT_CLICK_BLOCK : ClickType.RIGHT_CLICK);
 			}
 
@@ -1116,7 +1131,7 @@ public class BendingListener implements Listener {
 			return;
 		}
 
-		if (event.getHand() == EquipmentSlot.HAND && bPlayer.canCurrentlyBendWithWeapons()) {
+		if (event.getHand() == EquipmentSlot.HAND && bPlayer.canCurrentlyBendWithWeapons() && allowsComboInput(player, bPlayer)) {
 			ComboManager.addComboAbility(player, ClickType.RIGHT_CLICK_ENTITY);
 		}
 
@@ -1131,7 +1146,8 @@ public class BendingListener implements Listener {
 			return;
 		}
 
-		if (bPlayer.getBoundAbilityName().equalsIgnoreCase("HealingWaters") && event.getHand() == EquipmentSlot.HAND) {
+		if (bPlayer.getBoundAbilityName().equalsIgnoreCase("HealingWaters") && event.getHand() == EquipmentSlot.HAND
+				&& !spiritInputReserved(player, bPlayer.getBoundAbilityName())) {
 			final HealingWaters instance = CoreAbility.getAbility(player, HealingWaters.class);
 			if (instance != null && instance.charged) {
 				instance.click();
@@ -1397,7 +1413,11 @@ public class BendingListener implements Listener {
 
         if (com.projectsevenhavens.spirit.ability.spirit.SelfScale.ownsModeInput(player) || com.projectsevenhavens.spirit.ability.light.LightForm.ownsModeInput(player)) return;
 		final boolean sneaking = player.isSneaking();
-		if (bPlayer.canCurrentlyBendWithWeapons()) {
+		// Held beams and soars release before the next combo input. Wait for MONITOR to end the actual casts.
+		boolean allowGesture = event.isSneaking() ? allowsComboInput(player, bPlayer)
+				: MultiAbilityManager.hasMultiAbilityBound(player) || (!Methods.agilityReserves(player, true)
+				&& !TetherAbility.reserves(player, bPlayer.getBoundAbilityName()));
+		if (bPlayer.canCurrentlyBendWithWeapons() && allowGesture) {
 			ComboManager.addComboAbility(player, sneaking ? ClickType.SHIFT_UP : ClickType.SHIFT_DOWN);
 		}
 
@@ -1431,7 +1451,8 @@ public class BendingListener implements Listener {
 			new FastSwim(player);
 		}
 
-		if (ability == null || ability instanceof AddonAbility || sneaking || !bPlayer.canBendIgnoreCooldowns(ability)
+		if (ability == null || ability instanceof AddonAbility || sneaking || spiritInputReserved(player, abilityName)
+				|| !bPlayer.canBendIgnoreCooldowns(ability)
 				|| !bPlayer.canCurrentlyBendWithWeapons() || !bPlayer.isElementToggled(ability.getElement())) {
 			return;
 		}
@@ -1520,11 +1541,19 @@ public class BendingListener implements Listener {
         Suffocate.slotChanged(event.getPlayer(), event.getNewSlot());
         Mend.slotChanged(event.getPlayer(), event.getNewSlot());
         TetherAbility.preparationSlotChanged(event.getPlayer(), event.getNewSlot());
+        Methods.neutralSlotChanged(event.getPlayer(), event.getNewSlot());
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onWaterManipulationSlotChange(final PlayerItemHeldEvent event) {
         WaterManipulation.preparationSlotChanged(event.getPlayer(), event.getNewSlot());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onSpiritInputRelease(final PlayerToggleSneakEvent event) {
+        if (event.isSneaking()) return;
+        SpiritBeam.release(event.getPlayer());
+        Methods.releaseSoar(event.getPlayer());
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -1630,7 +1659,7 @@ public class BendingListener implements Listener {
 
 		final ItemStack main = event.getMainHandItem();
 		final ItemStack off = event.getOffHandItem();
-		if ((main == null || main.getType().isAir()) && (off == null || off.getType().isAir())) {
+		if (allowsComboInput(player, bPlayer) && (main == null || main.getType().isAir()) && (off == null || off.getType().isAir())) {
 			ComboManager.addComboAbility(player, ClickType.OFFHAND_TRIGGER);
 		}
 	}
@@ -1655,7 +1684,7 @@ public class BendingListener implements Listener {
 		final ClickType punch = target instanceof LivingEntity && player != target ? ClickType.LEFT_CLICK_ENTITY : ClickType.LEFT_CLICK;
 		final String boundName = bPlayer.getBoundAbilityName();
 		final WaterSpoutWave owningWave = WaterSpoutWave.preparingForeignPunch(player, boundName);
-		if (owningWave == null && bPlayer.canCurrentlyBendWithWeapons()) {
+		if (owningWave == null && bPlayer.canCurrentlyBendWithWeapons() && allowsComboInput(player, bPlayer)) {
 			ComboManager.addComboAbility(player, punch);
 		}
 
@@ -1712,7 +1741,8 @@ public class BendingListener implements Listener {
 				}
 			}
 			return;
-		} else if (ability instanceof AddonAbility || !bPlayer.canBendIgnoreCooldowns(ability) || !bPlayer.canCurrentlyBendWithWeapons() || !bPlayer.isElementToggled(ability.getElement())) {
+		} else if (ability instanceof AddonAbility || spiritInputReserved(player, bPlayer.getBoundAbilityName())
+				|| !bPlayer.canBendIgnoreCooldowns(ability) || !bPlayer.canCurrentlyBendWithWeapons() || !bPlayer.isElementToggled(ability.getElement())) {
 			return;
 		}
 

@@ -47,7 +47,7 @@ public class LightBeam extends LightAbility {
 		damage = SpiritModule.getConfig().getDouble(path + "Damage");
 		
 		if (player != null && player.isSneaking() && beam.retainsOrigin()) {
-			start();
+			SpiritBeam.startIfAvailable(this, this::start);
 		}
 	}
 

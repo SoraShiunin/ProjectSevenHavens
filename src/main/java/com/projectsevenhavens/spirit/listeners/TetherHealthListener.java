@@ -1,108 +1,78 @@
 package com.projectsevenhavens.spirit.listeners;
 
 import com.projectsevenhavens.command.Commands;
-import java.util.Set;
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.TetherAbility;
+import com.projectsevenhavens.util.DamageHandler;
 import org.bukkit.Bukkit;
 import org.bukkit.GameMode;
 import org.bukkit.attribute.Attribute;
-import org.bukkit.attribute.AttributeInstance;
-import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
-import org.bukkit.event.Event;
+import org.bukkit.event.Cancellable;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.EntityRegainHealthEvent;
 
-
-public final class TetherHealthListener
-implements Listener {
+public final class TetherHealthListener implements Listener {
     private boolean mirroring;
 
-    @EventHandler(priority=EventPriority.MONITOR, ignoreCancelled=true)
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void damage(EntityDamageEvent event) {
-        Entity entity;
-        if (this.mirroring || !((entity = event.getEntity()) instanceof LivingEntity)) {
-            return;
-        }
-        LivingEntity source = (LivingEntity)entity;
+        if (mirroring || !(event.getEntity() instanceof LivingEntity source)) return;
         double amount = Math.min(source.getHealth(), event.getFinalDamage());
-        if (!(amount > 0.0) || !Double.isFinite(amount)) {
-            return;
-        }
-        Set<LivingEntity> partners = TetherAbility.healthPartners(source);
-        if (partners.isEmpty()) {
-            return;
-        }
+        if (!(amount > 0) || !Double.isFinite(amount)) return;
+        mirror(source, event, amount, false);
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void heal(EntityRegainHealthEvent event) {
+        if (mirroring || !(event.getEntity() instanceof LivingEntity source)) return;
+        var maximum = source.getAttribute(Attribute.MAX_HEALTH);
+        if (maximum == null) return;
+        double amount = Math.min(event.getAmount(), maximum.getValue() - source.getHealth());
+        if (!(amount > 0) || !Double.isFinite(amount)) return;
+        mirror(source, event, amount, true);
+    }
+
+    // Spigot reports proposed health changes before they settle. Defer the mirror and recheck the original cast.
+    private void mirror(LivingEntity source, Cancellable event, double amount, boolean healing) {
+        var links = TetherAbility.healthLinks(source);
+        if (links.isEmpty()) return;
         Bukkit.getScheduler().runTask(SpiritModule.getInstance(), () -> {
-            this.mirroring = true;
+            if (event.isCancelled()) return;
+            mirroring = true;
             try {
-                if (event.isCancelled()) {
-                    return;
+                for (var entry : links.entrySet()) {
+                    TetherAbility tether = entry.getKey();
+                    LivingEntity target = entry.getValue();
+                    if (!available(target) || tether.healthPartner(source) != target) continue;
+                    if (healing) restore(tether, source, target, amount);
+                    else DamageHandler.damageEntity(target, tether.getPlayer(), amount, tether);
                 }
-                for (LivingEntity target : partners) {
-                    if (!this.available(target) || !TetherAbility.healthPartners(source).contains(target)) continue;
-                    EntityDamageEvent copy = new EntityDamageEvent((Entity)target, EntityDamageEvent.DamageCause.CUSTOM, amount);
-                    Bukkit.getPluginManager().callEvent((Event)copy);
-                    if (copy.isCancelled() || !this.available(target)) continue;
-                    double loss = (Double.isFinite(copy.getDamage()) ? Math.max(0.0, copy.getDamage()) : 0.0);
-                    target.setLastDamageCause(copy);
-                    target.setHealth(Math.max(0.0, target.getHealth() - loss));
-                }
-            }
-            finally {
-                this.mirroring = false;
+            } finally {
+                mirroring = false;
             }
         });
     }
 
-    @EventHandler(priority=EventPriority.MONITOR, ignoreCancelled=true)
-    public void heal(EntityRegainHealthEvent event) {
-        Entity entity;
-        if (this.mirroring || !((entity = event.getEntity()) instanceof LivingEntity)) {
-            return;
-        }
-        LivingEntity source = (LivingEntity)entity;
-        AttributeInstance maximum = source.getAttribute(Attribute.MAX_HEALTH);
-        if (maximum == null) {
-            return;
-        }
-        double amount = Math.min(event.getAmount(), maximum.getValue() - source.getHealth());
-        if (!(amount > 0.0) || !Double.isFinite(amount)) {
-            return;
-        }
-        Set<LivingEntity> partners = TetherAbility.healthPartners(source);
-        if (partners.isEmpty()) {
-            return;
-        }
-        Bukkit.getScheduler().runTask(SpiritModule.getInstance(), () -> {
-            this.mirroring = true;
-            try {
-                if (event.isCancelled()) {
-                    return;
-                }
-                for (LivingEntity target : partners) {
-                    double healing;
-                    AttributeInstance cap;
-                    if (!this.available(target) || !TetherAbility.healthPartners(source).contains(target) || (cap = target.getAttribute(Attribute.MAX_HEALTH)) == null || (healing = Math.min(amount, cap.getValue() - target.getHealth())) <= 0.0) continue;
-                    EntityRegainHealthEvent copy = new EntityRegainHealthEvent((Entity)target, healing, EntityRegainHealthEvent.RegainReason.CUSTOM);
-                    Bukkit.getPluginManager().callEvent((Event)copy);
-                    if (copy.isCancelled() || !this.available(target)) continue;
-                    target.setHealth(Math.min(cap.getValue(), target.getHealth() + (Double.isFinite(copy.getAmount()) ? Math.max(0.0, copy.getAmount()) : 0.0)));
-                }
-            }
-            finally {
-                this.mirroring = false;
-            }
-        });
+    private void restore(TetherAbility tether, LivingEntity source, LivingEntity target, double amount) {
+        var cap = target.getAttribute(Attribute.MAX_HEALTH);
+        if (cap == null) return;
+        double healing = Math.min(amount, cap.getValue() - target.getHealth());
+        if (!(healing > 0)) return;
+        var copy = new EntityRegainHealthEvent(target, healing, EntityRegainHealthEvent.RegainReason.CUSTOM);
+        Bukkit.getPluginManager().callEvent(copy);
+        if (copy.isCancelled() || !Double.isFinite(copy.getAmount()) || copy.getAmount() <= 0
+                || !available(target) || tether.healthPartner(source) != target) return;
+        target.setHealth(Math.min(cap.getValue(), target.getHealth() + copy.getAmount()));
     }
 
     private boolean available(LivingEntity target) {
-        Player player;
-        return target.isValid() && !target.isDead() && (!(target instanceof Player) || ((player = (Player)target).isOnline() || player.hasMetadata("NPC")) && player.getGameMode() != GameMode.CREATIVE && player.getGameMode() != GameMode.SPECTATOR && !Commands.invincible.contains(player.getName()));
+        return target.isValid() && !target.isDead() && (!(target instanceof Player player)
+                || (player.isOnline() || player.hasMetadata("NPC")) && player.getGameMode() != GameMode.CREATIVE
+                && player.getGameMode() != GameMode.SPECTATOR && !Commands.invincible.contains(player.getName()));
     }
 }

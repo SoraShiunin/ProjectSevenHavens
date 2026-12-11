@@ -6,24 +6,22 @@ import org.bukkit.World;
 import com.projectsevenhavens.ability.util.MultiAbilityManager;
 import org.bukkit.Particle;
 import org.bukkit.entity.Player;
+import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 
 import com.projectsevenhavens.spirit.SpiritElement;
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.SpiritAbility;
 import com.projectsevenhavens.spirit.utilities.Methods;
-import com.projectsevenhavens.spirit.utilities.TemporarySpiritEffects;
 
 /** Wilds' separately registered, interruptible levitation variant. */
 public final class Float2 extends SpiritAbility {
     private static final String CONFIG = "Abilities.Spirits.Neutral.Float2.";
-    private final TemporarySpiritEffects effects = new TemporarySpiritEffects();
     private final int castSlot;
     private final World castWorld;
     private long cooldown;
     private int duration;
     private int amplifier;
-    private int age;
     private boolean committed;
 
     public Float2(Player player) {
@@ -35,8 +33,7 @@ public final class Float2 extends SpiritAbility {
         cooldown = Math.max(0, config.getLong(CONFIG + "Cooldown", 500));
         duration = Math.clamp(config.getInt(CONFIG + "DurationTicks", 90), 1, 1200);
         amplifier = Math.clamp(config.getInt(CONFIG + "Amplifier", 1), 0, 4);
-        start();
-        committed = isStarted() && !isRemoved();
+        committed = Methods.startFloat(this);
     }
 
     /** Dispatch exactly once per qualifying left-click. */
@@ -59,16 +56,18 @@ public final class Float2 extends SpiritAbility {
     }
 
     @Override public void progress() {
-        if (!committed || !ownsCast() || !player.isOnline() || player.isDead() || age >= duration
+        if (!committed || !ownsCast() || !player.isOnline() || player.isDead() || getRunningTicks() > duration
                 || !bPlayer.canBendIgnoreBindsCooldowns(this)) {
             remove();
             return;
         }
-        effects.maintain(player, PotionEffectType.LEVITATION, amplifier);
-        if (age++ % 5 == 0) {
+        // Only Float owns a removable effect. The short Float2 pulse expires naturally after stopping.
+        player.addPotionEffect(new PotionEffect(PotionEffectType.LEVITATION, 3, amplifier));
+        if (committed && getRunningTicks() % 5 == 0) {
             var particleLocation = player.getLocation().add(0, .15, 0);
-            if (bPlayer.hasElement(SpiritElement.DARK)) Methods.spawnParticle(Particle.WITCH, particleLocation, 4, .3, .3, .3, 0);
-            else if (bPlayer.hasElement(SpiritElement.LIGHT)) Methods.displaySpellInstantParticle(particleLocation, 4, .3, .3, .3, 0);
+            var palette = Methods.getSpiritType(player);
+            if (palette == SpiritElement.DARK) Methods.spawnParticle(Particle.WITCH, particleLocation, 4, .3, .3, .3, 0);
+            else if (palette == SpiritElement.LIGHT) Methods.displaySpellInstantParticle(particleLocation, 4, .3, .3, .3, 0);
             else Methods.spawnParticle(Particle.ENCHANTED_HIT, particleLocation, 4, .3, .3, .3, 0);
         }
     }
@@ -76,7 +75,6 @@ public final class Float2 extends SpiritAbility {
     @Override public void remove() {
         if (committed) {
             committed = false;
-            effects.release(player);
             bPlayer.addCooldown(this);
         }
         super.remove();

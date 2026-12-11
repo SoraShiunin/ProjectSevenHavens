@@ -39,7 +39,7 @@ public class DarkSoar extends DarkAbility {
         }
         setFields();
         if (!com.projectsevenhavens.spirit.ability.spirit.Dash.clearRoute(this, player, player.getLocation().getDirection().multiply(Math.clamp(speed, 0, 3)))) return;
-        start();
+        Methods.startAgility(this);
     }
 
     private void setFields() {
@@ -66,7 +66,7 @@ public class DarkSoar extends DarkAbility {
 
     private void progressSoar() {
         if (player.isSneaking()) {
-            if (System.currentTimeMillis() > getStartTime() + duration) {
+            if (getRunningTicks() * 50L > duration) {
                 remove();
             } else {
                 var velocity = player.getEyeLocation().getDirection().multiply(Math.clamp(speed, 0, 3));
@@ -78,14 +78,14 @@ public class DarkSoar extends DarkAbility {
                 if (getRunningTicks() % 5 == 0) {
                     player.getWorld().playSound(player.getLocation(), Sound.ENTITY_ELDER_GUARDIAN_AMBIENT, 0.3F, 5F);
                 }
-                com.projectsevenhavens.spirit.utilities.Methods.agilityTrail(player, this, 2);
+                Methods.alternateSoarTrail(player, this);
             }
         }
     }
 
     @Override
     public void remove() {
-        bPlayer.addCooldown("DarkSoar", cooldown);
+        if (isStarted() && !isRemoved()) bPlayer.addCooldown("DarkSoar", cooldown);
         super.remove();
     }
 
