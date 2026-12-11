@@ -2,12 +2,14 @@ package com.projectsevenhavens.spirit.ability.spirit;
 
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.attribute.Attribute;
+import com.projectsevenhavens.ability.util.MultiAbilityManager;
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.SpiritAbility;
 import com.projectsevenhavens.spirit.ability.spirit.combo.Levitation;
 import com.projectsevenhavens.spirit.utilities.Methods;
 import org.bukkit.Location;
 import org.bukkit.Sound;
+import org.bukkit.World;
 import org.bukkit.entity.Player;
 import org.bukkit.util.Vector;
 
@@ -17,6 +19,8 @@ public final class Agility2 extends SpiritAbility {
     private static final String DASH_RECOVERY = "Agility2Dash", SOAR_RECOVERY = "Agility2Soar";
 
     private final boolean soaring;
+    private final int castSlot;
+    private final World castWorld;
     private final int duration;
     @Attribute(Attribute.SPEED)
     private double power;
@@ -27,6 +31,8 @@ public final class Agility2 extends SpiritAbility {
     public Agility2(Player player, boolean soaring) {
         super(player);
         this.soaring = soaring;
+        castSlot = bPlayer == null ? 0 : bPlayer.getCurrentSlot() + 1;
+        castWorld = player == null ? null : player.getWorld();
         var config = SpiritModule.getConfig();
         power = config.getDouble(PATH + (soaring ? "SoarSpeed" : "DashSpeed"), soaring ? .8 : 2);
         duration = Math.clamp(config.getInt(PATH + "SoarDurationTicks", 400), 1, 1200);
@@ -47,8 +53,15 @@ public final class Agility2 extends SpiritAbility {
                 && Dash.clearRoute(this, player, velocity);
     }
 
+    private boolean ownsSoar() {
+        if (bPlayer == null || castWorld == null || castWorld != player.getWorld()) return false;
+        var saved = MultiAbilityManager.playerAbilities.get(player);
+        var binds = saved != null ? saved : bPlayer.getAbilities();
+        return getName().equalsIgnoreCase(binds.get(castSlot)) && bPlayer.canBendIgnoreBinds(this);
+    }
+
     @Override public void progress() {
-        if (!committed || !player.isOnline() || player.isDead() || !bPlayer.canBend(this)
+        if (!committed || !player.isOnline() || player.isDead() || (soaring ? !ownsSoar() : !bPlayer.canBend(this))
                 || (soaring && (!player.isSneaking() || getRunningTicks() > duration))) {
             remove();
             return;
