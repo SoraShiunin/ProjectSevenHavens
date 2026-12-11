@@ -2,6 +2,7 @@ package com.projectsevenhavens.spirit.ability.lightspirit.passive;
 
 import org.bukkit.Particle;
 import org.bukkit.Location;
+import org.bukkit.World;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.entity.Player;
 import org.bukkit.potion.PotionEffect;
@@ -21,6 +22,7 @@ public class WishfulThinking extends LightAbility implements PassiveAbility {
 	private static String path = "Abilities.Spirits.LightSpirit.Passive.WishfulThinking.";
 	FileConfiguration config = SpiritModule.getConfig();
 	
+	private World triggerWorld;
 	private int regenPower;
 	private int regenDuration;
 	private long effectDuration;
@@ -37,6 +39,7 @@ public class WishfulThinking extends LightAbility implements PassiveAbility {
 		
 		regenDuration = (int) Math.clamp(effectDuration * 20.0, 1, 1200);
 		
+		triggerWorld = player.getWorld();
 		start();
 	}
 	
@@ -67,7 +70,8 @@ public class WishfulThinking extends LightAbility implements PassiveAbility {
 
 	@Override
 	public void progress() {
-        if (!player.isOnline() || player.isDead() || !bPlayer.canUsePassive(this)) {
+        if (!player.isOnline() || player.isDead() || player.getWorld() != triggerWorld
+                || !bPlayer.canBendPassive(this) || !bPlayer.canUsePassive(this)) {
             remove();
             return;
         }

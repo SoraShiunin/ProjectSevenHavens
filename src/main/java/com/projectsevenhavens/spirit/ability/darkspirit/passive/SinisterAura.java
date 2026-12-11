@@ -51,13 +51,16 @@ public class SinisterAura extends DarkAbility implements PassiveAbility {
 		
 		duration = (int) Math.clamp(config.getDouble(path + "EffectDuration") * 20, 1, 1200);
 		
-		boolean enabled = config.getBoolean("Abilities.Spirits.DarkSpirit.Passive.SinisterAura.Enabled");
-		
-		if (enabled) {
+		if (isEnabled()) {
 			start();
 		}
 	}
     
+	@Override
+	public boolean isEnabled() {
+		return SpiritModule.getConfig().getBoolean(path + "Enabled");
+	}
+
 	@Override
 	public long getCooldown() {
 		return cooldown;
@@ -97,7 +100,8 @@ public class SinisterAura extends DarkAbility implements PassiveAbility {
 	public void progress() {
         Location center = player.getLocation();
         if (center.getWorld() != origin.getWorld() || center.distanceSquared(origin) > 1024
-                || !player.isOnline() || player.isDead()) {
+                || !player.isOnline() || player.isDead()
+                || !bPlayer.canBendPassive(this) || !bPlayer.canUsePassive(this)) {
             remove();
             return;
         }
