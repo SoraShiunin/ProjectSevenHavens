@@ -218,7 +218,8 @@ public class Tornado extends AirAbility {
                     || entity.isDead() || entity.isInsideVehicle()
                     || GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation())
                     || entity instanceof LivingEntity living && !AirWallImpact.allowed(this, living)) continue;
-            Vector offset = entity.getLocation().add(0, entity.getHeight() / 2, 0).toVector().subtract(origin.toVector());
+            final Location contact = entity.getLocation();
+            Vector offset = contact.clone().add(0, entity.getHeight() / 2, 0).toVector().subtract(origin.toVector());
             double y = offset.getY();
             double horizontal = Math.hypot(offset.getX(), offset.getZ());
             double funnel = Math.max(.5, currentRadius * (y + 1) / Math.max(1, currentHeight));
@@ -226,9 +227,14 @@ public class Tornado extends AirAbility {
                     || !clear(origin.clone().add(0, Math.max(.2, y), 0), origin.clone().add(offset))) continue;
 
             double push = Math.clamp(entity instanceof Player ? playerPushFactor : npcPushFactor, 0, 4);
-            GeneralMethods.setVelocity(this, entity, spin(offset, push));
-            entity.setFallDistance(0);
-            breakBreathbendingHold(entity);
+            final Vector velocity = spin(offset, push);
+            if (canPushTarget(entity, velocity) && GeneralMethods.trySetVelocity(this, entity, velocity,
+                    (affected, actual) -> affected == entity && contact.getWorld() == affected.getWorld()
+                            && affected.getLocation().distanceSquared(contact) < .000001
+                            && canPushTarget(affected, actual))) {
+                entity.setFallDistance(0);
+                breakBreathbendingHold(entity);
+            }
 		}
 
         final Vector own = player.getLocation().toVector().subtract(origin.toVector());
@@ -251,6 +257,26 @@ public class Tornado extends AirAbility {
         final Vector inward = new Vector(-offset.getX(), 0, -offset.getZ());
         if (inward.lengthSquared() > .18 * .18) inward.normalize().multiply(.18);
         return tangent.multiply(.25 * push).add(inward).setY(.35 * push);
+    }
+
+    private boolean canPushTarget(final Entity target, final Vector velocity) {
+        final double magnitude = velocity.length();
+        if (target == player || isRemoved() || origin == null || !player.isOnline() || player.isDead()
+                || !player.isSneaking() || !bPlayer.canBend(this) || !target.isValid() || target.isDead()
+                || target.isInsideVehicle() || target.getWorld() != origin.getWorld()
+                || player.getWorld() != origin.getWorld() || !Double.isFinite(magnitude) || magnitude < .00001) {
+            return false;
+        }
+        if (target instanceof LivingEntity living && !AirWallImpact.allowed(this, living)) return false;
+        final Location start = target.getLocation();
+        final var world = start.getWorld();
+        final int samples = Math.max(1, (int) Math.ceil(magnitude / .2));
+        for (int step = 0; step <= samples; step++) {
+            final Location point = start.clone().add(velocity.clone().multiply(step / (double) samples));
+            if (!canRead(point) || !world.getWorldBorder().isInside(point)
+                    || GeneralMethods.isRegionProtectedFromBuild(this, point)) return false;
+        }
+        return true;
     }
 
     private void moveCaster(final Vector velocity) {
