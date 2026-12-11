@@ -29,6 +29,7 @@ public abstract class TetherAbility extends SpiritAbility {
 
     private static final int MAX_AREA_RECIPIENTS = 8;
     private static final int MAX_RETARGETS = 64;
+    private static final int MAX_ACTIVE_OWNERS = 256;
     private static final Map<LinkKey, TetherAbility> ACTIVE = new HashMap<>();
     private static final class Link {
         final LivingEntity target;
@@ -40,6 +41,16 @@ public abstract class TetherAbility extends SpiritAbility {
     }
     private final List<Link> links = new ArrayList<>();
     private LinkKey key() { return new LinkKey(player.getUniqueId(), getName()); }
+
+    private static boolean hasOwnerCapacity(UUID owner) {
+        if (ACTIVE.size() < MAX_ACTIVE_OWNERS) return true;
+        Set<UUID> owners = new HashSet<>();
+        for (LinkKey key : ACTIVE.keySet()) {
+            if (key.owner().equals(owner)) return true;
+            owners.add(key.owner());
+        }
+        return owners.size() < MAX_ACTIVE_OWNERS;
+    }
     private double range;
     private int ticks;
     private boolean cleaned;
@@ -56,7 +67,8 @@ public abstract class TetherAbility extends SpiritAbility {
         super(player);
         castWorld = player == null ? null : player.getWorld();
         preparationSlot = player == null ? -1 : player.getInventory().getHeldItemSlot();
-        if (player == null || bPlayer == null || !bPlayer.canBend(this)) return;
+        if (player == null || bPlayer == null || !bPlayer.canBend(this)
+                || !hasOwnerCapacity(player.getUniqueId())) return;
         String path = configPath();
         loadEffects(path);
         if (GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) return;
@@ -110,6 +122,7 @@ public abstract class TetherAbility extends SpiritAbility {
         if (links.isEmpty()) return;
         start(false);
         if (!isStarted() || isRemoved() || cleaned) return;
+        if (!hasOwnerCapacity(player.getUniqueId())) { remove(); return; }
         chargeStartedAt = System.currentTimeMillis();
         ACTIVE.put(key(), this);
     }

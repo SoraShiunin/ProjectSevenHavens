@@ -1084,3 +1084,8 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 
 - Maintained AvatarWilds NeoForge working files at base `464ddf68`: `SpiritTethers.java` lines 53–56 and 437–444, SHA-256 `987c63d492b555c52efc98955347fc6f22a359b405736fb38f58f1414359d41e`. Light and Dark auto-copy only the reference’s 17 selected vanilla benefits, separate from configured tether effects.
 - Existing PSH LightTether and DarkTether now use that same Minecraft effect list for automatic copying, and their help distinguishes eligible buffs. Preserve owner-configured effects, current anti-loop checks, durations, potency and health/Primal behavior. Regeneration ownership and removal are not changed. No build, test, or deployment.
+
+### Wave 170: Existing Spirit tether owner capacity
+
+- Maintained AvatarWilds NeoForge working files at base `464ddf68`: `SpiritTethers.java` lines 62–63, 157–176 and 595–603, SHA-256 `987c63d492b555c52efc98955347fc6f22a359b405736fb38f58f1414359d41e`. At 256 simultaneous owners new owners cannot start tether sessions; an owner already represented can still cast a different tether or retarget.
+- Existing PSH tethers now apply the same capacity across pending and formed sessions, counted once per caster UUID instead of once per ability or link. Owner capacity frees when the final session closes. No new resource defaults, permissions, effects, or NPC casting behavior. No build, test, or deployment.
