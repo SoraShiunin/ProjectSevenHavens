@@ -96,6 +96,12 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - The shield uses one live center for rendering and collision. A native registered fire attack must reach the shield's own geometric radius rather than the sum of both abilities' radii, and the caster, shield and attack contact must be loaded and permitted. Other elements and ordinary projectiles were not added to the shield. Existing attack registry, nearby ignition/drying, cooldown model and admin overrides remain unchanged.
 - Source: maintained AvatarWilds `BoundAbility.java:280`, `BendingBinds.java:262`, `FireShield.java:47–76, 97–131, 162–166` (SHA-256 `b2bb239b823740dc61c980f4f77e066a26bb82d1537ae87a080091794fc7b9dc`), `BendingBarriers.java:261–284` (SHA-256 `6e911155bdddcc62fb0edecda35ebda1696e476ad38a0afa4c768af8391ac2d6`), and the catalog's `fireshield` rule. A separate NeoForge barrier registry, NPC logic, and every individual fire family’s projectile cross-check were not ported. No build, player test, release, or server change.
 
+## Wave 16: FireJet independent flight and boost clocks
+
+- **FireJet:** the ordinary jet and its existing JetBlast/JetBlaze boost use separate server-tick deadlines, so a dropped tick no longer consumes the cast's time without moving the player. Ongoing bending eligibility is checked without requiring the same selected slot. If just the boost stops being eligible, the ordinary jet keeps only its remaining original duration; a boost-only carrier closes. Combo effects themselves can no longer treat an expired or unauthorized carrier as active even if they tick first.
+- Keep PSH's existing punch-to-cancel, thrust taper, AvatarState and optional gliding behavior, native cooldown/stamina, and existing full-body travel check; FireSki and combo move registrations are unchanged. The maintained reference's separate RagingFire support and NPC propulsion were not introduced.
+- Source: maintained AvatarWilds `FirePropulsion.java:70–81, 92–127, 214–229, 279–307` (SHA-256 `6f64d14d95921e182eccdd927970c854ecb5c7c4025272904d5ba7d8cf22bc4a`), plus the `firejet` catalog rule (`cancelOnSlotChange: false`) and `SustainedCast.java:115–123`. The current PSH taper and punch cancel deliberately differ from the maintained reference's constant base thrust and repeated-punch behavior. No build, player test, release, or server change.
+
 ## Pending order
 
 1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.
@@ -170,7 +176,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | FireBlast | [FireBlastCharged.java](../src/main/java/com/projectsevenhavens/firebending/FireBlastCharged.java) | `fireblast` (fire/active) | Exact catalog ID; behavior review pending |
 | FireBreath | [FireBreath.java](../src/main/java/com/projectsevenhavens/firebending/FireBreath.java) | `firebreath` (fire/active) | Exact catalog ID; behavior review pending |
 | FireBurst | [FireBurst.java](../src/main/java/com/projectsevenhavens/firebending/FireBurst.java) | `fireburst` (fire/active) | Exact catalog ID; behavior review pending |
-| FireJet | [FireJet.java](../src/main/java/com/projectsevenhavens/firebending/FireJet.java) | `firejet` (fire/active) | Exact catalog ID; behavior review pending |
+| FireJet | [FireJet.java](../src/main/java/com/projectsevenhavens/firebending/FireJet.java) | `firejet` (fire/active) | Adapted flight/boost clocks and upkeep; local taper/cancel retained (Wave 16) |
 | FireKick | [FireKick.java](../src/main/java/com/projectsevenhavens/firebending/combo/FireKick.java) | `firekick` (fire/combo) | Exact catalog ID; behavior review pending |
 | FireManipulation | [FireManipulation.java](../src/main/java/com/projectsevenhavens/firebending/FireManipulation.java) | `firemanipulation` (fire/active) | Exact catalog ID; behavior review pending |
 | FireShield | [FireShield.java](../src/main/java/com/projectsevenhavens/firebending/FireShield.java) | `fireshield` (fire/active) | Adapted active lifetime and fire contact; local registry retained (Wave 15) |

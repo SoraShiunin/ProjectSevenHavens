@@ -2,6 +2,7 @@ package com.projectsevenhavens.firebending;
 
 
 import com.projectsevenhavens.attribute.markers.DayNightFactor;
+import com.projectsevenhavens.ability.util.CastTiming;
 import com.projectsevenhavens.ability.util.Stamina;
 import org.bukkit.Location;
 import org.bukkit.entity.Player;
@@ -17,6 +18,7 @@ public class FireJet extends FireAbility {
 	@Attribute("AvatarStateToggle")
 	private boolean avatarStateToggled;
 	private long time;
+	private long flightStartTick;
 	@Attribute(Attribute.DURATION) @DayNightFactor
 	private long duration;
 	@Attribute(Attribute.COOLDOWN) @DayNightFactor(invert = true)
@@ -31,7 +33,7 @@ public class FireJet extends FireAbility {
 	private final boolean comboCarrier;
 	private FireAbility boostOwner;
 	private double boostSpeed;
-	private long boostUntil;
+	private long boostUntilTick;
 
 	public FireJet(final Player player) {
 		this(player, false);
@@ -46,7 +48,7 @@ public class FireJet extends FireAbility {
 			if (!comboCarrier && !active.comboCarrier && active.flightStarted) active.cancelAfterComboInput();
 			return;
 		}
-		if (!comboCarrier && bPlayer.isOnCooldown(this)) return;
+		if (!comboCarrier && !bPlayer.canBend(this)) return;
 
 		avatarStateToggled = getConfig().getBoolean("Abilities.Avatar.AvatarState.Fire.FireJet.IsAvatarStateToggle");
 		duration = getConfig().getLong("Abilities.Fire.FireJet.Duration");
@@ -80,7 +82,7 @@ public class FireJet extends FireAbility {
 		Player player = combo.getPlayer();
         if (hasAbility(player, FireSki.class)) return null;
 		FireJet carrier = getAbility(player, FireJet.class);
-		if (carrier != null && carrier.boostOwner != null) return null;
+		if (carrier != null && (carrier.boostOwner != null || !carrier.carrierEligible())) return null;
 		Vector velocity = player.getEyeLocation().getDirection().multiply(Math.clamp(speed, 0, 3));
 		if (!canTravel(combo, player, velocity)) return null;
 
@@ -95,7 +97,7 @@ public class FireJet extends FireAbility {
 		}
 		carrier.boostOwner = combo;
 		carrier.boostSpeed = speed;
-		carrier.boostUntil = System.currentTimeMillis() + Math.clamp(duration, 50, 60000);
+		carrier.boostUntilTick = carrier.getRunningTicks() + CastTiming.ticksFromMillis(Math.clamp(duration, 50, 60000));
 		if (created) carrier.launch(velocity);
 		return carrier;
 	}
@@ -104,6 +106,7 @@ public class FireJet extends FireAbility {
 		AirSpout spout = getAbility(player, AirSpout.class);
 		if (spout != null) spout.remove();
 		time = System.currentTimeMillis();
+		flightStartTick = getRunningTicks();
 		flightWorld = player.getWorld();
 		flightHandler.createInstance(player, getName());
 		player.setAllowFlight(true);
@@ -116,7 +119,17 @@ public class FireJet extends FireAbility {
 	}
 
 	public boolean hasCombo(FireAbility combo) {
-		return !isRemoved() && boostOwner == combo;
+		return boostOwner == combo && carrierEligible() && boostEligible();
+	}
+
+	private boolean carrierEligible() {
+		return flightStarted && !isRemoved() && bPlayer != null && player.isOnline() && !player.isDead()
+				&& player.getWorld() == flightWorld && (comboCarrier || bPlayer.canBendIgnoreBindsCooldowns(this));
+	}
+
+	private boolean boostEligible() {
+		return boostOwner != null && !boostOwner.isRemoved() && getRunningTicks() < boostUntilTick
+				&& bPlayer.canBendIgnoreBindsCooldowns(boostOwner);
 	}
 
 	public void releaseCombo(FireAbility combo) {
@@ -127,20 +140,21 @@ public class FireJet extends FireAbility {
 
 	@Override
 	public void progress() {
-		if (!flightStarted || player.isDead() || !player.isOnline() || player.getWorld() != flightWorld) {
+		if (!carrierEligible()) {
 			remove();
 			return;
 		}
-		long now = System.currentTimeMillis();
-		if (boostOwner != null && (boostOwner.isRemoved() || now >= boostUntil)) releaseCombo(boostOwner);
+		if (boostOwner != null && !boostEligible()) releaseCombo(boostOwner);
 		if (isRemoved()) return;
-		if (boostOwner == null && now - time >= duration && (!bPlayer.isAvatarState() || !avatarStateToggled)) {
-			remove();
-			return;
-		}
+		final long elapsed = getRunningTicks() - flightStartTick;
+		final long durationTicks = CastTiming.ticksFromMillis(duration);
 		double thrust = boostSpeed;
 		if (boostOwner == null) {
-			double ageFraction = Math.max(0, now - time) / (double) Math.max(1, duration);
+			if (comboCarrier || elapsed >= durationTicks && (!bPlayer.isAvatarState() || !avatarStateToggled)) {
+				remove();
+				return;
+			}
+			double ageFraction = Math.max(0, elapsed) / (double) durationTicks;
 			thrust = speed * Math.max(.5, 1 - ageFraction / 2);
 		}
 		Vector velocity = velocity(thrust);
@@ -237,6 +251,9 @@ public class FireJet extends FireAbility {
 
 	public void setTime(final long time) {
 		this.time = time;
+		// Preserve the legacy timestamp setter as an explicit flight-age override.
+		final long elapsedMillis = System.currentTimeMillis() - Math.max(0L, time);
+		this.flightStartTick = getRunningTicks() - elapsedMillis / 50;
 	}
 
 	public long getDuration() {
