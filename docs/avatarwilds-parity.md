@@ -354,6 +354,12 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - Source: Maintained AvatarWilds NeoForge working java on SafirosPC base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; WaterSurge.java:154–184 sha-256 042cf67d3cceea8747e930c22f6d80530543730038ad17f86e04c338b937cc96; WaterOffense.java:425–439,450–456 sha-256 af98e7b359b5e7654d5fac24341df806321ef1b56e09e907573256f838bf6b41; BendingMotion.java:30–45 sha-256 35b3c5809599c86e6b63005a99bd72889482f9a720ecb58a753f6648e0328d20; exact surge active row ability_catalog.json:301 sha-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c.
 - No builds, tests, release or server changes.
 
+## Wave 59: SurgeWall freezes and thaws only its own formed shield
+
+- Only a formed held wall can change material. It updates exposed cells it owns in place, preserving the original terrain and foreign overlays. SurgeWave stays unchanged.
+- Source: Maintained AvatarWilds NeoForge working Java on SafirosPC base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; WaterSurge.java:41–50,98–107,130–152,192–202 SHA-256 042cf67d3cceea8747e930c22f6d80530543730038ad17f86e04c338b937cc96; WaterOffense.java:479–520,542–564 SHA-256 af98e7b359b5e7654d5fac24341df806321ef1b56e09e907573256f838bf6b41; exact surge active row ability_catalog.json:301 SHA-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c.
+- No builds, tests, release or server changes.
+
 ## Pending order
 
 1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.
@@ -520,7 +526,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | SpiritualBody | [SpiritualBody.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/passive/SpiritualBody.java) | `spiritualbody` (spirit/passive) | Exact catalog ID; behavior review pending |
 | Strike | [Strike.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/Strike.java) | `strike` (darkspirit/active) | Exact catalog ID; behavior review pending |
 | Suffocate | [Suffocate.java](../src/main/java/com/projectsevenhavens/airbending/Suffocate.java) | `suffocate` (air/active) | Exact catalog ID; original slot/world, accepted Sneak release and safe pulse cancellation adapted; native targeting and tuning retained (Wave 57) |
-| Surge | [SurgeWall.java](../src/main/java/com/projectsevenhavens/waterbending/SurgeWall.java), [SurgeWave.java](../src/main/java/com/projectsevenhavens/waterbending/SurgeWave.java) | `surge` (water/active) | Exact catalog ID; SurgeWave contact and intended push path adapted; SurgeWall and deeper terrain behavior still pending (Wave 58) |
+| Surge | [SurgeWall.java](../src/main/java/com/projectsevenhavens/waterbending/SurgeWall.java), [SurgeWave.java](../src/main/java/com/projectsevenhavens/waterbending/SurgeWave.java) | `surge` (water/active) | Exact catalog ID; SurgeWave contact and intended push plus SurgeWall freeze/thaw ownership adapted; deeper terrain and barrier behavior pending (Wave 59) |
 | Swap | [Swap.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/Swap.java) | `swap` (spirit/active) | Exact catalog ID; behavior review pending |
 | SwiftKick | [SwiftKick.java](../src/main/java/com/projectsevenhavens/chiblocking/SwiftKick.java) | `swiftkick` (chi/active) | Exact catalog ID; behavior review pending |
 | Tornado | [Tornado.java](../src/main/java/com/projectsevenhavens/airbending/Tornado.java) | `tornado` (air/active) | Exact catalog ID; behavior review pending |

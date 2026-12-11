@@ -135,41 +135,41 @@ public class SurgeWall extends WaterAbility {
     }
 
     private void freezeThaw() {
-		if (!this.bPlayer.canIcebend()) {
-			return;
-		} else if (this.frozen) {
-			this.thaw();
-		} else {
-			this.freeze();
-		}
-	}
+        if (isRemoved() || !this.progressing || !this.forming || !player.isOnline() || player.isDead()
+                || !player.isSneaking() || this.location == null || this.location.getWorld() != player.getWorld()
+                || !this.getName().equals(this.bPlayer.getBoundAbilityName())
+                || !this.bPlayer.canBendIgnoreBindsCooldowns(this) || !this.bPlayer.canIcebend()) return;
 
-	private void freeze() {
-		this.frozen = true;
+        this.frozen = !this.frozen;
+        for (final Block block : List.copyOf(this.tempBlocks.keySet())) {
+            if (isRemoved()) return;
+            updateWallMaterial(block);
+        }
+    }
 
-		tempBlocks.values().forEach(TempBlock::revertBlock);
-		tempBlocks.clear();
+    private boolean mayEditWallCell(final Block block) {
+        final var world = block.getWorld();
+        return world == player.getWorld() && block.getY() >= world.getMinHeight() && block.getY() < world.getMaxHeight()
+                && world.isChunkLoaded(block.getX() >> 4, block.getZ() >> 4)
+                && !RegionProtection.isRegionProtected(this, block.getLocation());
+    }
 
-		for (final Block block : WALL_BLOCKS.keySet()) {
-			if (WALL_BLOCKS.get(block) == this.player) {
-				tempBlocks.put(block, new TempBlock(block, Material.ICE.createBlockData(), this).setCanSuffocate(false));
-				playIcebendingSound(block.getLocation());
-			}
-		}
-	}
+    private void updateWallMaterial(final Block block) {
+        if (isRemoved() || WALL_BLOCKS.get(block) != this.player || !mayEditWallCell(block)) return;
+        final TempBlock owned = this.tempBlocks.get(block);
+        if (owned == null || TempBlock.get(block) != owned || !block.getBlockData().equals(owned.getBlockData())) return;
+        final Material oldMaterial = owned.getBlockData().getMaterial();
+        if (oldMaterial != Material.WATER && oldMaterial != Material.ICE) return;
+        final Material wanted = this.frozen ? Material.ICE : Material.WATER;
+        if (oldMaterial == wanted) return;
 
-	private void thaw() {
-		this.frozen = false;
-
-		tempBlocks.values().forEach(TempBlock::revertBlock);
-		tempBlocks.clear();
-
-		for (final Block block : WALL_BLOCKS.keySet()) {
-			if (WALL_BLOCKS.get(block) == this.player) {
-				tempBlocks.put(block, new TempBlock(block, Material.WATER));
-			}
-		}
-	}
+        // Change the visible owned lease without discarding its original terrain snapshot.
+        owned.setCanSuffocate(false);
+        owned.setType(wanted.createBlockData());
+        if (this.frozen && TempBlock.get(block) == owned && block.getType() == wanted) {
+            playIcebendingSound(block.getLocation());
+        }
+    }
 
 	public boolean prepare() {
 		this.cancelPrevious();
@@ -296,14 +296,15 @@ public class SurgeWall extends WaterAbility {
 						vector = GeneralMethods.getOrthogonalVector(eyeDir.clone(), angle, i);
 						block = targetLoc.clone().add(vector).getBlock();
 
-						if (RegionProtection.isRegionProtected(this, block.getLocation())) {
+						if (!mayEditWallCell(block)) {
 							continue;
 						} else if (WALL_BLOCKS.get(block) == player) {
+							updateWallMaterial(block);
 							blocks.add(block);
 						} else if (!WALL_BLOCKS.containsKey(block) && !TempBlock.isTempBlock(block) && !blocks.contains(block) && (ElementalAbility.isAir(block.getType()) || FireAbility.isFire(block.getType()) || this.isWaterbendable(block)) && this.isTransparent(block)) {
 							if (!isWater(block) || frozen) {
-								WALL_BLOCKS.put(block, this.player);
-								this.addWallBlock(block);
+								if (!this.addWallBlock(block)) continue;
+								WALL_BLOCKS.put(block, this.player);
 							} else if (isWater(block) && !frozen) {
 								block.getWorld().spawnParticle(Particle.BUBBLE, block.getLocation().clone().add(.5, .5, .5), 1, ThreadLocalRandom.current().nextDouble(0, 0.5), ThreadLocalRandom.current().nextDouble(0, 0.5), ThreadLocalRandom.current().nextDouble(0, 0.5), 0, null, true);
 							}
@@ -360,13 +361,14 @@ public class SurgeWall extends WaterAbility {
         }
     }
 
-    private void addWallBlock(final Block block) {
-		if (this.frozen) {
-			tempBlocks.put(block, new TempBlock(block, Material.ICE.createBlockData(), this));
-		} else {
-			tempBlocks.put(block, new TempBlock(block, Material.WATER.createBlockData(), this));
-		}
-	}
+    private boolean addWallBlock(final Block block) {
+        if (isRemoved() || !mayEditWallCell(block) || TempBlock.isTempBlock(block)) return false;
+        final Material wanted = this.frozen ? Material.ICE : Material.WATER;
+        final TempBlock wall = new TempBlock(block, wanted.createBlockData(), this).setCanSuffocate(false);
+        if (TempBlock.get(block) != wall || !block.getBlockData().equals(wall.getBlockData())) return false;
+        this.tempBlocks.put(block, wall);
+        return true;
+    }
 
 	@Override
 	public void remove() {
