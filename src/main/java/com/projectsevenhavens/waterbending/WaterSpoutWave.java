@@ -283,19 +283,17 @@ public class WaterSpoutWave extends WaterAbility {
 					return;
 				}
 
-				this.player.setFallDistance(0f);
 				double rideDuration = Math.max(1, Math.round(flightDuration / 50.0));
 				double currentSpeed = Math.clamp(speed, 0, 3) * Math.max(0, 1 - rideTicks++ / rideDuration);
-				Vector heading = player.getEyeLocation().getDirection();
-				Vector velocity = heading.clone().multiply(currentSpeed);
-				Location feet = player.getLocation();
-				if (RegionProtection.isRegionProtected(this, feet.clone().add(velocity))
-                        || !WaterSpout.clearTravelPath(player.getEyeLocation(), velocity, .3)
-                        || !WaterSpout.clearTravelPath(feet.clone().add(0, .31, 0), velocity, .25)) {
-                    remove();
+				Vector velocity = player.getEyeLocation().getDirection().multiply(currentSpeed);
+				if (!allowedRideMotion(velocity) || !GeneralMethods.trySetVelocity(this, player, velocity,
+						(target, motion) -> target == player && allowedRideMotion(motion))) {
+					if (!isRemoved()) remove();
 					return;
 				}
-				GeneralMethods.setVelocity(this, player, velocity);
+				if (isRemoved() || player.getWorld() != castWorld) return;
+				player.setFallDistance(0f);
+				final Location feet = player.getLocation();
 				if (progressCounter % 2 == 0) {
 					final org.bukkit.Particle particle = iceWave ? org.bukkit.Particle.SNOWFLAKE : org.bukkit.Particle.SPLASH;
 					for (int point = 0; point < 20; point++) {
@@ -305,15 +303,8 @@ public class WaterSpoutWave extends WaterAbility {
 								1, .02, .02, .02, 0);
 					}
 				}
-				for (final Block block : GeneralMethods.getBlocksAroundPoint(this.player.getLocation().add(0, -1, 0), this.waveRadius)) {
-					if (ElementalAbility.isAir(block.getType()) && !RegionProtection.isRegionProtected(this, block.getLocation())) {
-						if (this.iceWave) {
-							this.createBlockDelay(block, Material.ICE, 2L);
-						} else {
-							this.createBlock(block, Material.WATER);
-						}
-					}
-				}
+				placeRideTrail(feet.clone().subtract(0, 1, 0));
+				if (isRemoved() || player.getWorld() != castWorld) return;
 
 				if (this.iceWave && this.progressCounter % 3 == 0) {
 					for (final Entity entity : GeneralMethods.getEntitiesAroundPoint(this.player.getLocation().add(0, -1, 0), this.waveRadius * 1.5)) {
@@ -346,6 +337,42 @@ public class WaterSpoutWave extends WaterAbility {
     public boolean consumesSustainedStamina() {
         return charging;
     }
+
+	private boolean allowedRideMotion(final Vector motion) {
+		final double lengthSquared = motion.lengthSquared();
+		if (!Double.isFinite(lengthSquared) || lengthSquared <= 1e-12 || isRemoved() || !player.isOnline()
+				|| player.isDead() || player.getWorld() != castWorld
+				|| type != AbilityType.RELEASE || animation == AnimateState.SHRINK) return false;
+		final Location feet = player.getLocation();
+		final Location eyes = player.getEyeLocation();
+		final Location destination = feet.clone().add(motion);
+		return loaded(eyes) && loaded(destination) && !RegionProtection.isRegionProtected(this, destination)
+				&& !isRemoved() && player.getWorld() == castWorld
+				&& WaterSpout.clearTravelPath(eyes, motion, .3)
+				&& WaterSpout.clearTravelPath(feet.clone().add(0, .31, 0), motion, .25);
+	}
+
+	private void placeRideTrail(final Location center) {
+		if (!Double.isFinite(waveRadius) || waveRadius < 0 || center.getWorld() != castWorld) return;
+		final double extent = Math.min(3, waveRadius);
+		final double squared = extent * extent;
+		final Location min = center.clone().subtract(extent, extent, extent);
+		final Location max = center.clone().add(extent, extent, extent);
+		for (int x = min.getBlockX(); x <= max.getBlockX(); x++) {
+			for (int y = Math.max(castWorld.getMinHeight(), min.getBlockY()); y <= Math.min(castWorld.getMaxHeight() - 1, max.getBlockY()); y++) {
+				for (int z = min.getBlockZ(); z <= max.getBlockZ(); z++) {
+					if (isRemoved() || player.getWorld() != castWorld) return;
+					final Location point = new Location(castWorld, x, y, z);
+					if (point.distanceSquared(center) > squared || !loaded(point)) continue;
+					final Block block = point.getBlock();
+					if (!ElementalAbility.isAir(block.getType()) || RegionProtection.isRegionProtected(this, point)
+							|| isRemoved() || player.getWorld() != castWorld || !loaded(point)) continue;
+					if (iceWave) this.createBlockDelay(block, Material.ICE, 2L);
+					else this.createBlock(block, Material.WATER);
+				}
+			}
+		}
+	}
 
     private boolean loaded(Location point) {
         final var world = point.getWorld();
