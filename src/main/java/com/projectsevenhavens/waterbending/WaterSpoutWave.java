@@ -486,6 +486,28 @@ public class WaterSpoutWave extends WaterAbility {
             }
         }
     }
+	/** A gathering or shrinking wave owns foreign bending punches, not vanilla hits. */
+	public static WaterSpoutWave preparingForeignPunch(final Player player, final String boundName) {
+		if ("WaterSpout".equalsIgnoreCase(boundName)) return null;
+		for (final WaterSpoutWave wave : getAbilities(player, WaterSpoutWave.class)) {
+			if (wave.isRemoved() || player.getWorld() != wave.castWorld
+					|| !wave.getName().equalsIgnoreCase(wave.bPlayer.getAbilities().get(wave.preparedSlot))
+					|| !player.hasPermission("bending.ability.WaterSpout.Wave")
+					|| !wave.bPlayer.canBendIgnoreBindsCooldowns(wave)) continue;
+			if (wave.type == AbilityType.SHIFT
+					|| wave.type == AbilityType.RELEASE && wave.animation == AnimateState.SHRINK) return wave;
+		}
+		return null;
+	}
+
+	public boolean acceptsReservedIceWavePunch(final String boundName) {
+		if (!"PhaseChange".equalsIgnoreCase(boundName) || this.iceWave) return false;
+		if (this.type == AbilityType.RELEASE) return this.animation == AnimateState.SHRINK;
+		// An interact can follow crouch release before the next tick switches the state.
+		return this.type == AbilityType.SHIFT && this.charging && !this.player.isSneaking()
+				&& getRunningTicks() - this.chargeTick > Math.max(0, Math.round(this.chargeTime / 50.0));
+	}
+
 	public static boolean containsType(final Player player, final AbilityType type) {
 		for (final WaterSpoutWave wave : getAbilities(player, WaterSpoutWave.class)) {
 			if (wave.type.equals(type)) {

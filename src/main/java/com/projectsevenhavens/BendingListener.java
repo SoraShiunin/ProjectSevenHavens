@@ -1568,8 +1568,11 @@ public class BendingListener implements Listener {
 
         if (com.projectsevenhavens.spirit.ability.spirit.SelfScale.ownsModeInput(player) || com.projectsevenhavens.spirit.ability.light.LightForm.ownsModeInput(player)) return;
 		final Entity target = GeneralMethods.getTargetedEntity(player, 3);
-		if (bPlayer.canCurrentlyBendWithWeapons()) {
-			ComboManager.addComboAbility(player, target instanceof LivingEntity && player != target ? ClickType.LEFT_CLICK_ENTITY : ClickType.LEFT_CLICK);
+		final ClickType punch = target instanceof LivingEntity && player != target ? ClickType.LEFT_CLICK_ENTITY : ClickType.LEFT_CLICK;
+		final String boundName = bPlayer.getBoundAbilityName();
+		final WaterSpoutWave owningWave = WaterSpoutWave.preparingForeignPunch(player, boundName);
+		if (owningWave == null && bPlayer.canCurrentlyBendWithWeapons()) {
+			ComboManager.addComboAbility(player, punch);
 		}
 
 		if (Suffocate.isBreathbent(player)) {
@@ -1589,6 +1592,12 @@ public class BendingListener implements Listener {
 			return;
 		}
 
+		if (owningWave != null) {
+			if (owningWave.acceptsReservedIceWavePunch(boundName) && bPlayer.canCurrentlyBendWithWeapons()) {
+				ComboManager.addComboAbility(player, punch);
+			}
+			return;
+		}
 		BlockSource.update(player, ClickType.LEFT_CLICK);
 
 		PlayerSwingEvent swingEvent = new PlayerSwingEvent(event.getPlayer()); //Allow addons to handle a swing without
