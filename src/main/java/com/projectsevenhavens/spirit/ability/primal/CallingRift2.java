@@ -59,11 +59,12 @@ public final class CallingRift2 extends PrimalAbility {
         origin = player.getLocation().add(eye.getDirection().multiply(2)).add(0, 1, 0);
         if (GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation()) || !allowed(origin)
                 || !origin.getBlock().isPassable() || origin.getBlock().isLiquid() || !clear(eye, origin)) return;
+        Location spawn = origin.clone().add(.6, 0, 0);
+        if (!spawnSpace(spawn)) return;
         start();
         if (!isStarted() || isRemoved()) return;
         if (player.getHealth() - cost < 2) { remove(); return; }
-        Location spawn = origin.clone().add(.6, 0, 0);
-        if (!allowed(spawn) || !spawn.getBlock().isPassable() || spawn.getBlock().isLiquid()) { remove(); return; }
+        if (!spawnSpace(spawn)) { remove(); return; }
         if (large) terror = spawn.getWorld().spawn(spawn, Warden.class, CallingRift2::initialize);
         else terror = spawn.getWorld().spawn(spawn, Wither.class, CallingRift2::initialize);
         if (terror == null || !terror.isValid()) { remove(); return; }
@@ -83,8 +84,21 @@ public final class CallingRift2 extends PrimalAbility {
         mob.setRemoveWhenFarAway(false);
     }
     private boolean allowed(Location at) {
-        return at.getWorld() == origin.getWorld() && !GeneralMethods.isRegionProtectedFromBuild(this, at);
+        var world = at.getWorld();
+        return world == origin.getWorld() && at.getBlockY() >= world.getMinHeight() && at.getBlockY() < world.getMaxHeight()
+                && world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4)
+                && !GeneralMethods.isRegionProtectedFromBuild(this, at);
     }
+    private boolean spawnSpace(Location at) {
+        var world = at.getWorld();
+        if (at.getBlockY() <= world.getMinHeight() || at.getBlockY() >= world.getMaxHeight() - 4
+                || !world.getWorldBorder().isInside(at) || !allowed(at)) return false;
+        var above = at.clone().add(0, 1, 0);
+        if (!allowed(above)) return false;
+        var base = at.getBlock();
+        return base.isPassable() && !base.isLiquid() && above.getBlock().isPassable();
+    }
+
     private static boolean clear(Location a, Location b) {
         Vector d = b.toVector().subtract(a.toVector());
         return d.lengthSquared() < .000001 || a.getWorld().rayTraceBlocks(a, d, d.length(),
