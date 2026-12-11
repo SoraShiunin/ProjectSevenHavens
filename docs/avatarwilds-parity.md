@@ -138,6 +138,12 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - Source: maintained AvatarWilds `AirScooter.java:57–79, 121–147, 218–245` (SHA-256 `9e183410845341ed6b95089559629c4d8589ce0522c0ab02728365a32987401b`); `BendingBinds.java:26–35` (SHA-256 `ef7cc802453b527726c151184886a9d0b90d7dab083413b10595757c8688351d`); `BendingMotion.java:16–18, 26–29, 53–67` (SHA-256 `35b3c5809599c86e6b63005a99bd72889482f9a720ecb58a753f6648e0328d20`).
 - Existing AirScooter only. Attached AirWheel isn't registered in PSH; no new move, preserving sitting Slime/PSH config. No extra fall immunity, no control/resource/region changes; quit cleanup already exists and running fall-distance reset remains. No builds/tests/live/source-host writes.
 
+## Wave 23: AirAgility split-source mapping and potion ownership
+
+- **AirAgility:** existing Speed or Jump Boost effects are left alone rather than overwritten, including weaker and identical effects. PSH grants its own configured 10-tick pulse only when an effect is absent and lets it expire naturally when no longer eligible.
+- Source: maintained AvatarWilds `src/main/resources/data/avatarwilds/ability_catalog.json:18, 27 (airjumpflow rank-3 jump; airspeedflow rank-2 speed; no exact airagility ID)` (SHA-256 `a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c`); `SprintFlow.java:11–25,37–64` (SHA-256 `6ae912b3e762976d1d8e2976c19dcd67a7b0653707ad546d3c2e7b3eb199b5d7`); `BendingBuffs.java:13,30–57,69–84` (SHA-256 `c43693a554a32c01d5ecd17d452573b079ba3af6bfb21a541083714374f2b463`); `AbilityDirectoryCheck.java:20` (SHA-256 `e2b65fb49b590922aaf671e6ab6f28a3e5489b5cc016867c36ff31ce303f4e94`).
+- Combined PSH AirAgility remains one registered passive with owner-configured JumpPower/SpeedPower. Leave all currently present potion effects untouched even when weaker, and let PSH's existing 10-tick snapshots expire rather than assume ownership or forcibly remove. Does not recreate exact NeoForge shared lease, 20-tick renewal, independent progression/toggles/permissions, or explicit immediate cleanup. No build, player test, release, or server change.
+
 ## Pending order
 
 1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.
@@ -154,7 +160,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | Afterglow | [Afterglow.java](../src/main/java/com/projectsevenhavens/spirit/ability/lightspirit/passive/Afterglow.java) | `afterglow` (lightspirit/passive) | Exact catalog ID; behavior review pending |
 | Agility | [Dash.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/Dash.java), [Soar.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/Soar.java) | `agility` (spirit/active) | Exact catalog ID; behavior review pending |
 | Agility2 | [Agility2.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/Agility2.java) | `agility2` (spirit/active) | Exact catalog ID; behavior review pending |
-| AirAgility | [AirAgility.java](../src/main/java/com/projectsevenhavens/airbending/passive/AirAgility.java) | — | Resolve alias, technical entry or PSH-only behavior |
+| AirAgility | [AirAgility.java](../src/main/java/com/projectsevenhavens/airbending/passive/AirAgility.java) | `airjumpflow` + `airspeedflow` (split air/passives) | Adapted external effect ownership; PSH combined config and pulse retained (Wave 23) |
 | AirBlast | [AirBlast.java](../src/main/java/com/projectsevenhavens/airbending/AirBlast.java) | `airblast` (air/active) | Exact catalog ID; behavior review pending |
 | AirBreath | [AirBreath.java](../src/main/java/com/projectsevenhavens/airbending/AirBreath.java) | `airbreath` (air/active) | Exact catalog ID; behavior review pending |
 | AirBurst | [AirBurst.java](../src/main/java/com/projectsevenhavens/airbending/AirBurst.java) | `airburst` (air/active) | Exact catalog ID; behavior review pending |
