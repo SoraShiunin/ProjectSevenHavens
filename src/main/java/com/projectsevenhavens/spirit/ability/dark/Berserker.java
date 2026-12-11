@@ -31,10 +31,9 @@ public class Berserker extends DarkAbility {
     @Attribute(Attribute.COOLDOWN)
     private long cooldown;
 
-    @Attribute("Distance")
-    private double distance;
     private final List<BlockDisplay> fragments = new ArrayList<>();
     private int burstAge;
+    private int surgeTicks;
     private boolean activated;
 
     public Berserker(Player player) {
@@ -60,13 +59,15 @@ public class Berserker extends DarkAbility {
 
     private void setFields() {
         this.cooldown = SpiritModule.getConfig().getLong("Abilities.Spirits.DarkSpirit.Berserker.Cooldown");
-        this.distance = SpiritModule.getConfig().getDouble("Abilities.Spirits.DarkSpirit.Berserker.Distance");
+        this.surgeTicks = Math.clamp(SpiritModule.getConfig().getInt("Abilities.Spirits.DarkSpirit.Berserker.DurationTicks", 200), 1, 1200);
         this.location = player.getLocation();
     }
 
     @Override
     public void progress() {
-        if (!player.isOnline() || player.isDead() || !player.getWorld().equals(location.getWorld())) {
+        if (!player.isOnline() || player.isDead() || !player.getWorld().equals(location.getWorld())
+                || !bPlayer.canBendIgnoreBindsCooldowns(this)
+                || GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) {
             remove();
             return;
         }
@@ -100,7 +101,6 @@ public class Berserker extends DarkAbility {
             buff(PotionEffectType.ABSORPTION, ticks, points / 15);
             Methods.playSpiritParticles(player, location, .5, .5, .5, 0, 10);
             location.getWorld().playSound(location, Sound.ITEM_TRIDENT_RETURN, 1F, .6F);
-            GeneralMethods.setVelocity(this, player, Methods.setVelocity(player, (float) Math.min(5, distance), .2));
             location = player.getLocation().add(0, 1, 0);
             int count = Math.min(60, (int) Math.ceil(sacrifice * 1.5));
             for (int i = 0; i < count; i++) {
@@ -112,8 +112,17 @@ public class Berserker extends DarkAbility {
                 }));
             }
         }
-        if (burstAge >= 24) {
+        if (burstAge >= surgeTicks) {
             remove();
+            return;
+        }
+        if (burstAge % 5 == 0) {
+            buff(PotionEffectType.SPEED, 7, 1);
+            buff(PotionEffectType.JUMP_BOOST, 7, 1);
+        }
+        if (burstAge >= 24) {
+            clearFragments();
+            burstAge++;
             return;
         }
         double radius = .15 + 3 * (1 - Math.exp(-burstAge / 8.0));
@@ -135,10 +144,14 @@ public class Berserker extends DarkAbility {
         player.addPotionEffect(new PotionEffect(effect, ticks, Math.clamp(level, 0, 16)));
     }
 
-    @Override
-    public void remove() {
+    private void clearFragments() {
         fragments.forEach(BlockDisplay::remove);
         fragments.clear();
+    }
+
+    @Override
+    public void remove() {
+        clearFragments();
         super.remove();
     }
     @Override
