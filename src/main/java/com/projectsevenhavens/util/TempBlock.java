@@ -164,6 +164,22 @@ public class TempBlock {
 		return true;
 	}
 
+	/**
+	 * Permanently replace a lone, live layer only if its saved original still matches the
+	 * caller's source. Avoids a revert followed by an unguarded write or an async restore.
+	 */
+	public boolean commitUnscheduledReplacement(final BlockData expectedSource, final BlockData replacement) {
+		final var layers = instances_.get(this.block);
+		if (expectedSource == null || replacement == null || this.state == null
+				|| this.inRevertQueue || this.revertTask != null || !this.attachedTempBlocks.isEmpty()
+				|| layers == null || layers.size() != 1 || layers.getFirst() != this
+				|| !this.state.getBlockData().equals(expectedSource) || !isExposed()) return false;
+		remove(this);
+		this.reverted = true;
+		this.block.setBlockData(replacement, true);
+		return true;
+	}
+
 	private boolean canReadCurrentBlock() {
 		final World world = this.block.getWorld();
 		return this.block.getY() >= world.getMinHeight() && this.block.getY() < world.getMaxHeight()

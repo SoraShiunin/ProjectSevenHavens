@@ -485,6 +485,7 @@ public class HeatControl extends FireAbility {
 		}
 
 		final Block b = lava.get(this.randy.nextInt(lava.size()));
+		final var originalLava = b.getBlockData().clone();
 
 		if (!payCell()) { remove(); return; }
 		final Material tempRevertMaterial = Material.MAGMA_BLOCK;
@@ -533,11 +534,10 @@ public class HeatControl extends FireAbility {
 						}
 						tempBlock.setRevertTime(HeatControl.this.solidifyRevertTime);
 					} else {
-						tempBlock.revertBlock();
-						if (bool) {
-							tempBlock.getBlock().setType(Material.STONE);
-						} else {
-							tempBlock.getBlock().setType(Material.COBBLESTONE);
+						final Material cooled = bool ? Material.STONE : Material.COBBLESTONE;
+						if (!tempBlock.commitUnscheduledReplacement(originalLava, cooled.createBlockData())) {
+							if (tempBlock.isExposed()) tempBlock.revertBlock();
+							return;
 						}
 					}
 
