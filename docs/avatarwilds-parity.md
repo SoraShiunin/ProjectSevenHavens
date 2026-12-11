@@ -1000,3 +1000,8 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 
 - Maintained AvatarWilds NeoForge working files at base 464ddf68: SpiritWaterConversion.java lines 63, 72–102, 180–187 and 202–206, SHA-256 dc5c374ccf22c09524039dbead616403c04f943cf30dc394c0d4352b7588e674. It maintains one conversion session per owner, pins world and selected slot, rejects temporary inventories, and excludes spectator recipients before aim and release.
 - Existing PSH Corrupt and Purify now share an exclusive charge session, pin world/slot and original permanent bind, cancel when a temporary multi-bind takes over, and exclude offline/spectator recipients. Retain the current protection, range, conversion and stamina behavior. Native contact details, exact release dispatch and transformations are separate parity work; the two land variants and NPC routes are out of scope. No build, test, or deployment.
+
+### Wave 153: Corrupt and Purify loaded contact
+
+- Maintained AvatarWilds NeoForge working files at base 464ddf68: SpiritWaterConversion.java lines 188–232 and 246–257, SHA-256 dc5c374ccf22c09524039dbead616403c04f943cf30dc394c0d4352b7588e674. It uses loaded, permitted contact and visibility before locking or releasing, and checks loaded particle endpoints.
+- Existing PSH Corrupt/Purify now require loaded, in-height caster eye, recipient feet and bounding-box contact before acquiring or maintaining a target. Their preview skips unloaded endpoints. Keep Bukkit LOS/protection and targeting range; disguise hitbox traversal and exact conversion/damage outcome remain separate. No build, test, or deployment.

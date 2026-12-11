@@ -74,6 +74,7 @@ abstract class SpiritConversion extends WaterAbility {
         damage = config.getDouble(path + "Damage", 4);
         playerDamage = config.getDouble(path + "PlayerDamage", 7);
         Location eye = caster.getEyeLocation();
+        if (!loaded(eye)) return;
         var hit = caster.getWorld().rayTraceEntities(eye, eye.getDirection(), range(), .35,
                 entity -> entity instanceof LivingEntity living && eligible(living));
         if (hit != null && hit.getHitEntity() instanceof LivingEntity living) {
@@ -89,11 +90,22 @@ abstract class SpiritConversion extends WaterAbility {
                 && getName().equalsIgnoreCase(bPlayer.getAbilities().get(castSlot));
     }
 
+    private static boolean loaded(Location point) {
+        World world = point.getWorld();
+        return world != null && point.getBlockY() >= world.getMinHeight() && point.getBlockY() < world.getMaxHeight()
+                && world.isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4);
+    }
+
     private boolean eligible(LivingEntity living) {
         if (living instanceof Player recipient && (!recipient.isOnline() || recipient.getGameMode() == GameMode.SPECTATOR)) return false;
-        return living != null && living != player && !(living instanceof ArmorStand) && living.isValid() && !living.isDead()
-                && living.getWorld() == player.getWorld() && living.getLocation().distanceSquared(player.getLocation()) <= range() * range()
-                && player.hasLineOfSight(living) && !GeneralMethods.isRegionProtectedFromBuild(this, living.getLocation())
+        if (living == null || living == player || living instanceof ArmorStand || !living.isValid() || living.isDead()
+                || living.getWorld() != castWorld) return false;
+        Location feet = living.getLocation();
+        Location contact = living.getBoundingBox().getCenter().toLocation(castWorld);
+        Location eye = player.getEyeLocation();
+        return loaded(eye) && loaded(feet) && loaded(contact)
+                && feet.distanceSquared(player.getLocation()) <= range() * range()
+                && player.hasLineOfSight(living) && !GeneralMethods.isRegionProtectedFromBuild(this, feet)
                 && (light || Methods.canTargetOpponent(player, living, this));
     }
 
@@ -110,7 +122,7 @@ abstract class SpiritConversion extends WaterAbility {
                     new TextComponent(getName() + " " + Math.min(100, elapsed * 100 / charge) + "%" + (ready ? " | Ready" : "")));
             double angle = elapsed / 180d;
             Location point = target.getLocation().add(Math.cos(angle) * .8, .4 + elapsed % 1600 / 1000d, Math.sin(angle) * .8);
-            if (!GeneralMethods.isRegionProtectedFromBuild(this, point)) {
+            if (loaded(point) && !GeneralMethods.isRegionProtectedFromBuild(this, point)) {
                 target.getWorld().spawnParticle(Particle.DUST, point, 2, 0, 0, 0, 0,
                         new Particle.DustOptions(Color.fromRGB(light ? 0x9bfffa : 0xc12cb0), ready ? 1.3f : .8f));
             }
