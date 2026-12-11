@@ -36,8 +36,8 @@ public class ChiPassive {
 		final SwiftKick swiftKick = CoreAbility.getAbility(attacker, SwiftKick.class);
 		double newChance = getChance();
 
-		if (stance instanceof AcrobatStance) {
-			newChance += ((AcrobatStance) stance).getChiBlockBoost();
+		if (stance instanceof AcrobatStance acrobat) {
+			newChance += acrobat.getActiveChiBlockBoost();
 		}
 
 		if (quickStrike != null) {
@@ -58,7 +58,7 @@ public class ChiPassive {
 	public static boolean willAbilityChiBlock(Player attacker, Player victim, double percentChance) {
 		BendingPlayer source = BendingPlayer.getBendingPlayer(attacker);
 		double boost = source != null && source.getStance() instanceof AcrobatStance stance
-				? stance.getChiBlockBoost() : 0;
+				? stance.getActiveChiBlockBoost() : 0;
 		return canReceiveChiBlock(victim)
 				&& ThreadLocalRandom.current().nextDouble(100) < Math.clamp(percentChance + boost, 0, 100);
 	}

@@ -234,6 +234,12 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - Source: SafirosPC maintained AvatarWilds NeoForge working files at base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; src/main/java/com/avatarwilds/bending/ChiMelee.java:288–333 SHA-256 37c132906cd27b4ea84bf7ed085ae44aa5f6858b54466ec83a9f0ae82bd41072; FootRestraints.java:10,16–39,41–50,62–65 SHA-256 7d59acfe5e0cd4c05e9cee53bdbc2a4b78f01ec2d72c239816427ad5a846460; exact `paralyze` catalog row 234 SHA-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c.
 - No builds, tests, release or server changes.
 
+## Wave 39: AcrobatStance active checks and timing
+
+- **AcrobatStance:** timeout counts game ticks and changing worlds ends the stance. Both existing chi-block chance callers now require the exact active, eligible stance, rather than a stale pointer. Potion ownership, movement tuning, chance math, and cooldown configuration are preserved.
+- Source: SafirosPC maintained AvatarWilds NeoForge working files at base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; src/main/java/com/avatarwilds/bending/ChiStances.java:85–101,143–155,209–235,275–289,313–320 SHA-256 5fc077da6c792c1a024112e630ee0502da81b44c3a8b222ac676200a59f8555c; BendingBuffs.java:13–46,61–65 SHA-256 c43693a554a32c01d5ecd17d452573b079ba3af6bfb21a541083714374f2b463; exact catalog row 4 SHA-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c.
+- No builds, tests, release or server changes.
+
 ## Pending order
 
 1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.
@@ -246,7 +252,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | Existing PSH candidate | Source witness | Avatar Wilds catalog | Disposition |
 |---|---|---|---|
 | Acrobatics | [Acrobatics.java](../src/main/java/com/projectsevenhavens/chiblocking/passive/Acrobatics.java) | `acrobatics` (chi/passive) | Matched default player fall reduction |
-| AcrobatStance | [AcrobatStance.java](../src/main/java/com/projectsevenhavens/chiblocking/AcrobatStance.java) | `acrobatstance` (chi/active) | Exact catalog ID; behavior review pending |
+| AcrobatStance | [AcrobatStance.java](../src/main/java/com/projectsevenhavens/chiblocking/AcrobatStance.java) | `acrobatstance` (chi/active) | Adapted held-tick duration, world exit and live chi chance eligibility; potion tuning retained (Wave 39) |
 | Afterglow | [Afterglow.java](../src/main/java/com/projectsevenhavens/spirit/ability/lightspirit/passive/Afterglow.java) | `afterglow` (lightspirit/passive) | Exact catalog ID; behavior review pending |
 | Agility | [Dash.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/Dash.java), [Soar.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/Soar.java) | `agility` (spirit/active) | Exact catalog ID; behavior review pending |
 | Agility2 | [Agility2.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/Agility2.java) | `agility2` (spirit/active) | Exact catalog ID; behavior review pending |

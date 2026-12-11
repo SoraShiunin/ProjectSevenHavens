@@ -2,8 +2,11 @@ package com.projectsevenhavens.chiblocking;
 
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.StanceAbility;
+import com.projectsevenhavens.ability.util.CastTiming;
+import com.projectsevenhavens.BendingPlayer;
 import org.bukkit.Location;
 import org.bukkit.Sound;
+import org.bukkit.World;
 import org.bukkit.entity.Player;
 import org.bukkit.potion.PotionEffectType;
 
@@ -26,6 +29,8 @@ public class AcrobatStance extends ChiAbility implements StanceAbility {
 	@Attribute("ParalyzeDodgeBoost")
 	private double paralyzeDodgeBoost;
 	private final StanceEffects effects = new StanceEffects();
+	private World castWorld;
+	private boolean ending;
 
 	public AcrobatStance(final Player player) {
 		super(player);
@@ -45,8 +50,10 @@ public class AcrobatStance extends ChiAbility implements StanceAbility {
 		this.chiBlockBoost = getConfig().getDouble("Abilities.Chi.AcrobatStance.ChiBlockBoost");
 		this.paralyzeDodgeBoost = getConfig().getDouble("Abilities.Chi.AcrobatStance.ParalyzeChanceDecrease");
 
+		this.castWorld = this.player.getWorld();
 		this.start();
 		if (!isStarted() || isRemoved()) return;
+		if (this.player.getWorld() != this.castWorld) { this.remove(); return; }
 		if (stance instanceof CoreAbility previous) previous.remove();
 		this.bPlayer.setStance(this);
 		player.playSound(player.getLocation(), Sound.ENTITY_ENDER_DRAGON_HURT, 0.5F, 2F);
@@ -54,10 +61,7 @@ public class AcrobatStance extends ChiAbility implements StanceAbility {
 
 	@Override
 	public void progress() {
-		if (!this.bPlayer.canBendIgnoreBinds(this) || !this.bPlayer.hasElement(Element.CHI)) {
-			this.remove();
-			return;
-		} else if (this.duration != 0 && System.currentTimeMillis() > this.getStartTime() + this.duration) {
+		if (!this.canMaintainStance()) {
 			this.remove();
 			return;
 		}
@@ -66,16 +70,37 @@ public class AcrobatStance extends ChiAbility implements StanceAbility {
 		effects.maintain(player, PotionEffectType.JUMP_BOOST, Math.clamp(jump, 0, 10));
 	}
 
+	private boolean canMaintainStance() {
+		return !this.ending && this.isStarted() && !this.isRemoved() && this.player != null && this.bPlayer != null
+				&& this.bPlayer.getStance() == this && this.player.isOnline() && !this.player.isDead()
+				&& this.player.getWorld() == this.castWorld
+				&& (this.duration == 0 || this.getRunningTicks() < CastTiming.ticksFromMillis(this.duration))
+				&& this.bPlayer.hasElement(Element.CHI) && this.bPlayer.canBendIgnoreBinds(this);
+	}
+
+	public static void worldChanged(final Player player) {
+		final BendingPlayer owner = BendingPlayer.getBendingPlayer(player);
+		if (owner != null && owner.getStance() instanceof AcrobatStance stance && stance.castWorld != player.getWorld()) {
+			stance.remove();
+		}
+	}
+
 	@Override
 	public void remove() {
-		if (player != null) effects.clear(player);
-		super.remove();
-		if (bPlayer == null || bPlayer.getStance() != this) return;
-		this.bPlayer.addCooldown(this);
-		this.bPlayer.setStance(null);
-		this.player.playSound(this.player.getLocation(), Sound.ENTITY_ENDER_DRAGON_SHOOT, 0.5F, 2F);
-
-
+		if (this.ending || this.isRemoved()) return;
+		this.ending = true;
+		try {
+			if (this.player != null) this.effects.clear(this.player);
+		} finally {
+			super.remove();
+			if (this.bPlayer != null && this.bPlayer.getStance() == this) {
+				this.bPlayer.setStance(null);
+				this.bPlayer.addCooldown(this);
+				if (this.player.getWorld() == this.castWorld) {
+					this.player.playSound(this.player.getLocation(), Sound.ENTITY_ENDER_DRAGON_SHOOT, 0.5F, 2F);
+				}
+			}
+		}
 	}
 
 	@Override
@@ -162,6 +187,11 @@ public class AcrobatStance extends ChiAbility implements StanceAbility {
 	 */
 	public double getChiBlockBoost() {
 		return this.chiBlockBoost;
+	}
+
+	/** Effective bonus for a combat contact, not just the configured attribute. */
+	public double getActiveChiBlockBoost() {
+		return this.canMaintainStance() && Double.isFinite(this.chiBlockBoost) ? this.chiBlockBoost : 0;
 	}
 
 	/**
