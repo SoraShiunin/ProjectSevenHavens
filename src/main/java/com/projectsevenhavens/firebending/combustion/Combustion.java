@@ -16,6 +16,7 @@ import com.projectsevenhavens.ProjectSevenHavens;
 import com.projectsevenhavens.ability.AirAbility;
 import com.projectsevenhavens.ability.CombustionAbility;
 import com.projectsevenhavens.ability.ElementalAbility;
+import com.projectsevenhavens.ability.util.CastTiming;
 import com.projectsevenhavens.ability.util.Collision;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.util.DamageHandler;
@@ -27,6 +28,10 @@ public class Combustion extends CombustionAbility {
 
 	private boolean breakBlocks;
 	private int ticks;
+	private int preparedSlot;
+	private int minimumCharge;
+	private int maximumCharge;
+	private boolean unequipped;
 	@Attribute(Attribute.COOLDOWN) @DayNightFactor(invert = true)
 	private long cooldown;
 	@Attribute("ExplosivePower") @DayNightFactor
@@ -78,7 +83,7 @@ public class Combustion extends CombustionAbility {
 			double limit = Math.clamp(range, 1, 128);
 			for (int i = 0; i < 256; i++) {
 				Location next = cursor.clone().add(aim.clone().multiply(.5));
-				if (next.distance(origin) > limit || RegionProtection.isRegionProtected(this, next)
+				if (!loaded(next) || next.distance(origin) > limit || RegionProtection.isRegionProtected(this, next)
 						|| cursor.getWorld().rayTraceBlocks(cursor, aim, .5, org.bukkit.FluidCollisionMode.NEVER, true) != null) break;
 				cursor = next;
 				                LivingEntity aimTarget = null;
@@ -126,11 +131,14 @@ public class Combustion extends CombustionAbility {
 	public Combustion(final Player player) {
 		super(player);
 
-		if (hasAbility(player, Combustion.class) || !this.bPlayer.canBend(this)) {
+		if (this.bPlayer == null || hasAbility(player, Combustion.class) || !this.bPlayer.canBend(this)) {
 			return;
 		}
 
 		this.ticks = 0;
+		this.preparedSlot = player.getInventory().getHeldItemSlot();
+		this.minimumCharge = Math.clamp(getConfig().getInt(CONFIG + "MinimumCharge", 10), 1, 1200);
+		this.maximumCharge = Math.clamp(getConfig().getInt(CONFIG + "MaximumCharge", 50), minimumCharge, 1200);
 		this.breakBlocks = getConfig().getBoolean("Abilities.Fire.Combustion.BreakBlocks");
 		this.explosivePower = (float) getConfig().getDouble("Abilities.Fire.Combustion.ExplosivePower");
 		this.cooldown = getConfig().getLong("Abilities.Fire.Combustion.Cooldown");
@@ -209,6 +217,12 @@ public class Combustion extends CombustionAbility {
 			location.getWorld().playSound(location, org.bukkit.Sound.ENTITY_FIREWORK_ROCKET_LAUNCH, .4F, 1);
 		}
 	}
+
+    private static boolean loaded(Location at) {
+        var world = at.getWorld();
+        return world != null && at.getBlockY() >= world.getMinHeight() && at.getBlockY() < world.getMaxHeight()
+                && world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4);
+    }
 
     private boolean clearBeamStep(Location next) {
         var world = next.getWorld();
@@ -296,24 +310,30 @@ public class Combustion extends CombustionAbility {
 		}
 		this.ticks++;
 		if (!launched) {
-			int minimum = Math.max(1, getConfig().getInt("Abilities.Fire.Combustion.MinimumCharge", 10));
-			int maximum = Math.max(minimum, getConfig().getInt("Abilities.Fire.Combustion.MaximumCharge", 50));
+			final int minimum = minimumCharge;
+			final int maximum = maximumCharge;
+			if (!bPlayer.canBendIgnoreBindsCooldowns(this)) { remove(); return; }
 			direction = player.getEyeLocation().getDirection();
 			Vector foreheadUp = direction.clone().crossProduct(new Vector(direction.getZ(), 0, -direction.getX()));
             if (foreheadUp.lengthSquared() < .00001) foreheadUp = new Vector(0, 0, 1);
             location = player.getEyeLocation().add(direction.clone().multiply(.35))
                     .add(foreheadUp.normalize().multiply(player.isSneaking() ? .3 : .4));
-			boolean selected = getName().equalsIgnoreCase(bPlayer.getBoundAbilityName());
+			// Use the original slot, not only the name: another slot can carry the same bind.
+			unequipped |= player.getInventory().getHeldItemSlot() != preparedSlot
+					|| !getName().equalsIgnoreCase(bPlayer.getBoundAbilityName());
 			if (ticks % 5 == 0) {
 				location.getWorld().spawnParticle(Particle.SMOKE, location, 1, .02, .02, .02, 0);
 				player.spigot().sendMessage(net.md_5.bungee.api.ChatMessageType.ACTION_BAR,
 						new net.md_5.bungee.api.chat.TextComponent("Combustion: " + Math.min(100, ticks * 100 / maximum) + "%" + (unstable ? " - unstable" : "")));
 			}
-			if (ticks < maximum && (unstable ? selected || ticks < maximum * .75 : selected && player.isSneaking())) return;
-			if (ticks < minimum || RegionProtection.isRegionProtected(this, location)
+			if (!loaded(location) || RegionProtection.isRegionProtected(this, location)) { remove(); return; }
+			final var decision = CastTiming.charge(ticks, minimum, maximum, player.isSneaking(), unequipped, unstable);
+			if (decision == CastTiming.ChargeDecision.WAIT) return;
+			if (decision == CastTiming.ChargeDecision.CANCEL
 					|| !com.projectsevenhavens.ability.util.Stamina.spend(this, false)) { remove(); return; }
-			bPlayer.addCooldown(getName(), cooldown + (unstable ? getConfig().getLong("Abilities.Fire.Combustion.ForfeitCooldown", 15000) : 0));
-			if (unstable) {
+			final boolean forfeit = decision == CastTiming.ChargeDecision.FORFEIT;
+			bPlayer.addCooldown(getName(), cooldown + (forfeit ? getConfig().getLong(CONFIG + "ForfeitCooldown", 15000) : 0));
+			if (forfeit) {
 				prime();
 				return;
 			}
@@ -340,7 +360,7 @@ public class Combustion extends CombustionAbility {
 		for (double advanced = 0; advanced < speedFactor; advanced += .1) {
 			double step = Math.min(.1, speedFactor - advanced);
 			Location next = location.clone().add(direction.clone().multiply(step));
-			if (RegionProtection.isRegionProtected(this, next) || AirShield.blocksAttack(this, next) || com.projectsevenhavens.firebending.FireShield.isWithinShield(next, player)) { remove(); return; }
+			if (!loaded(next) || RegionProtection.isRegionProtected(this, next) || AirShield.blocksAttack(this, next) || com.projectsevenhavens.firebending.FireShield.isWithinShield(next, player)) { remove(); return; }
 			if (!clearBeamStep(next)) { prime(); return; }
 			location = next;
 			traveled += step;

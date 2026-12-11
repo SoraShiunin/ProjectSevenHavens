@@ -1,0 +1,211 @@
+# Avatar Wilds behavior parity
+
+Use the maintained **Avatar Wilds NeoForge working source for Minecraft 26.3** as the gameplay reference. This replaces the earlier prototype as the comparison baseline. ProjectSevenHavens remains a standalone Spigot plugin.
+
+## Locked scope
+
+- Existing PSH abilities, including their already-shipped combos, passives and hidden child behaviors. No new standalone binds, combinations, progression unlocks or NPC systems.
+- Adapt missing internal mechanics when required by an existing ability. Preserve PSH protection, permissions, administrator overrides, storage and server API boundaries. Keep the requested WaterSpout wave-first activation and global WallRun unless the owner says otherwise.
+- Record source identity, actual behavior, unit conversion, dependencies, and user-facing help. Similar names are only mapping candidates; registration and gameplay parity are not inferred.
+- Existing-only does not imply enabling unavailable moves. New-reference-only IDs are excluded. Do not copy a NeoForge JAR into Spigot.
+
+Reference snapshot: Avatar Wilds worktree at base revision `464ddf68d33467d8c5fb8abb5ef09550a12f065d`, catalog SHA-256 `a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c`. The catalog has 343 definitions including non-player and inactive entries. Read the actual current dispatcher and implementation before porting. The older built archive is not the reference.
+
+PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conservative static name inventory, not a loaded registry: 178 unique source/category candidates, 155 exact catalog IDs, 7 proposed parent aliases, 16 unresolved. Resolve dynamic names and configured registrations before marking coverage complete.
+
+## Wave 1: prepared fire casts
+
+- **Combustion:** retains the prepared hotbar slot. Moving to a second slot also bound to Combustion counts as unequipping. Undamaged casts below the minimum cancel without spending; an unstable charge waits for expiry or misfires after unequipping in the final quarter. The charge checks current permissions and loaded/protected positions. Preserve the existing steering, configurable cost, PSH cooldown, and other native overlays. Avatar Wilds’ separate `source-cooldown` belongs to **Explode**, a separate combo, not the regular Combustion bind.
+- **FireSki:** convert the PSH millisecond duration to a game-tick budget and keep the already-started glide alive after a hotbar change, subject to a valid player/world, permissions, terrain, and cancellation. The existing FireJet gesture, one-time stamina spend and collision checks remain. No new Fire mobility IDs are added.
+- **Shared support:** `CastTiming` is an internal, stateless translation of game-tick durations and prepared-charge decisions. It registers no ability.
+- This is a source increment; no build, player test, release, or live-server change.
+
+## Pending order
+
+1. WaterSpout column/wave and shared flight or terrain behavior; preserve wave-first precedence.
+2. Global and elemental passive gating; compare the on/off UX, prepared input lifetime, resource commit timing and cleanup.
+3. Proceed through Air, Fire, Earth, Water, Chi, Avatar and Spirits in bounded increments. Maintain per-ability rows; distinguish matched, adapted, platform-dependent, PSH-only and pending.
+4. Only close after every in-scope registration or technical helper has an explicit disposition, with material differences and owner playtest instructions recorded.
+
+## Static mapping queue
+
+| Existing PSH candidate | Source witness | Avatar Wilds catalog | Disposition |
+|---|---|---|---|
+| Acrobatics | [Acrobatics.java](../src/main/java/com/projectsevenhavens/chiblocking/passive/Acrobatics.java) | `acrobatics` (chi/passive) | Exact catalog ID; behavior review pending |
+| AcrobatStance | [AcrobatStance.java](../src/main/java/com/projectsevenhavens/chiblocking/AcrobatStance.java) | `acrobatstance` (chi/active) | Exact catalog ID; behavior review pending |
+| Afterglow | [Afterglow.java](../src/main/java/com/projectsevenhavens/spirit/ability/lightspirit/passive/Afterglow.java) | `afterglow` (lightspirit/passive) | Exact catalog ID; behavior review pending |
+| Agility | [Dash.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/Dash.java), [Soar.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/Soar.java) | `agility` (spirit/active) | Exact catalog ID; behavior review pending |
+| Agility2 | [Agility2.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/Agility2.java) | `agility2` (spirit/active) | Exact catalog ID; behavior review pending |
+| AirAgility | [AirAgility.java](../src/main/java/com/projectsevenhavens/airbending/passive/AirAgility.java) | — | Resolve alias, technical entry or PSH-only behavior |
+| AirBlast | [AirBlast.java](../src/main/java/com/projectsevenhavens/airbending/AirBlast.java) | `airblast` (air/active) | Exact catalog ID; behavior review pending |
+| AirBreath | [AirBreath.java](../src/main/java/com/projectsevenhavens/airbending/AirBreath.java) | `airbreath` (air/active) | Exact catalog ID; behavior review pending |
+| AirBurst | [AirBurst.java](../src/main/java/com/projectsevenhavens/airbending/AirBurst.java) | `airburst` (air/active) | Exact catalog ID; behavior review pending |
+| AirSaturation | [AirSaturation.java](../src/main/java/com/projectsevenhavens/airbending/passive/AirSaturation.java) | `airsaturation` (air/passive) | Exact catalog ID; behavior review pending |
+| AirScooter | [AirScooter.java](../src/main/java/com/projectsevenhavens/airbending/AirScooter.java) | `airscooter` (air/active) | Exact catalog ID; behavior review pending |
+| AirShield | [AirShield.java](../src/main/java/com/projectsevenhavens/airbending/AirShield.java) | `airshield` (air/active) | Exact catalog ID; behavior review pending |
+| AirSpout | [AirSpout.java](../src/main/java/com/projectsevenhavens/airbending/AirSpout.java) | `airspout` (air/active) | Exact catalog ID; behavior review pending |
+| AirStream | [AirStream.java](../src/main/java/com/projectsevenhavens/airbending/combo/AirStream.java) | `airstream` (air/combo) | Exact catalog ID; behavior review pending |
+| AirSuction | [AirSuction.java](../src/main/java/com/projectsevenhavens/airbending/AirSuction.java) | `airsuction` (air/active) | Exact catalog ID; behavior review pending |
+| AirSweep | [AirSweep.java](../src/main/java/com/projectsevenhavens/airbending/combo/AirSweep.java) | `airsweep` (air/combo) | Exact catalog ID; behavior review pending |
+| AirSwipe | [AirSwipe.java](../src/main/java/com/projectsevenhavens/airbending/AirSwipe.java) | `airswipe` (air/active) | Exact catalog ID; behavior review pending |
+| Alleviate | [Alleviate.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/Alleviate.java) | `alleviate` (lightspirit/active) | Exact catalog ID; behavior review pending |
+| AvatarState | [AvatarState.java](../src/main/java/com/projectsevenhavens/avatar/AvatarState.java) | `avatarstate` (avatar/active) | Exact catalog ID; behavior review pending |
+| Awakening | [Awakening.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/combo/Awakening.java) | `awakening` (lightspirit/combo) | Exact catalog ID; behavior review pending |
+| Berserker | [Berserker.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/Berserker.java) | `berserker` (darkspirit/active) | Exact catalog ID; behavior review pending |
+| Blaze | [Blaze.java](../src/main/java/com/projectsevenhavens/firebending/Blaze.java), [BlazeArc.java](../src/main/java/com/projectsevenhavens/firebending/BlazeArc.java), [BlazeRing.java](../src/main/java/com/projectsevenhavens/firebending/BlazeRing.java) | `blaze` (fire/active) | Exact catalog ID; behavior review pending |
+| Bloodbending | [Bloodbending.java](../src/main/java/com/projectsevenhavens/waterbending/blood/Bloodbending.java) | `bloodbending` (blood/active) | Exact catalog ID; behavior review pending |
+| Bottlebending | [WaterReturn.java](../src/main/java/com/projectsevenhavens/waterbending/util/WaterReturn.java) | — | Resolve alias, technical entry or PSH-only behavior |
+| Calling | [Calling.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/Calling.java) | `calling` (spirit/active) | Exact catalog ID; behavior review pending |
+| CallingRift | [CallingRift.java](../src/main/java/com/projectsevenhavens/spirit/ability/primal/CallingRift.java) | `callingrift` (primal/active) | Exact catalog ID; behavior review pending |
+| CallingRift2 | [CallingRift2.java](../src/main/java/com/projectsevenhavens/spirit/ability/primal/CallingRift2.java) | `callingrift2` (primal/active) | Exact catalog ID; behavior review pending |
+| Catapult | [Catapult.java](../src/main/java/com/projectsevenhavens/earthbending/Catapult.java) | `catapult` (earth/active) | Exact catalog ID; behavior review pending |
+| ChiAgility | [ChiAgility.java](../src/main/java/com/projectsevenhavens/chiblocking/passive/ChiAgility.java) | — | Resolve alias, technical entry or PSH-only behavior |
+| ChiSaturation | [ChiSaturation.java](../src/main/java/com/projectsevenhavens/chiblocking/passive/ChiSaturation.java) | — | Resolve alias, technical entry or PSH-only behavior |
+| Collapse | [Collapse.java](../src/main/java/com/projectsevenhavens/earthbending/Collapse.java), [CollapseWall.java](../src/main/java/com/projectsevenhavens/earthbending/CollapseWall.java) | `collapse` (earth/active) | Exact catalog ID; behavior review pending |
+| Combustion | [Combustion.java](../src/main/java/com/projectsevenhavens/firebending/combustion/Combustion.java) | `combustion` (combustion/active) | Initial behavior patch; further parity review |
+| Corrupt | [Corrupt.java](../src/main/java/com/projectsevenhavens/spirit/ability/water/Corrupt.java) | `corrupt` (water/active) | Exact catalog ID; behavior review pending |
+| Corruption | [Corruption.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/Corruption.java) | `corruption` (darkspirit/active) | Exact catalog ID; behavior review pending |
+| DarkAgility | [DarkDash.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/DarkDash.java), [DarkSoar.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/DarkSoar.java) | `darkagility` (darkspirit/active) | Exact catalog ID; behavior review pending |
+| DarkAlliance | [DarkAlliance.java](../src/main/java/com/projectsevenhavens/spirit/ability/darkspirit/passive/DarkAlliance.java) | — | Resolve alias, technical entry or PSH-only behavior |
+| DarkBeam | [DarkBeam.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/DarkBeam.java) | `darkbeam` (darkspirit/active) | Exact catalog ID; behavior review pending |
+| DarkBeamCharge | [DarkBeamCharge.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/DarkBeamCharge.java) | `darkbeam` (candidate) | Parent appears in catalog; mapping needs source review |
+| DarkBlast | [DarkBlast.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/DarkBlast.java) | — | Resolve alias, technical entry or PSH-only behavior |
+| DarkTether | [DarkTether.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/DarkTether.java) | `darktether` (darkspirit/active) | Exact catalog ID; behavior review pending |
+| DensityShift | [DensityShift.java](../src/main/java/com/projectsevenhavens/earthbending/passive/DensityShift.java) | `densityshift` (earth/passive) | Exact catalog ID; behavior review pending |
+| EarthArmor | [EarthArmor.java](../src/main/java/com/projectsevenhavens/earthbending/EarthArmor.java) | `eartharmor` (earth/active) | Exact catalog ID; behavior review pending |
+| EarthBlast | [EarthBlast.java](../src/main/java/com/projectsevenhavens/earthbending/EarthBlast.java) | `earthblast` (earth/active) | Exact catalog ID; behavior review pending |
+| EarthDome | [EarthDomeSelf.java](../src/main/java/com/projectsevenhavens/earthbending/combo/EarthDomeSelf.java) | `earthdome` (earth/combo) | Exact catalog ID; behavior review pending |
+| EarthDomeHidden | [EarthDome.java](../src/main/java/com/projectsevenhavens/earthbending/EarthDome.java) | `earthdome` (candidate) | Parent appears in catalog; mapping needs source review |
+| EarthDomeOthers | [EarthDomeOthers.java](../src/main/java/com/projectsevenhavens/earthbending/combo/EarthDomeOthers.java) | `earthdomeothers` (earth/combo) | Exact catalog ID; behavior review pending |
+| EarthGrab | [EarthGrab.java](../src/main/java/com/projectsevenhavens/earthbending/EarthGrab.java) | `earthgrab` (earth/active) | Exact catalog ID; behavior review pending |
+| EarthPillars | [EarthPillars.java](../src/main/java/com/projectsevenhavens/earthbending/combo/EarthPillars.java) | `earthpillars` (earth/combo) | Exact catalog ID; behavior review pending |
+| EarthSmash | [EarthSmash.java](../src/main/java/com/projectsevenhavens/earthbending/EarthSmash.java) | `earthsmash` (earth/active) | Exact catalog ID; behavior review pending |
+| EarthTunnel | [EarthTunnel.java](../src/main/java/com/projectsevenhavens/earthbending/EarthTunnel.java) | `earthtunnel` (earth/active) | Exact catalog ID; behavior review pending |
+| EnergyScreech | [EnergyScreech.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/EnergyScreech.java) | `energyscreech` (spirit/active) | Exact catalog ID; behavior review pending |
+| EnergyTransfer | [EnergyTransfer.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/EnergyTransfer.java) | `energytransfer` (lightspirit/active) | Exact catalog ID; behavior review pending |
+| EnergyVeil | [EnergyVeil.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/passive/EnergyVeil.java) | `energyveil` (spirit/passive) | Exact catalog ID; behavior review pending |
+| Enlightenment | [Enlightenment.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/Enlightenment.java) | `enlightenment` (lightspirit/active) | Exact catalog ID; behavior review pending |
+| EphemeralBody | [EphemeralBody.java](../src/main/java/com/projectsevenhavens/spirit/ability/lightspirit/passive/EphemeralBody.java) | `ephemeralbody` (lightspirit/passive) | Exact catalog ID; behavior review pending |
+| EtherealBody | [EtherealBody.java](../src/main/java/com/projectsevenhavens/spirit/ability/darkspirit/passive/EtherealBody.java) | `etherealbody` (darkspirit/passive) | Exact catalog ID; behavior review pending |
+| Exchange | [Exchange.java](../src/main/java/com/projectsevenhavens/spirit/ability/primal/Exchange.java) | `exchange` (primal/active) | Exact catalog ID; behavior review pending |
+| Extraction | [Extraction.java](../src/main/java/com/projectsevenhavens/earthbending/metal/Extraction.java) | `extraction` (metal/active) | Exact catalog ID; behavior review pending |
+| FastSwim | [FastSwim.java](../src/main/java/com/projectsevenhavens/waterbending/passive/FastSwim.java) | `fastswim` (water/passive) | Exact catalog ID; behavior review pending |
+| FerroControl | [FerroControl.java](../src/main/java/com/projectsevenhavens/earthbending/passive/FerroControl.java) | `ferrocontrol` (metal/passive) | Exact catalog ID; behavior review pending |
+| FireBlast | [FireBlastCharged.java](../src/main/java/com/projectsevenhavens/firebending/FireBlastCharged.java) | `fireblast` (fire/active) | Exact catalog ID; behavior review pending |
+| FireBreath | [FireBreath.java](../src/main/java/com/projectsevenhavens/firebending/FireBreath.java) | `firebreath` (fire/active) | Exact catalog ID; behavior review pending |
+| FireBurst | [FireBurst.java](../src/main/java/com/projectsevenhavens/firebending/FireBurst.java) | `fireburst` (fire/active) | Exact catalog ID; behavior review pending |
+| FireJet | [FireJet.java](../src/main/java/com/projectsevenhavens/firebending/FireJet.java) | `firejet` (fire/active) | Exact catalog ID; behavior review pending |
+| FireKick | [FireKick.java](../src/main/java/com/projectsevenhavens/firebending/combo/FireKick.java) | `firekick` (fire/combo) | Exact catalog ID; behavior review pending |
+| FireManipulation | [FireManipulation.java](../src/main/java/com/projectsevenhavens/firebending/FireManipulation.java) | `firemanipulation` (fire/active) | Exact catalog ID; behavior review pending |
+| FireShield | [FireShield.java](../src/main/java/com/projectsevenhavens/firebending/FireShield.java) | `fireshield` (fire/active) | Exact catalog ID; behavior review pending |
+| FireShots | [FireShots.java](../src/main/java/com/projectsevenhavens/firebending/FireShots.java) | `fireshots` (fire/active) | Exact catalog ID; behavior review pending |
+| FireSki | [FireSki.java](../src/main/java/com/projectsevenhavens/firebending/FireSki.java) | `fireski` (fire/active) | Initial behavior patch; further parity review |
+| FireSpin | [FireSpin.java](../src/main/java/com/projectsevenhavens/firebending/combo/FireSpin.java) | `firespin` (fire/combo) | Exact catalog ID; behavior review pending |
+| FireWheel | [FireWheel.java](../src/main/java/com/projectsevenhavens/firebending/combo/FireWheel.java) | `firewheel` (fire/combo) | Exact catalog ID; behavior review pending |
+| Flight | [FlightMultiAbility.java](../src/main/java/com/projectsevenhavens/airbending/flight/FlightMultiAbility.java) | `flight` (flight/multi) | Exact catalog ID; behavior review pending |
+| Float | [Float.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/Float.java) | `float` (spirit/active) | Exact catalog ID; behavior review pending |
+| Float2 | [Float2.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/Float2.java) | `float2` (spirit/active) | Exact catalog ID; behavior review pending |
+| FrostBreath | [FrostBreath.java](../src/main/java/com/projectsevenhavens/waterbending/ice/FrostBreath.java) | `frostbreath` (ice/active) | Exact catalog ID; behavior review pending |
+| GracefulDescent | [GracefulDescent.java](../src/main/java/com/projectsevenhavens/airbending/passive/GracefulDescent.java) | `gracefuldescent` (air/passive) | Exact catalog ID; behavior review pending |
+| HealingWaters | [HealingWaters.java](../src/main/java/com/projectsevenhavens/waterbending/healing/HealingWaters.java) | `healingwaters` (healing/active) | Exact catalog ID; behavior review pending |
+| HeatControl | [HeatControl.java](../src/main/java/com/projectsevenhavens/firebending/HeatControl.java) | `heatcontrol` (fire/active) | Exact catalog ID; behavior review pending |
+| HighJump | [HighJump.java](../src/main/java/com/projectsevenhavens/chiblocking/HighJump.java) | `highjump` (chi/active) | Exact catalog ID; behavior review pending |
+| HuntStance | [HuntStance.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/HuntStance.java) | `huntstance` (darkspirit/active) | Exact catalog ID; behavior review pending |
+| HydroSink | [HydroSink.java](../src/main/java/com/projectsevenhavens/waterbending/passive/HydroSink.java) | `hydrosink` (water/passive) | Exact catalog ID; behavior review pending |
+| IceBlast | [IceBlast.java](../src/main/java/com/projectsevenhavens/waterbending/ice/IceBlast.java) | `iceblast` (ice/active) | Exact catalog ID; behavior review pending |
+| IceBullet | [IceBullet.java](../src/main/java/com/projectsevenhavens/waterbending/combo/IceBullet.java) | `icebullet` (ice/combo) | Exact catalog ID; behavior review pending |
+| IceSpike | [IceSpikeBlast.java](../src/main/java/com/projectsevenhavens/waterbending/ice/IceSpikeBlast.java), [IceSpikePillar.java](../src/main/java/com/projectsevenhavens/waterbending/ice/IceSpikePillar.java), [IceSpikePillarField.java](../src/main/java/com/projectsevenhavens/waterbending/ice/IceSpikePillarField.java) | `icespike` (ice/active) | Exact catalog ID; behavior review pending |
+| IceWave | [IceWave.java](../src/main/java/com/projectsevenhavens/waterbending/combo/IceWave.java) | `icewave` (ice/combo) | Exact catalog ID; behavior review pending |
+| Illumination | [Illumination.java](../src/main/java/com/projectsevenhavens/firebending/Illumination.java) | `illumination` (fire/active) | Exact catalog ID; behavior review pending |
+| Immobilize | [Immobilize.java](../src/main/java/com/projectsevenhavens/chiblocking/combo/Immobilize.java) | `immobilize` (chi/combo) | Exact catalog ID; behavior review pending |
+| Infest | [Infest.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/combo/Infest.java) | `infest` (darkspirit/combo) | Exact catalog ID; behavior review pending |
+| Intoxicate | [Intoxicate.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/Intoxicate.java) | `intoxicate` (darkspirit/active) | Exact catalog ID; behavior review pending |
+| JetBlast | [JetBlast.java](../src/main/java/com/projectsevenhavens/firebending/combo/JetBlast.java) | `jetblast` (fire/combo) | Exact catalog ID; behavior review pending |
+| JetBlaze | [JetBlaze.java](../src/main/java/com/projectsevenhavens/firebending/combo/JetBlaze.java) | `jetblaze` (fire/combo) | Exact catalog ID; behavior review pending |
+| LavaFlow | [LavaFlow.java](../src/main/java/com/projectsevenhavens/earthbending/lava/LavaFlow.java) | `lavaflow` (lava/active) | Exact catalog ID; behavior review pending |
+| LavaSurge | [LavaSurge.java](../src/main/java/com/projectsevenhavens/earthbending/lava/LavaSurge.java) | — | Resolve alias, technical entry or PSH-only behavior |
+| LavaSurgeWall | [LavaSurgeWall.java](../src/main/java/com/projectsevenhavens/earthbending/lava/LavaSurgeWall.java) | — | Resolve alias, technical entry or PSH-only behavior |
+| LavaSurgeWave | [LavaSurgeWave.java](../src/main/java/com/projectsevenhavens/earthbending/lava/LavaSurgeWave.java) | — | Resolve alias, technical entry or PSH-only behavior |
+| Levitation | [Levitation.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/combo/Levitation.java) | `levitation` (spirit/combo) | Exact catalog ID; behavior review pending |
+| LightAgility | [LightDash.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/LightDash.java), [LightSoar.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/LightSoar.java) | `lightagility` (lightspirit/active) | Exact catalog ID; behavior review pending |
+| LightBarrier | [LightBarrier.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/LightBarrier.java) | `lightbarrier` (lightspirit/active) | Exact catalog ID; behavior review pending |
+| LightBeam | [LightBeam.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/LightBeam.java) | `lightbeam` (lightspirit/active) | Exact catalog ID; behavior review pending |
+| LightBeamCharge | [LightBeamCharge.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/LightBeamCharge.java) | `lightbeam` (candidate) | Parent appears in catalog; mapping needs source review |
+| LightBlast | [LightBlast.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/LightBlast.java) | — | Resolve alias, technical entry or PSH-only behavior |
+| LightDome | [LightDome.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/LightDome.java) | `lightdome` (lightspirit/active) | Exact catalog ID; behavior review pending |
+| LightForm | [LightForm.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/LightForm.java) | `lightform` (lightspirit/multi) | Exact catalog ID; behavior review pending |
+| Lightning | [Lightning.java](../src/main/java/com/projectsevenhavens/firebending/lightning/Lightning.java) | `lightning` (lightning/active) | Exact catalog ID; behavior review pending |
+| LightShot | [LightShot.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/LightShot.java) | `lightshot` (lightspirit/active) | Exact catalog ID; behavior review pending |
+| LightTether | [LightTether.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/LightTether.java) | `lighttether` (lightspirit/active) | Exact catalog ID; behavior review pending |
+| Lumen | [Lumen.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/Lumen.java) | `lumen` (lightspirit/active) | Exact catalog ID; behavior review pending |
+| LuminousCorruption | [LuminousCorruption.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/LuminousCorruption.java) | — | Resolve alias, technical entry or PSH-only behavior |
+| MaliceStance | [MaliceStance.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/MaliceStance.java) | `malicestance` (darkspirit/active) | Exact catalog ID; behavior review pending |
+| Mend | [Mend.java](../src/main/java/com/projectsevenhavens/waterbending/healing/Mend.java) | `mend` (healing/active) | Exact catalog ID; behavior review pending |
+| MetalClips | [MetalClips.java](../src/main/java/com/projectsevenhavens/earthbending/metal/MetalClips.java) | `metalclips` (metal/active) | Exact catalog ID; behavior review pending |
+| MomentumExchange | [MomentumExchange.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/MomentumExchange.java) | `momentumexchange` (spirit/active) | Exact catalog ID; behavior review pending |
+| Nightmare | [Nightmare.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/combo/Nightmare.java) | `nightmare` (darkspirit/combo) | Exact catalog ID; behavior review pending |
+| OctopusForm | [OctopusForm.java](../src/main/java/com/projectsevenhavens/waterbending/OctopusForm.java) | `octopusform` (water/active) | Exact catalog ID; behavior review pending |
+| Onslaught | [Onslaught.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/Onslaught.java) | `onslaught` (darkspirit/active) | Exact catalog ID; behavior review pending |
+| Orb | [Orb.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/Orb.java) | `orb` (lightspirit/active) | Exact catalog ID; behavior review pending |
+| Overtake | [Overtake.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/combo/Overtake.java) | `overtake` (darkspirit/combo) | Exact catalog ID; behavior review pending |
+| Paint | [Paint.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/Paint.java), [PaintChangeColor.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/PaintChangeColor.java) | `paint` (spirit/active) | Exact catalog ID; behavior review pending |
+| Pandemonium | [Pandemonium.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/combo/Pandemonium.java) | `pandemonium` (darkspirit/combo) | Exact catalog ID; behavior review pending |
+| Paralyze | [Paralyze.java](../src/main/java/com/projectsevenhavens/chiblocking/Paralyze.java) | `paralyze` (chi/active) | Exact catalog ID; behavior review pending |
+| Phase | [Phase.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/combo/Phase.java) | `phase` (spirit/combo) | Exact catalog ID; behavior review pending |
+| PhaseChange | [PhaseChange.java](../src/main/java/com/projectsevenhavens/waterbending/ice/PhaseChange.java) | `phasechange` (ice/active) | Exact catalog ID; behavior review pending |
+| PlantRegrowth | [PlantRegrowth.java](../src/main/java/com/projectsevenhavens/waterbending/plant/PlantRegrowth.java) | — | Resolve alias, technical entry or PSH-only behavior |
+| PlantTether | [PlantTether.java](../src/main/java/com/projectsevenhavens/waterbending/plant/PlantTether.java) | — | Resolve alias, technical entry or PSH-only behavior |
+| Possess | [Possess.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/Possess.java) | `possess` (spirit/active) | Exact catalog ID; behavior review pending |
+| PossessRecoil | [PossessRecoil.java](../src/main/java/com/projectsevenhavens/spirit/utilities/PossessRecoil.java) | `possess` (candidate) | Parent appears in catalog; mapping needs source review |
+| PredatorStance | [PredatorStance.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/PredatorStance.java) | `predatorstance` (darkspirit/active) | Exact catalog ID; behavior review pending |
+| PrimalDarkTether | [PrimalDarkTether.java](../src/main/java/com/projectsevenhavens/spirit/ability/primal/PrimalDarkTether.java) | `primaldarktether` (primal/active) | Exact catalog ID; behavior review pending |
+| PrimalLightTether | [PrimalLightTether.java](../src/main/java/com/projectsevenhavens/spirit/ability/primal/PrimalLightTether.java) | `primallighttether` (primal/active) | Exact catalog ID; behavior review pending |
+| PrimalLink | [PrimalLink.java](../src/main/java/com/projectsevenhavens/spirit/ability/primal/PrimalLink.java) | `primallink` (primal/combo) | Exact catalog ID; behavior review pending |
+| PrimalLink2 | [PrimalLink2.java](../src/main/java/com/projectsevenhavens/spirit/ability/primal/PrimalLink2.java) | `primallink2` (primal/combo) | Exact catalog ID; behavior review pending |
+| Purify | [Purify.java](../src/main/java/com/projectsevenhavens/spirit/ability/water/Purify.java) | `purify` (water/active) | Exact catalog ID; behavior review pending |
+| QuickStrike | [QuickStrike.java](../src/main/java/com/projectsevenhavens/chiblocking/QuickStrike.java) | `quickstrike` (chi/active) | Exact catalog ID; behavior review pending |
+| RadiantCorruption | [RadiantCorruption.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/combo/RadiantCorruption.java) | `radiantcorruption` (lightspirit/combo) | Exact catalog ID; behavior review pending |
+| RaiseEarth | [RaiseEarth.java](../src/main/java/com/projectsevenhavens/earthbending/RaiseEarth.java), [RaiseEarthWall.java](../src/main/java/com/projectsevenhavens/earthbending/RaiseEarthWall.java) | `raiseearth` (earth/active) | Exact catalog ID; behavior review pending |
+| RapidPunch | [RapidPunch.java](../src/main/java/com/projectsevenhavens/chiblocking/RapidPunch.java) | `rapidpunch` (chi/active) | Exact catalog ID; behavior review pending |
+| Rejuvenate | [Rejuvenate.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/combo/Rejuvenate.java) | `rejuvenate` (lightspirit/combo) | Exact catalog ID; behavior review pending |
+| Safeguard | [Safeguard.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/Safeguard.java) | `safeguard` (lightspirit/active) | Exact catalog ID; behavior review pending |
+| Sanctuary | [Sanctuary.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/combo/Sanctuary.java) | `sanctuary` (lightspirit/combo) | Exact catalog ID; behavior review pending |
+| Sap | [Sap.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/Sap.java) | `sap` (darkspirit/active) | Exact catalog ID; behavior review pending |
+| Scale | [Scale.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/Scale.java) | `scale` (spirit/active) | Exact catalog ID; behavior review pending |
+| SelfScale | [SelfScale.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/SelfScale.java) | `selfscale` (spirit/multi) | Exact catalog ID; behavior review pending |
+| Shackle | [Shackle.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/Shackle.java) | `shackle` (darkspirit/active) | Exact catalog ID; behavior review pending |
+| Shadow | [Shadow.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/Shadow.java) | `shadow` (darkspirit/active) | Exact catalog ID; behavior review pending |
+| Shelter | [Shelter.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/Shelter.java) | `shelter` (lightspirit/active) | Exact catalog ID; behavior review pending |
+| Shockwave | [Ripple.java](../src/main/java/com/projectsevenhavens/earthbending/Ripple.java), [Shockwave.java](../src/main/java/com/projectsevenhavens/earthbending/Shockwave.java) | `shockwave` (earth/active) | Exact catalog ID; behavior review pending |
+| SinisterAura | [SinisterAura.java](../src/main/java/com/projectsevenhavens/spirit/ability/darkspirit/passive/SinisterAura.java) | `sinisteraura` (darkspirit/passive) | Exact catalog ID; behavior review pending |
+| Skyrocket | [Skyrocket.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/combo/Skyrocket.java) | `skyrocket` (spirit/combo) | Exact catalog ID; behavior review pending |
+| Smokescreen | [Smokescreen.java](../src/main/java/com/projectsevenhavens/chiblocking/Smokescreen.java) | — | Resolve alias, technical entry or PSH-only behavior |
+| SpiritBlast | [SpiritBlast.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/SpiritBlast.java) | — | Resolve alias, technical entry or PSH-only behavior |
+| SpiritStruck | [SpiritStruck.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/SpiritStruck.java) | `spiritstruck` (spirit/active) | Exact catalog ID; behavior review pending |
+| SpiritTether | [SpiritTether.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/SpiritTether.java) | `spirittether` (spirit/active) | Exact catalog ID; behavior review pending |
+| SpiritualBody | [SpiritualBody.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/passive/SpiritualBody.java) | `spiritualbody` (spirit/passive) | Exact catalog ID; behavior review pending |
+| Strike | [Strike.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/Strike.java) | `strike` (darkspirit/active) | Exact catalog ID; behavior review pending |
+| Suffocate | [Suffocate.java](../src/main/java/com/projectsevenhavens/airbending/Suffocate.java) | `suffocate` (air/active) | Exact catalog ID; behavior review pending |
+| Surge | [SurgeWall.java](../src/main/java/com/projectsevenhavens/waterbending/SurgeWall.java), [SurgeWave.java](../src/main/java/com/projectsevenhavens/waterbending/SurgeWave.java) | `surge` (water/active) | Exact catalog ID; behavior review pending |
+| Swap | [Swap.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/Swap.java) | `swap` (spirit/active) | Exact catalog ID; behavior review pending |
+| SwiftKick | [SwiftKick.java](../src/main/java/com/projectsevenhavens/chiblocking/SwiftKick.java) | `swiftkick` (chi/active) | Exact catalog ID; behavior review pending |
+| Tornado | [Tornado.java](../src/main/java/com/projectsevenhavens/airbending/Tornado.java) | `tornado` (air/active) | Exact catalog ID; behavior review pending |
+| Torrent | [Torrent.java](../src/main/java/com/projectsevenhavens/waterbending/Torrent.java), [TorrentWave.java](../src/main/java/com/projectsevenhavens/waterbending/TorrentWave.java) | `torrent` (water/active) | Exact catalog ID; behavior review pending |
+| Tremorsense | [Tremorsense.java](../src/main/java/com/projectsevenhavens/earthbending/Tremorsense.java) | — | Resolve alias, technical entry or PSH-only behavior |
+| TrueConnections | [TrueConnections.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/combo/TrueConnections.java) | `trueconnections` (spirit/combo) | Exact catalog ID; behavior review pending |
+| Twister | [Twister.java](../src/main/java/com/projectsevenhavens/airbending/combo/Twister.java) | `twister` (air/combo) | Exact catalog ID; behavior review pending |
+| Vanish | [Vanish.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/Vanish.java) | `vanish` (spirit/active) | Exact catalog ID; behavior review pending |
+| Vortex | [Vortex.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/Vortex.java) | `vortex` (spirit/active) | Exact catalog ID; behavior review pending |
+| WallOfFire | [WallOfFire.java](../src/main/java/com/projectsevenhavens/firebending/WallOfFire.java) | `walloffire` (fire/active) | Exact catalog ID; behavior review pending |
+| WallRun | [WallRun.java](../src/main/java/com/projectsevenhavens/ability/passive/WallRun.java) | `wallrun` (chi/passive) | Exact catalog ID; behavior review pending |
+| WarriorStance | [WarriorStance.java](../src/main/java/com/projectsevenhavens/chiblocking/WarriorStance.java) | `warriorstance` (chi/active) | Exact catalog ID; behavior review pending |
+| WaterArms | [WaterArms.java](../src/main/java/com/projectsevenhavens/waterbending/multiabilities/WaterArms.java) | `waterarms` (water/multi) | Exact catalog ID; behavior review pending |
+| WaterArmsFreeze | [WaterArmsFreeze.java](../src/main/java/com/projectsevenhavens/waterbending/multiabilities/WaterArmsFreeze.java) | `waterarms` (candidate) | Parent appears in catalog; mapping needs source review |
+| WaterArmsSpear | [WaterArmsSpear.java](../src/main/java/com/projectsevenhavens/waterbending/multiabilities/WaterArmsSpear.java) | `waterarms` (candidate) | Parent appears in catalog; mapping needs source review |
+| WaterArmsWhip | [WaterArmsWhip.java](../src/main/java/com/projectsevenhavens/waterbending/multiabilities/WaterArmsWhip.java) | `waterarms` (candidate) | Parent appears in catalog; mapping needs source review |
+| WaterBubble | [WaterBubble.java](../src/main/java/com/projectsevenhavens/waterbending/WaterBubble.java) | `waterbubble` (water/active) | Exact catalog ID; behavior review pending |
+| WaterManipulation | [WaterManipulation.java](../src/main/java/com/projectsevenhavens/waterbending/WaterManipulation.java) | `watermanipulation` (water/active) | Exact catalog ID; behavior review pending |
+| WaterSpout | [WaterSpout.java](../src/main/java/com/projectsevenhavens/waterbending/WaterSpout.java), [WaterSpoutWave.java](../src/main/java/com/projectsevenhavens/waterbending/WaterSpoutWave.java) | `waterspout` (water/active) | Exact catalog ID; behavior review pending |
+| Wish | [Wish.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/Wish.java) | `wish` (lightspirit/active) | Exact catalog ID; behavior review pending |
+| Wish2 | [Wish2.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/Wish2.java) | `wish2` (lightspirit/active) | Exact catalog ID; behavior review pending |
+| WishfulThinking | [WishfulThinking.java](../src/main/java/com/projectsevenhavens/spirit/ability/lightspirit/passive/WishfulThinking.java) | `wishfulthinking` (lightspirit/passive) | Exact catalog ID; behavior review pending |

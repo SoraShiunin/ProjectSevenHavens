@@ -12,6 +12,7 @@ import org.bukkit.util.Vector;
 
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.FireAbility;
+import com.projectsevenhavens.ability.util.CastTiming;
 import com.projectsevenhavens.ability.util.Stamina;
 import com.projectsevenhavens.airbending.AirSpout;
 import com.projectsevenhavens.attribute.Attribute;
@@ -109,9 +110,9 @@ public final class FireSki extends FireAbility {
     @Override public void progress() {
         var jetAbility = getAbility(FireJet.class);
         if (!flying || player.isDead() || !player.isOnline() || player.getWorld() != flightWorld
-                || player.isOnGround() || jetAbility == null || !bPlayer.canBendIgnoreCooldowns(jetAbility)
+                || player.isOnGround() || jetAbility == null || !bPlayer.canBendIgnoreBindsCooldowns(jetAbility)
                 || !player.hasPermission("bending.ability.FireSki")
-                || System.currentTimeMillis() - getStartTime() >= Math.max(50, duration)) {
+                || ++age >= CastTiming.ticksFromMillis(duration)) {
             remove();
             return;
         }
@@ -127,7 +128,7 @@ public final class FireSki extends FireAbility {
         player.setFlying(false);
         GeneralMethods.setVelocity(this, player, motion);
         player.setFallDistance(0);
-        if (age++ % 8 == 0) playFirebendingSound(feet);
+        if (age % 8 == 0) playFirebendingSound(feet);
         handJets();
         if (ignite && fireTicks > 0) igniteBelow(feet);
     }
