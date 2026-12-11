@@ -21,7 +21,6 @@ import org.bukkit.util.Vector;
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ProjectSevenHavens;
 import com.projectsevenhavens.ability.EarthAbility;
-import com.projectsevenhavens.ability.ElementalAbility;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.command.Commands;
 import com.projectsevenhavens.util.TempArmor;
@@ -53,6 +52,7 @@ public class EarthArmor extends EarthAbility {
 	private final java.util.List<TempBlock> sources = new java.util.ArrayList<>(2);
 	private TempBlock movingHead;
 	private TempBlock movingLegs;
+	private boolean formationPaintSuppressed;
 	private double goldHearts;
 	@Attribute("GoldHearts")
 	private int maxGoldHearts;
@@ -153,83 +153,107 @@ public class EarthArmor extends EarthAbility {
 	}
 
 	private boolean moveBlocks() {
-		if (!this.player.getWorld().equals(this.headBlock.getWorld())) {
-			this.remove();
+		final Location eye = player.getEyeLocation();
+		final Location feet = player.getLocation();
+		final Block eyeCell = loadedFormationBlock(eye);
+		final Block feetCell = loadedFormationBlock(feet);
+		if (headBlockLocation.getWorld() != player.getWorld() || eyeCell == null || feetCell == null
+				|| headBlockLocation.distanceSquared(eye) > selectRange * selectRange) {
+			remove();
 			return false;
 		}
 
-		final Location headLocation = this.player.getEyeLocation();
-		final Location legsLocation = this.player.getLocation();
-		double speed = Math.clamp(getConfig().getDouble("Abilities.Earth.EarthArmor.FormationSpeed", .5), .1, 2);
-		Vector headDirection = headLocation.toVector().subtract(this.headBlockLocation.toVector());
-		if (headDirection.length() > speed) headDirection.normalize().multiply(speed);
-
-		Block newHeadBlock = this.headBlock;
-		Block newLegsBlock = this.legsBlock;
-
-		final int yDiff = this.player.getEyeLocation().getBlockY() - this.headBlock.getY();
-
-		if (yDiff != 0) {
-			final Block checkBlock = yDiff > 0 ? this.headBlock.getRelative(BlockFace.UP) : this.legsBlock.getRelative(BlockFace.DOWN);
-
-			if (this.isTransparent(checkBlock) && !checkBlock.isLiquid()) {
-				
-
-				headDirection = new Vector(0, Math.copySign(Math.min(1, speed), yDiff), 0);
+		final double speed = Math.clamp(getConfig().getDouble("Abilities.Earth.EarthArmor.FormationSpeed", .5), .1, 2);
+		if (!Double.isFinite(speed)) {
+			remove();
+			return false;
+		}
+		final int samples = (int) Math.ceil(speed / .5);
+		final double step = speed / samples;
+		Location nextHead = headBlockLocation.clone();
+		Block top = headBlock;
+		Block bottom = legsBlock;
+		boolean fits = false;
+		for (int i = 0; i < samples; i++) {
+			final int y = Integer.signum(eye.getBlockY() - nextHead.getBlockY());
+			final Block vertical = y == 0 ? null : loadedFormationBlock(nextHead.clone().add(0, y, 0));
+			final Vector offset = eye.toVector().subtract(nextHead.toVector());
+			if (vertical != null && vertical.isPassable() && !vertical.isLiquid()) {
+				nextHead.add(0, y * step, 0);
+			} else {
+				if (offset.lengthSquared() > step * step) offset.normalize().multiply(step);
+				nextHead.add(offset);
 			}
+			top = loadedFormationBlock(nextHead);
+			bottom = loadedFormationBlock(nextHead.clone().subtract(0, 1, 0));
+			fits = eyeCell.equals(top) && feetCell.equals(bottom);
+			if (!canFormThrough(top, fits) || !canFormThrough(bottom, fits)) {
+				remove();
+				return false;
+			}
+			if (fits) break;
 		}
 
-		if (!headLocation.getBlock().equals(this.headBlock)) {
-			this.headBlockLocation = this.headBlockLocation.clone().add(headDirection);
-			newHeadBlock = this.headBlockLocation.getBlock();
-		}
-		if (!legsLocation.getBlock().equals(this.legsBlock)) {
-			this.legsBlockLocation = this.headBlockLocation.clone().add(0, -1, 0);
-			newLegsBlock = newHeadBlock.getRelative(BlockFace.DOWN);
-		}
-
-		if (GeneralMethods.isRegionProtectedFromBuild(this, newHeadBlock.getLocation())
-				|| GeneralMethods.isRegionProtectedFromBuild(this, newLegsBlock.getLocation())
-				|| newHeadBlock.getState() instanceof org.bukkit.block.TileState || newLegsBlock.getState() instanceof org.bukkit.block.TileState) {
-			remove();
-			return false;
-		}
-
-		if (this.isTransparent(newHeadBlock) && !newHeadBlock.isLiquid()) {
-			// The temporary block preserves passable terrain.
-		} else if (!this.isEarthbendable(newHeadBlock) && !newHeadBlock.isLiquid() && !ElementalAbility.isAir(newHeadBlock.getType())) {
-			newHeadBlock.getWorld().spawnParticle(Particle.BLOCK, newHeadBlock.getLocation(), 8, 0.5, 0.5, 0.5, 0, newHeadBlock.getBlockData(), true);
-			this.remove();
-			return false;
-		}
-
-		if (this.isTransparent(newLegsBlock) && !newLegsBlock.isLiquid()) {
-			// The temporary block preserves passable terrain.
-		} else if (!this.isEarthbendable(newLegsBlock) && !newLegsBlock.isLiquid() && !ElementalAbility.isAir(newLegsBlock.getType())) {
-			newLegsBlock.getLocation().getWorld().playSound(newLegsBlock.getLocation(), Sound.BLOCK_GRASS_BREAK, 1, 1);
-			newLegsBlock.getWorld().spawnParticle(Particle.BLOCK, newHeadBlock.getLocation(), 8, 0.5, 0.5, 0.5, 0, newLegsBlock.getBlockData(), true);
-			this.remove();
-			return false;
-		}
-
-		if (this.headBlock.getLocation().distanceSquared(this.player.getEyeLocation()) > this.selectRange * this.selectRange) {
-			this.remove();
-			return false;
-		}
-
-		if (newHeadBlock.isLiquid() || newLegsBlock.isLiquid() || !mayMoveThrough(newHeadBlock) || !mayMoveThrough(newLegsBlock)) {
-			remove();
-			return false;
-		}
-		if (!newHeadBlock.equals(headBlock) || !newLegsBlock.equals(legsBlock)) {
+		boolean suppressPaint = fits || overlapsCaster(top) || overlapsCaster(bottom);
+		if (suppressPaint) {
 			releaseMovingBlocks();
-			if (!newHeadBlock.equals(headBlock) || newHeadBlock.getType().isAir())
-				movingHead = new TempBlock(newHeadBlock, headMaterial.createBlockData(), this);
-			if (!newLegsBlock.equals(legsBlock) || newLegsBlock.getType().isAir())
-				movingLegs = new TempBlock(newLegsBlock, legsMaterial.createBlockData(), this);
+		} else if (formationPaintSuppressed || !top.equals(headBlock) || !bottom.equals(legsBlock)) {
+			releaseMovingBlocks();
+			if (!paintFormation(top, headMaterial, true) || !paintFormation(bottom, legsMaterial, false)) {
+				remove();
+				return false;
+			}
+			suppressPaint = overlapsCaster(top) || overlapsCaster(bottom);
+			if (suppressPaint) releaseMovingBlocks();
 		}
-		this.headBlock = newHeadBlock;
-		this.legsBlock = newLegsBlock;
+		formationPaintSuppressed = suppressPaint;
+		headBlock = top;
+		legsBlock = bottom;
+		headBlockLocation = nextHead;
+		legsBlockLocation = nextHead.clone().subtract(0, 1, 0);
+		return true;
+	}
+
+	private Block loadedFormationBlock(final Location location) {
+		final World world = location.getWorld();
+		final int y = location.getBlockY();
+		return world == player.getWorld() && y >= world.getMinHeight() && y < world.getMaxHeight()
+				&& world.isChunkLoaded(location.getBlockX() >> 4, location.getBlockZ() >> 4) ? location.getBlock() : null;
+	}
+
+	private boolean canFormThrough(final Block cell, final boolean fits) {
+		if (cell == null || loadedFormationBlock(cell.getLocation()) == null || cell.isLiquid()
+				|| GeneralMethods.isRegionProtectedFromBuild(this, cell.getLocation())
+				|| !mayMoveThrough(cell) || cell.getState() instanceof org.bukkit.block.TileState
+				|| (!isTransparent(cell) && !isEarthbendable(cell))) return false;
+		if (fits) return true; // The finishing pair never places terrain.
+		return cell.getWorld().getNearbyEntities(formationBounds(cell), entity -> entity != player
+				&& entity instanceof org.bukkit.entity.LivingEntity && entity.isValid() && !entity.isDead()
+				&& (!(entity instanceof Player other) || other.getGameMode() != GameMode.SPECTATOR
+						&& other.getGameMode() != GameMode.CREATIVE)).isEmpty();
+	}
+
+	private static org.bukkit.util.BoundingBox formationBounds(final Block cell) {
+		return org.bukkit.util.BoundingBox.of(cell).expand(-1.0e-7);
+	}
+
+	private boolean overlapsCaster(final Block cell) {
+		return cell.getWorld() == player.getWorld() && formationBounds(cell).overlaps(player.getBoundingBox());
+	}
+
+	private boolean paintFormation(final Block cell, final Material material, final boolean upper) {
+		if (isRemoved() || !canFormThrough(cell, false) || isRemoved()) return false;
+		if (overlapsCaster(cell) || sources.contains(TempBlock.get(cell))) return true;
+		final var data = material.createBlockData();
+		if (cell.getBlockData().equals(data)) return true;
+		final TempBlock lease = new TempBlock(cell, data, this);
+		if (isRemoved() || TempBlock.get(cell) != lease || !cell.getBlockData().equals(data)) {
+			final var installed = TempBlock.getAll(cell);
+			if (installed != null && installed.contains(lease)) lease.revertBlock();
+			return false;
+		}
+		if (upper) movingHead = lease;
+		else movingLegs = lease;
 		return true;
 	}
 

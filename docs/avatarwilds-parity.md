@@ -424,7 +424,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | DarkBlast | [DarkBlast.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/DarkBlast.java) | — | Resolve alias, technical entry or PSH-only behavior |
 | DarkTether | [DarkTether.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/DarkTether.java) | `darktether` (darkspirit/active) | Exact catalog ID; behavior review pending |
 | DensityShift | [DensityShift.java](../src/main/java/com/projectsevenhavens/earthbending/passive/DensityShift.java) | `densityshift` (earth/passive) | Initial ownership and landing patch; playtesting deferred |
-| EarthArmor | [EarthArmor.java](../src/main/java/com/projectsevenhavens/earthbending/EarthArmor.java) | `eartharmor` (earth/active) | Exact catalog ID; behavior review pending |
+| EarthArmor | [EarthArmor.java](../src/main/java/com/projectsevenhavens/earthbending/EarthArmor.java) | `eartharmor` (earth/active) | Source-adapted paired formation sweep and occupancy (Wave 64); full equipment/shield parity pending |
 | EarthBlast | [EarthBlast.java](../src/main/java/com/projectsevenhavens/earthbending/EarthBlast.java) | `earthblast` (earth/active) | Exact catalog ID; behavior review pending |
 | EarthDome | [EarthDomeSelf.java](../src/main/java/com/projectsevenhavens/earthbending/combo/EarthDomeSelf.java) | `earthdome` (earth/combo) | Exact catalog ID; behavior review pending |
 | EarthDomeHidden | [EarthDome.java](../src/main/java/com/projectsevenhavens/earthbending/EarthDome.java) | `earthdome` (candidate) | Parent appears in catalog; mapping needs source review |
@@ -573,3 +573,9 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - [object Object]
 - Preserves legacy velocity callers. AirStream checks the final approved target and a nonzero impulse before applying it, then clears fall distance only for living entities it moved.
 - Uses existing PSH region, player PvP and scoreboard protections instead of porting native relationship/encounter/control providers. Leaves capture geometry, recast/activation, aim, first-capture timer/config, sustain, recovery and origin progression unchanged. Existing callers and void velocity API are unchanged. No build/test/release or source host writes.
+
+### Wave 64: EarthArmor formation path
+
+- [object Object]
+- The moving frame checks both cells at half-block intervals and suppresses painting when a frame overlaps the caster.
+- Intermediate formation cells are sampled ≤.5 blocks but only the final eligible pair per server tick receives PSH TempBlock leases; native temporarily paints each substep. Native includes the Survival caster in non-final paint collisions (null candidate exclusion). This Bukkit adaptation instead keeps partial-fit positions progressing while suppressing/reverting both frame blocks if either overlaps the caster; bystanders still block non-final frames, and exact eye+feet fit places no terrain. Uses Bukkit bounds rather than disguise resolution, and retains PSH’s stricter liquid/tile and temporary-layer restrictions, source borrow/reversion, equipment, shield, wall, timing, tuning and bindings. No tests/build/deployment/remote writes.
