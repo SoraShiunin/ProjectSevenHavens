@@ -210,11 +210,14 @@ public class Orb extends LightAbility {
                     || living.isInvulnerable() || living instanceof org.bukkit.entity.ArmorStand
                     || living.hasMetadata("BendingImmunity")
                     || living instanceof org.bukkit.entity.Tameable pet && player.equals(pet.getOwner())) continue;
-            if (living instanceof Player recipient && (!point.getWorld().getPVP() || !player.canSee(recipient)
+            if (living instanceof Player recipient && (!recipient.isOnline() || recipient.getGameMode() == org.bukkit.GameMode.SPECTATOR
+                    || recipient.getGameMode() == org.bukkit.GameMode.CREATIVE || !point.getWorld().getPVP() || !player.canSee(recipient)
                     || com.projectsevenhavens.command.Commands.invincible.contains(recipient.getName())
                     || team != null && team.hasEntry(recipient.getName()))) continue;
             Location center = living.getBoundingBox().getCenter().toLocation(point.getWorld());
-            if (center.distanceSquared(point) > radius * radius || GeneralMethods.isRegionProtectedFromBuild(this, center)
+            if (!loaded(center) || center.distanceSquared(point) > radius * radius
+                    || GeneralMethods.isRegionProtectedFromBuild(this, living.getLocation())
+                    || GeneralMethods.isRegionProtectedFromBuild(this, center)
                     || !clear(point, center)) continue;
             eligible.add(living);
             if (eligible.size() >= 128) break;

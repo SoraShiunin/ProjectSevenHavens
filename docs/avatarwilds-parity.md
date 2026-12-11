@@ -498,7 +498,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | Nightmare | [Nightmare.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/combo/Nightmare.java) | `nightmare` (darkspirit/combo) | Exact catalog ID; behavior review pending |
 | OctopusForm | [OctopusForm.java](../src/main/java/com/projectsevenhavens/waterbending/OctopusForm.java) | `octopusform` (water/active) | Adapted held ring ownership, hit deduplication and protected knockback; source and geometry retained (Wave 42) |
 | Onslaught | [Onslaught.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/Onslaught.java) | `onslaught` (darkspirit/active) | Exact catalog ID; behavior review pending |
-| Orb | [Orb.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/Orb.java) | `orb` (lightspirit/active) | Exact active; cast ownership and loaded, dry ground placement (Waves 126–127) |
+| Orb | [Orb.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/Orb.java) | `orb` (lightspirit/active) | Exact active; ownership, safe placement, and eligible player contact (Waves 126–128) |
 | Overtake | [Overtake.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/combo/Overtake.java) | `overtake` (darkspirit/combo) | Exact catalog ID; behavior review pending |
 | Paint | [Paint.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/Paint.java), [PaintChangeColor.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/PaintChangeColor.java) | `paint` (spirit/active) | Exact catalog ID; behavior review pending |
 | Pandemonium | [Pandemonium.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/combo/Pandemonium.java) | `pandemonium` (darkspirit/combo) | Exact catalog ID; behavior review pending |
@@ -945,3 +945,8 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 
 - Maintained AvatarWilds NeoForge working files at base 464ddf68: SpiritOrb.java lines 133–176 and 178–196 SHA-256 1ce662f1293bafa38241a1556dcdb3919fe310bf942e75243a73b1e9276350a4. Plant traces stop at disallowed terrain; optional matching ground search samples only loaded in-height cells, skips block entities, and requires free dry space above the support.
 - Existing PSH Orb now checks loaded coordinates before direct preview, planting and ground block reads. Optional ground placement excludes tile-state supports, liquid/waterlogged or blocked air; active planted orb stops if its center unloads. Preserve ray behavior, filters, range, charge, stamina, effects, and recovery. No build, test, or deployment.
+
+### Wave 128: Orb eligible player contact
+
+- Maintained AvatarWilds NeoForge working files at base 464ddf68: SpiritOrb.java lines 198–227 and 242–263 SHA-256 1ce662f1293bafa38241a1556dcdb3919fe310bf942e75243a73b1e9276350a4; SpiritVitality.java lines 86–94 SHA-256 b0cb47be5969ad8183c2eae73714ff580156ebe0160d77452d0182ef7aee6536; BendingTargets.java lines 25–45 SHA-256 9843cc9b5d6c40748881d5a91669c6a9139a2b0ac68033fe0fd70d5066959251. Only hostile, eligible visible bodies qualify during contact; spectators, creative players and protected targets do not.
+- Existing PSH Orb excludes offline, spectator and creative players for placement contact, triggering, and pulses, and checks both target feet and hit center against existing protection. Retain sight, ally/team, invisibility, pet, barrier and damage acceptance rules. Native modeled hitboxes and local zero-damage effect policy are not changed. No build, test, or deployment.
