@@ -1509,6 +1509,11 @@ public class BendingListener implements Listener {
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onWaterManipulationSlotChange(final PlayerItemHeldEvent event) {
+        WaterManipulation.preparationSlotChanged(event.getPlayer(), event.getNewSlot());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onChargedFireBlastRelease(final PlayerToggleSneakEvent event) {
         if (!event.isSneaking()) FireBlastCharged.release(event.getPlayer());
     }

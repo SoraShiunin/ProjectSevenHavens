@@ -156,6 +156,12 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - Source: maintained AvatarWilds `WindChannels.java:43–49,60–86,111–153,197–216,318–334` (SHA-256 `2fe65d53daf363d1a779d6935760ef14d8f56aa6a54eb76edc8ede39f811d4ce`); `BendingBinds.java:200 (release)` (SHA-256 `ef7cc802453b527726c151184886a9d0b90d7dab083413b10595757c8688351d`); `BoundAbility.java:76 (start)` (SHA-256 `4e8ee1d04cfd31cb9b5faa633c93a9a872248f31f8854ca59245fe916f693702`); `ability_catalog.json:11 (20 ticks, held Sneak, cancelOnSlotChange=false)` (SHA-256 `a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c`).
 - AirBreath timing and explicit release only. Retains selected-slot gating until PSH can replicate the maintained engine's exclusive input ownership; permitting off-slot breath without that would permit unintended concurrent casts. Cooldown, costs, partial grow setting, region and other permissions remain PSH policy. Damage, launch/contacts and optional PSH terrain actions untouched; no NeoForge 40-tick retained cooled-terrain lease. No builds/tests/live/source-host writes/new abilities.
 
+## Wave 26: WaterManipulation source preparation
+
+- **WaterManipulation:** only the original slot owns an untouched preparation. It expires after the 200-tick window or an invalid source and verifies the source again before stamina is committed. Abandoned preparations no longer clean up another cast’s water.
+- Source: maintained AvatarWilds `WaterManipulation.java:106–155,175–193,214–229` (SHA-256 `405cd87377d2c1403d61d137070dee987d34b111a37cd0c6a5b5bdd4e68ea7b2`); `SustainedCast.java:126–132,257–267` (SHA-256 `09833f287744dd7173bfcdb3499d395c75fc6267ac4eeae1cd5ad9c973846d55`); `ability_catalog.json:332 (200 preparation ticks and recovery selection allowed)` (SHA-256 `a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c`).
+- Existing unspent WaterManipulation source preparation only; matches reference's separate preparatory slot even though generic catalog flag is false for paid casts. No change to paid-shot steering/deflection, damage, existing finite-source/portable accounting, contacts, volume ownership after commitment or any new moves. No builds/tests/live/source-host writes. Failed portable preparation explicitly releases its own bookkeeping marker, but its source selection, mount and spend rules otherwise stay local.
+
 ## Pending order
 
 1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.
@@ -340,7 +346,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | WaterArmsSpear | [WaterArmsSpear.java](../src/main/java/com/projectsevenhavens/waterbending/multiabilities/WaterArmsSpear.java) | `waterarms` (candidate) | Parent appears in catalog; mapping needs source review |
 | WaterArmsWhip | [WaterArmsWhip.java](../src/main/java/com/projectsevenhavens/waterbending/multiabilities/WaterArmsWhip.java) | `waterarms` (candidate) | Parent appears in catalog; mapping needs source review |
 | WaterBubble | [WaterBubble.java](../src/main/java/com/projectsevenhavens/waterbending/WaterBubble.java) | `waterbubble` (water/active) | Exact catalog ID; behavior review pending |
-| WaterManipulation | [WaterManipulation.java](../src/main/java/com/projectsevenhavens/waterbending/WaterManipulation.java) | `watermanipulation` (water/active) | Exact catalog ID; behavior review pending |
+| WaterManipulation | [WaterManipulation.java](../src/main/java/com/projectsevenhavens/waterbending/WaterManipulation.java) | `watermanipulation` (water/active) | Adapted preparatory slot, expiry and source ownership; launched effects remain local (Wave 26) |
 | WaterSpout | [WaterSpout.java](../src/main/java/com/projectsevenhavens/waterbending/WaterSpout.java), [WaterSpoutWave.java](../src/main/java/com/projectsevenhavens/waterbending/WaterSpoutWave.java) | `waterspout` (water/active) | Initial behavior patch; further parity review |
 | Wish | [Wish.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/Wish.java) | `wish` (lightspirit/active) | Exact catalog ID; behavior review pending |
 | Wish2 | [Wish2.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/Wish2.java) | `wish2` (lightspirit/active) | Exact catalog ID; behavior review pending |
