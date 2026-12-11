@@ -67,7 +67,7 @@ public class Enlightenment extends LightAbility {
 		super(player);
         castSlot = bPlayer == null ? 0 : bPlayer.getCurrentSlot() + 1;
 		
-		if (bPlayer == null || !bPlayer.canBend(this)) {
+		if (bPlayer == null || hasAbility(player, Enlightenment.class) || LightBarrier.isPreparing(player) || !bPlayer.canBend(this)) {
 			return;
 		}
 		
@@ -115,6 +115,11 @@ public class Enlightenment extends LightAbility {
 	public boolean isSneakAbility() {
 		return false;
 	}
+
+    static boolean isPreparing(Player player) {
+        final Enlightenment session = getAbility(player, Enlightenment.class);
+        return session != null && session.isStarted() && !session.isRemoved() && !session.advanced;
+    }
 
     private boolean ownsBlessing() {
         if (bPlayer == null) return false;

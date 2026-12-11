@@ -52,7 +52,7 @@ public final class LightBarrier extends LightAbility {
     public LightBarrier(Player player) {
         super(player);
         castSlot = bPlayer == null ? 0 : bPlayer.getCurrentSlot() + 1;
-        if (bPlayer == null || hasAbility(player, LightBarrier.class) || !bPlayer.canBend(this)
+        if (bPlayer == null || hasAbility(player, LightBarrier.class) || Enlightenment.isPreparing(player) || !bPlayer.canBend(this)
                 || GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) return;
         cooldown = SpiritModule.getConfig().getLong(PATH + "Cooldown", 21000);
         world = player.getWorld();
@@ -65,6 +65,11 @@ public final class LightBarrier extends LightAbility {
         var profile = BendingPlayer.getBendingPlayer(target);
         return profile != null && !profile.isChiBlocked() && (target == player
                 || profile.hasElement(SpiritElement.NEUTRAL) || profile.hasElement(SpiritElement.LIGHT));
+    }
+
+    static boolean isPreparing(Player player) {
+        final LightBarrier session = getAbility(player, LightBarrier.class);
+        return session != null && session.isStarted() && !session.isRemoved() && !session.committed;
     }
 
     private boolean ownsBlessing() {
