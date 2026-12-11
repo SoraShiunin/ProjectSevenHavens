@@ -52,6 +52,7 @@ import com.projectsevenhavens.chiblocking.RapidPunch;
 import com.projectsevenhavens.chiblocking.Smokescreen;
 import com.projectsevenhavens.chiblocking.SwiftKick;
 import com.projectsevenhavens.chiblocking.WarriorStance;
+import com.projectsevenhavens.spirit.ability.dark.Berserker;
 import com.projectsevenhavens.chiblocking.passive.Acrobatics;
 import com.projectsevenhavens.chiblocking.passive.ChiPassive;
 import com.projectsevenhavens.command.Commands;
@@ -544,9 +545,12 @@ public class BendingListener implements Listener {
 				if (bending != null && bending.getStance() instanceof WarriorStance stance) multiplier *= stance.damageMultiplier(false);
 			}
 		}
-		if (combat && source instanceof Player attacker) {
+		if (combat && source instanceof Player attacker && entity instanceof LivingEntity target) {
 			BendingPlayer bending = BendingPlayer.getBendingPlayer(attacker);
-			if (bending != null && bending.getStance() instanceof WarriorStance stance) multiplier *= stance.damageMultiplier(true);
+			double stance = bending != null && bending.getStance() instanceof WarriorStance warrior
+					? warrior.damageMultiplier(true) : 1;
+			double rage = Berserker.outgoingMultiplier(attacker, target);
+			multiplier *= Math.min(1, stance) * Math.max(rage, stance);
 		}
 		if (multiplier != 1) event.setDamage(event.getDamage() * multiplier);
 		double damage = event.getDamage();

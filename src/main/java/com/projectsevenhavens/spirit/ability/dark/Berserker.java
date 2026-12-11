@@ -34,6 +34,7 @@ public class Berserker extends DarkAbility {
     private final List<BlockDisplay> fragments = new ArrayList<>();
     private int burstAge;
     private int surgeTicks;
+    private double power = 1;
     private boolean activated;
 
     public Berserker(Player player) {
@@ -90,6 +91,7 @@ public class Berserker extends DarkAbility {
                 remove();
                 return;
             }
+            power = 1 + Math.min(1.5, sacrifice / Math.max(1, player.getMaxHealth()) * 2);
             bPlayer.addCooldown(this);
             int points = (int) Math.floor(sacrifice);
             int ticks = Math.clamp((long) points * 10, 1, 1200);
@@ -142,6 +144,16 @@ public class Berserker extends DarkAbility {
 
     private void buff(PotionEffectType effect, int ticks, int level) {
         player.addPotionEffect(new PotionEffect(effect, ticks, Math.clamp(level, 0, 16)));
+    }
+
+    public static double outgoingMultiplier(Player owner, org.bukkit.entity.LivingEntity target) {
+        Berserker surge = CoreAbility.getAbility(owner, Berserker.class);
+        if (surge == null || !surge.activated || surge.isRemoved() || surge.burstAge >= surge.surgeTicks
+                || !owner.isOnline() || owner.isDead() || owner.getWorld() != surge.location.getWorld()
+                || target.getWorld() != owner.getWorld() || !surge.bPlayer.canBendIgnoreBindsCooldowns(surge)
+                || GeneralMethods.isRegionProtectedFromBuild(surge, owner.getLocation())
+                || GeneralMethods.isRegionProtectedFromBuild(surge, target.getLocation())) return 1;
+        return surge.power;
     }
 
     private void clearFragments() {
