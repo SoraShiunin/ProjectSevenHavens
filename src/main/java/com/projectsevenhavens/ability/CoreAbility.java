@@ -52,6 +52,7 @@ import com.projectsevenhavens.ability.util.MultiAbilityManager.MultiAbilityInfo;
 import com.projectsevenhavens.ability.util.PassiveManager;
 import com.projectsevenhavens.configuration.ConfigManager;
 import com.projectsevenhavens.ability.util.Stamina;
+import com.projectsevenhavens.earthbending.Ripple;
 import com.projectsevenhavens.event.AbilityEndEvent;
 import com.projectsevenhavens.event.AbilityProgressEvent;
 import com.projectsevenhavens.event.AbilityStartEvent;
@@ -580,8 +581,8 @@ public abstract class CoreAbility implements Ability {
 		}
 
 		for (final CoreAbility coreAbil : loadedAbilities) {
-			if (!coreAbil.isEnabled()) {
-				//plugin.getLogger().info(coreAbil.getName() + " is disabled");
+			// Ripple is a Shockwave terrain child. Keep its class prototype without shadowing the bindable cast name.
+			if (!coreAbil.isEnabled() || coreAbil.getClass() == Ripple.class) {
 				ABILITIES_BY_CLASS.put(coreAbil.getClass(), coreAbil);
 				continue;
 			}
