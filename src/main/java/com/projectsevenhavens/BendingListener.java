@@ -1544,6 +1544,11 @@ public class BendingListener implements Listener {
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onWaterSpoutWaveRelease(final PlayerToggleSneakEvent event) {
+        if (!event.isSneaking()) WaterSpoutWave.releaseCharge(event.getPlayer());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onAirBreathRelease(final PlayerToggleSneakEvent event) {
         if (!event.isSneaking()) AirBreath.release(event.getPlayer());
     }

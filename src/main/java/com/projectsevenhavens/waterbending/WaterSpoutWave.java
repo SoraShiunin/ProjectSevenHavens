@@ -148,12 +148,8 @@ public class WaterSpoutWave extends WaterAbility {
 	@Override
 	public void progress() {
 		this.progressCounter++;
-		if (!player.isOnline() || player.isDead() || player.getWorld() != castWorld
-                || !player.hasPermission("bending.ability.WaterSpout.Wave")
-                || !getName().equalsIgnoreCase(bPlayer.getAbilities().get(preparedSlot))
-                || !this.bPlayer.canBendIgnoreBindsCooldowns(this)
-                || !charging && type == AbilityType.CLICK && getRunningTicks() > 200) {
-			this.remove();
+		if (!ownsWave() || !charging && type == AbilityType.CLICK && getRunningTicks() > 200) {
+			if (!isRemoved()) this.remove();
 			return;
 		}
 
@@ -202,6 +198,11 @@ public class WaterSpoutWave extends WaterAbility {
 			}
 			playFocusWaterEffect(this.origin.getBlock());
 		} else if (this.type == AbilityType.SHIFT) {
+			// A state change that did not reach the accepted release handler must not debit or launch.
+			if (!this.player.isSneaking()) {
+				this.remove();
+				return;
+			}
 			if (this.direction == null) {
 				this.direction = this.player.getEyeLocation().getDirection();
 			}
@@ -238,15 +239,6 @@ public class WaterSpoutWave extends WaterAbility {
             }
 
 			this.removeOldType(this.player, AbilityType.CLICK);
-			if (!this.player.isSneaking()) {
-				if (getRunningTicks() - chargeTick > Math.max(0, Math.round(this.chargeTime / 50.0))) {
-					this.setType(AbilityType.RELEASE);
-					this.setAnimation(AnimateState.SHRINK);
-				} else {
-					this.remove();
-				}
-				return;
-			}
 
             if (this.animation == AnimateState.RISE && this.location != null) {
                 this.revertBlocks();
@@ -526,14 +518,39 @@ public class WaterSpoutWave extends WaterAbility {
             }
         }
     }
+	/** Consume the accepted Sneak-up gesture for this owner's gathering wave. */
+	public static void releaseCharge(final Player player) {
+		for (final WaterSpoutWave wave : java.util.List.copyOf(getAbilities(player, WaterSpoutWave.class))) {
+			if (wave.type == AbilityType.SHIFT && !wave.isRemoved()) wave.releaseHeldWave();
+		}
+	}
+
+	private boolean ownsWave() {
+		return !isRemoved() && player.isOnline() && !player.isDead() && player.getWorld() == castWorld
+				&& player.hasPermission("bending.ability.WaterSpout.Wave")
+				&& getName().equalsIgnoreCase(bPlayer.getAbilities().get(preparedSlot))
+				&& bPlayer.canBendIgnoreBindsCooldowns(this) && !isRemoved();
+	}
+
+	private void releaseHeldWave() {
+		if (!ownsWave() || !charging || getRunningTicks() - chargeTick <= Math.max(0, Math.round(chargeTime / 50.0))) {
+			if (!isRemoved()) this.remove();
+			return;
+		}
+		final boolean gatheringPreview = animation != AnimateState.CIRCLE;
+		final Location look = player.getEyeLocation();
+		look.setPitch(0);
+		this.direction = look.getDirection();
+		this.type = AbilityType.RELEASE;
+		this.animation = AnimateState.SHRINK;
+		if (gatheringPreview) this.revertBlocks();
+	}
+
 	/** A gathering or shrinking wave owns foreign bending punches, not vanilla hits. */
 	public static WaterSpoutWave preparingForeignPunch(final Player player, final String boundName) {
 		if ("WaterSpout".equalsIgnoreCase(boundName)) return null;
 		for (final WaterSpoutWave wave : getAbilities(player, WaterSpoutWave.class)) {
-			if (wave.isRemoved() || player.getWorld() != wave.castWorld
-					|| !wave.getName().equalsIgnoreCase(wave.bPlayer.getAbilities().get(wave.preparedSlot))
-					|| !player.hasPermission("bending.ability.WaterSpout.Wave")
-					|| !wave.bPlayer.canBendIgnoreBindsCooldowns(wave)) continue;
+			if (!wave.ownsWave()) continue;
 			if (wave.type == AbilityType.SHIFT
 					|| wave.type == AbilityType.RELEASE && wave.animation == AnimateState.SHRINK) return wave;
 		}
@@ -541,11 +558,8 @@ public class WaterSpoutWave extends WaterAbility {
 	}
 
 	public boolean acceptsReservedIceWavePunch(final String boundName) {
-		if (!"PhaseChange".equalsIgnoreCase(boundName) || this.iceWave) return false;
-		if (this.type == AbilityType.RELEASE) return this.animation == AnimateState.SHRINK;
-		// An interact can follow crouch release before the next tick switches the state.
-		return this.type == AbilityType.SHIFT && this.charging && !this.player.isSneaking()
-				&& getRunningTicks() - this.chargeTick > Math.max(0, Math.round(this.chargeTime / 50.0));
+		return "PhaseChange".equalsIgnoreCase(boundName) && !this.iceWave
+				&& this.type == AbilityType.RELEASE && this.animation == AnimateState.SHRINK;
 	}
 
 	public static boolean containsType(final Player player, final AbilityType type) {
