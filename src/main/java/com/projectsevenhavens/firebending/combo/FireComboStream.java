@@ -136,6 +136,12 @@ public class FireComboStream extends BukkitRunnable {
 			advanceRibbon();
 			return;
 		}
+		if (this.coreAbility instanceof com.projectsevenhavens.airbending.combo.AirSweep sweep
+				&& (this.speed <= 0 || this.direction.lengthSquared() < 1e-10
+				|| !sweep.canAdvanceStream(this.location, this.direction.clone().normalize().multiply(this.speed)))) {
+			this.remove();
+			return;
+		}
 		final Block block = this.location.getBlock();
 
 		if (RegionProtection.isRegionProtected(this.player, this.location, coreAbility)) {
@@ -169,13 +175,6 @@ public class FireComboStream extends BukkitRunnable {
 			return;
 		}
 
-		if (this.coreAbility instanceof com.projectsevenhavens.airbending.combo.AirSweep
-				&& (speed <= 0 || direction.lengthSquared() < 1e-10
-				|| location.getWorld().rayTraceBlocks(location, direction.clone().normalize(), speed, org.bukkit.FluidCollisionMode.NEVER, true) != null
-				|| RegionProtection.isRegionProtected(player, location.clone().add(direction.clone().normalize().multiply(speed)), coreAbility))) {
-			remove();
-			return;
-		}
 		this.location.add(this.direction.normalize().multiply(this.speed));
 		
 		try {

@@ -288,6 +288,12 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - Source: SafirosPC maintained AvatarWilds NeoForge working files at base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; src/main/java/com/avatarwilds/bending/FireRibbon.java:52–75,91–106 SHA-256 a843c878fcc41b8cdd40db487e4372a98a71dc3f0f30eb21502f9646eabf1277; FireBlast.java:78–90 SHA-256 a2ca98e4a9f8606ed7299260ff272a2c99f7e8cb23dfe79808458602319c59a9; BendingCombos.java:70 SHA-256 9a4b666d9fc518a1a13b9aeb52189e246f355c5b49e0fd06685969480278e0b2; exact catalog row 132 SHA-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c.
 - No builds, tests, release or server changes.
 
+## Wave 48: AirSweep stream contact and protection
+
+- **AirSweep:** the existing staggered streams now check loaded terrain, cover and barriers before progressing or affecting entities. Protected knockback is refused independently of damage, and wall impacts require actual applied movement. Existing one-hit damage, recipe, geometry and other fire streams remain.
+- Source: SafirosPC maintained AvatarWilds NeoForge working files at base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; src/main/java/com/avatarwilds/bending/AirCombos.java:90–101,192–217,220–239,254–273 SHA-256 b3d58fbd30248b95ede058f4e4d42c379e9bf98f3a16726390a1ba40912be723; AirAttackSource.java:219–223,267–270 SHA-256 5af6bbd71aa9dc797a5cd40ad8ca1ae529daeb30c30dbcc08d90957204aa731d; BendingMotion.java:16–18,30–45,53–76 SHA-256 35b3c5809599c86e6b63005a99bd72889482f9a720ecb58a753f6648e0328d20; exact catalog row 33 SHA-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c.
+- No builds, tests, release or server changes.
+
 ## Pending order
 
 1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.
@@ -314,7 +320,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | AirSpout | [AirSpout.java](../src/main/java/com/projectsevenhavens/airbending/AirSpout.java) | `airspout` (air/active) | Exact catalog ID; behavior review pending |
 | AirStream | [AirStream.java](../src/main/java/com/projectsevenhavens/airbending/combo/AirStream.java) | `airstream` (air/combo) | Exact catalog ID; behavior review pending |
 | AirSuction | [AirSuction.java](../src/main/java/com/projectsevenhavens/airbending/AirSuction.java) | `airsuction` (air/active) | Exact catalog ID; behavior review pending |
-| AirSweep | [AirSweep.java](../src/main/java/com/projectsevenhavens/airbending/combo/AirSweep.java) | `airsweep` (air/combo) | Exact catalog ID; behavior review pending |
+| AirSweep | [AirSweep.java](../src/main/java/com/projectsevenhavens/airbending/combo/AirSweep.java) | `airsweep` (air/combo) | Adapted loaded stream motion, cover and protected contact; existing geometry and wall-impact tuning retained (Wave 48) |
 | AirSwipe | [AirSwipe.java](../src/main/java/com/projectsevenhavens/airbending/AirSwipe.java) | `airswipe` (air/active) | Adapted charge timing and release; ray effects and reservation differ (Wave 24) |
 | Alleviate | [Alleviate.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/Alleviate.java) | `alleviate` (lightspirit/active) | Exact catalog ID; behavior review pending |
 | AvatarState | [AvatarState.java](../src/main/java/com/projectsevenhavens/avatar/AvatarState.java) | `avatarstate` (avatar/active) | Adapted world-bound lifecycle; local activation and tuning retained (Wave 32) |

@@ -54,7 +54,7 @@ public class AirSweep extends AirAbility implements ComboAbility {
 		this.affectedEntities = new ArrayList<>();
 		this.tasks = new ArrayList<>();
 
-		if (!this.bPlayer.canBendIgnoreBindsCooldowns(this)) {
+		if (this.bPlayer == null || !this.bPlayer.canBendIgnoreBindsCooldowns(this)) {
 			return;
 		}
 
@@ -70,7 +70,7 @@ public class AirSweep extends AirAbility implements ComboAbility {
 		this.radius = getConfig().getDouble("Abilities.Air.AirSweep.Radius");
 
 		this.start();
-		if (isStarted()) this.bPlayer.addCooldown(this);
+		if (isStarted() && !isRemoved()) this.bPlayer.addCooldown(this);
 	}
 
 	@Override
@@ -123,7 +123,8 @@ public class AirSweep extends AirAbility implements ComboAbility {
 	@Override
 	public void progress() {
 		this.progressCounter++;
-		if (this.player.isDead() || !this.player.isOnline() || this.origin != null && this.origin.getWorld() != player.getWorld()) {
+		if (this.player.isDead() || !this.player.isOnline() || !this.bPlayer.canBendIgnoreBindsCooldowns(this)
+				|| this.origin != null && this.origin.getWorld() != player.getWorld()) {
 			this.remove();
 			return;
 		} else if (this.currentLoc != null && GeneralMethods.isRegionProtectedFromBuild(this, this.currentLoc)) {
@@ -169,6 +170,46 @@ public class AirSweep extends AirAbility implements ComboAbility {
         return launch != null && progressCounter >= launch.tick() && !stream.isCancelled();
     }
 
+    private boolean loaded(final Location at) {
+        World world = at.getWorld();
+        return world != null && world == this.player.getWorld()
+                && at.getBlockY() >= world.getMinHeight() && at.getBlockY() < world.getMaxHeight()
+                && world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4);
+    }
+
+    private boolean allowedPath(final Location from, final Vector motion, final boolean solids, final boolean shields) {
+        if (!loaded(from) || !GeneralMethods.isFinite(motion)) return false;
+        final double distance = motion.length();
+        if (distance > 128) return false;
+        final int samples = Math.max(1, (int) Math.ceil(distance / .2));
+        final Location at = from.clone();
+        int lastX = Integer.MIN_VALUE, lastY = Integer.MIN_VALUE, lastZ = Integer.MIN_VALUE;
+        for (int i = 0; i <= samples; i++) {
+            double fraction = (double) i / samples;
+            at.setX(from.getX() + motion.getX() * fraction);
+            at.setY(from.getY() + motion.getY() * fraction);
+            at.setZ(from.getZ() + motion.getZ() * fraction);
+            if (!loaded(at)) return false;
+            int x = at.getBlockX(), y = at.getBlockY(), z = at.getBlockZ();
+            if (x != lastX || y != lastY || z != lastZ) {
+                if (GeneralMethods.isRegionProtectedFromBuild(this, at)) return false;
+                lastX = x;
+                lastY = y;
+                lastZ = z;
+            }
+        }
+        if (shields && (com.projectsevenhavens.airbending.AirShield.blocksAttack(this, from, at)
+                || com.projectsevenhavens.firebending.FireShield.isWithinShield(at, this.player))) return false;
+        return !solids || distance < .001 || from.getWorld().rayTraceBlocks(from, motion.clone().normalize(), distance,
+                FluidCollisionMode.NEVER, true) == null;
+    }
+
+    /** The compatibility stream delegates AirSweep-only contact before touching the world. */
+    public boolean canAdvanceStream(final Location from, final Vector motion) {
+        return !this.isRemoved() && loaded(from.clone().add(0, 1, 0))
+                && allowedPath(from, motion, true, true);
+    }
+
     public void manageAirVectors() {
         this.tasks.removeIf(task -> {
             FireComboStream stream = (FireComboStream) task;
@@ -185,7 +226,7 @@ public class AirSweep extends AirAbility implements ComboAbility {
             FireComboStream stream = (FireComboStream) task;
             if (!hasLaunched(stream) || launches.get(stream).index() % 3 != 0) continue;
             Location at = stream.getLocation();
-            if (GeneralMethods.isRegionProtectedFromBuild(this, at)) {
+            if (!loaded(at) || GeneralMethods.isRegionProtectedFromBuild(this, at)) {
                 stream.remove();
                 continue;
             }
@@ -193,12 +234,22 @@ public class AirSweep extends AirAbility implements ComboAbility {
             int checked = 0;
             for (Entity entity : at.getWorld().getNearbyEntities(at, reach, reach, reach)) {
                 if (++checked > 128) break;
-                if (!(entity instanceof LivingEntity living) || living == player || !AirWallImpact.allowed(this, living)) continue;
-                if (knockback != 0) {
+                if (!(entity instanceof LivingEntity living) || living == player || !living.isValid()
+                        || living.hasMetadata("BendingImmunity") || !AirWallImpact.allowed(this, living)
+                        || (living instanceof Player other
+                            && (other.getGameMode() == GameMode.CREATIVE || other.getGameMode() == GameMode.SPECTATOR))) continue;
+                Location center = living.getBoundingBox().getCenter().toLocation(living.getWorld());
+                Vector contact = center.toVector().subtract(at.toVector());
+                if (center.getWorld() != at.getWorld() || !allowedPath(at, contact, true, true)) continue;
+                if (knockback > 0) {
                     Vector force = stream.getDirection().clone().normalize().multiply(Math.clamp(knockback, 0, 32));
-                    GeneralMethods.setVelocity(this, living, force);
-                    AirWallImpact.track(this, living, force, 0);
-                    living.setFallDistance(0);
+                    if (allowedPath(living.getLocation(), force, false, false)) {
+                        GeneralMethods.setVelocity(this, living, force);
+                        if (living.getVelocity().distanceSquared(force) <= .000001) {
+                            AirWallImpact.track(this, living, force, 0);
+                            living.setFallDistance(0);
+                        }
+                    }
                 }
                 if (affectedEntities.size() < 128 && !affectedEntities.contains(living)) {
                     affectedEntities.add(living);
