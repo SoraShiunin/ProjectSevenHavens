@@ -36,6 +36,6 @@ extends TetherAbility {
 
     @Override
     public String getDescription() {
-        return "Tether your spirit to a nearby living entity. Tethered entities share your beneficial effects, including those gained while linked.";
+        return "Tether your spirit to a nearby living entity. Eligible vanilla buffs, such as Speed or Resistance, are shared while linked.";
     }
 }

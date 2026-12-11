@@ -17,6 +17,16 @@ import com.projectsevenhavens.spirit.SpiritModule;
 /** Darkermoon's Spirit add-on tether family, integrated with native ProjectSevenHavens safety and configuration. */
 public abstract class TetherAbility extends SpiritAbility {
     private record LinkKey(UUID owner, String ability) { }
+    private static final class SharedBenefits {
+        private static final Set<PotionEffectType> TYPES = java.util.stream.Stream.of(
+                "speed", "haste", "strength", "jump_boost", "regeneration", "resistance",
+                "fire_resistance", "water_breathing", "night_vision", "luck", "slow_falling",
+                "conduit_power", "dolphins_grace", "absorption", "health_boost", "invisibility",
+                "hero_of_the_village")
+                .map(NamespacedKey::minecraft).map(Registry.EFFECT::get).filter(Objects::nonNull)
+                .collect(java.util.stream.Collectors.toUnmodifiableSet());
+    }
+
     private static final int MAX_AREA_RECIPIENTS = 8;
     private static final int MAX_RETARGETS = 64;
     private static final Map<LinkKey, TetherAbility> ACTIVE = new HashMap<>();
@@ -364,7 +374,9 @@ public abstract class TetherAbility extends SpiritAbility {
         for (var entry : configuredEffects.entrySet())
             effects.put(entry.getKey(), new PotionEffect(entry.getKey(), entry.getKey().isInstant() ? 1 : 60, entry.getValue(), true, false, true));
         for (PotionEffect source : sharesEffects() ? player.getActivePotionEffects() : Collections.<PotionEffect>emptyList()) {
-            if (source.getType().getCategory() != PotionEffectTypeCategory.BENEFICIAL || source.getType().isInstant()) continue;
+            var type = source.getType();
+            if (type.getCategory() != PotionEffectTypeCategory.BENEFICIAL || type.isInstant()
+                    || !SharedBenefits.TYPES.contains(type)) continue;
             // Do not feed effects supplied by another tether back into a loop of recipients.
             boolean borrowed = ACTIVE.values().stream().flatMap(tether -> tether.links.stream()).anyMatch(other -> other.target.equals(player)
                     && Objects.equals(other.granted.get(source.getType()), source.getAmplifier())

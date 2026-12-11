@@ -1079,3 +1079,8 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 
 - Maintained AvatarWilds NeoForge working files at base `464ddf68`: `SpiritTethers.java` lines 245–280 and 306–312, SHA-256 `987c63d492b555c52efc98955347fc6f22a359b405736fb38f58f1414359d41e`. Aimed tethers require an in-range, visible recipient before beginning or retargeting the charge.
 - Existing PSH SpiritTether, LightTether and DarkTether now check recipient position range and Bukkit line of sight as part of the targeting ray, not only on a later windup tick. Preserve the existing configured range, blocking ray, cancellation and retarget rules, Primal area selection and active links. This does not port modeled hitboxes or native hit ordering. No build, test, or deployment.
+
+### Wave 169: Existing Light and Dark tether shared effects
+
+- Maintained AvatarWilds NeoForge working files at base `464ddf68`: `SpiritTethers.java` lines 53–56 and 437–444, SHA-256 `987c63d492b555c52efc98955347fc6f22a359b405736fb38f58f1414359d41e`. Light and Dark auto-copy only the reference’s 17 selected vanilla benefits, separate from configured tether effects.
+- Existing PSH LightTether and DarkTether now use that same Minecraft effect list for automatic copying, and their help distinguishes eligible buffs. Preserve owner-configured effects, current anti-loop checks, durations, potency and health/Primal behavior. Regeneration ownership and removal are not changed. No build, test, or deployment.
