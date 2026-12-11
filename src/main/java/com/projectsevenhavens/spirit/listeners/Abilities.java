@@ -58,6 +58,7 @@ import com.projectsevenhavens.spirit.ability.api.LightAbility;
 import com.projectsevenhavens.spirit.ability.api.SpiritAbility;
 import com.projectsevenhavens.spirit.ability.dark.Berserker;
 import com.projectsevenhavens.spirit.ability.dark.Corruption;
+import com.projectsevenhavens.spirit.ability.api.SpiritBeam;
 import com.projectsevenhavens.spirit.ability.dark.DarkBeam;
 import com.projectsevenhavens.spirit.ability.dark.DarkBeamCharge;
 import com.projectsevenhavens.spirit.ability.dark.DarkBlast;
@@ -478,12 +479,12 @@ public class Abilities implements Listener {
 		} else if (bPlayer.getBoundAbilityName().equalsIgnoreCase("Corruption") && !CoreAbility.hasAbility(player, Corruption.class)) {
 			new Corruption(player);
 			
-		} else if (bPlayer.getBoundAbilityName().equalsIgnoreCase("LightBeam") && bPlayer.canBendIgnoreBinds(CoreAbility.getAbility(LightBeamCharge.class)) && event.isSneaking() && !bPlayer.isOnCooldown("LightBeam") && !CoreAbility.hasAbility(player, LightBeam.class) && !CoreAbility.hasAbility(player, LightBeamCharge.class)) {
+		} else if (bPlayer.getBoundAbilityName().equalsIgnoreCase("LightBeam") && bPlayer.canBendIgnoreBinds(CoreAbility.getAbility(LightBeamCharge.class)) && event.isSneaking() && !bPlayer.isOnCooldown("LightBeam") && !SpiritBeam.hasCast(player)) {
 			player.getWorld().playSound(player.getLocation(), Sound.BLOCK_PORTAL_TRIGGER, 0.3F, 0.5F);
 			//System.out.println("LightBeamCharge Triggered");
 			new LightBeamCharge(player);
 			
-		} else if (bPlayer.getBoundAbilityName().equalsIgnoreCase("DarkBeam") && bPlayer.canBendIgnoreBinds(CoreAbility.getAbility(DarkBeamCharge.class)) && event.isSneaking() && !bPlayer.isOnCooldown("DarkBeam") && !CoreAbility.hasAbility(player, DarkBeam.class) && !CoreAbility.hasAbility(player, DarkBeamCharge.class)) {
+		} else if (bPlayer.getBoundAbilityName().equalsIgnoreCase("DarkBeam") && bPlayer.canBendIgnoreBinds(CoreAbility.getAbility(DarkBeamCharge.class)) && event.isSneaking() && !bPlayer.isOnCooldown("DarkBeam") && !SpiritBeam.hasCast(player)) {
 			player.getWorld().playSound(player.getLocation(), Sound.BLOCK_PORTAL_TRIGGER, 0.3F, 0.5F);
 			//System.out.println("DarkBeamCharge Triggered");
 			new DarkBeamCharge(player);
@@ -531,19 +532,14 @@ public class Abilities implements Listener {
 			
 		} else if (bPlayer.getBoundAbilityName().equalsIgnoreCase("LightBeam") && bPlayer.canBend(CoreAbility.getAbility(LightBeam.class)) && !CoreAbility.hasAbility(player, LightBeam.class)) {
 			LightBeamCharge lightBeam = CoreAbility.getAbility(player, LightBeamCharge.class);
-			if (player.isSneaking() && lightBeam != null && lightBeam.charged) {
-				lightBeam.remove();
+			if (lightBeam != null && lightBeam.launch()) {
 				player.getWorld().playSound(player.getLocation(), Sound.BLOCK_BEACON_ACTIVATE, 1.4F, 1.5F);
-				new LightBeam(player);
 			}
 			
 		} else if (bPlayer.getBoundAbilityName().equalsIgnoreCase("DarkBeam") && bPlayer.canBend(CoreAbility.getAbility(DarkBeam.class)) && !CoreAbility.hasAbility(player, DarkBeam.class)) {
 			DarkBeamCharge darkBeam = CoreAbility.getAbility(player, DarkBeamCharge.class);
-			if (player.isSneaking() && darkBeam != null && darkBeam.charged) {
-				darkBeam.remove();
+			if (darkBeam != null && darkBeam.launch()) {
 				player.getWorld().playSound(player.getLocation(), Sound.BLOCK_BEACON_DEACTIVATE, 1.4F, 0.5F);
-				//System.out.println("DarkBeam Triggered");
-				new DarkBeam(player);
 			}
 			
 		} else if (bPlayer.getBoundAbilityName().equalsIgnoreCase("Float") && bPlayer.canBend(CoreAbility.getAbility(Float.class)) && !CoreAbility.hasAbility(player, Float.class)) {

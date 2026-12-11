@@ -1,6 +1,8 @@
 package com.projectsevenhavens.spirit.ability.dark;
 
 import org.bukkit.Location;
+import com.projectsevenhavens.ability.util.CastTiming;
+import com.projectsevenhavens.spirit.ability.api.SpiritBeam;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.entity.Player;
 
@@ -20,20 +22,24 @@ public class DarkBeam extends DarkAbility {
 	@Attribute(Attribute.RANGE) private double range;
 	@Attribute(Attribute.DAMAGE) private double damage;
 	
-	private long time;
+	private final SpiritBeam beam;
 
 
 	public DarkBeam(Player player) {
+		this(player, null);
+	}
+
+	DarkBeam(Player player, SpiritBeam.CastOrigin origin) {
 		super(player);
+		beam = new SpiritBeam(this, true, origin);
 		
 		cooldown = config.getLong(path + "Cooldown");
 		duration = config.getLong(path + "Duration");
 		range = config.getDouble(path + "Range");
 		damage = config.getDouble(path + "Damage");
 		
-		time = System.currentTimeMillis();
-		
-		if (player.isSneaking() && !GeneralMethods.isRegionProtectedFromBuild(this, player.getEyeLocation())) {
+		if (player != null && player.isSneaking() && beam.retainsOrigin()
+				&& !GeneralMethods.isRegionProtectedFromBuild(this, player.getEyeLocation())) {
 			start();
 		}
 	}
@@ -60,14 +66,13 @@ public class DarkBeam extends DarkAbility {
 
 	@Override
 	public void progress() {
-        if (!player.isOnline() || player.isDead() || !player.isSneaking()
-                || !bPlayer.canBendIgnoreBinds(this) || System.currentTimeMillis() - time >= duration) {
+        if (!player.isOnline() || player.isDead() || !player.isSneaking() || !beam.retainsOrigin()
+                || !bPlayer.canBendIgnoreBinds(this) || getRunningTicks() >= CastTiming.ticksFromMillis(duration)) {
             remove();
             return;
         }
         createBeam();
     }
-	private final com.projectsevenhavens.spirit.ability.api.SpiritBeam beam = new com.projectsevenhavens.spirit.ability.api.SpiritBeam(this, true);
 
 	private void createBeam() {
 		beam.advance(range, damage, SpiritModule.getConfig().getDouble(path + "Width", .65));

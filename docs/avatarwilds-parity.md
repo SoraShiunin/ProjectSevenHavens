@@ -108,6 +108,12 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - Existing charge and activation gestures, ranges, damage, duration, re-hit interval, particles, and PSH terrain/AirShield/FireShield checks remain; DarkBeam still dispels only after a confirmed hit and rechecks the target's protection. The maintained port's beam bind-slot ownership, game-tick charge/duration and foreign-input reservation remain separate; no NPC/client sync work or additional moves.
 - Source: maintained AvatarWilds `BoundAbility.java:164–165`, `SpiritBeams.java:155–218, 242–261` (SHA-256 `96c2dd36debaaa3e1abf858a53c51ab5ceb19cbbdb31dbde1dbb66667c490e5d`) and exact catalog IDs `lightbeam` and `darkbeam`. No build, player test, release, or server change.
 
+## Wave 18: Spirit Beam ownership and game ticks
+
+- **LightBeam / DarkBeam held input:** only one of the two beams can prepare or channel through the normal player dispatcher. Selecting a different hotbar slot no longer cancels the prepared or released beam while its original slot is still bound to that beam. Replacing the original bind, leaving its world, releasing Sneak, or losing eligibility aborts the cast; the punch must still select the matching beam and reach its configured charge.
+- Charge and active durations are counted in game ticks using the existing millisecond config keys. The launch rechecks the owner and age at the actual punch rather than using a stale per-tick charged flag. Canceled preparation still uses no activation cost; configured charge/duration, protections, names, rates and clash behavior remain. The existing public direct programmatic constructors remain separate from player-origin slot ownership. The maintained reference's foreign-input reservation and 200-tick default preparation limit are not part of this wave.
+- Source: maintained AvatarWilds `SpiritBeams.java:56–69, 110–132, 155–177` (SHA-256 `96c2dd36debaaa3e1abf858a53c51ab5ceb19cbbdb31dbde1dbb66667c490e5d`) and `BoundAbility.java:164–165`, plus `lightbeam` and `darkbeam` catalog entries. No build, player test, release, or server change.
+
 ## Pending order
 
 1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.
@@ -155,8 +161,8 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | Corruption | [Corruption.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/Corruption.java) | `corruption` (darkspirit/active) | Exact catalog ID; behavior review pending |
 | DarkAgility | [DarkDash.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/DarkDash.java), [DarkSoar.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/DarkSoar.java) | `darkagility` (darkspirit/active) | Exact catalog ID; behavior review pending |
 | DarkAlliance | [DarkAlliance.java](../src/main/java/com/projectsevenhavens/spirit/ability/darkspirit/passive/DarkAlliance.java) | — | Resolve alias, technical entry or PSH-only behavior |
-| DarkBeam | [DarkBeam.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/DarkBeam.java) | `darkbeam` (darkspirit/active) | Adapted current-tick clashes; bind ownership and timers pending (Wave 17) |
-| DarkBeamCharge | [DarkBeamCharge.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/DarkBeamCharge.java) | `darkbeam` (candidate) | Verified internal parent charge helper; bind and tick timing pending (Wave 17) |
+| DarkBeam | [DarkBeam.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/DarkBeam.java) | `darkbeam` (darkspirit/active) | Adapted clash order, origin slot and timers; input reservation differs (Waves 17–18) |
+| DarkBeamCharge | [DarkBeamCharge.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/DarkBeamCharge.java) | `darkbeam` (candidate) | Internal parent charge helper; matched slot ownership and tick timing (Wave 18) |
 | DarkBlast | [DarkBlast.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/DarkBlast.java) | — | Resolve alias, technical entry or PSH-only behavior |
 | DarkTether | [DarkTether.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/DarkTether.java) | `darktether` (darkspirit/active) | Exact catalog ID; behavior review pending |
 | DensityShift | [DensityShift.java](../src/main/java/com/projectsevenhavens/earthbending/passive/DensityShift.java) | `densityshift` (earth/passive) | Initial ownership and landing patch; playtesting deferred |
@@ -217,8 +223,8 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | Levitation | [Levitation.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/combo/Levitation.java) | `levitation` (spirit/combo) | Exact catalog ID; behavior review pending |
 | LightAgility | [LightDash.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/LightDash.java), [LightSoar.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/LightSoar.java) | `lightagility` (lightspirit/active) | Exact catalog ID; behavior review pending |
 | LightBarrier | [LightBarrier.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/LightBarrier.java) | `lightbarrier` (lightspirit/active) | Exact catalog ID; behavior review pending |
-| LightBeam | [LightBeam.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/LightBeam.java) | `lightbeam` (lightspirit/active) | Adapted current-tick clashes; bind ownership and timers pending (Wave 17) |
-| LightBeamCharge | [LightBeamCharge.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/LightBeamCharge.java) | `lightbeam` (candidate) | Verified internal parent charge helper; bind and tick timing pending (Wave 17) |
+| LightBeam | [LightBeam.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/LightBeam.java) | `lightbeam` (lightspirit/active) | Adapted clash order, origin slot and timers; input reservation differs (Waves 17–18) |
+| LightBeamCharge | [LightBeamCharge.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/LightBeamCharge.java) | `lightbeam` (candidate) | Internal parent charge helper; matched slot ownership and tick timing (Wave 18) |
 | LightBlast | [LightBlast.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/LightBlast.java) | — | Resolve alias, technical entry or PSH-only behavior |
 | LightDome | [LightDome.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/LightDome.java) | `lightdome` (lightspirit/active) | Exact catalog ID; behavior review pending |
 | LightForm | [LightForm.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/LightForm.java) | `lightform` (lightspirit/multi) | Exact catalog ID; behavior review pending |

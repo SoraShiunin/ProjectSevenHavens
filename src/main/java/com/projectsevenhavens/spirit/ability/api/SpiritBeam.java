@@ -1,5 +1,6 @@
 package com.projectsevenhavens.spirit.ability.api;
 
+import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.airbending.AirMovementRoute;
 import com.projectsevenhavens.airbending.AirShield;
 import com.projectsevenhavens.firebending.FireShield;
@@ -15,6 +16,8 @@ import java.util.UUID;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Particle;
+import org.bukkit.World;
+import org.bukkit.entity.Player;
 import org.bukkit.entity.BlockDisplay;
 import org.bukkit.util.Transformation;
 import org.bukkit.util.Vector;
@@ -25,6 +28,7 @@ import com.projectsevenhavens.GeneralMethods;
 public final class SpiritBeam {
     private static final Set<SpiritBeam> pending = new LinkedHashSet<>();
     private final SpiritAbility ability;
+    private final CastOrigin castOrigin;
     private final boolean dark;
     private final List<BlockDisplay> layers = new ArrayList<>();
     private final Map<UUID, Integer> hits = new HashMap<>();
@@ -33,9 +37,40 @@ public final class SpiritBeam {
     private double damage, width;
     private int age;
 
+    /** The hotbar slot that began the held input, not whichever slot is currently selected. */
+    public record CastOrigin(World world, int slot) {
+        public static CastOrigin take(Player player) {
+            return player == null ? null : new CastOrigin(player.getWorld(), player.getInventory().getHeldItemSlot() + 1);
+        }
+
+        public boolean owns(SpiritAbility cast, String abilityName) {
+            final Player owner = cast.getPlayer();
+            final var bending = cast.getBendingPlayer();
+            return owner != null && bending != null && owner.getWorld() == world
+                    && abilityName.equalsIgnoreCase(bending.getAbilities().get(slot));
+        }
+    }
+
+    /** Light and dark preparations and their released beams share the same held-input lane. */
+    public static boolean hasCast(Player player) {
+        return CoreAbility.hasAbility(player, com.projectsevenhavens.spirit.ability.light.LightBeam.class)
+                || CoreAbility.hasAbility(player, com.projectsevenhavens.spirit.ability.dark.DarkBeam.class)
+                || CoreAbility.hasAbility(player, com.projectsevenhavens.spirit.ability.light.LightBeamCharge.class)
+                || CoreAbility.hasAbility(player, com.projectsevenhavens.spirit.ability.dark.DarkBeamCharge.class);
+    }
+
     public SpiritBeam(SpiritAbility ability, boolean dark) {
+        this(ability, dark, null);
+    }
+
+    public SpiritBeam(SpiritAbility ability, boolean dark, CastOrigin castOrigin) {
         this.ability = ability;
         this.dark = dark;
+        this.castOrigin = castOrigin;
+    }
+
+    public boolean retainsOrigin() {
+        return castOrigin == null || castOrigin.owns(ability, ability.getName());
     }
 
     public void advance(double range, double damage, double width) {
@@ -90,7 +125,7 @@ public final class SpiritBeam {
 
     private boolean readyToResolve() {
         var bending = ability.getBendingPlayer();
-        if (ready() && bending != null && (dark ? bending.canBendIgnoreBinds(ability)
+        if (ready() && retainsOrigin() && bending != null && (dark ? bending.canBendIgnoreBinds(ability)
                 : bending.canBendIgnoreBindsCooldowns(ability))) return true;
         if (ability.isStarted() && !ability.isRemoved()) ability.remove();
         return false;

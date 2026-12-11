@@ -2,6 +2,8 @@ package com.projectsevenhavens.spirit.ability.light;
 
 import org.bukkit.Particle;
 import org.bukkit.Location;
+import com.projectsevenhavens.ability.util.CastTiming;
+import com.projectsevenhavens.spirit.ability.api.SpiritBeam;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.entity.ArmorStand;
 import org.bukkit.entity.Entity;
@@ -26,38 +28,40 @@ public class LightBeam extends LightAbility {
 	private double range;
 	private double damage;
 	
-	private long time;
+	private final SpiritBeam beam;
 	
 	private Location location;
 	private Vector direction;
 
 	public LightBeam(Player player) {
+		this(player, null);
+	}
+
+	LightBeam(Player player, SpiritBeam.CastOrigin origin) {
 		super(player);
+		beam = new SpiritBeam(this, false, origin);
 		
 		cooldown = SpiritModule.getConfig().getLong(path + "Cooldown");
 		duration = SpiritModule.getConfig().getLong(path + "Duration");
 		range = SpiritModule.getConfig().getDouble(path + "Range");
 		damage = SpiritModule.getConfig().getDouble(path + "Damage");
 		
-		time = System.currentTimeMillis();
-		
-		if (player.isSneaking()) {
+		if (player != null && player.isSneaking() && beam.retainsOrigin()) {
 			start();
 		}
 	}
 
 	@Override
 	public void progress() {
-        if (!player.isOnline() || player.isDead() || !player.isSneaking()
+        if (!player.isOnline() || player.isDead() || !player.isSneaking() || !beam.retainsOrigin()
                 || !bPlayer.canBendIgnoreBindsCooldowns(this)
-                || System.currentTimeMillis() > time + duration) {
+                || getRunningTicks() >= CastTiming.ticksFromMillis(duration)) {
             remove();
             return;
         }
         createBeam();
 	}
 	
-	private final com.projectsevenhavens.spirit.ability.api.SpiritBeam beam = new com.projectsevenhavens.spirit.ability.api.SpiritBeam(this, false);
 
 	private void createBeam() {
 		beam.advance(range, damage, SpiritModule.getConfig().getDouble(path + "Width", .65));
@@ -87,7 +91,7 @@ public class LightBeam extends LightAbility {
 
     @Override
     public Location getLocation() {
-        return beam.getLocation();
+        return beam == null ? null : beam.getLocation();
     }
 
     @Override

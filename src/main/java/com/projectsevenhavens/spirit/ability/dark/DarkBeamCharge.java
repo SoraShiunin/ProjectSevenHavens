@@ -8,6 +8,9 @@ import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.entity.Player;
 
 
+import com.projectsevenhavens.ability.CoreAbility;
+import com.projectsevenhavens.ability.util.CastTiming;
+import com.projectsevenhavens.spirit.ability.api.SpiritBeam;
 import com.projectsevenhavens.spirit.utilities.Methods;
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.DarkAbility;
@@ -18,10 +21,10 @@ public class DarkBeamCharge extends DarkAbility {
 	private static String path = "Abilities.Spirits.DarkSpirit.DarkBeam.";
 	FileConfiguration config = SpiritModule.getConfig();
 	
-	private long chargeTime;
+	private final long chargeTicks;
+	private final SpiritBeam.CastOrigin origin;
 	private long cooldown;
 	
-	private long time;
 	public boolean charged;
 	
 	Random rand = new Random();
@@ -29,12 +32,11 @@ public class DarkBeamCharge extends DarkAbility {
 	public DarkBeamCharge(Player player) {
 		super(player);
 		
-		chargeTime = config.getLong(path + "ChargeTime");
+		long configuredCharge = config.getLong(path + "ChargeTime");
+		chargeTicks = configuredCharge <= 0 ? 0 : CastTiming.ticksFromMillis(configuredCharge);
 		cooldown = config.getLong(path + "Cooldown");
-		
-		time = System.currentTimeMillis();
-		
-		start(false);
+		origin = SpiritBeam.CastOrigin.take(player);
+		if (origin != null && origin.owns(this, "DarkBeam")) start(false);
 	}
 	
     @Override
@@ -82,28 +84,33 @@ public class DarkBeamCharge extends DarkAbility {
 		return true;
 	}
 
+	private boolean canContinue() {
+		return isStarted() && !isRemoved() && origin != null && origin.owns(this, "DarkBeam")
+				&& player.isOnline() && !player.isDead() && player.isSneaking()
+				&& bPlayer.canBendIgnoreBinds(this)
+				&& bPlayer.canBendIgnoreBinds(CoreAbility.getAbility("DarkBeam"));
+	}
+
+	/** Recheck the owning slot and charge age at the actual punch, not one tick earlier. */
+	public boolean launch() {
+		if (!canContinue() || getRunningTicks() < chargeTicks
+				|| !"DarkBeam".equalsIgnoreCase(bPlayer.getBoundAbilityName())) return false;
+		remove();
+		final DarkBeam beam = new DarkBeam(player, origin);
+		return beam.isStarted() && !beam.isRemoved();
+	}
+
 	@Override
 	public void progress() {
-		if (!"DarkBeam".equalsIgnoreCase(bPlayer.getBoundAbilityName()) || !bPlayer.canBendIgnoreBinds(this)) {
+		if (!canContinue()) {
 			remove();
 			return;
 		}
-		if (!player.isOnline() || player.isDead()) {
-
-			remove();
-			return;
-		}
-		if (player.isSneaking()) {
-			if (System.currentTimeMillis() >= time + chargeTime) {
-				charged = true;
-				Methods.spawnParticle(Particle.WITCH, player.getLocation(), 5, 0F, 0.2F, 0F, 0.5F);
-			} else {
-				Methods.spawnParticle(Particle.PORTAL, player.getEyeLocation(), 5, 0.3F, 0.3F, 0.3F, 0.1F);
-			}
+		charged = getRunningTicks() >= chargeTicks;
+		if (charged) {
+			Methods.spawnParticle(Particle.WITCH, player.getLocation(), 5, 0F, 0.2F, 0F, 0.5F);
 		} else {
-
-			remove();
-			return;
+			Methods.spawnParticle(Particle.PORTAL, player.getEyeLocation(), 5, 0.3F, 0.3F, 0.3F, 0.1F);
 		}
 	}
 
