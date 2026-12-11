@@ -98,10 +98,10 @@ public class Orb extends LightAbility {
             if (!ownsPreparation()) { remove(); return; }
             double charge = Math.clamp(tick * 50.0 / Math.max(1, chargeTime), 0, 1);
             Location eye = player.getEyeLocation();
-            if (GeneralMethods.isRegionProtectedFromBuild(this, eye)) { remove(); return; }
+            if (!loaded(eye) || GeneralMethods.isRegionProtectedFromBuild(this, eye)) { remove(); return; }
             if (player.isSneaking()) {
                 Location preview = eye.clone().add(eye.getDirection().multiply(.7));
-                if (!GeneralMethods.isRegionProtectedFromBuild(this, preview) && clear(eye, preview)) render(preview, charge);
+                if (loaded(preview) && !GeneralMethods.isRegionProtectedFromBuild(this, preview) && clear(eye, preview)) render(preview, charge);
                 else clearDisplays();
                 return;
             }
@@ -109,7 +109,7 @@ public class Orb extends LightAbility {
             Location point = eye.clone();
             for (double d = .25; d <= plantRange; d += .25) {
                 Location next = eye.clone().add(eye.getDirection().multiply(d));
-                if (!next.getBlock().isPassable() || GeneralMethods.isRegionProtectedFromBuild(this, next)
+                if (!loaded(next) || !next.getBlock().isPassable() || GeneralMethods.isRegionProtectedFromBuild(this, next)
                         || !clear(point, next)) break;
                 point = next;
                 if (!targets(point, 1).isEmpty()) break;
@@ -117,13 +117,22 @@ public class Orb extends LightAbility {
             if (requireGround) {
                 Block support = null;
                 for (int step = 0; step <= 3; step++) {
-                    Block block = point.getBlock().getRelative(0, -step, 0);
-                    if (block.getType().isSolid()) { support = block; break; }
+                    Location candidate = point.clone().subtract(0, step, 0);
+                    Location above = candidate.clone().add(0, 1, 0);
+                    if (!loaded(candidate) || !loaded(above)) continue;
+                    Block block = candidate.getBlock();
+                    Block air = above.getBlock();
+                    if (block.getType().isSolid() && !(block.getState() instanceof org.bukkit.block.TileState)
+                            && air.isPassable() && !air.isLiquid()
+                            && !(air.getBlockData() instanceof org.bukkit.block.data.Waterlogged wet && wet.isWaterlogged())) {
+                        support = block;
+                        break;
+                    }
                 }
                 if (support == null) { remove(); return; }
                 Location adjusted = point.clone();
                 adjusted.setY(support.getY() + 1.35);
-                if (!adjusted.getBlock().isPassable() || !clear(point, adjusted)
+                if (!loaded(adjusted) || !adjusted.getBlock().isPassable() || !clear(point, adjusted)
                         || GeneralMethods.isRegionProtectedFromBuild(this, adjusted)) { remove(); return; }
                 point = adjusted;
             }
@@ -134,7 +143,7 @@ public class Orb extends LightAbility {
             bPlayer.addCooldown(this);
         }
 
-        if (targetLoc.getWorld() != player.getWorld() || GeneralMethods.isRegionProtectedFromBuild(this, targetLoc)) {
+        if (targetLoc.getWorld() != player.getWorld() || !loaded(targetLoc) || GeneralMethods.isRegionProtectedFromBuild(this, targetLoc)) {
             remove();
             return;
         }
@@ -173,6 +182,12 @@ public class Orb extends LightAbility {
             }
         }
         if (++burstAge >= Math.max(16, expansion)) remove();
+    }
+
+    private static boolean loaded(Location point) {
+        var world = point.getWorld();
+        return world != null && point.getBlockY() >= world.getMinHeight() && point.getBlockY() < world.getMaxHeight()
+                && world.isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4);
     }
 
     private static boolean clear(Location from, Location to) {

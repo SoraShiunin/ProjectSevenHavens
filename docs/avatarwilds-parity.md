@@ -498,7 +498,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | Nightmare | [Nightmare.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/combo/Nightmare.java) | `nightmare` (darkspirit/combo) | Exact catalog ID; behavior review pending |
 | OctopusForm | [OctopusForm.java](../src/main/java/com/projectsevenhavens/waterbending/OctopusForm.java) | `octopusform` (water/active) | Adapted held ring ownership, hit deduplication and protected knockback; source and geometry retained (Wave 42) |
 | Onslaught | [Onslaught.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/Onslaught.java) | `onslaught` (darkspirit/active) | Exact catalog ID; behavior review pending |
-| Orb | [Orb.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/Orb.java) | `orb` (lightspirit/active) | Exact active; original preparation bind, world and single active orb (Wave 126) |
+| Orb | [Orb.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/Orb.java) | `orb` (lightspirit/active) | Exact active; cast ownership and loaded, dry ground placement (Waves 126–127) |
 | Overtake | [Overtake.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/combo/Overtake.java) | `overtake` (darkspirit/combo) | Exact catalog ID; behavior review pending |
 | Paint | [Paint.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/Paint.java), [PaintChangeColor.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/PaintChangeColor.java) | `paint` (spirit/active) | Exact catalog ID; behavior review pending |
 | Pandemonium | [Pandemonium.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/combo/Pandemonium.java) | `pandemonium` (darkspirit/combo) | Exact catalog ID; behavior review pending |
@@ -940,3 +940,8 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 
 - Maintained AvatarWilds NeoForge working files at base 464ddf68: SpiritOrb.java lines 38–71, 112–125 and 178–199 SHA-256 1ce662f1293bafa38241a1556dcdb3919fe310bf942e75243a73b1e9276350a4; BoundAbility.java line 168 SHA-256 4e8ee1d04cfd31cb9b5faa633c93a9a872248f31f8854ca59245fe916f693702; BendingStore.java lines 39–40 SHA-256 7cb7182843b34883a7650fc2688a4ecb71be618175d79740042e5c8967987eb2. Native orb2 is an old saved-ID migration only.
 - Existing PSH Orb now owns at most one waiting or planted cast per player, pins its original world for the whole lifecycle and its permanent bind only while preparing. Normal slot changes or temporary overlays do not cancel, and a planted orb keeps its original release behavior. Preserve all placement, effects, damage, cooldowns and timing. No builds, tests, new moves or deployment.
+
+### Wave 127: Orb loaded terrain and ground support
+
+- Maintained AvatarWilds NeoForge working files at base 464ddf68: SpiritOrb.java lines 133–176 and 178–196 SHA-256 1ce662f1293bafa38241a1556dcdb3919fe310bf942e75243a73b1e9276350a4. Plant traces stop at disallowed terrain; optional matching ground search samples only loaded in-height cells, skips block entities, and requires free dry space above the support.
+- Existing PSH Orb now checks loaded coordinates before direct preview, planting and ground block reads. Optional ground placement excludes tile-state supports, liquid/waterlogged or blocked air; active planted orb stops if its center unloads. Preserve ray behavior, filters, range, charge, stamina, effects, and recovery. No build, test, or deployment.
