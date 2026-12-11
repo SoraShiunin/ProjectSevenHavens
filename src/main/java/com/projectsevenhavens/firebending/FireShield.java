@@ -18,6 +18,7 @@ import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.FireAbility;
 import com.projectsevenhavens.ability.util.CastTiming;
 import com.projectsevenhavens.ability.util.Collision;
+import com.projectsevenhavens.airbending.AirMovementRoute;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.firebending.util.FireDamageTimer;
 
@@ -228,8 +229,9 @@ public class FireShield extends FireAbility {
 		for (Entity entity : this.location.getWorld().getNearbyEntities(this.location, reach, reach, reach)) {
 			if (++visited > 128) break;
 			if (!(entity instanceof LivingEntity living) || !canAffectTarget(this, living)) continue;
-			Vector line = living.getLocation().add(0, living.getHeight() / 2, 0).toVector().subtract(this.location.toVector());
-			if (!loadedLine(this.location, line)) continue;
+			final Vector line = living.getBoundingBox().getCenter().subtract(this.location.toVector());
+			// Check a contact corridor, not just its center ray: edges can shield the target too.
+			if (!loadedLine(this.location, line) || !AirMovementRoute.clear(this, this.location, line, .1)) continue;
 			if (line.lengthSquared() > 0.0001 && this.location.getWorld().rayTraceBlocks(this.location,
 					line.clone().normalize(), line.length(), org.bukkit.FluidCollisionMode.NEVER, true) != null) continue;
 			living.setFireTicks(Math.max(living.getFireTicks(), Math.clamp((int) (seconds * 20), 1, 1200)));
