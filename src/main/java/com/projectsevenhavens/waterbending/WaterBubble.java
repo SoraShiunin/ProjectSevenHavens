@@ -121,10 +121,12 @@ public class WaterBubble extends WaterAbility {
 		this.location = center;
 		double squared = radius * radius;
 		this.waterOrigins.entrySet().removeIf(entry -> {
-			Block block = entry.getKey();
+			final Block block = entry.getKey();
+			final TempBlock displacement = entry.getValue();
+			if (!ownsDisplacement(block, displacement) || displacement.forgetIfExternallyChanged()) return true;
 			if (block.getLocation().add(.5, .5, .5).distanceSquared(center) <= squared
 					&& !com.projectsevenhavens.region.RegionProtection.isRegionProtected(this, block.getLocation())) return false;
-			entry.getValue().revertBlock();
+			displacement.revertBlock();
 			return true;
 		});
 		int extent = (int)Math.ceil(radius);
@@ -152,7 +154,10 @@ public class WaterBubble extends WaterAbility {
                         }
                         committed = true;
                     }
-                    waterOrigins.put(block, new TempBlock(block, data, this).setBendableSource(false));
+                    final TempBlock displacement = new TempBlock(block, data, this).setBendableSource(false);
+                    if (ownsDisplacement(block, displacement) && !displacement.forgetIfExternallyChanged()) {
+                        waterOrigins.put(block, displacement);
+                    }
 				}
 			}
 		}
@@ -182,7 +187,11 @@ public class WaterBubble extends WaterAbility {
 	public void remove() {
 		super.remove();
 
-		this.waterOrigins.values().forEach(TempBlock::revertBlock);
+		this.waterOrigins.forEach((block, displacement) -> {
+			if (ownsDisplacement(block, displacement) && !displacement.forgetIfExternallyChanged()) {
+				displacement.revertBlock();
+			}
+		});
 		this.waterOrigins.clear();
 	}
 
@@ -191,16 +200,22 @@ public class WaterBubble extends WaterAbility {
         return committed && !removing;
     }
 
+	private static boolean ownsDisplacement(final Block block, final TempBlock displacement) {
+		final var leases = TempBlock.getAll(block);
+		return !displacement.isReverted() && leases != null && leases.contains(displacement);
+	}
+
 	/**
-	 * Returns whether the block provided is one of the air blocks used by
-	 * WaterBubble
+	 * Returns whether a current WaterBubble displacement is still exposed in the world.
 	 *
 	 * @param block The block being tested
 	 * @return True if it's in use
 	 */
 	public static boolean isAir(final Block block) {
+		if (block == null) return false;
 		for (final WaterBubble bubble : CoreAbility.getAbilities(WaterBubble.class)) {
-			if (bubble.waterOrigins.containsKey(block)) {
+			final TempBlock displacement = bubble.waterOrigins.get(block);
+			if (displacement != null && displacement.isExposed()) {
 				return true;
 			}
 		}

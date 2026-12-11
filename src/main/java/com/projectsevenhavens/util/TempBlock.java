@@ -145,6 +145,36 @@ public class TempBlock {
 		return null;
 	}
 
+	/** Returns whether this topmost layer is still visibly installed without loading a chunk. */
+	public boolean isExposed() {
+		return !this.reverted && TempBlock.get(this.block) == this && this.canReadCurrentBlock() && this.matchesAppliedData();
+	}
+
+	/**
+	 * Forget a lone manually retired layer after an outside edit, without restoring or dropping its old state.
+	 * Scheduled, attached and stacked layers still use the normal restoration lifecycle.
+	 */
+	public boolean forgetIfExternallyChanged() {
+		final var layers = instances_.get(this.block);
+		if (this.reverted || this.inRevertQueue || this.revertTask != null || !this.attachedTempBlocks.isEmpty()
+				|| layers == null || layers.size() != 1 || layers.getFirst() != this
+				|| !this.canReadCurrentBlock() || this.matchesAppliedData()) return false;
+		remove(this);
+		this.reverted = true;
+		return true;
+	}
+
+	private boolean canReadCurrentBlock() {
+		final World world = this.block.getWorld();
+		return this.block.getY() >= world.getMinHeight() && this.block.getY() < world.getMaxHeight()
+				&& world.isChunkLoaded(this.block.getX() >> 4, this.block.getZ() >> 4);
+	}
+
+	private boolean matchesAppliedData() {
+		final Material type = this.newData.getMaterial();
+		return this.block.getType() == type && (type.isAir() || this.block.getBlockData().equals(this.newData));
+	}
+
 	/**
 	 * Get all TempBlocks at the given location
 	 * @param block The block location
