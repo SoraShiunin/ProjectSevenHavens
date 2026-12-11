@@ -1,12 +1,13 @@
 package com.projectsevenhavens.spirit.ability.lightspirit.passive;
 
+import java.util.Comparator;
+
 import org.bukkit.Particle;
 import org.bukkit.Location;
 import org.bukkit.attribute.Attribute;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.FluidCollisionMode;
 import org.bukkit.GameMode;
-import org.bukkit.entity.Entity;
 import org.bukkit.event.entity.EntityRegainHealthEvent;
 import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.entity.LivingEntity;
@@ -90,34 +91,44 @@ public class Afterglow extends LightAbility implements PassiveAbility {
 
 	@Override
     public void progress() {
-        if (age++ >= lifetime || !player.isOnline() || player.getWorld() != castWorld
-                || !isEnabled() || !bPlayer.canBendPassive(this)
-                || !castWorld.isChunkLoaded(location.getBlockX() >> 4, location.getBlockZ() >> 4)
-                || GeneralMethods.isRegionProtectedFromBuild(this, location)) {
+        if (age++ >= lifetime || !hasLiveOrigin()) {
             remove();
             return;
         }
         boolean recipientNearby = false;
-        for (Entity entity : castWorld.getNearbyEntities(location, 1, 1, 1)) {
-            if (!(entity instanceof LivingEntity living) || living == player || living.isDead()
-                    || living.getLocation().distanceSquared(location) > 1
-                    || GeneralMethods.isRegionProtectedFromBuild(this, living.getLocation())
-                    || !hasClearContact(living)) continue;
+        final var pulseCenter = location.toVector();
+        final var candidates = castWorld.getNearbyEntities(location, 1, 1, 1).stream()
+                .filter(LivingEntity.class::isInstance)
+                .map(LivingEntity.class::cast)
+                .filter(this::isNearbyRecipient)
+                .sorted(Comparator.comparingDouble(target -> target.getBoundingBox().getCenter().distanceSquared(pulseCenter)))
+                .limit(64)
+                .toList();
+        for (final LivingEntity living : candidates) {
+            if (isRemoved()) return;
+            if (!canReachRecipient(living)) continue;
             BendingPlayer spirit = living instanceof Player recipient ? BendingPlayer.getBendingPlayer(recipient) : null;
             boolean restores = spirit != null && spirit.hasElement(SpiritElement.LIGHT);
             boolean harms = living instanceof Monster || spirit != null && spirit.hasElement(SpiritElement.DARK);
-            if (living instanceof Player recipient
-                    && (recipient.getGameMode() == GameMode.SPECTATOR || !recipient.isOnline())) continue;
             if (restores) {
                 recipientNearby = true;
-                if (!heal(living)) continue;
+                if (!heal(living)) {
+                    if (!hasLiveOrigin()) {
+                        remove();
+                        return;
+                    }
+                    continue;
+                }
                 Methods.spawnParticle(Particle.HEART, living.getLocation().add(0, 2, 0), 1);
-            } else if (harms && Methods.canTargetOpponent(player, living, this)
-                    && (!(living instanceof Player recipient) || recipient.getGameMode() != GameMode.CREATIVE)) {
+            } else if (harms && Methods.canTargetOpponent(player, living, this)) {
                 recipientNearby = true;
                 double before = living.getHealth() + living.getAbsorptionAmount();
                 if (damage <= 0) continue;
                 DamageHandler.damageEntity(living, damage, this);
+                if (!hasLiveOrigin()) {
+                    remove();
+                    return;
+                }
                 if (!living.isDead() && living.getHealth() + living.getAbsorptionAmount() >= before) continue;
             } else continue;
             remove();
@@ -128,6 +139,26 @@ public class Afterglow extends LightAbility implements PassiveAbility {
             Methods.spawnParticle(Particle.ENCHANT, particles, 2, .6F, .4F, .6F, 0);
             Methods.displaySpellInstantParticle(particles, 1, .2F, .2F, .2F, 0);
         }
+    }
+
+    private boolean hasLiveOrigin() {
+        return !isRemoved() && location != null && location.getWorld() == castWorld
+                && player.isOnline() && player.getWorld() == castWorld && isEnabled() && bPlayer.canBendPassive(this)
+                && castWorld.isChunkLoaded(location.getBlockX() >> 4, location.getBlockZ() >> 4)
+                && !GeneralMethods.isRegionProtectedFromBuild(this, location);
+    }
+
+    private boolean isNearbyRecipient(final LivingEntity living) {
+        if (living == player || !living.isValid() || living.isDead() || living.getWorld() != castWorld
+                || location == null || location.getWorld() != castWorld) return false;
+        if (living instanceof Player recipient && (!recipient.isOnline() || recipient.getGameMode() == GameMode.SPECTATOR
+                || recipient.getGameMode() == GameMode.CREATIVE)) return false;
+        return living.getLocation().distanceSquared(location) <= 1;
+    }
+
+    private boolean canReachRecipient(final LivingEntity target) {
+        return isNearbyRecipient(target) && !GeneralMethods.isRegionProtectedFromBuild(this, target.getLocation())
+                && hasClearContact(target);
     }
 
     private boolean hasClearContact(LivingEntity target) {
@@ -144,8 +175,9 @@ public class Afterglow extends LightAbility implements PassiveAbility {
         var event = new EntityRegainHealthEvent(target, amount, EntityRegainHealthEvent.RegainReason.MAGIC);
         player.getServer().getPluginManager().callEvent(event);
         if (event.isCancelled() || !Double.isFinite(event.getAmount()) || event.getAmount() <= 0
-                || event.getAmount() > 100 || !target.isValid() || target.isDead() || target.getWorld() != castWorld
-                || GeneralMethods.isRegionProtectedFromBuild(this, target.getLocation())) return false;
+                || event.getAmount() > 100 || !hasLiveOrigin() || !canReachRecipient(target)) return false;
+        final BendingPlayer light = target instanceof Player recipient ? BendingPlayer.getBendingPlayer(recipient) : null;
+        if (light == null || !light.hasElement(SpiritElement.LIGHT)) return false;
         double current = target.getHealth();
         double result = Math.min(maxHealth.getValue(), current + event.getAmount());
         if (result <= current) return false;
