@@ -8,6 +8,7 @@ import com.projectsevenhavens.spirit.ability.api.SpiritAbility;
 import com.projectsevenhavens.spirit.utilities.Methods;
 import com.projectsevenhavens.util.DamageHandler;
 import org.bukkit.FluidCollisionMode;
+import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
@@ -56,11 +57,14 @@ public final class EnergyScreech extends SpiritAbility {
                 && getName().equalsIgnoreCase(binds.get(castSlot));
     }
 
+    private boolean canContinue() {
+        return committed && !isRemoved() && player.isOnline() && !player.isDead() && player.isSneaking()
+                && ownsChannel() && bPlayer.canBendIgnoreBindsCooldowns(this)
+                && !GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation());
+    }
+
     @Override public void progress() {
-        if (!committed || !player.isOnline() || player.isDead() || !player.isSneaking()
-                || !ownsChannel()
-                || !bPlayer.canBendIgnoreBindsCooldowns(this)
-                || GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) {
+        if (!canContinue()) {
             remove();
             return;
         }
@@ -84,15 +88,32 @@ public final class EnergyScreech extends SpiritAbility {
             if (!Cone.includes(direction, delta, range, cosine) || !visible(eye, center) || damage <= 0) continue;
             double health = living.getHealth() + living.getAbsorptionAmount();
             DamageHandler.damageEntity(living, player, damage, this);
+            if (!canContinue()) {
+                remove();
+                return;
+            }
             // The PSH damage hook is void; compare receipt so blocked damage cannot also drain XP.
             if (experience > 0 && living instanceof Player target && !target.isDead()
                     && target.getWorld() == castWorld && target.isOnline()
+                    && target.getGameMode() != GameMode.SPECTATOR
                     && target.getHealth() + target.getAbsorptionAmount() < health
                     && Methods.canTargetOpponent(player, target, this)) {
-                int removable = target.getLevel() == 0 ? Math.min(experience, Math.round(target.getExp() * target.getExpToLevel())) : experience;
-                if (removable > 0) target.giveExp(-removable);
+                int removable = Math.min(experience, spendableExperience(target));
+                if (removable > 0) {
+                    target.giveExp(-removable);
+                    target.setTotalExperience(spendableExperience(target));
+                }
             }
         }
+    }
+
+    private static int spendableExperience(Player target) {
+        long level = Math.clamp(target.getLevel(), 0, 21864);
+        long base = level <= 16 ? level * (level + 6)
+                : level <= 31 ? (5 * level * level - 81 * level + 720) / 2
+                : (9 * level * level - 325 * level + 4440) / 2;
+        long progress = Math.round(target.getExp() * target.getExpToLevel());
+        return (int) Math.clamp(base + progress, 0, Integer.MAX_VALUE);
     }
 
     private boolean visible(Location from, Location target) {
