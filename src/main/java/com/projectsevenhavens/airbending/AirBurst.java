@@ -1,10 +1,12 @@
 package com.projectsevenhavens.airbending;
 
+import com.projectsevenhavens.ability.util.CastTiming;
 import com.projectsevenhavens.ability.util.Stamina;
 import java.util.ArrayList;
 import java.util.List;
 
 import org.bukkit.Location;
+import org.bukkit.World;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 import org.bukkit.scheduler.BukkitRunnable;
@@ -17,6 +19,9 @@ import com.projectsevenhavens.attribute.Attribute;
 public class AirBurst extends AirAbility {
 
 	private boolean isCharged;
+	private boolean chargeResolved;
+	private boolean observedSneak;
+	private World castWorld;
 	private Location waveOrigin;
 	private Vector waveAim;
 	private boolean waveCone;
@@ -43,15 +48,13 @@ public class AirBurst extends AirAbility {
 
 	public AirBurst(final Player player, final boolean isFallBurst) {
 		super(player);
-		if (this.bPlayer.isOnCooldown(this)) {
+		if (this.bPlayer == null || this.bPlayer.isOnCooldown(this)) {
 			this.remove();
 			return;
 		}
-		if (hasAbility(player, AirBurst.class)) {
-			if (!getAbility(player, AirBurst.class).isCharged()) {
-				return;
-			}
-		}
+		if (!isFallBurst && getAbilities(player, AirBurst.class).stream().anyMatch(burst ->
+				!burst.isFallBurst && burst.waveOrigin == null && !burst.isRemoved())) return;
+		if (isFallBurst && hasAbility(player, AirBurst.class) && !getAbility(player, AirBurst.class).isCharged()) return;
 
 		this.isFallBurst = isFallBurst;
 		this.isCharged = false;
@@ -67,6 +70,8 @@ public class AirBurst extends AirAbility {
 		this.particlePercentage = getConfig().getDouble("Abilities.Air.AirBurst.ParticlePercentage");
 		this.blasts = new ArrayList<>();
 		this.affectedEntities = new ArrayList<>();
+		this.castWorld = this.player.getWorld();
+		this.observedSneak = !isFallBurst && this.player.isSneaking();
 
 		this.start(false);
 	}
@@ -77,7 +82,7 @@ public class AirBurst extends AirAbility {
 			progressWave();
 			return;
 		}
-		if (!this.bPlayer.canBend(this)) {
+		if (this.player.getWorld() != this.castWorld || !this.bPlayer.canBend(this)) {
 			this.remove();
 			return;
 		}
@@ -96,27 +101,60 @@ public class AirBurst extends AirAbility {
 			return;
 		}
 
-		if (System.currentTimeMillis() > this.getStartTime() + this.chargeTime && !this.isCharged) {
-			this.isCharged = true;
+		if (!this.player.isSneaking()) {
+			if (this.observedSneak) this.resolveHeld(false);
+			else this.remove();
+			return;
 		}
 
-		if (!this.player.isSneaking()) {
-			if (this.isCharged && useWave()) {
-				launchWave(false);
-				return;
-			}
-			if (this.isCharged && Stamina.spend(this, false)) {
-				this.bPlayer.addCooldown(this);
-				this.sphereBurst();
+		this.observedSneak = true;
+		if (this.chargeReady()) playAirbendingParticles(this.player.getEyeLocation(), this.sneakParticles);
+	}
+
+	private boolean pendingCharge() {
+		return this.isStarted() && !this.isRemoved() && !this.isFallBurst && this.waveOrigin == null && !this.chargeResolved;
+	}
+
+	private boolean chargeReady() {
+		if (!this.isCharged && (this.chargeTime <= 0 || this.getRunningTicks() >= CastTiming.ticksFromMillis(this.chargeTime))) {
+			this.isCharged = true;
+		}
+		return this.isCharged;
+	}
+
+	private void resolveHeld(final boolean cone) {
+		if (!this.pendingCharge()) return;
+		if (this.player.getWorld() != this.castWorld || !this.bPlayer.canBend(this)) {
+			this.chargeResolved = true;
+			this.remove();
+			return;
+		}
+		if (!this.chargeReady()) {
+			if (!cone) {
+				this.chargeResolved = true;
 				this.remove();
-				return;
-			} else {
-				this.remove();
-				return;
 			}
-		} else if (this.isCharged) {
-			final Location location = this.player.getEyeLocation();
-			playAirbendingParticles(location, this.sneakParticles);
+			return;
+		}
+
+		this.chargeResolved = true;
+		if (this.useWave()) {
+			this.launchWave(cone);
+			return;
+		}
+		if (!Stamina.spend(this, false)) {
+			this.remove();
+			return;
+		}
+		this.bPlayer.addCooldown(this);
+		if (cone) this.startConeBurst();
+		else this.sphereBurst();
+		this.remove();
+	}
+
+	public static void releaseCharge(final Player player) {
+		for (final AirBurst burst : List.copyOf(getAbilities(player, AirBurst.class))) {
+			if (burst.pendingCharge()) burst.resolveHeld(false);
 		}
 	}
 
@@ -215,20 +253,11 @@ public class AirBurst extends AirAbility {
 	}
 
 	public static void coneBurst(final Player player) {
-		if (hasAbility(player, AirBurst.class)) {
-			final AirBurst airBurst = getAbility(player, AirBurst.class);
-			if (airBurst.isCharged && airBurst.waveOrigin == null) {
-				if (airBurst.useWave()) {
-					airBurst.launchWave(true);
-					return;
-				}
-				if (!Stamina.spend(airBurst, false)) {
-					airBurst.remove();
-					return;
-				}
-				airBurst.bPlayer.addCooldown(airBurst);
-				airBurst.startConeBurst();
-				airBurst.remove();
+		if (!player.isSneaking()) return;
+		for (final AirBurst burst : List.copyOf(getAbilities(player, AirBurst.class))) {
+			if (burst.pendingCharge()) {
+				burst.resolveHeld(true);
+				return;
 			}
 		}
 	}

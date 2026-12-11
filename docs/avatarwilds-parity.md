@@ -246,6 +246,12 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - Source: SafirosPC maintained AvatarWilds NeoForge working files at base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; src/main/java/com/avatarwilds/bending/FerroControl.java:13–18,21–62 SHA-256 e2bf2455decb86b1480e7feb3f9b6800328e3e29375f7d41b62d6410f23db8c0; WaterSource.java:87–113 SHA-256 0af4fa67faf3b71da0f557939d1024fd2f7c3c69ac1dbe11c1703edf325dc31f; exact catalog row 123 SHA-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c.
 - No builds, tests, release or server changes.
 
+## Wave 41: AirBurst held sphere and cone
+
+- **AirBurst:** the single pending held charge uses game ticks. Accepted Sneak release fires a ready sphere or cancels an early charge, and an eligible held punch claims the cone. Stale and cross-world held charges cannot launch. Both existing wave implementations, stamina and cooldown settings, and the landing-triggered burst remain.
+- Source: SafirosPC maintained AvatarWilds NeoForge working files at base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; src/main/java/com/avatarwilds/bending/AirBurst.java:36–73,92–104,112–121 SHA-256 67d2ab46b9010c3e776d55e92d601609b257f0eb1c174fce485e419e2ea5ebe2; exact catalog row 12 SHA-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c.
+- No builds, tests, release or server changes.
+
 ## Pending order
 
 1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.
@@ -265,7 +271,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | AirAgility | [AirAgility.java](../src/main/java/com/projectsevenhavens/airbending/passive/AirAgility.java) | `airjumpflow` + `airspeedflow` (split air/passives) | Adapted external effect ownership; PSH combined config and pulse retained (Wave 23) |
 | AirBlast | [AirBlast.java](../src/main/java/com/projectsevenhavens/airbending/AirBlast.java) | `airblast` (air/active) | Exact catalog ID; behavior review pending |
 | AirBreath | [AirBreath.java](../src/main/java/com/projectsevenhavens/airbending/AirBreath.java) | `airbreath` (air/active) | Adapted channel clocks and release; off-slot input ownership remains local (Wave 25) |
-| AirBurst | [AirBurst.java](../src/main/java/com/projectsevenhavens/airbending/AirBurst.java) | `airburst` (air/active) | Exact catalog ID; behavior review pending |
+| AirBurst | [AirBurst.java](../src/main/java/com/projectsevenhavens/airbending/AirBurst.java) | `airburst` (air/active) | Adapted held charge timing plus sphere/cone input ownership; existing fall trigger and geometry retained (Wave 41) |
 | AirSaturation | [AirSaturation.java](../src/main/java/com/projectsevenhavens/airbending/passive/AirSaturation.java) | `airsaturation` (air/passive) | Matched event-time gate and stock multiplier |
 | AirScooter | [AirScooter.java](../src/main/java/com/projectsevenhavens/airbending/AirScooter.java) | `airscooter` (air/active) | Adapted loaded mount and immediate dismount; optional seating remains local (Wave 22) |
 | AirShield | [AirShield.java](../src/main/java/com/projectsevenhavens/airbending/AirShield.java) | `airshield` (air/active) | Exact catalog ID; behavior review pending |
