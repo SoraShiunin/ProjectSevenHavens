@@ -20,12 +20,13 @@ import org.bukkit.Location;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
 import org.bukkit.World;
+import org.bukkit.entity.AbstractArrow;
 import org.bukkit.entity.ArmorStand;
 import org.bukkit.entity.Enemy;
 import org.bukkit.entity.Entity;
+import org.bukkit.entity.EntityType;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
-import org.bukkit.entity.Projectile;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
@@ -185,12 +186,12 @@ public final class Shelter extends LightAbility {
         }
         double size = finite(radius, .1, 12, 3);
         if (age % 2 == 0) draw(size, age);
+        if (blockArrows) catchArrows(target, size);
         int scanned = 0;
         for (Entity near : center.getWorld().getNearbyEntities(center, size + 2, size + 2, size + 2)) {
             if (++scanned > CAP) break;
             if (near == player || near.getUniqueId().equals(recipient)) continue;
-            if (near instanceof Projectile projectile) intercept(projectile, target, size);
-            else if (near instanceof LivingEntity inside) affect(inside, size, age);
+            if (near instanceof LivingEntity inside) affect(inside, size, age);
         }
     }
 
@@ -203,16 +204,27 @@ public final class Shelter extends LightAbility {
         }
     }
 
-    private void intercept(Projectile arrow, Entity target, double size) {
-        if (!blockArrows || !arrow.isValid() || !allowed(arrow.getLocation())
-                || arrow.getShooter() == player || arrow.getShooter() == target
-                || !("ARROW".equals(arrow.getType().name()) || "SPECTRAL_ARROW".equals(arrow.getType().name()))
-                || !approaching(arrow.getLocation().toVector(), arrow.getVelocity(), center.toVector(), size)) return;
+    private void catchArrows(Entity target, double size) {
+        double extent = size + 2;
+        int scanned = 0;
+        for (Entity near : center.getWorld().getNearbyEntities(center, extent, extent, extent,
+                entity -> entity instanceof AbstractArrow
+                        && (entity.getType() == EntityType.ARROW || entity.getType() == EntityType.SPECTRAL_ARROW))) {
+            if (++scanned > CAP) break;
+            if (near instanceof AbstractArrow arrow) intercept(arrow, target, size);
+        }
+    }
+
+    private void intercept(AbstractArrow arrow, Entity target, double size) {
+        if (!arrow.isValid() || arrow.isDead() || arrow.isInBlock()) return;
+        Location at = arrow.getLocation();
+        if (!allowed(at) || arrow.getShooter() == player || arrow.getShooter() == target
+                || !approaching(at.toVector(), arrow.getVelocity(), center.toVector(), size)) return;
         if (arrow.getShooter() instanceof Player shooter) {
             var team = player.getScoreboard().getEntryTeam(player.getName());
             if (!player.getWorld().getPVP() || team != null && team.hasEntry(shooter.getName())) return;
         }
-        arrow.getWorld().spawnParticle(Particle.FIREWORK, arrow.getLocation(), 8, .1, .1, .1, .1);
+        at.getWorld().spawnParticle(Particle.FIREWORK, at, 8, .1, .1, .1, .1);
         arrow.remove();
     }
 
