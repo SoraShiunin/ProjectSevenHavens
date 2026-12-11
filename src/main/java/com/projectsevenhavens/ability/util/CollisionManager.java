@@ -14,6 +14,7 @@ import com.projectsevenhavens.ProjectSevenHavens;
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.PassiveAbility;
 import com.projectsevenhavens.event.AbilityCollisionEvent;
+import com.projectsevenhavens.firebending.FireShield;
 
 /**
  * A CollisionManager is used to monitor possible collisions between all
@@ -146,6 +147,8 @@ public class CollisionManager {
 							}
 							final double distSquared = locationFirst.distanceSquared(locationSecond);
 							if (distSquared <= requiredDistSquared) {
+								if (abilityFirst instanceof FireShield shield && !shield.intercepts(abilitySecond, locationSecond)
+										|| abilitySecond instanceof FireShield otherShield && !otherShield.intercepts(abilityFirst, locationFirst)) continue;
 								collided = true;
 								break;
 							} else if (distSquared >= certainNoCollisionDistSquared) {

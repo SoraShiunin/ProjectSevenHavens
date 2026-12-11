@@ -90,6 +90,12 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - **WarriorStance:** the stock 1.5× outgoing and 1.2× incoming multipliers now apply only to real, non-canceled entity-attributed combat, including attributed projectiles. Falls, drowning, other unattributed damage, and self-sourced damage don't get a Warrior multiplier. Eligibility is checked when damage lands, not only on the next ability tick. Admin-specified duration uses game ticks; zero still means a toggle. Stock Java defaults now agree with the bundled rules while explicit potion and multiplier overrides stay unchanged.
 - Source: maintained AvatarWilds `ChiStances.java:43, 59–62, 98–101, 209–221, 275–285, 313–348` (SHA-256 `5fc077da6c792c1a024112e630ee0502da81b44c3a8b222ac676200a59f8555c`) and `warriorstance` catalog (8 activation, 2/sec, 1.5× outgoing, 1.2× incoming). No NPC stance behavior, native damage-stack synthesis with Berserker/ChiMelee, bind-removal semantics, build, player test, release, or server change.
 
+## Wave 15: FireShield lifetime and contact
+
+- **FireShield:** switching selected hotbar slots no longer collapses an already cast disc or a shield whose Sneak is still held. The original bind and permission are still required to cast; losing eligibility, releasing Sneak, or changing worlds closes the applicable mode. Configured millisecond durations are rounded up to game ticks; the optional nonpositive PSH sphere duration remains unlimited.
+- The shield uses one live center for rendering and collision. A native registered fire attack must reach the shield's own geometric radius rather than the sum of both abilities' radii, and the caster, shield and attack contact must be loaded and permitted. Other elements and ordinary projectiles were not added to the shield. Existing attack registry, nearby ignition/drying, cooldown model and admin overrides remain unchanged.
+- Source: maintained AvatarWilds `BoundAbility.java:280`, `BendingBinds.java:262`, `FireShield.java:47–76, 97–131, 162–166` (SHA-256 `b2bb239b823740dc61c980f4f77e066a26bb82d1537ae87a080091794fc7b9dc`), `BendingBarriers.java:261–284` (SHA-256 `6e911155bdddcc62fb0edecda35ebda1696e476ad38a0afa4c768af8391ac2d6`), and the catalog's `fireshield` rule. A separate NeoForge barrier registry, NPC logic, and every individual fire family’s projectile cross-check were not ported. No build, player test, release, or server change.
+
 ## Pending order
 
 1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.
@@ -167,7 +173,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | FireJet | [FireJet.java](../src/main/java/com/projectsevenhavens/firebending/FireJet.java) | `firejet` (fire/active) | Exact catalog ID; behavior review pending |
 | FireKick | [FireKick.java](../src/main/java/com/projectsevenhavens/firebending/combo/FireKick.java) | `firekick` (fire/combo) | Exact catalog ID; behavior review pending |
 | FireManipulation | [FireManipulation.java](../src/main/java/com/projectsevenhavens/firebending/FireManipulation.java) | `firemanipulation` (fire/active) | Exact catalog ID; behavior review pending |
-| FireShield | [FireShield.java](../src/main/java/com/projectsevenhavens/firebending/FireShield.java) | `fireshield` (fire/active) | Exact catalog ID; behavior review pending |
+| FireShield | [FireShield.java](../src/main/java/com/projectsevenhavens/firebending/FireShield.java) | `fireshield` (fire/active) | Adapted active lifetime and fire contact; local registry retained (Wave 15) |
 | FireShots | [FireShots.java](../src/main/java/com/projectsevenhavens/firebending/FireShots.java) | `fireshots` (fire/active) | Exact catalog ID; behavior review pending |
 | FireSki | [FireSki.java](../src/main/java/com/projectsevenhavens/firebending/FireSki.java) | `fireski` (fire/active) | Initial behavior patch; further parity review |
 | FireSpin | [FireSpin.java](../src/main/java/com/projectsevenhavens/firebending/combo/FireSpin.java) | `firespin` (fire/combo) | Exact catalog ID; behavior review pending |

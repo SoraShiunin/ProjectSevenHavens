@@ -5,15 +5,18 @@ import java.util.Random;
 
 import com.projectsevenhavens.attribute.markers.DayNightFactor;
 import org.bukkit.Location;
+import org.bukkit.World;
 import org.bukkit.block.Block;
+import org.bukkit.block.data.Waterlogged;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
-import org.bukkit.entity.Projectile;
 import org.bukkit.util.Vector;
 
 import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.FireAbility;
+import com.projectsevenhavens.ability.util.CastTiming;
 import com.projectsevenhavens.ability.util.Collision;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.firebending.util.FireDamageTimer;
@@ -40,6 +43,7 @@ public class FireShield extends FireAbility {
 	@Attribute("Shield" + Attribute.FIRE_TICK) @DayNightFactor
 	private double shieldFireTicks;
 	private Location location;
+	private World castWorld;
 	private Random random;
 	private int increment = 20;
 
@@ -62,14 +66,13 @@ public class FireShield extends FireAbility {
 		this.shieldFireTicks = getConfig().getDouble("Abilities.Fire.FireShield.Shield.FireTicks");
 		this.random = new Random();
 
-		if (hasAbility(player, FireShield.class) || this.bPlayer.isOnCooldown("FireShield")) {
-			return;
-		} else if (!player.getEyeLocation().getBlock().isLiquid()) {
-			this.start();
-			if (isStarted() && !isRemoved() && !shield) {
-				this.bPlayer.addCooldown(this);
-			}
-		}
+		if (bPlayer == null || hasAbility(player, FireShield.class) || !bPlayer.canBend(this)) return;
+		final Location eye = player.getEyeLocation();
+		this.castWorld = eye.getWorld();
+		this.location = shieldCenter(eye);
+		if (!dryAt(eye) || !allowedAt(eye) || !allowedAt(this.location)) return;
+		this.start();
+		if (isStarted() && !isRemoved() && !shield) this.bPlayer.addCooldown(this);
 	}
 
 	/**
@@ -83,34 +86,58 @@ public class FireShield extends FireAbility {
 
 	public static boolean isWithinShield(final Location location, final Player caster) {
 		for (FireShield fireShield : getAbilities(FireShield.class)) {
-			Player owner = fireShield.player;
-			if (owner.equals(caster) || !owner.getWorld().equals(location.getWorld())
-					|| fireShield.shield && !owner.isSneaking()) continue;
-			Location center = owner.getEyeLocation();
-			if (!fireShield.shield) center.add(center.getDirection().multiply(fireShield.shieldRadius));
-			double radius = fireShield.shield ? fireShield.shieldRadius : fireShield.discRadius;
-			if (center.distanceSquared(location) <= radius * radius && loaded(center)
-					&& !GeneralMethods.isRegionProtectedFromBuild(fireShield, center)) return true;
+			if (!fireShield.player.equals(caster) && fireShield.covers(location)) return true;
 		}
 		return false;
 	}
 
+	private Location shieldCenter(Location eye) {
+		return this.shield ? eye.clone() : eye.clone().add(eye.getDirection().multiply(this.shieldRadius));
+	}
+
+	private Location activeCenter() {
+		if (!isStarted() || isRemoved() || player == null || bPlayer == null
+				|| !player.isOnline() || player.isDead() || player.getWorld() != castWorld
+				|| this.shield && !player.isSneaking()
+				|| (!this.shield || getDuration() > 0) && getRunningTicks() >= CastTiming.ticksFromMillis(getDuration())
+				|| !bPlayer.canBendIgnoreBindsCooldowns(this)) return null;
+		final Location eye = player.getEyeLocation();
+		if (!dryAt(eye) || !allowedAt(eye)) return null;
+		final Location center = shieldCenter(eye);
+		return allowedAt(center) ? center : null;
+	}
+
+	private boolean covers(Location point) {
+		final Location center = activeCenter();
+		final double radius = getCollisionRadius();
+		return point != null && center != null && center.getWorld() == point.getWorld()
+				&& center.distanceSquared(point) <= radius * radius && allowedAt(point);
+	}
+
+	/** Native inter-ability collisions use the attack contact, not the combined ability radii. */
+	public boolean intercepts(CoreAbility attack, Location contact) {
+		return covers(contact) && !GeneralMethods.isRegionProtectedFromBuild(attack, contact);
+	}
+
+	private boolean allowedAt(Location at) {
+		return loaded(at) && !GeneralMethods.isRegionProtectedFromBuild(this, at);
+	}
+
+	private static boolean dryAt(Location at) {
+		if (!loaded(at)) return false;
+		final Block block = at.getBlock();
+		return !block.isLiquid() && !(block.getBlockData() instanceof Waterlogged waterlogged && waterlogged.isWaterlogged());
+	}
+
 	@Override
 	public void progress() {
-		if (!this.bPlayer.canBendIgnoreCooldowns(this) || player.getEyeLocation().getBlock().isLiquid()) {
-			this.remove();
-			return;
-		} else if ((!this.player.isSneaking() && this.shield) || (System.currentTimeMillis() > this.getStartTime() + this.shieldDuration && this.shield && this.shieldDuration > 0)) {
-			this.remove();
-			return;
-		} else if (System.currentTimeMillis() > this.getStartTime() + this.discDuration && !this.shield) {
+		location = activeCenter();
+		if (location == null) {
 			this.remove();
 			return;
 		}
 
 		if (this.shield) {
-			location = player.getEyeLocation();
-			if (GeneralMethods.isRegionProtectedFromBuild(this, location)) { remove(); return; }
 			double ring = Math.clamp(shieldRadius, .1, 9) / 1.5;
 			for (int theta = 0; theta < 180; theta += increment) {
 				double polar = Math.toRadians(theta);
@@ -127,11 +154,7 @@ public class FireShield extends FireAbility {
 			igniteNearby(shieldRadius, shieldFireTicks);
 			dryNearby(shieldRadius);
 		} else {
-			this.location = this.player.getEyeLocation();
-            if (GeneralMethods.isRegionProtectedFromBuild(this, location)) { remove(); return; }
 			final Vector direction = this.location.getDirection();
-			this.location.add(direction.clone().multiply(this.shieldRadius));
-			if (GeneralMethods.isRegionProtectedFromBuild(this, location)) { remove(); return; }
 			displayFlame(location, 3, .2);
 			Vector side = new Vector(direction.getY(), -direction.getX(), 0);
 			if (side.lengthSquared() < .01) side = new Vector(1, 0, 0);
@@ -143,7 +166,8 @@ public class FireShield extends FireAbility {
 				Location point = location.clone().add(side.clone().multiply(Math.cos(angle) * ring))
 						.add(up.clone().multiply(Math.sin(angle) * ring));
 				displayFlame(point, 2, .3);
-			}			this.igniteNearby(this.discRadius + 1, this.discFireTicks);
+			}
+			this.igniteNearby(this.discRadius + 1, this.discFireTicks);
 			dryNearby(discRadius);
 		}
 	}
@@ -178,7 +202,7 @@ public class FireShield extends FireAbility {
 
 	private static boolean loaded(Location at) {
 		final var world = at.getWorld();
-		return at.getBlockY() >= world.getMinHeight() && at.getBlockY() < world.getMaxHeight()
+		return world != null && at.getBlockY() >= world.getMinHeight() && at.getBlockY() < world.getMaxHeight()
 				&& world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4);
 	}
 
@@ -191,7 +215,7 @@ public class FireShield extends FireAbility {
 	}
 
 	private void displayFlame(Location point, int count, double spread) {
-		if (GeneralMethods.isRegionProtectedFromBuild(this, point)) return;
+		if (!allowedAt(point)) return;
 		playFirebendingParticles(point, count, spread, spread, spread);
 		emitFirebendingLight(point);
 		if (random.nextInt(7) == 0) playFirebendingSound(point);
@@ -219,7 +243,9 @@ public class FireShield extends FireAbility {
 
 	@Override
 	public Location getLocation() {
-		return this.location;
+		// Expose the live eye/aim position to collision broad-phase even before the next progress tick.
+		return isStarted() && !isRemoved() && player != null && player.getWorld() == castWorld
+				? shieldCenter(player.getEyeLocation()) : this.location;
 	}
 
 	@Override
