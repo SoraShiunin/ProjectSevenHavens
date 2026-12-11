@@ -342,6 +342,12 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - Source: Maintained AvatarWilds NeoForge working Java on SafirosPC base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; water/WaterArms.java:46–53,120–137,664–671,922–945,1002–1024,1054–1066,1146–1160 SHA-256 8595fb60fd37b1962604c3152b9b200cc3c7353f13eb063c29014da9c5ad5457; water/IceSpearTrap.java:39–45,63–96 SHA-256 29cae394b8abe8d65b8147480d40891cf7d90722f636f3d55c6473bd1abf4d29; exact waterarms multi catalog row ability_catalog.json:327 SHA-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c.
 - No builds, tests, release or server changes.
 
+## Wave 57: Suffocate honors its original slot and world
+
+- Accepted Sneak release, other hotbar slots and world changes end the same channel immediately. Stopped channels cannot finish applying a pulse through callbacks. Timing and tuning stay unchanged.
+- Source: Maintained AvatarWilds NeoForge working Java on SafirosPC base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; Suffocate.java:38–42,67–83,95–107,179–209 SHA-256 6dc6537b189fa4cf80f94bba3fbcf90388de6de08be818e6647bb63c272168d5; BendingBinds.java:228,489 SHA-256 ef7cc802453b527726c151184886a9d0b90d7dab083413b10595757c8688351d; exact suffocate row ability_catalog.json:298 SHA-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c (cancelOnSlotChange=true).
+- No builds, tests, release or server changes.
+
 ## Pending order
 
 1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.
@@ -507,7 +513,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | SpiritTether | [SpiritTether.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/SpiritTether.java) | `spirittether` (spirit/active) | Exact catalog ID; behavior review pending |
 | SpiritualBody | [SpiritualBody.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/passive/SpiritualBody.java) | `spiritualbody` (spirit/passive) | Exact catalog ID; behavior review pending |
 | Strike | [Strike.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/Strike.java) | `strike` (darkspirit/active) | Exact catalog ID; behavior review pending |
-| Suffocate | [Suffocate.java](../src/main/java/com/projectsevenhavens/airbending/Suffocate.java) | `suffocate` (air/active) | Exact catalog ID; behavior review pending |
+| Suffocate | [Suffocate.java](../src/main/java/com/projectsevenhavens/airbending/Suffocate.java) | `suffocate` (air/active) | Exact catalog ID; original slot/world, accepted Sneak release and safe pulse cancellation adapted; native targeting and tuning retained (Wave 57) |
 | Surge | [SurgeWall.java](../src/main/java/com/projectsevenhavens/waterbending/SurgeWall.java), [SurgeWave.java](../src/main/java/com/projectsevenhavens/waterbending/SurgeWave.java) | `surge` (water/active) | Exact catalog ID; behavior review pending |
 | Swap | [Swap.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/Swap.java) | `swap` (spirit/active) | Exact catalog ID; behavior review pending |
 | SwiftKick | [SwiftKick.java](../src/main/java/com/projectsevenhavens/chiblocking/SwiftKick.java) | `swiftkick` (chi/active) | Exact catalog ID; behavior review pending |

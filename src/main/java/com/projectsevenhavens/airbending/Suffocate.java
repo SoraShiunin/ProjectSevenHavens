@@ -35,6 +35,9 @@ public class Suffocate extends AirAbility {
 		HORIZONTAL1, HORIZONTAL2, VERTICAL1, VERTICAL2, DIAGONAL1, DIAGONAL2
 	};
 
+	private final World castWorld;
+	private final int castSlot;
+	private boolean ending;
 	private boolean started;
 	private int channelTick;
 	private boolean requireConstantAim;
@@ -67,8 +70,10 @@ public class Suffocate extends AirAbility {
 
 	public Suffocate(final Player player) {
 		super(player);
+		this.castWorld = player == null ? null : player.getWorld();
+		this.castSlot = player == null ? -1 : player.getInventory().getHeldItemSlot();
 		this.ability = this;
-		if (this.bPlayer.isOnCooldown(this)) {
+		if (this.bPlayer == null || this.bPlayer.isOnCooldown(this)) {
 			return;
 		} else if (hasAbility(player, Suffocate.class)) {
 			return;
@@ -159,20 +164,36 @@ public class Suffocate extends AirAbility {
 
 	public static void interrupt(Player player) {
 		Suffocate active = getAbility(player, Suffocate.class);
-		if (active != null) {
+		if (active != null && !active.ending) {
 			active.interrupted = true;
             active.cooldown = Math.max(active.cooldown, getConfig().getLong("Abilities.Air.Suffocate.InterruptedCooldown", 12000));
 			active.remove();
 		}
 	}
+	public static void slotChanged(final Player player, final int nextSlot) {
+		final Suffocate active = getAbility(player, Suffocate.class);
+		if (active != null && active.castSlot != nextSlot) active.remove();
+	}
+
+	public static void worldChanged(final Player player) {
+		final Suffocate active = getAbility(player, Suffocate.class);
+		if (active != null && active.castWorld != player.getWorld()) active.remove();
+	}
+
+	private boolean holdsChannel() {
+		return !this.ending && !this.isRemoved() && player.isOnline() && !player.isDead()
+				&& player.getWorld() == this.castWorld && player.getInventory().getHeldItemSlot() == this.castSlot
+				&& player.isSneaking() && getRunningTicks() <= 12000;
+	}
+
     @Override
     public boolean consumesSustainedStamina() {
-        return started && player.isSneaking();
+        return started && holdsChannel();
     }
 
     @Override
     public void progress() {
-		if (!player.isSneaking() || getRunningTicks() > 12000) { remove(); return; }
+		if (!holdsChannel()) { remove(); return; }
         for (LivingEntity target : List.copyOf(targets)) {
             if (!validTarget(target)) breakSuffocateLocal(target);
         }
@@ -212,27 +233,44 @@ public class Suffocate extends AirAbility {
 		}
 
 		for (LivingEntity target : List.copyOf(targets)) {
-			if (damage > 0 && pulse(damageDelay, damageRepeat, 1)) {
-                double oldHealth = target.getHealth() + target.getAbsorptionAmount();
-                DamageHandler.damageEntity(target, damage, this);
-                if (target.isDead() || target.getHealth() + target.getAbsorptionAmount() >= oldHealth) {
-                    breakSuffocateLocal(target);
-                    continue;
-                }
-            }
+			if (!holdsChannel()) { remove(); return; }
 			if (!targets.contains(target)) continue;
-			if (slow > 0 && pulse(slowDelay, slowRepeat, 4))
+			if (!validTarget(target)) {
+				breakSuffocateLocal(target);
+				continue;
+			}
+			if (damage > 0 && pulse(damageDelay, damageRepeat, 1)) {
+				double oldHealth = target.getHealth() + target.getAbsorptionAmount();
+				DamageHandler.damageEntity(target, damage, this);
+				if (!holdsChannel()) { remove(); return; }
+				if (!targets.contains(target)) continue;
+				if (!validTarget(target) || target.getHealth() + target.getAbsorptionAmount() >= oldHealth) {
+					breakSuffocateLocal(target);
+					continue;
+				}
+			}
+			if (slow > 0 && pulse(slowDelay, slowRepeat, 4)) {
 				target.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, Math.clamp((int)(slowRepeat * 20), 1, 12000), Math.clamp((int)slow, 0, 255)));
-			if (blind > 0 && pulse(blindDelay, blindRepeat, 1))
+				if (!holdsChannel()) { remove(); return; }
+				if (!targets.contains(target)) continue;
+				if (!validTarget(target)) {
+					breakSuffocateLocal(target);
+					continue;
+				}
+			}
+			if (blind > 0 && pulse(blindDelay, blindRepeat, 1)) {
 				target.addPotionEffect(new PotionEffect(PotionEffectType.BLINDNESS, Math.clamp((int)(blindRepeat * 20), 1, 12000), Math.clamp((int)blind, 0, 255)));
+				if (!holdsChannel()) { remove(); return; }
+				if (!targets.contains(target)) continue;
+				if (!validTarget(target)) {
+					breakSuffocateLocal(target);
+					continue;
+				}
+			}
 			this.animate(target);
 		}
 		channelTick++;
-
-		if (!this.player.isSneaking()) {
-			this.remove();
-			return;
-		}
+		if (this.targets.isEmpty()) this.remove();
 	}
 
 	/** Stops an entity from being suffocated **/
@@ -248,7 +286,7 @@ public class Suffocate extends AirAbility {
 	public static boolean isBreathbent(final Entity entity) {
 		for (final Suffocate suffocate : getAbilities(Suffocate.class)) {
 			if (suffocate.targets.contains(entity)) {
-				return suffocate.started;
+				if (suffocate.started && !suffocate.ending && !suffocate.isRemoved()) return true;
 			}
 		}
 		return false;
@@ -342,13 +380,14 @@ public class Suffocate extends AirAbility {
 	/** Removes this instance of the ability **/
 	@Override
 	public void remove() {
+		if (this.ending || this.isRemoved()) return;
+		this.ending = true;
 		super.remove();
-        if (started || interrupted) this.bPlayer.addCooldown(this);
-		for (int i = 0; i < this.tasks.size(); i++) {
-			this.tasks.get(i).cancel();
-			this.tasks.remove(i);
-			i--;
+		if (this.tasks != null) {
+			for (SuffocateSpiral spiral : List.copyOf(this.tasks)) spiral.cancel();
+			this.tasks.clear();
 		}
+		if (started || interrupted) this.bPlayer.addCooldown(this);
 	}
 
 	/**

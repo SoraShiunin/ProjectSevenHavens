@@ -1197,6 +1197,7 @@ public class BendingListener implements Listener {
 	public void onPlayerChangeWorld(final PlayerChangedWorldEvent event) {
 		AirScooter.check(event.getPlayer());
 		AirSwipe.releaseCharge(event.getPlayer());
+		Suffocate.worldChanged(event.getPlayer());
 		AirBreath.release(event.getPlayer());
 		HealingWaters.worldChanged(event.getPlayer());
 		AvatarState.worldChanged(event.getPlayer());
@@ -1511,6 +1512,7 @@ public class BendingListener implements Listener {
     public void onFireShotsSlotChange(final PlayerItemHeldEvent event) {
         FireShots.slotChanged(event.getPlayer(), event.getNewSlot());
         FireBlastCharged.slotChanged(event.getPlayer(), event.getNewSlot());
+        Suffocate.slotChanged(event.getPlayer(), event.getNewSlot());
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -1522,6 +1524,7 @@ public class BendingListener implements Listener {
     public void onChargedFireBlastRelease(final PlayerToggleSneakEvent event) {
         if (!event.isSneaking()) FireBlastCharged.release(event.getPlayer());
         if (!event.isSneaking()) Lightning.release(event.getPlayer());
+        if (!event.isSneaking()) Suffocate.remove(event.getPlayer());
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
