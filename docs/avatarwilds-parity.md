@@ -1064,3 +1064,8 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 
 - Maintained AvatarWilds NeoForge working files at base `464ddf68`: `SpiritTethers.java` lines 631–635, SHA-256 `987c63d492b555c52efc98955347fc6f22a359b405736fb38f58f1414359d41e`, and `BendingBinds.java` lines 438–455. Changing or clearing the pinned bind ends both pending and formed tethers, even when the same ability is still bound elsewhere.
 - Existing PSH tethers now end on an accepted edit to their original slot. Preset and other bulk edits are covered when links are queried, sustained or next progressed. Merely switching held slots after formation or using a temporary multi-ability overlay does not replace the original permanent bind. Preserve current protections, payment, cooldown, retarget and lease rules. No build, test, or deployment.
+
+### Wave 166: Existing Spirit tether charge particle boundaries
+
+- Maintained AvatarWilds NeoForge working files at base `464ddf68`: `SpiritTethers.java` lines 296–304 and 381–415, SHA-256 `987c63d492b555c52efc98955347fc6f22a359b405736fb38f58f1414359d41e`. Each windup trail and hoop point is clipped to a loaded location where the cast is permitted.
+- Existing PSH tether windup particles now stay in the original world and skip unloaded, out-of-height or locally protected points. Keep the existing particles, timing, recipient rules, active links and visuals; this does not add native particle networking or modeled hitboxes. No build, test, or deployment.

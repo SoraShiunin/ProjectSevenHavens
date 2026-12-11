@@ -328,7 +328,7 @@ public abstract class TetherAbility extends SpiritAbility {
                     if (along < 0) continue;
                     Location point = origin.clone().add(delta.clone().multiply(along))
                             .add(0, Math.sin(Math.PI * along) * 0.22, 0);
-                    origin.getWorld().spawnParticle(Particle.DUST, point, 1, 0, 0, 0, 0, dust);
+                    spawnChargeParticle(point, dust);
                 }
             }
         }
@@ -340,10 +340,17 @@ public abstract class TetherAbility extends SpiritAbility {
             double angle = i * Math.PI / 6;
             double horizontal = Math.cos(angle) * radius;
             double vertical = Math.sin(angle) * radius;
-            center.getWorld().spawnParticle(Particle.DUST, center.clone().add(horizontal, vertical, 0), 1, 0, 0, 0, 0, dust);
-            center.getWorld().spawnParticle(Particle.DUST, center.clone().add(0, vertical, horizontal), 1, 0, 0, 0, 0, dust);
+            spawnChargeParticle(center.clone().add(horizontal, vertical, 0), dust);
+            spawnChargeParticle(center.clone().add(0, vertical, horizontal), dust);
         }
     }
+    private void spawnChargeParticle(Location point, Particle.DustOptions dust) {
+        if (point.getWorld() == castWorld && loadedContact(point)
+                && !GeneralMethods.isRegionProtectedFromBuild(this, point)) {
+            castWorld.spawnParticle(Particle.DUST, point, 1, 0, 0, 0, 0, dust);
+        }
+    }
+
     private void applyEffects(Link link) {
         LivingEntity target = link.target;
         Map<PotionEffectType, PotionEffect> effects = new HashMap<>();
