@@ -1,5 +1,6 @@
 package com.projectsevenhavens.spirit.ability.spirit;
 
+import java.util.Map;
 import java.util.Random;
 
 import org.bukkit.Location;
@@ -10,6 +11,7 @@ import org.bukkit.potion.PotionEffectType;
 
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.CoreAbility;
+import com.projectsevenhavens.ability.util.MultiAbilityManager;
 import com.projectsevenhavens.attribute.Attribute;
 
 import com.projectsevenhavens.spirit.SpiritModule;
@@ -28,6 +30,7 @@ public class Vanish extends SpiritAbility {
     //TODO: Update sounds.
 
     private Location origin;
+    private final int castSlot;
 
     private boolean applyInvis = true, isCharged, removeFire;
     private int particleFrequency;
@@ -44,12 +47,13 @@ public class Vanish extends SpiritAbility {
 
     public Vanish(Player player) {
         super(player);
+        castSlot = bPlayer == null ? 0 : bPlayer.getCurrentSlot() + 1;
 
-        if (!bPlayer.canBend(this) || CoreAbility.hasAbility(player, Levitation.class)) {
+        if (bPlayer == null || !bPlayer.canBend(this) || CoreAbility.hasAbility(player, Levitation.class)) {
             return;
         }
         setFields();
-        start(false);
+        if (ownsCast()) start(false);
     }
 
     private void setFields() {
@@ -67,9 +71,17 @@ public class Vanish extends SpiritAbility {
         this.isCharged = false;
     }
 
+    private boolean ownsCast() {
+        if (bPlayer == null || origin == null || origin.getWorld() != player.getWorld()) return false;
+        // A temporary multi-ability overlay does not replace the original Vanish bind.
+        final Map<Integer, String> saved = MultiAbilityManager.playerAbilities.get(player);
+        final Map<Integer, String> binds = saved != null ? saved : bPlayer.getAbilities();
+        return getName().equalsIgnoreCase(binds.get(castSlot));
+    }
+
     @Override
     public void progress() {
-        if (!player.isOnline() || player.isDead() || origin.getWorld() != player.getWorld() || !bPlayer.canBendIgnoreBindsCooldowns(this)) {
+        if (!player.isOnline() || player.isDead() || !ownsCast() || !bPlayer.canBendIgnoreBindsCooldowns(this)) {
             remove();
             return;
         }
