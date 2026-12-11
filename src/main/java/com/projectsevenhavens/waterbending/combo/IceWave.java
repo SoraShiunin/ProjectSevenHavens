@@ -31,7 +31,7 @@ public class IceWave extends IceAbility implements ComboAbility {
 	public IceWave(final Player player) {
 		super(player);
 
-		if (!hasAbility(player, WaterSpoutWave.class)) {
+		if (!hasAbility(player, WaterSpoutWave.class) || hasAbility(player, IceWave.class)) {
 			return;
 		}
 
@@ -61,17 +61,24 @@ public class IceWave extends IceAbility implements ComboAbility {
 			return;
 		}
 
-		if (this.origin == null && WaterSpoutWave.containsType(this.player, WaterSpoutWave.AbilityType.RELEASE)) {
+		if (this.attachedWave == null) {
+			final var rides = WaterSpoutWave.getType(this.player, WaterSpoutWave.AbilityType.RELEASE);
+			if (rides.isEmpty()) {
+				// PSH's combo can be queued during the release gesture, before the ride progresses.
+				if (!hasAbility(this.player, WaterSpoutWave.class)) this.remove();
+				return;
+			}
+			final WaterSpoutWave wave = rides.get(0);
+			if (wave.isRemoved() || wave.isIceWave()) {
+				this.remove();
+				return;
+			}
 			this.bPlayer.addCooldown("IceWave", this.cooldown);
 			this.origin = this.player.getLocation();
-
-			final WaterSpoutWave wave = WaterSpoutWave.getType(this.player, WaterSpoutWave.AbilityType.RELEASE).get(0);
-			attachedWave = wave;
+			this.attachedWave = wave;
 			wave.setIceWave(true);
-		} else if (!WaterSpoutWave.containsType(this.player, WaterSpoutWave.AbilityType.RELEASE)
-				&& (attachedWave == null || !attachedWave.maintainIceSpheres())) {
+		} else if (this.attachedWave.isRemoved() && !this.attachedWave.maintainIceSpheres()) {
 			this.remove();
-			return;
 		}
 	}
 
@@ -93,7 +100,6 @@ public class IceWave extends IceAbility implements ComboAbility {
             for (TempBlock ice : WaterSpoutWave.getFrozenBlocks().values()) {
                 if (ice.getAbility().orElse(null) == attachedWave) ice.revertBlock();
             }
-            this.bPlayer.addCooldown("IceWave", this.cooldown);
         }
 	}
 

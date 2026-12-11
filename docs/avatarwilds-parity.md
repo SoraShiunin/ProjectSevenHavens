@@ -33,6 +33,11 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - **Acrobatics:** the shipped 55% reduction matches the reference’s 45% remaining damage. Existing administrator override retained. **HydroSink:** current PSH event path already allows airborne falls and qualifying water/ice/snow. Detailed ownership edge cases still need review.
 - No new passives, build, release, or server change.
 
+## Wave 4: IceWave ride ownership
+
+- **IceWave:** a player can have one attachment. It freezes a single existing released WaterSpout ride and never migrates to a subsequent ride; only that ride's ice can keep the attachment alive afterward. The existing WaterSpout release plus PhaseChange click recipe still allows the Spigot release transition to settle. The base combo cooldown starts once at attachment rather than restarting after the last enclosure expires.
+- The reference's separate source recovery lane, gesture reservation and temporary terrain lease still need review. No IceWave2, build, release, or server change.
+
 ## Pending order
 
 1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.
