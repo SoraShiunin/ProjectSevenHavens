@@ -13,6 +13,8 @@ import org.bukkit.event.entity.FoodLevelChangeEvent;
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.FireAbility;
+import com.projectsevenhavens.ability.util.MultiAbilityManager;
+import com.projectsevenhavens.spirit.ability.spirit.EnergyScreech;
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.DarkAbility;
 import com.projectsevenhavens.util.DamageHandler;
@@ -21,21 +23,25 @@ import com.projectsevenhavens.util.DamageHandler;
 public final class Sap extends DarkAbility {
     private static final String PATH = "Abilities.Spirits.DarkSpirit.Sap.";
     private int age;
+    private int castSlot;
+    private org.bukkit.World castWorld;
     private double maxRadius, damage;
     private int growthTicks, foodIntervalTicks;
 
     public Sap(Player player) {
         super(player);
         if (player == null || bPlayer == null || !player.isSneaking() || !bPlayer.canBend(this)
-                || CoreAbility.hasAbility(player, Sap.class)
+                || CoreAbility.hasAbility(player, Sap.class) || CoreAbility.hasAbility(player, EnergyScreech.class)
                 || GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) return;
         var config = SpiritModule.getConfig();
         maxRadius = finite(config.getDouble(PATH + "Radius", 3), 3, .5, 8);
         damage = finite(config.getDouble(PATH + "DamagePerSecond", 2), 2, 0, 40);
         growthTicks = Math.clamp(config.getInt(PATH + "GrowthTicks", 80), 1, 1200);
         foodIntervalTicks = Math.clamp(config.getInt(PATH + "HungerIntervalTicks", 40), 1, 1200);
+        castWorld = player.getWorld();
+        castSlot = bPlayer.getCurrentSlot() + 1;
         var foodChange = foodChange();
-        if (foodChange == null) return;
+        if (foodChange == null || !ownsChannel()) return;
         start();
         if (isStarted() && !isRemoved()) player.setFoodLevel(foodChange.getFoodLevel());
     }
@@ -52,9 +58,16 @@ public final class Sap extends DarkAbility {
         return !event.isCancelled() && event.getFoodLevel() >= 0 && event.getFoodLevel() < initial ? event : null;
     }
 
+    private boolean ownsChannel() {
+        var saved = MultiAbilityManager.playerAbilities.get(player);
+        var binds = saved != null ? saved : bPlayer.getAbilities();
+        return player.getWorld() == castWorld && bPlayer.getCurrentSlot() + 1 == castSlot
+                && getName().equalsIgnoreCase(binds.get(castSlot));
+    }
+
     @Override public void progress() {
         if (!player.isOnline() || player.isDead() || !player.isSneaking()
-                || !getName().equalsIgnoreCase(bPlayer.getBoundAbilityName())
+                || !ownsChannel()
                 || !bPlayer.canBendIgnoreBindsCooldowns(this)
                 || GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) {
             remove();

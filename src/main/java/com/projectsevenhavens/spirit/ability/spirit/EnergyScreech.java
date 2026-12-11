@@ -1,6 +1,8 @@
 package com.projectsevenhavens.spirit.ability.spirit;
 
 import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.ability.util.MultiAbilityManager;
+import com.projectsevenhavens.spirit.ability.dark.Sap;
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.SpiritAbility;
 import com.projectsevenhavens.spirit.utilities.Methods;
@@ -21,12 +23,14 @@ public final class EnergyScreech extends SpiritAbility {
     private double range, cosine, damage;
     private int pulse, experience, age;
     private boolean committed;
+    private int castSlot;
     private org.bukkit.World castWorld;
 
     /** Called only by the rising-edge sneak event, whose player state may not yet be updated. */
     public EnergyScreech(Player player) {
         super(player);
         if (bPlayer == null || !bPlayer.canBend(this) || hasAbility(player, EnergyScreech.class)
+                || hasAbility(player, Sap.class)
                 || GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) return;
         var cfg = SpiritModule.getConfig();
         range = finite(cfg.getDouble(CONFIG + "Range", 8), 8, 1, 24);
@@ -36,6 +40,7 @@ public final class EnergyScreech extends SpiritAbility {
         pulse = Math.clamp(cfg.getInt(CONFIG + "PulseTicks", 20), 1, 1200);
         experience = Math.clamp(cfg.getInt(CONFIG + "Experience", 1), 0, 20);
         castWorld = player.getWorld();
+        castSlot = bPlayer.getCurrentSlot() + 1;
         start();
         committed = isStarted() && !isRemoved();
     }
@@ -44,9 +49,16 @@ public final class EnergyScreech extends SpiritAbility {
         return Double.isFinite(value) ? Math.clamp(value, min, max) : fallback;
     }
 
+    private boolean ownsChannel() {
+        var saved = MultiAbilityManager.playerAbilities.get(player);
+        var binds = saved != null ? saved : bPlayer.getAbilities();
+        return player.getWorld() == castWorld && bPlayer.getCurrentSlot() + 1 == castSlot
+                && getName().equalsIgnoreCase(binds.get(castSlot));
+    }
+
     @Override public void progress() {
         if (!committed || !player.isOnline() || player.isDead() || !player.isSneaking()
-                || player.getWorld() != castWorld || !"EnergyScreech".equalsIgnoreCase(bPlayer.getBoundAbilityName())
+                || !ownsChannel()
                 || !bPlayer.canBendIgnoreBindsCooldowns(this)
                 || GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) {
             remove();
