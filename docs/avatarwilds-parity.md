@@ -174,6 +174,12 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - Source: maintained AvatarWilds `HeatControl.java:130–142,170–191 (loaded/extent/protection/fire/sponge rules)` (SHA-256 `114c812ac66f982f5a3ce10da2616503c229aa5fda9e32bcd4d46b5045b0e712`); `TemporaryTerrain.java:87–92,162–176 (managed exposed state and exact lease identity)` (SHA-256 `0f8f1f86c55f03a0da91ed6ff9a7bc0fba67d177676cef2ab8173ae0b3a9283f`).
 - Existing held EXTINGUISH terrain branch only. Keeps existing actor fire clear, radius and processing order, 128-change budget, no additional stamina/cooldown and PSH region hooks. Exact exposed TempBlock data required before retirement; if bordering unobserved/unloaded water, keep sponge wet rather than load or dry. Aimed thaw, solidify, cooking, and a shared terrain manager untouched. No builds/tests/live/source-host writes/new abilities.
 
+## Wave 29: HealingWaters channel and world boundaries
+
+- **HealingWaters:** a caster can hold only one channel. Charge, duration and pulses use game ticks; Sneak release or dimension change closes the effects and does not refund portable water across worlds.
+- Source: maintained AvatarWilds `WaterHealing.java:60–91,215–219,271–319,350–383` (SHA-256 `f0a790ea478ef75fbd2bd7b62b4e7badf2dca4c2b7c33cdaad019bd6bbc61e70`); `BendingBinds.java:230 (release)` (SHA-256 `ef7cc802453b527726c151184886a9d0b90d7dab083413b10595757c8688351d`); `ability_catalog.json:157 (charge and duration measured in ticks)` (SHA-256 `a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c`).
+- Existing HealingWaters channel lifecycle only. Maintains existing selected-slot gating instead of importing shared foreign-input reservation; keeps PSH configured pulse/charge/duration (normalizes milliseconds onto game ticks), early-release cooldown, Regeneration and Smokescreen behavior and exact existing same-world water source/refund rules. No slot ownership rewrite, portable volume rework, changed targeting, Mend changes, or new moves. No builds/tests/live/source-host writes.
+
 ## Pending order
 
 1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.
@@ -261,7 +267,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | Float2 | [Float2.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/Float2.java) | `float2` (spirit/active) | Exact catalog ID; behavior review pending |
 | FrostBreath | [FrostBreath.java](../src/main/java/com/projectsevenhavens/waterbending/ice/FrostBreath.java) | `frostbreath` (ice/active) | Exact catalog ID; behavior review pending |
 | GracefulDescent | [GracefulDescent.java](../src/main/java/com/projectsevenhavens/airbending/passive/GracefulDescent.java) | `gracefuldescent` (air/passive) | Matched event cancellation and exhaustion gate |
-| HealingWaters | [HealingWaters.java](../src/main/java/com/projectsevenhavens/waterbending/healing/HealingWaters.java) | `healingwaters` (healing/active) | Exact catalog ID; behavior review pending |
+| HealingWaters | [HealingWaters.java](../src/main/java/com/projectsevenhavens/waterbending/healing/HealingWaters.java) | `healingwaters` (healing/active) | Adapted channel clocks, release and world boundary; local targeting retained (Wave 29) |
 | HeatControl | [HeatControl.java](../src/main/java/com/projectsevenhavens/firebending/HeatControl.java) | `heatcontrol` (fire/active) | Adapted cooking and held extinguishing; aimed thaw and solidify pending (Waves 27–28) |
 | HighJump | [HighJump.java](../src/main/java/com/projectsevenhavens/chiblocking/HighJump.java) | `highjump` (chi/active) | Exact catalog ID; behavior review pending |
 | HuntStance | [HuntStance.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/HuntStance.java) | `huntstance` (darkspirit/active) | Exact catalog ID; behavior review pending |

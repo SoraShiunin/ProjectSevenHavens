@@ -49,8 +49,9 @@ public class HealingWaters extends HealingAbility {
 	private LivingEntity target;
 	private Location origin;
 	private Location location;
-	private long currTime;
-	private long channelStart;
+	private long lastHealTick;
+	private long channelStartTick;
+	private boolean closing;
 	private Block supply;
 	private Location gatheredWater;
 	private int pstage;
@@ -66,6 +67,7 @@ public class HealingWaters extends HealingAbility {
 	public HealingWaters(final Player player) {
 		super(player);
 
+		if (this.bPlayer == null || hasAbility(player, HealingWaters.class)) return;
 		if (!this.bPlayer.canBend(this)) {
 			this.remove();
 			return;
@@ -75,7 +77,6 @@ public class HealingWaters extends HealingAbility {
 		this.player = player;
 		this.origin = player.getLocation().clone().add(player.getLocation().getDirection()).add(0, 1.5, 0);
 		this.location = this.origin.clone();
-		this.currTime = System.currentTimeMillis();
 		this.pstage = 0;
 		this.tstage1 = 0;
 		this.tstage2 = 18;
@@ -103,22 +104,24 @@ public class HealingWaters extends HealingAbility {
 	@Override
 	public void progress() {
 
+		if (!this.origin.getWorld().equals(this.player.getWorld())) {
+			this.finish(this.charged);
+			return;
+		}
 		if (!this.bPlayer.canBend(this)) {
 			this.remove();
 			return;
 		}
 
-		if (this.charged && this.duration > 0) {
-			if (System.currentTimeMillis() >= this.channelStart + this.duration) {
-				this.bPlayer.addCooldown(this);
-				this.remove();
-				return;
-			}
+		final long tick = this.getRunningTicks();
+		if (this.charged && this.duration > 0
+				&& tick - this.channelStartTick >= Math.max(1L, this.intervalTicks(this.duration))) {
+			this.finish(true);
+			return;
 		}
 
 		if (!this.player.isSneaking()) {
-			this.bPlayer.addCooldown(this);
-			this.remove();
+			this.finish(true);
 			return;
 		}
 
@@ -131,7 +134,7 @@ public class HealingWaters extends HealingAbility {
 		if (target != null && !eligible(target)) { releaseRecipient(); target = null; hasReached = false; }
 
 		// If ability is is charged, set charged = true. If not, play charging particles.
-		if (gathered && System.currentTimeMillis() >= this.getStartTime() + this.chargeTime) {
+		if (gathered && tick >= this.intervalTicks(this.chargeTime)) {
 			if (!this.charged) {
 				if (!com.projectsevenhavens.ability.util.Stamina.spend(this, false)) { remove(); return; }
 				if (supply == null) {
@@ -139,8 +142,8 @@ public class HealingWaters extends HealingAbility {
 					bottle = true;
 				}
 				this.charged = true;
-				channelStart = System.currentTimeMillis();
-				currTime = channelStart - interval;
+				this.channelStartTick = tick;
+				this.lastHealTick = tick - this.intervalTicks(this.interval);
 			}
 		} else {
 			GeneralMethods.displayColoredParticle(this.hex, this.origin);
@@ -156,11 +159,10 @@ public class HealingWaters extends HealingAbility {
 				this.displayHealingWater(this.player);
 			}
 
-			// Try to heal themselves/target with 'interval' millisecond intervals.
-			if (System.currentTimeMillis() - this.currTime >= this.interval) {
-
+			if (tick - this.lastHealTick >= this.intervalTicks(this.interval)) {
+				this.lastHealTick = tick;
 				this.heal(this.player);
-				this.currTime = System.currentTimeMillis();
+				if (this.closing || this.isRemoved()) return;
 			}
 
 			// Display healing particles.
@@ -174,7 +176,12 @@ public class HealingWaters extends HealingAbility {
 		}
 	}
 
+	private long intervalTicks(final long millis) {
+		return Math.max(0L, Math.round(millis / 50.0));
+	}
+
 	public void click() {
+		if (this.closing || this.isRemoved()) return;
 		Location eye = player.getEyeLocation();
 		LivingEntity selected = null;
 		double nearest = range * range;
@@ -237,6 +244,7 @@ public class HealingWaters extends HealingAbility {
 		// Maintain the channel even at full health; a healing recipient can take damage between pulses.
 		applyHealing(recipient);
 		for (PotionEffect effect : recipient.getActivePotionEffects()) {
+			if (this.closing || this.isRemoved()) break;
 			if (!ElementalAbility.isNegativeEffect(effect.getType())) continue;
 			if (PotionEffectType.BLINDNESS.equals(effect.getType()) && recipient instanceof Player affected
 					&& Smokescreen.getBlindedTimes().containsKey(affected.getName())) continue;
@@ -414,17 +422,41 @@ public class HealingWaters extends HealingAbility {
 		LightManager.createLight(loc).brightness(this.brightness).timeUntilFadeout(this.keepAlive).emit();
 	}
 
+	public static void release(final Player player) {
+		final HealingWaters channel = getAbility(player, HealingWaters.class);
+		if (channel != null) channel.finish(true);
+	}
+
+	public static void worldChanged(final Player player) {
+		final HealingWaters channel = getAbility(player, HealingWaters.class);
+		if (channel != null) channel.finish(channel.charged);
+	}
+
 	@Override
 	public void remove() {
-		releaseRecipient();
-		if (this.bottle && this.charged) {
-			this.bottle = false;
-			if (!player.isDead() && player.isOnline() && !RegionProtection.isRegionProtected(this, player.getLocation())) {
-				if (player.getInventory().contains(Material.GLASS_BOTTLE)) fillBottle();
-				else if (WaterReturn.offerRecoveredWater(player)) player.sendMessage("Water recovered for your next water ability (10 seconds).");
+		this.finish(false);
+	}
+
+	private void finish(final boolean applyCooldown) {
+		if (this.closing) return;
+		this.closing = true;
+		try {
+			if (applyCooldown) this.bPlayer.addCooldown(this);
+		} finally {
+			try {
+				releaseRecipient();
+				if (this.bottle && this.charged) {
+					this.bottle = false;
+					if (!player.isDead() && player.isOnline() && this.origin.getWorld().equals(player.getWorld())
+							&& !RegionProtection.isRegionProtected(this, player.getLocation())) {
+						if (player.getInventory().contains(Material.GLASS_BOTTLE)) fillBottle();
+						else if (WaterReturn.offerRecoveredWater(player)) player.sendMessage("Water recovered for your next water ability (10 seconds).");
+					}
+				}
+			} finally {
+				super.remove();
 			}
 		}
-		super.remove();
 	}
 
 	@Override
