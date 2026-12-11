@@ -1,6 +1,5 @@
 package com.projectsevenhavens.earthbending;
 
-import java.util.Arrays;
 import java.util.List;
 
 import org.bukkit.Color;
@@ -17,7 +16,6 @@ import org.bukkit.entity.Item;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Skeleton;
-import org.bukkit.entity.Trident;
 import org.bukkit.entity.Zombie;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.LeatherArmorMeta;
@@ -62,7 +60,6 @@ public class EarthGrab extends EarthAbility {
 	private Location origin;
 	private Vector direction;
 	private TempArmor armor;
-	private final Material[] crops = new Material[] { Material.WHEAT, Material.BEETROOTS, Material.CARROTS, Material.POTATOES, Material.SUGAR_CANE, Material.MELON, Material.PUMPKIN };
 
 	public static enum GrabMode {
 		TRAP, DRAG, PROJECTING;
@@ -100,9 +97,9 @@ public class EarthGrab extends EarthAbility {
 		this.trapHP = getConfig().getDouble("Abilities.Earth.EarthGrab.TrapHP");
 		this.damageThreshold = getConfig().getDouble("Abilities.Earth.EarthGrab.DamageThreshold");
 		this.origin = this.player.getLocation().clone();
-		this.direction = this.player.getLocation().getDirection().setY(0);
-		if (this.direction.lengthSquared() > 1e-10) this.direction.normalize();
-		else this.direction.zero();
+		// A ground pulse follows the cast yaw, including when the player looks straight up or down.
+		final double yaw = Math.toRadians(this.origin.getYaw());
+		this.direction = new Vector(-Math.sin(yaw), 0, Math.cos(yaw));
 		this.lastHit = 0;
 	}
 
@@ -112,6 +109,8 @@ public class EarthGrab extends EarthAbility {
 			this.remove();
 			return;
 		}
+
+		if (!Double.isFinite(this.range) || this.range <= 0) { remove(); return; }
 
 		if (this.target != null) {
 			if (this.target instanceof Player) {
@@ -169,9 +168,8 @@ public class EarthGrab extends EarthAbility {
 	}
 
 	public void project() {
-		if (this.direction.lengthSquared() == 0) { this.remove(); return; }
 		this.origin = this.origin.add(this.direction);
-		if (this.origin.distance(this.player.getLocation()) > this.range) {
+		if (this.origin.distance(this.player.getLocation()) > Math.min(this.range, 80)) {
 			this.remove();
 			return;
 		}
@@ -206,13 +204,12 @@ public class EarthGrab extends EarthAbility {
 			}
 		}
 
-		if (GeneralMethods.isRegionProtectedFromBuild(this.player, this.origin)
+		this.origin.setY(top.getY() + 1);
+		if (loadedBlock(this.origin) == null || GeneralMethods.isRegionProtectedFromBuild(this, this.origin)
 				|| GeneralMethods.isRegionProtectedFromBuild(this, top.getLocation())) {
 			this.remove();
 			return;
 		}
-
-		this.origin.setY(top.getY() + 1);
 
 		this.origin.getWorld().spawnParticle(Particle.BLOCK, this.origin, 27, 0.2, 0.5, 0.2, 0, this.origin.getBlock().getRelative(BlockFace.DOWN).getBlockData(), true);
 		playEarthbendingSound(this.origin);
@@ -353,45 +350,81 @@ public class EarthGrab extends EarthAbility {
 				if (x*x + z*z > radius*radius) continue;
 				for (int y = 0; y < 2 && harvested < 16; y++) {
 					Block crop = loadedBlock(center.clone().add(x, y, z));
-					if (crop == null || !Arrays.asList(crops).contains(crop.getType()) || TempBlock.isTempBlock(crop)
-							|| GeneralMethods.isRegionProtectedFromBuild(this, crop.getLocation())) continue;
-					boolean mature = crop.getBlockData() instanceof Ageable age && age.getAge() == age.getMaximumAge()
-							|| crop.getType() == Material.MELON || crop.getType() == Material.PUMPKIN
-							|| crop.getType() == Material.SUGAR_CANE && crop.getY() > crop.getWorld().getMinHeight()
-							&& crop.getRelative(BlockFace.DOWN).getType() == Material.SUGAR_CANE;
-					if (!mature) continue;
-					var permission = new org.bukkit.event.block.BlockBreakEvent(crop, player);
-					org.bukkit.Bukkit.getPluginManager().callEvent(permission);
-					if (!permission.isCancelled() && commitDrag() && crop.breakNaturally()) harvested++;
+					if (crop != null && harvestCrop(crop)) harvested++;
 				}
 			}
 		}
 
-		final List<Entity> ents = GeneralMethods.getEntitiesAroundPoint(this.player.getLocation(), this.range);
-		if (ents.isEmpty()) {
+		final double reach = Math.min(range, 80);
+		final List<Entity> ents = GeneralMethods.getEntitiesAroundPoint(center, reach);
+		if (ents.stream().noneMatch(entity -> !entity.equals(this.player))) {
 			this.remove();
 			return;
 		}
-
+		if (!Double.isFinite(dragSpeed) || dragSpeed <= 0 || dragSpeed > 3) return;
 		for (Entity entity : ents) {
-			if (!(entity instanceof Item || entity instanceof Arrow)
-					|| entity.getLocation().distanceSquared(this.player.getLocation()) > this.range * this.range) continue;
-			Block ground = loadedBlock(entity.getLocation().subtract(0, 1, 0));
+			if (!(entity instanceof Item || entity instanceof Arrow) || !entity.isValid()) continue;
+			final Location at = entity.getLocation();
+			if (at.getWorld() != center.getWorld()) continue;
+			final Vector motion = center.toVector().subtract(at.toVector());
+			final double distanceSq = motion.lengthSquared();
+			if (distanceSq > reach * reach) continue;
+			if (distanceSq > 0) motion.multiply(dragSpeed / Math.sqrt(distanceSq));
+			final Block ground = loadedBlock(at.clone().subtract(0, 1, 0));
 			if (ground == null || (!isEarthbendable(ground) && ground.getType() != Material.FARMLAND)
-					|| GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation())
-					|| GeneralMethods.isRegionProtectedFromBuild(this, ground.getLocation())) continue;
+					|| GeneralMethods.isRegionProtectedFromBuild(this, ground.getLocation())
+					|| !mayPullAcross(at, motion)) continue;
+
 			if (entity instanceof Arrow arrow) {
-				if (!arrow.isInBlock() || arrow.getPickupStatus() != Arrow.PickupStatus.ALLOWED || !commitDrag()) continue;
-				Location at = arrow.getLocation();
-				ItemStack pickup = arrow.getItem().clone();
+				// PSH currently recovers embedded, naturally collectible arrows only.
+				if (!arrow.isInBlock() || arrow.getPickupStatus() != Arrow.PickupStatus.ALLOWED) continue;
+				final ItemStack pickup = arrow.getItem().clone();
+				if (pickup.getType().isAir() || pickup.getAmount() != 1 || !commitDrag()) continue;
+				final Item drop = at.getWorld().dropItem(at, pickup.clone());
+				// Spawn callbacks can veto the drop or alter the original. Never retire the arrow first.
+				if (!drop.isValid() || !arrow.isValid() || !arrow.isInBlock()
+						|| arrow.getPickupStatus() != Arrow.PickupStatus.ALLOWED || !pickup.equals(arrow.getItem())
+						|| !samePoint(at, arrow.getLocation()) || !samePoint(at, drop.getLocation()) || !pickup.equals(drop.getItemStack())
+						|| !mayPullAcross(at, motion)) {
+					if (drop.isValid()) drop.remove();
+					continue;
+				}
 				arrow.remove();
-				entity = at.getWorld().dropItem(at, pickup);
+				entity = drop;
 			} else if (!commitDrag()) return;
-			final Block b = entity.getLocation().getBlock().getRelative(BlockFace.DOWN);
-			GeneralMethods.setVelocity(this, entity, GeneralMethods.getDirection(entity.getLocation(), this.player.getLocation()).normalize().multiply(this.dragSpeed));
-			entity.getLocation().getWorld().spawnParticle(Particle.BLOCK, entity.getLocation(), 2, 0, 0, 0, 0, b.getBlockData(), true);
-			playEarthbendingSound(entity.getLocation());
+
+			GeneralMethods.setVelocity(this, entity, motion);
+			entity.getWorld().spawnParticle(Particle.BLOCK, at, 2, 0, 0, 0, 0, ground.getBlockData(), true);
+			playEarthbendingSound(at);
 		}
+	}
+
+	private static boolean samePoint(Location a, Location b) {
+		return a.getWorld() == b.getWorld() && a.getX() == b.getX() && a.getY() == b.getY() && a.getZ() == b.getZ();
+	}
+
+	private boolean mayPullAcross(Location at, Vector motion) {
+		final Location end = at.clone().add(motion);
+		return loadedBlock(at) != null && loadedBlock(end) != null
+				&& !GeneralMethods.isRegionProtectedFromBuild(this, at) && !GeneralMethods.isRegionProtectedFromBuild(this, end);
+	}
+
+	private boolean harvestCrop(Block crop) {
+		final var before = crop.getBlockData();
+		final boolean mature = switch (before.getMaterial()) {
+			case MELON, PUMPKIN -> true;
+			case WHEAT, BEETROOTS, CARROTS, POTATOES -> before instanceof Ageable age && age.getAge() == age.getMaximumAge();
+			default -> false;
+		};
+		if (!mature || TempBlock.isTempBlock(crop) || GeneralMethods.isRegionProtectedFromBuild(this, crop.getLocation())) return false;
+		final var event = new org.bukkit.event.block.BlockBreakEvent(crop, player);
+		org.bukkit.Bukkit.getPluginManager().callEvent(event);
+		if (event.isCancelled() || loadedBlock(crop.getLocation()) == null || !before.equals(crop.getBlockData())
+				|| TempBlock.isTempBlock(crop) || GeneralMethods.isRegionProtectedFromBuild(this, crop.getLocation())
+				|| !commitDrag()) return false;
+		if (event.isDropItems()) return crop.breakNaturally();
+		crop.setType(Material.AIR);
+		return true;
 	}
 
 	private boolean commitDrag() {

@@ -43,6 +43,12 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - A live WaterSpout wave owns foreign left-click bending while gathering and shrinking. The existing PhaseChange input can complete the shipped IceWave combo during a valid release without separately casting PhaseChange; the same-slot WaterSpout and post-shrink ride controls stay unchanged. Vanilla actions are not canceled. A source merely selected by PSH's wave-first click does not reserve unrelated input before gathering starts.
 - Direct addon input and alternate gestures were not changed; finite source and terrain lease parity remain open. No build, test, release, or server change.
 
+## Wave 6: EarthGrab pulse and collection
+
+- EarthGrab punch now uses the caster's horizontal heading even when looking directly up or down. Its pulse checks the permission at the surface it actually reaches. Held Sneak draws loose items only when their next step remains in loaded, permitted space; eligible embedded arrows are replaced only after their matching pickup spawns, leaving the original intact if a listener vetoes the spawn. 
+- Harvest only fully grown wheat, carrots, potatoes and beetroots, plus pumpkins and melons. Harvest honors no-drop, cancellation, changed blocks, and temporary terrain; sugar cane is no longer harvested. Empty ground no longer keeps a drag running solely because the caster is present. Existing trap override, speeds and stock tuning remain, with reference reach capped at 80 and speed above 3 skipped.
+- Source: `BoundAbility.java:122` and `EarthGrab.java:54–75, 127–151, 179–256` in the maintained AvatarWilds worktree (EarthGrab.java SHA-256 `cf103bce4911fcf1c35b1f44a8519a3c9efab64ef4d888f06f368747f6001b7d`). PSH retains its embedded-arrow-only rule; in-flight arrow and temporary-inventory handling, held-input reservation and source ownership are separate work. No builds or live testing.
+
 ## Pending order
 
 1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.
