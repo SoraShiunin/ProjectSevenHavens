@@ -23,26 +23,30 @@ public class HydroSink extends WaterAbility implements PassiveAbility {
 			return false;
 		}
 
-		final Block block = player.getLocation().getBlock();
-		final Block fallBlock = block.getRelative(BlockFace.DOWN);
-		if (TempBlock.isTempBlock(fallBlock) && (fallBlock.getType().equals(Material.ICE))) {
-			return true;
-		} else if (TempBlock.isTempBlock(block) && (block.getType().equals(Material.SNOW))) {
-			return true;
-		} else if (softWaterSurface(player, block)) {
-			return true;
-		} else if (ElementalAbility.isAir(fallBlock.getType())) {
-			return true;
-		} else if (softWaterSurface(player, fallBlock) || fallBlock.getType() == Material.SNOW_BLOCK) {
-			return true;
-		}
-
-		return false;
+		final Location feet = player.getLocation();
+		final var world = player.getWorld();
+		if (feet.getBlockY() < world.getMinHeight() || feet.getBlockY() >= world.getMaxHeight()
+				|| !world.isChunkLoaded(feet.getBlockX() >> 4, feet.getBlockZ() >> 4)) return false;
+		final Block block = feet.getBlock();
+		final Block below = block.getY() > world.getMinHeight() ? block.getRelative(BlockFace.DOWN) : null;
+		if (exposedSurface(below, Material.ICE) || exposedSurface(block, Material.SNOW)
+				|| softWaterSurface(player, block)) return true;
+		return below != null && (ElementalAbility.isAir(below.getType()) || below.getType() == Material.SNOW_BLOCK
+				|| softWaterSurface(player, below));
 	}
 
-    private static boolean softWaterSurface(Player player, Block block) {
-        return !ElementalAbility.isPlant(block) && (isWater(block)
-                || (isIce(block) || isSnow(block)) && WaterAbility.isWaterbendable(player, null, block));
+    private static boolean exposedSurface(final Block block, final Material expected) {
+        if (block == null || block.getType() != expected) return false;
+        final TempBlock lease = TempBlock.get(block);
+        return lease != null && lease.isExposed();
+    }
+
+    private static boolean softWaterSurface(final Player player, final Block block) {
+        if (ElementalAbility.isPlant(block)) return false;
+        return switch (block.getType()) {
+            case WET_SPONGE, MUD, MUDDY_MANGROVE_ROOTS, WATER_CAULDRON -> true;
+            default -> isWater(block) || (isIce(block) || isSnow(block)) && WaterAbility.isWaterbendable(player, null, block);
+        };
     }
 
 	@Override
