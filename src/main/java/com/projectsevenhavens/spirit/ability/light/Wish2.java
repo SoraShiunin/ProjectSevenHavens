@@ -53,7 +53,7 @@ public final class Wish2 extends LightAbility {
         castSlot = bPlayer == null ? 0 : bPlayer.getCurrentSlot() + 1;
         castWorld = player == null ? null : player.getWorld();
 
-		if (bPlayer == null || hasAbility(player, getClass()) || !bPlayer.canBend(this)) {
+		if (bPlayer == null || hasAbility(player, Wish2.class) || Wish.isPreparing(player) || !bPlayer.canBend(this)) {
 			return;
 		}
 
@@ -93,6 +93,11 @@ public final class Wish2 extends LightAbility {
 	public boolean isSneakAbility() {
 		return true;
 	}
+
+    static boolean isPreparing(Player player) {
+        final Wish2 wish = getAbility(player, Wish2.class);
+        return wish != null && wish.isStarted() && !wish.isRemoved() && wish.releaseTick < 0;
+    }
 
     private boolean ownsPreparation() {
         if (bPlayer == null) return false;
