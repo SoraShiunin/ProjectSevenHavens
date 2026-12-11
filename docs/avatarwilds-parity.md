@@ -995,3 +995,8 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 
 - Maintained AvatarWilds NeoForge working files at base 464ddf68: SpiritReactions.java lines 58–89 and 116–136 SHA-256 72ac3e42f3f4d131ff61ae911350b89c278436a985731a86397d77eecabe22c7; BendingPassive.java lines 36–37 SHA-256 ddd75071ba8e7820ac55de8298411dcbfe699d58f9c1e07f45e95e51a585f227. Both react after accepted positive health damage, not raw premitigation values.
 - Existing Bukkit prevention (Skyrocket and Shadow) stays on its current mutable damage listener. WishfulThinking and SinisterAura now use a later ignore-cancelled listener and Bukkit final damage for thresholds; only their passive actions start there. Acknowledge Bukkit final damage is not a native post-damage callback. Keep configured chance, effects, and local recovery. No build, test, or deployment.
+
+### Wave 152: Corrupt and Purify held-gesture ownership
+
+- Maintained AvatarWilds NeoForge working files at base 464ddf68: SpiritWaterConversion.java lines 63, 72–102, 180–187 and 202–206, SHA-256 dc5c374ccf22c09524039dbead616403c04f943cf30dc394c0d4352b7588e674. It maintains one conversion session per owner, pins world and selected slot, rejects temporary inventories, and excludes spectator recipients before aim and release.
+- Existing PSH Corrupt and Purify now share an exclusive charge session, pin world/slot and original permanent bind, cancel when a temporary multi-bind takes over, and exclude offline/spectator recipients. Retain the current protection, range, conversion and stamina behavior. Native contact details, exact release dispatch and transformations are separate parity work; the two land variants and NPC routes are out of scope. No build, test, or deployment.

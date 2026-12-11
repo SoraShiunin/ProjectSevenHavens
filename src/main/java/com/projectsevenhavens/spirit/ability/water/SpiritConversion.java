@@ -4,8 +4,10 @@ import java.util.concurrent.ThreadLocalRandom;
 
 import org.bukkit.Color;
 import org.bukkit.DyeColor;
+import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Particle;
+import org.bukkit.World;
 import org.bukkit.attribute.Attribute;
 import org.bukkit.entity.Allay;
 import org.bukkit.entity.Animals;
@@ -26,6 +28,7 @@ import org.bukkit.potion.PotionEffectType;
 
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.ability.util.MultiAbilityManager;
 import com.projectsevenhavens.ability.util.Stamina;
 import com.projectsevenhavens.util.DamageHandler;
 
@@ -38,6 +41,8 @@ import net.md_5.bungee.api.chat.TextComponent;
 
 abstract class SpiritConversion extends WaterAbility {
     private final boolean light;
+    private World castWorld;
+    private int castSlot;
     private LivingEntity target;
     private boolean setElement;
     private double maximumHealthRatio;
@@ -51,7 +56,10 @@ abstract class SpiritConversion extends WaterAbility {
     }
 
     protected final void prepare(Player caster) {
-        if (bPlayer == null || !bPlayer.canBend(this)) return;
+        if (bPlayer == null || hasAbility(caster, Corrupt.class) || hasAbility(caster, Purify.class)
+                || MultiAbilityManager.hasMultiAbilityBound(caster) || !bPlayer.canBend(this)) return;
+        castWorld = caster.getWorld();
+        castSlot = caster.getInventory().getHeldItemSlot();
         var config = SpiritModule.getConfig();
         String path = "Abilities.Spirits.Water." + getName() + ".";
         long duration = Math.max(50, config.getLong(path + "Duration", 12000));
@@ -74,8 +82,16 @@ abstract class SpiritConversion extends WaterAbility {
         }
     }
 
+    private boolean ownsGesture() {
+        return player.isOnline() && !player.isDead() && player.getWorld() == castWorld
+                && player.getInventory().getHeldItemSlot() == castSlot
+                && !MultiAbilityManager.hasMultiAbilityBound(player)
+                && getName().equalsIgnoreCase(bPlayer.getAbilities().get(castSlot));
+    }
+
     private boolean eligible(LivingEntity living) {
-        return living != player && !(living instanceof ArmorStand) && living.isValid() && !living.isDead()
+        if (living instanceof Player recipient && (!recipient.isOnline() || recipient.getGameMode() == GameMode.SPECTATOR)) return false;
+        return living != null && living != player && !(living instanceof ArmorStand) && living.isValid() && !living.isDead()
                 && living.getWorld() == player.getWorld() && living.getLocation().distanceSquared(player.getLocation()) <= range() * range()
                 && player.hasLineOfSight(living) && !GeneralMethods.isRegionProtectedFromBuild(this, living.getLocation())
                 && (light || Methods.canTargetOpponent(player, living, this));
@@ -84,7 +100,7 @@ abstract class SpiritConversion extends WaterAbility {
     @Override
     public void progress() {
         long elapsed = System.currentTimeMillis() - getStartTime();
-        if (!bPlayer.canBendIgnoreCooldowns(this) || elapsed > duration() || !eligible(target)) {
+        if (!ownsGesture() || !bPlayer.canBendIgnoreCooldowns(this) || elapsed > duration() || !eligible(target)) {
             remove();
             return;
         }
