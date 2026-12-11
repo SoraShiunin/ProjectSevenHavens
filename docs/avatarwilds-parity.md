@@ -240,6 +240,12 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - Source: SafirosPC maintained AvatarWilds NeoForge working files at base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; src/main/java/com/avatarwilds/bending/ChiStances.java:85–101,143–155,209–235,275–289,313–320 SHA-256 5fc077da6c792c1a024112e630ee0502da81b44c3a8b222ac676200a59f8555c; BendingBuffs.java:13–46,61–65 SHA-256 c43693a554a32c01d5ecd17d452573b079ba3af6bfb21a541083714374f2b463; exact catalog row 4 SHA-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c.
 - No builds, tests, release or server changes.
 
+## Wave 40: FerroControl terrain boundary and paired door write
+
+- **FerroControl:** aim stays within the sampled loaded world bounds. Both permanent iron-door halves are verified before charging cooldown, and a partial write rolls back only while its own block data is still exposed. Iron trapdoors, targeting range, protection, Sneak and tuning are retained.
+- Source: SafirosPC maintained AvatarWilds NeoForge working files at base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; src/main/java/com/avatarwilds/bending/FerroControl.java:13–18,21–62 SHA-256 e2bf2455decb86b1480e7feb3f9b6800328e3e29375f7d41b62d6410f23db8c0; WaterSource.java:87–113 SHA-256 0af4fa67faf3b71da0f557939d1024fd2f7c3c69ac1dbe11c1703edf325dc31f; exact catalog row 123 SHA-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c.
+- No builds, tests, release or server changes.
+
 ## Pending order
 
 1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.
@@ -310,7 +316,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | Exchange | [Exchange.java](../src/main/java/com/projectsevenhavens/spirit/ability/primal/Exchange.java) | `exchange` (primal/active) | Exact catalog ID; behavior review pending |
 | Extraction | [Extraction.java](../src/main/java/com/projectsevenhavens/earthbending/metal/Extraction.java) | `extraction` (metal/active) | Exact catalog ID; behavior review pending |
 | FastSwim | [FastSwim.java](../src/main/java/com/projectsevenhavens/waterbending/passive/FastSwim.java) | `fastswim` (water/passive) | Adapted held-tick duration, release and protected destination; local propulsion conditions retained (Wave 36) |
-| FerroControl | [FerroControl.java](../src/main/java/com/projectsevenhavens/earthbending/passive/FerroControl.java) | `ferrocontrol` (metal/passive) | Exact catalog ID; behavior review pending |
+| FerroControl | [FerroControl.java](../src/main/java/com/projectsevenhavens/earthbending/passive/FerroControl.java) | `ferrocontrol` (metal/passive) | Adapted loaded aim and verified two-half iron-door update; existing trapdoor and tuning retained (Wave 40) |
 | FireBlast | [FireBlast.java](../src/main/java/com/projectsevenhavens/firebending/FireBlast.java), [FireBlastCharged.java](../src/main/java/com/projectsevenhavens/firebending/FireBlastCharged.java) | `fireblast` (fire/active) | Adapted ordinary terrain/push and charged slot/timing; explosion still local (Waves 20–21) |
 | FireBreath | [FireBreath.java](../src/main/java/com/projectsevenhavens/firebending/FireBreath.java) | `firebreath` (fire/active) | Exact catalog ID; behavior review pending |
 | FireBurst | [FireBurst.java](../src/main/java/com/projectsevenhavens/firebending/FireBurst.java) | `fireburst` (fire/active) | Exact catalog ID; behavior review pending |
