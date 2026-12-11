@@ -106,15 +106,22 @@ public final class Alleviate extends LightAbility {
         return nearest;
     }
 
+    private static boolean loaded(Location point) {
+        var world = point.getWorld();
+        return world != null && point.getBlockY() >= world.getMinHeight() && point.getBlockY() < world.getMaxHeight()
+                && world.isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4);
+    }
+
     private boolean canReach(LivingEntity target) {
         if (target == null || target instanceof ArmorStand || !target.isValid() || target.isDead()
                 || target.getWorld() != player.getWorld()) return false;
         if (target instanceof Player recipient && (!recipient.isOnline() || recipient.getGameMode() == GameMode.SPECTATOR
                 || !player.canSee(recipient))) return false;
         Location point = target.getBoundingBox().getCenter().toLocation(target.getWorld());
-        if (GeneralMethods.isRegionProtectedFromBuild(this, point)) return false;
+        if (!loaded(point) || GeneralMethods.isRegionProtectedFromBuild(this, point)) return false;
         if (target == player) return true;
         Location eye = player.getEyeLocation();
+        if (!loaded(eye)) return false;
         var offset = point.toVector().subtract(eye.toVector());
         double distance = offset.length();
         return distance <= range && (distance < .05 || eye.getWorld().rayTraceBlocks(eye, offset.normalize(),
@@ -135,12 +142,12 @@ public final class Alleviate extends LightAbility {
     }
 
     private void heal(LivingEntity recipient) {
-        if (healing <= 0 || !canReach(recipient)) return;
+        if (healing <= 0 || !ownsChannel() || !canReach(recipient)) return;
         var event = new EntityRegainHealthEvent(recipient, healing, EntityRegainHealthEvent.RegainReason.CUSTOM);
         Bukkit.getPluginManager().callEvent(event);
         var max = recipient.getAttribute(Attribute.MAX_HEALTH);
         if (!event.isCancelled() && Double.isFinite(event.getAmount()) && event.getAmount() > 0
-                && max != null && canReach(recipient)) recipient.setHealth(Math.min(max.getValue(), recipient.getHealth() + event.getAmount()));
+                && max != null && ownsChannel() && canReach(recipient)) recipient.setHealth(Math.min(max.getValue(), recipient.getHealth() + event.getAmount()));
     }
 
     private boolean ownsChannel() {

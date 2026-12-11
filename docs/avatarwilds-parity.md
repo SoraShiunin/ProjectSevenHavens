@@ -400,7 +400,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | AirSuction | [AirSuction.java](../src/main/java/com/projectsevenhavens/airbending/AirSuction.java) | `airsuction` (air/active) | Adapted prepared destination, loaded gust and permitted pull impulse; exact native target entry backend differs (Waves 11, 107) |
 | AirSweep | [AirSweep.java](../src/main/java/com/projectsevenhavens/airbending/combo/AirSweep.java) | `airsweep` (air/combo) | Adapted loaded stream motion, cover and protected contact; existing geometry and wall-impact tuning retained (Wave 48) |
 | AirSwipe | [AirSwipe.java](../src/main/java/com/projectsevenhavens/airbending/AirSwipe.java) | `airswipe` (air/active) | Adapted charge timing and release; ray effects and reservation differ (Wave 24) |
-| Alleviate | [Alleviate.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/Alleviate.java) | `alleviate` (lightspirit/active) | Exact active; original channel bind, world and eligible recipients (Wave 134) |
+| Alleviate | [Alleviate.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/Alleviate.java) | `alleviate` (lightspirit/active) | Exact active; original channel, recipient eligibility, and loaded treatment endpoints (Waves 134–135) |
 | AvatarState | [AvatarState.java](../src/main/java/com/projectsevenhavens/avatar/AvatarState.java) | `avatarstate` (avatar/active) | Adapted world-bound lifecycle; local activation and tuning retained (Wave 32) |
 | Awakening | [Awakening.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/combo/Awakening.java) | `awakening` (lightspirit/combo) | Exact catalog ID; behavior review pending |
 | Berserker | [Berserker.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/Berserker.java) | `berserker` (darkspirit/active) | Exact catalog ID; behavior review pending |
@@ -980,3 +980,8 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 
 - Maintained AvatarWilds NeoForge working files at base 464ddf68: SpiritHealing.java lines 59–63, 213–219, 261–290, 316–330 and 348–389 SHA-256 ed3fadf262245c24897dda569a50e7ee595d7831ef2bbdbf7f560f1ae391b520; BoundAbility.java line 144 SHA-256 4e8ee1d04cfd31cb9b5faa633c93a9a872248f31f8854ca59245fe916f693702; BendingStore.java lines 39–40 SHA-256 7cb7182843b34883a7650fc2688a4ecb71be618175d79740042e5c8967987eb2. Native alleviate2 is a saved-ID migration only.
 - Existing PSH Alleviate pins its original permanent bind and world throughout charge and treatment; switching hotbar slots does not end a still-held channel. Losing the original bind, changing world or target becoming a spectator ends the existing channel. Keep local healing, cleanse, protection/LOS, payer minimum and recovery. No new move, build, test, or deployment.
+
+### Wave 135: Alleviate treatment endpoints
+
+- Maintained AvatarWilds NeoForge working files at base 464ddf68: SpiritHealing.java lines 261–290, 348–378 SHA-256 ed3fadf262245c24897dda569a50e7ee595d7831ef2bbdbf7f560f1ae391b520. Recipient reach requires a loaded, permitted contact; ongoing treatment requires the live caster/target in the original world.
+- Existing PSH Alleviate checks loaded, in-height contact and ray endpoints before treating, and rechecks original channel ownership after Bukkit's regain-health callback. Existing line-of-sight, modern potion list, effect caps and health payment remain. No modeled hitbox import, build, test, or deployment.
