@@ -49,6 +49,12 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - Harvest only fully grown wheat, carrots, potatoes and beetroots, plus pumpkins and melons. Harvest honors no-drop, cancellation, changed blocks, and temporary terrain; sugar cane is no longer harvested. Empty ground no longer keeps a drag running solely because the caster is present. Existing trap override, speeds and stock tuning remain, with reference reach capped at 80 and speed above 3 skipped.
 - Source: `BoundAbility.java:122` and `EarthGrab.java:54–75, 127–151, 179–256` in the maintained AvatarWilds worktree (EarthGrab.java SHA-256 `cf103bce4911fcf1c35b1f44a8519a3c9efab64ef4d888f06f368747f6001b7d`). PSH retains its embedded-arrow-only rule; in-flight arrow and temporary-inventory handling, held-input reservation and source ownership are separate work. No builds or live testing.
 
+## Wave 7: EarthDome shared support and target eligibility
+
+- **EarthDome / EarthDomeOthers:** the rings and projected ripple share the first exposed solid surface. If that support is not bendable or protected, the ripple ends or that branch of the dome is skipped rather than borrowing earth below the obstacle. Source and clearance are checked before using their terrain; the projected path checks chunk and height before reading blocks.
+- The active ripple and pending ring cast recheck the player's current combo permissions. The ripple ignores creative, spectator, invulnerable, friendly, and region-protected targets using PSH's own combat/protection hooks. Existing two combo recipes, two ring shapes, configured size/speed, one shared recovery, and PSH's native RaiseEarth columns remain. The NeoForge lease lifetime and NPC/multipart targeting are not ported in this increment.
+- Source: maintained AvatarWilds `BendingCombos.java:45–46`, `EarthDome.java:51–59, 78–84, 96–155` (SHA-256 `87f1ae0e9a389e2f64c6e92c30d367d8f60ada9b2362be7237f9fcbcae2eca0a`), `EarthGround.java:20–32` (SHA-256 `e389d029e1141db0afea56994f149c211bbefbe43e9c32f5b9f6f5978c78374f`), `EarthColumns.java:206–221`, and `BendingTargets.java:25–45`. No build, player test, release, or server change.
+
 ## Pending order
 
 1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.

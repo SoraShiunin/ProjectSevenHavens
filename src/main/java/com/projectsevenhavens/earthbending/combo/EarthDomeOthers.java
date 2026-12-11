@@ -5,10 +5,10 @@ import com.projectsevenhavens.ability.util.ComboManager;
 import com.projectsevenhavens.ability.util.ComboUtil;
 import com.projectsevenhavens.configuration.ConfigManager;
 import com.projectsevenhavens.region.RegionProtection;
+import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Particle;
 import org.bukkit.block.Block;
-import org.bukkit.block.BlockFace;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
@@ -38,15 +38,20 @@ public class EarthDomeOthers extends EarthAbility implements ComboAbility {
 
 		this.loc = player.getLocation().clone();
 
-		if (RegionProtection.isRegionProtected(player, this.loc) ||
-			!isEarthbendable(this.loc.getBlock().getRelative(BlockFace.DOWN))) {
+		final Location source = this.loc.clone().subtract(0, 1, 0);
+		if (!source.getWorld().getWorldBorder().isInside(source) || RegionProtection.isRegionProtected(player, this.loc)
+				|| source.getBlockY() < source.getWorld().getMinHeight() || source.getBlockY() >= source.getWorld().getMaxHeight()
+				|| !source.getWorld().isChunkLoaded(source.getBlockX() >> 4, source.getBlockZ() >> 4)
+				|| source.getBlock().isLiquid() || !isEarthbendable(source.getBlock())
+				|| GeneralMethods.isRegionProtectedFromBuild(this, source)) {
 			return;
 		}
 
 		this.range = 0;
 		this.direction = this.loc.getDirection().setY(0);
 		this.maxRange = Math.clamp(getConfig().getDouble("Abilities.Earth.EarthDome.Range"), 1, 64);
-		if (direction.lengthSquared() < 1E-8 || bPlayer.isOnCooldown("EarthDome")) return;
+		if (!Double.isFinite(this.maxRange) || direction.lengthSquared() < 1E-8 || bPlayer.isOnCooldown("EarthDome")) return;
+		this.direction.normalize();
 		this.start(false);
 		if (!isStarted() || isRemoved()) return;
 		if (!com.projectsevenhavens.ability.util.Stamina.spendCombo(player, "EarthDomeOthers")) {
@@ -58,7 +63,8 @@ public class EarthDomeOthers extends EarthAbility implements ComboAbility {
 
 	@Override
 	public void progress() {
-		if (!this.player.isOnline() || this.player.isDead() || this.player.getWorld() != this.loc.getWorld()) {
+		if (!this.player.isOnline() || this.player.isDead() || this.player.getWorld() != this.loc.getWorld()
+				|| !this.bPlayer.canBendIgnoreBindsCooldowns(this)) {
 			this.remove(false);
 			return;
 		}
@@ -72,17 +78,9 @@ public class EarthDomeOthers extends EarthAbility implements ComboAbility {
 		}
 
 		this.range++;
-		this.loc.add(this.direction.normalize());
-		Block top = null;
-		for (int offset : new int[]{0, 1, 2, -1, -2, -3, -4}) {
-			Block floor = loc.getBlock().getRelative(0, offset, 0);
-			if (isEarthbendable(floor) && !GeneralMethods.isRegionProtectedFromBuild(this, floor.getLocation())
-					&& floor.getRelative(BlockFace.UP).isPassable() && !floor.getRelative(BlockFace.UP).isLiquid()) {
-				top = floor;
-				break;
-			}
-		}
-		if (top == null || GeneralMethods.isRegionProtectedFromBuild(this, top.getRelative(BlockFace.UP).getLocation())) {
+		this.loc.add(this.direction);
+		final Block top = EarthDome.terrainSupport(this, this.loc);
+		if (top == null) {
 			remove(false);
 			return;
 		}
@@ -90,16 +88,15 @@ public class EarthDomeOthers extends EarthAbility implements ComboAbility {
 		this.loc.setY(top.getY() + 1);
 
 		this.loc.getWorld().spawnParticle(Particle.CRIT, this.loc, 9, 0.4, 0, 0.4, 0.001, null, true);
-		this.loc.getWorld().spawnParticle(Particle.BLOCK, this.loc, 7, 0.2, 0.1, 0.2, 0.001, this.loc.getBlock().getRelative(BlockFace.DOWN).getBlockData(), true);
+		this.loc.getWorld().spawnParticle(Particle.BLOCK, this.loc, 7, 0.2, 0.1, 0.2, 0.001, top.getBlockData(), true);
 
 		for (final Entity entity : GeneralMethods.getEntitiesAroundPoint(this.loc, 2)) {
-			if (!(entity instanceof LivingEntity) || entity.getEntityId() == this.player.getEntityId() || GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation()) || entity instanceof Player && com.projectsevenhavens.command.Commands.invincible.contains(entity.getName())) {
-				continue;
-			}
-
+			if (!(entity instanceof LivingEntity living) || !living.isValid() || living.isDead() || living.isInvulnerable()
+					|| entity.equals(this.player) || GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation())) continue;
+			if (entity instanceof Player target && (!player.getWorld().getPVP() || target.getGameMode() == GameMode.CREATIVE
+					|| target.getGameMode() == GameMode.SPECTATOR || com.projectsevenhavens.command.Commands.invincible.contains(target.getName()))) continue;
 			final var team = player.getScoreboard().getEntryTeam(player.getName());
-			if (entity instanceof Player && !player.getWorld().getPVP()
-					|| team != null && team.hasEntry(entity instanceof Player ? entity.getName() : entity.getUniqueId().toString())) continue;
+			if (team != null && team.hasEntry(entity instanceof Player ? entity.getName() : entity.getUniqueId().toString())) continue;
 			new EarthDome(this.player, entity.getLocation().clone().subtract(0, 1, 0), true);
 			this.remove(false);
 			return;

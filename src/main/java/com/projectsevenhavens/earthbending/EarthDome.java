@@ -8,9 +8,12 @@ import java.util.Set;
 import org.bukkit.Location;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
+import org.bukkit.block.TileState;
+import org.bukkit.block.data.Waterlogged;
 import org.bukkit.entity.Player;
 
 import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.EarthAbility;
 import com.projectsevenhavens.attribute.Attribute;
 
@@ -38,7 +41,7 @@ public class EarthDome extends EarthAbility {
 			return;
 		}
 
-		this.center = center;
+		this.center = center.clone();
 		this.radius = getConfig().getDouble("Abilities.Earth.EarthDome.Radius");
 		this.height = getConfig().getInt("Abilities.Earth.EarthDome.Height");
 		this.cooldown = getConfig().getLong("Abilities.Earth.EarthDome.Cooldown");
@@ -51,20 +54,30 @@ public class EarthDome extends EarthAbility {
 		this(player, player.getLocation().clone().subtract(0, 1, 0));
 	}
 
-	private Block getAppropriateBlock(final Location sample) {
+	// Both casts use the first exposed solid surface, not the first bendable layer.
+	// In particular, a roof, bridge or protected platform must not select a lower floor beneath it.
+	public static Block terrainSupport(EarthAbility cast, Location sample) {
 		final var world = sample.getWorld();
 		final int x = sample.getBlockX(), y = sample.getBlockY(), z = sample.getBlockZ();
-		if (!world.isChunkLoaded(x >> 4, z >> 4)) return null;
-		for (int offset : new int[]{0, 1, 2, -1, -2, -3, -4}) {
+		if (world == null || !world.getWorldBorder().isInside(sample) || !world.isChunkLoaded(x >> 4, z >> 4)) return null;
+		for (int offset = 2; offset >= -4; offset--) {
 			final int floorY = y + offset;
 			if (floorY < world.getMinHeight() || floorY + 1 >= world.getMaxHeight()) continue;
 			final Block floor = world.getBlockAt(x, floorY, z);
+			if (!floor.getType().isSolid()) continue;
 			final Block above = floor.getRelative(BlockFace.UP);
-			if (floor.getType().isSolid() && above.isPassable() && !above.isLiquid()
-					&& !com.projectsevenhavens.util.TempBlock.isTempBlock(above) && isEarthbendable(floor)
-					&& !GeneralMethods.isRegionProtectedFromBuild(this, floor.getLocation())) return floor;
+			if (!above.isPassable() || wet(above)) continue;
+			if (floor.getState() instanceof TileState || wet(floor) || com.projectsevenhavens.util.TempBlock.isTempBlock(above)
+					|| !cast.isEarthbendable(floor)
+					|| GeneralMethods.isRegionProtectedFromBuild(cast, floor.getLocation())
+					|| GeneralMethods.isRegionProtectedFromBuild(cast, above.getLocation())) return null;
+			return floor;
 		}
 		return null;
+	}
+
+	private static boolean wet(Block block) {
+		return block.isLiquid() || block.getBlockData() instanceof Waterlogged waterlogged && waterlogged.isWaterlogged();
 	}
 
 	private List<Location> getCircle(final Location center, final double radius, double interval) {
@@ -80,10 +93,17 @@ public class EarthDome extends EarthAbility {
 
 	@Override
 	public void progress() {
+		final CoreAbility combo = CoreAbility.getAbility(this.projected ? "EarthDomeOthers" : "EarthDome");
+		if (!this.player.isOnline() || this.player.isDead() || this.player.getWorld() != this.center.getWorld()
+				|| combo == null || !this.bPlayer.canBendIgnoreBindsCooldowns(combo)
+				|| !this.projected && this.bPlayer.isOnCooldown("EarthDome")) {
+			this.remove();
+			return;
+		}
 		boolean forming = false;
 		for (int i = 0; i < 2; i++) {
 			for (final Location check : this.getCircle(this.center, Math.clamp(this.radius, 1, 6) + i, 10)) {
-				final Block currBlock = this.getAppropriateBlock(check);
+				final Block currBlock = terrainSupport(this, check);
 				if (currBlock == null || !checked.add(currBlock)) {
 					continue;
 				}
