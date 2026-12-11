@@ -55,6 +55,11 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - The active ripple and pending ring cast recheck the player's current combo permissions. The ripple ignores creative, spectator, invulnerable, friendly, and region-protected targets using PSH's own combat/protection hooks. Existing two combo recipes, two ring shapes, configured size/speed, one shared recovery, and PSH's native RaiseEarth columns remain. The NeoForge lease lifetime and NPC/multipart targeting are not ported in this increment.
 - Source: maintained AvatarWilds `BendingCombos.java:45–46`, `EarthDome.java:51–59, 78–84, 96–155` (SHA-256 `87f1ae0e9a389e2f64c6e92c30d367d8f60ada9b2362be7237f9fcbcae2eca0a`), `EarthGround.java:20–32` (SHA-256 `e389d029e1141db0afea56994f149c211bbefbe43e9c32f5b9f6f5978c78374f`), `EarthColumns.java:206–221`, and `BendingTargets.java:25–45`. No build, player test, release, or server change.
 
+## Wave 8: WaterSpout terrain boundaries
+
+- **WaterSpoutWave / IceWave:** gathering checks each point for loaded, in-height terrain before reading material or protection. Ring, scheduled trail and ice enclosure skip unavailable blocks, and delayed trail verifies availability again before touching the world. The initial cover and reserved source also recheck bounds. This follows the maintained WaterSpout source's loaded/allowed checks, while keeping PSH's existing 12-unit finite-source draw, stamina, wave-first input and TempBlock cleanup.
+- The full cross-ability NeoForge terrain lease/reuse system remains separate. No build, player test, release, or server change.
+
 ## Pending order
 
 1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.

@@ -173,6 +173,10 @@ public class WaterSpoutWave extends WaterAbility {
 				}
 
 				final Block blockAbove = this.sourceBlock.getRelative(BlockFace.UP);
+				if (!loaded(this.sourceBlock.getLocation()) || !loaded(blockAbove.getLocation())) {
+					this.remove();
+					return;
+				}
 				if (!ElementalAbility.isAir(blockAbove.getType()) && !this.isWaterbendable(blockAbove)) {
 					this.remove();
 					return;
@@ -188,7 +192,7 @@ public class WaterSpoutWave extends WaterAbility {
 				}
 			}
 
-			if (this.player.getLocation().distanceSquared(this.origin) > this.selectRange * this.selectRange || !isWaterbendable(this.sourceBlock)
+			if (!loaded(this.origin) || this.player.getLocation().distanceSquared(this.origin) > this.selectRange * this.selectRange || !isWaterbendable(this.sourceBlock)
                     || WaterSourceVolume.isFinite(this, sourceBlock) && !WaterSourceVolume.canDraw(this, sourceBlock, 12)) {
 				this.remove();
 				return;
@@ -209,6 +213,7 @@ public class WaterSpoutWave extends WaterAbility {
 				}
 
                 Block source = this.origin.getBlock();
+                if (!loaded(this.origin)) { remove(); return; }
                 TempBlock borrowed = TempBlock.get(source);
                 if (!isWaterbendable(source) || GeneralMethods.isRegionProtectedFromBuild(this, this.origin)
                         || borrowed != null && !Torrent.getFrozenBlocks().containsKey(borrowed) && !isBendableWaterTempBlock(borrowed)) {
@@ -350,11 +355,19 @@ public class WaterSpoutWave extends WaterAbility {
         return charging;
     }
 
+    private boolean loaded(Location point) {
+        final var world = point.getWorld();
+        final int y = point.getBlockY();
+        return world == this.castWorld && y >= world.getMinHeight() && y < world.getMaxHeight()
+                && world.isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4);
+    }
+
     private boolean advanceGathering(Location next) {
         Vector difference = next.toVector().subtract(location.toVector());
         int steps = Math.max(1, (int) Math.ceil(difference.length() / .1));
         for (int step = 0; step <= steps; step++) {
             Location point = location.clone().add(difference.clone().multiply((double) step / steps));
+            if (!loaded(point)) return false;
             Block block = point.getBlock();
             if (RegionProtection.isRegionProtected(this, point)
                     || !block.isPassable() && !block.equals(sourceBlock)) return false;
@@ -371,7 +384,9 @@ public class WaterSpoutWave extends WaterAbility {
 		for (double i = 0; i < theta; i += increment) {
 			final Vector dir = GeneralMethods.rotateXZ(this.direction, i - theta / 2).normalize().multiply(this.radius);
 			dir.setY(0);
-			final Block block = this.player.getEyeLocation().add(dir).getBlock();
+			final Location ringPoint = this.player.getEyeLocation().add(dir);
+			if (!loaded(ringPoint)) continue;
+			final Block block = ringPoint.getBlock();
 			this.location = block.getLocation();
 			if (ElementalAbility.isAir(block.getType()) && !GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())) {
 				this.createBlock(block, Material.WATER);
@@ -392,14 +407,14 @@ public class WaterSpoutWave extends WaterAbility {
 	}
 
 	public void createBlockDelay(final Block block, final Material mat, final long delay) {
-		if (pendingIceTrail.size() >= 512 || !pendingIceTrail.add(block)) return;
+		if (!loaded(block.getLocation()) || pendingIceTrail.size() >= 512 || !pendingIceTrail.add(block)) return;
 		var original = block.getBlockData();
 		final BukkitRunnable br = new BukkitRunnable() {
 			@Override
 			public void run() {
 				pendingIceTrail.remove(block);
 				tasks.remove(this);
-				if (!isRemoved() && block.getWorld().equals(player.getWorld()) && block.getBlockData().equals(original)
+				if (!isRemoved() && loaded(block.getLocation()) && block.getWorld().equals(player.getWorld()) && block.getBlockData().equals(original)
 						&& block.isPassable() && !block.isLiquid()
 						&& !TempBlock.isTempBlock(block) && !RegionProtection.isRegionProtected(WaterSpoutWave.this, block.getLocation())) {
 					Material material = block.getLocation().distance(player.getLocation()) >= 1.6 ? mat : Material.WATER;
@@ -412,7 +427,7 @@ public class WaterSpoutWave extends WaterAbility {
 	}
 
 	public void createBlock(final Block block, final Material mat) {
-		if (affectedBlocks.size() >= 128 || affectedBlocks.containsKey(block) || TempBlock.isTempBlock(block)
+		if (!loaded(block.getLocation()) || affectedBlocks.size() >= 128 || affectedBlocks.containsKey(block) || TempBlock.isTempBlock(block)
 				|| !block.isPassable() || block.getState() instanceof org.bukkit.block.TileState
 				|| RegionProtection.isRegionProtected(this, block.getLocation())) return;
 		TempBlock tb = new TempBlock(block, mat.createBlockData(), this.trailRevertTime);
@@ -473,6 +488,7 @@ public class WaterSpoutWave extends WaterAbility {
                 for (int z = -bound; z <= bound; z++) {
                     if (x * x + y * y + z * z > effectiveRadius * effectiveRadius) continue;
                     Block block = center.getRelative(x, y, z);
+                    if (!loaded(block.getLocation())) continue;
                     Material material = block.getType();
                     if (FROZEN_BLOCKS.size() >= 1024 || TempBlock.isTempBlock(block) || occupiedIce(block)
                             || (!material.isAir() && material != Material.WATER && material != Material.ICE)
