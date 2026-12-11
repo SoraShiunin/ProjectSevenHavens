@@ -244,10 +244,12 @@ public class EarthBlast extends EarthAbility {
 			var contact = world.rayTraceEntities(location, direction, reach, collisionRadius,
 					entity -> entity instanceof LivingEntity && (canHitSelf || !entity.equals(player)) && !GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation()));
 			if (contact != null && contact.getHitEntity() instanceof LivingEntity victim) {
+				final Player attacker = player;
+				final Location struckAt = victim.getLocation();
 				double before = victim.getHealth() + victim.getAbsorptionAmount();
-				com.projectsevenhavens.util.DamageHandler.damageEntity(victim, damage, this);
+				final boolean confirmed = DamageHandler.damageEntityConfirmed(victim, damage, this);
 				if (victim.getHealth() + victim.getAbsorptionAmount() < before) {
-					GeneralMethods.setVelocity(this, victim, direction.clone().multiply(pushFactor));
+					if (confirmed) applyHitImpulse(attacker, victim, struckAt, direction);
 					if (sourceType == Material.LAVA) victim.setFireTicks(Math.max(victim.getFireTicks(), getConfig().getInt("Abilities.Earth.EarthBlast.LavaBurnTicks", 40)));
 				}
 				world.spawnParticle(org.bukkit.Particle.BLOCK, contact.getHitPosition().toLocation(world), 12, .25,.25,.25, 0, appearance);
@@ -262,6 +264,33 @@ public class EarthBlast extends EarthAbility {
 		else world.spawnParticle(org.bukkit.Particle.BLOCK, location, 5,.15,.15,.15,0,appearance);
 		if (isProgressing && sourceType == Material.LAVA) world.spawnParticle(org.bukkit.Particle.FLAME, location, 3,.07,.07,.07,0);
 		if (isProgressing && travelled >= range) remove();
+	}
+
+	private void applyHitImpulse(final Player attacker, final LivingEntity victim, final Location struckAt, final Vector direction) {
+		final Vector push = direction.clone().multiply(pushFactor);
+		if (!permitsHitImpulse(attacker, victim, struckAt, push)) return;
+		GeneralMethods.trySetVelocity(this, victim, push, (affected, actual) ->
+				affected == victim && permitsHitImpulse(attacker, victim, struckAt, actual));
+	}
+
+	private boolean permitsHitImpulse(final Player attacker, final LivingEntity victim, final Location struckAt, final Vector velocity) {
+		final var world = struckAt.getWorld();
+		if (isRemoved() || location == null || attacker != player || !attacker.isOnline() || attacker.isDead()
+				|| attacker.getWorld() != world || location.getWorld() != world || !victim.isValid()
+				|| victim.isDead() || victim.getWorld() != world || victim.getLocation().distanceSquared(struckAt) > .000001
+				|| !Double.isFinite(velocity.lengthSquared())) return false;
+		// Check the projected movement after the same packet cap the velocity hook applies.
+		final Vector applied = new Vector(Math.clamp(velocity.getX(), -4, 4), Math.clamp(velocity.getY(), -4, 4),
+				Math.clamp(velocity.getZ(), -4, 4));
+		final double length = applied.length();
+		if (length < .00001) return false;
+		final int samples = Math.max(1, (int) Math.ceil(length / .2));
+		for (int i = 0; i <= samples; ++i) {
+			final Location sample = struckAt.clone().add(applied.clone().multiply(i / (double) samples));
+			if (!loadedHoverCell(sample) || !world.getWorldBorder().isInside(sample)
+					|| GeneralMethods.isRegionProtectedFromBuild(this, sample)) return false;
+		}
+		return true;
 	}
 
 	private static boolean loadedHoverCell(final Location at) {
@@ -359,19 +388,21 @@ public class EarthBlast extends EarthAbility {
 						continue;
 					}
 
-					if (entity instanceof LivingEntity && (entity.getEntityId() != this.player.getEntityId() || this.canHitSelf)) {
+					if (entity instanceof LivingEntity victim && (entity.getEntityId() != this.player.getEntityId() || this.canHitSelf)) {
 						AirAbility.breakBreathbendingHold(entity);
 
-						final Location location = this.player.getEyeLocation();
-						final Vector vector = location.getDirection();
-						GeneralMethods.setVelocity(this, entity, vector.normalize().multiply(this.pushFactor));
+						final Player attacker = this.player;
+						final Location struckAt = victim.getLocation();
+						final Vector vector = attacker.getEyeLocation().getDirection().normalize();
 						double damage = this.damage;
 
 						if (isMetal(this.sourceBlock) && this.bPlayer.canMetalbend()) {
 							damage = getMetalAugment(damage);
 						}
 
-						DamageHandler.damageEntity(entity, damage, this);
+						if (DamageHandler.damageEntityConfirmed(victim, damage, this)) {
+							applyHitImpulse(attacker, victim, struckAt, vector);
+						}
 						this.isProgressing = false;
 					}
 				}
