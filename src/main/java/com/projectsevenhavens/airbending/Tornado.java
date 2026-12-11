@@ -99,26 +99,79 @@ public class Tornado extends AirAbility {
 	}
 
 	private Location ground() {
-		int reach = Math.max(1, Math.min(64, (int) range));
-		Block block = player.getTargetBlockExact(reach);
-		if (block == null) {
-			Location aim = player.getEyeLocation();
-			block = aim.add(aim.getDirection().multiply(Math.min(24, reach))).getBlock();
-			for (int i = 0; i <= Math.min(24, maxHeight) + 4; i++) {
-				if (block.getType().isSolid() || block.isLiquid()) break;
-				if (block.getY() <= block.getWorld().getMinHeight()) return null;
-				block = block.getRelative(0, -1, 0);
-			}
+		final double reach = Math.clamp(this.range, 1, 64);
+		final Location eye = player.getEyeLocation();
+		final Vector direction = eye.getDirection();
+		final double reached = loadedRayLength(eye, direction, reach);
+		if (reached == 0) return null;
+
+		final var hit = eye.getWorld().rayTraceBlocks(eye, direction, reached,
+				org.bukkit.FluidCollisionMode.NEVER, true);
+		final Block direct = hit == null ? null : hit.getHitBlock();
+		if (direct != null && isSupport(direct)
+				&& direct.getLocation().add(.5, .5, .5).distanceSquared(player.getLocation()) <= reach * reach) {
+			return direct.getLocation().add(.5, 1, .5);
 		}
-		return block.getType().isSolid() && block.getType() != Material.BARRIER && !block.isLiquid()
-				? block.getLocation().add(.5, 1, .5) : null;
+
+		final Location fallback = eye.clone().add(direction.clone().multiply(Math.min(24, reached)));
+		final int depth = (int) Math.min(24, this.maxHeight) + 4;
+		for (int offset = 0; offset <= depth; offset++) {
+			if (!canRead(fallback)) break;
+			final Block floor = fallback.getBlock();
+			if (floor.isLiquid() || floor.getType() == Material.BARRIER) break;
+			if (isSupport(floor)) {
+				final Block airAbove = floor.getRelative(0, 1, 0);
+				if (!airAbove.getType().isSolid() && !airAbove.isLiquid()) {
+					return floor.getLocation().add(.5, 1, .5);
+				}
+			}
+			fallback.subtract(0, 1, 0);
+		}
+		return null;
+	}
+
+	private static boolean isSupport(final Block floor) {
+		return floor.getY() + 1 < floor.getWorld().getMaxHeight()
+				&& floor.getType().isSolid() && floor.getType() != Material.BARRIER && !floor.isLiquid();
+	}
+
+	private static boolean canRead(final Location at) {
+		final var world = at.getWorld();
+		return at.getBlockY() >= world.getMinHeight() && at.getBlockY() < world.getMaxHeight()
+				&& world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4);
+	}
+
+	private static double loadedRayLength(final Location from, final Vector direction, final double maximum) {
+		if (!Double.isFinite(maximum) || maximum <= 0 || !canRead(from)) return 0;
+		final var world = from.getWorld();
+		final Location to = from.clone();
+		int lastX = from.getBlockX() >> 4;
+		int lastZ = from.getBlockZ() >> 4;
+		double reached = 0;
+		while (reached < maximum) {
+			final double probe = Math.min(maximum, reached + 1);
+			to.setX(from.getX() + direction.getX() * probe);
+			to.setY(from.getY() + direction.getY() * probe);
+			to.setZ(from.getZ() + direction.getZ() * probe);
+			final int x = to.getBlockX() >> 4;
+			final int z = to.getBlockZ() >> 4;
+			if (!canRead(to) || x != lastX && z != lastZ
+					&& (!world.isChunkLoaded(lastX, z) || !world.isChunkLoaded(x, lastZ))) break;
+			lastX = x;
+			lastZ = z;
+			reached = probe;
+		}
+		return reached;
 	}
 
 	private boolean clear(Location from, Location to) {
 		Vector delta = to.toVector().subtract(from.toVector());
 		double distance = delta.length();
-		return distance < .001 || from.getWorld().rayTraceBlocks(from, delta.normalize(), distance,
-				org.bukkit.FluidCollisionMode.NEVER, true) == null;
+		if (!canRead(from) || !canRead(to) || !Double.isFinite(distance)) return false;
+		if (distance < .001) return true;
+		delta.normalize();
+		return loadedRayLength(from, delta, distance) >= distance
+				&& from.getWorld().rayTraceBlocks(from, delta, distance, org.bukkit.FluidCollisionMode.NEVER, true) == null;
 	}
 
 	private void rotateTornado() {
