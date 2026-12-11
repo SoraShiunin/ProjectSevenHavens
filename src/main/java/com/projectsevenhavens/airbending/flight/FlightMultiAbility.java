@@ -231,27 +231,16 @@ public class FlightMultiAbility extends FlightAbility implements MultiAbility {
 			Vector motion = player.getEyeLocation().getDirection();
 			if (mode == FlightMode.GLIDE) motion.setY(Math.min(-.04, motion.getY())).normalize();
 			motion.multiply(Math.max(0, Math.min(4, mode == FlightMode.GLIDE ? glideSpeed : baseSpeed + speedLevel * speedStep)));
-			if (!clearMotion(player, motion)) motion.zero();
-			for (Entity passenger : player.getPassengers()) {
-				if (!clearMotion(passenger, motion)) motion.zero();
-			}
-			GeneralMethods.setVelocity(this, player, motion);
-			particles();
-			if (mode == FlightMode.SOAR && motion.lengthSquared() > .75 * .75 && player.getTicksLived() >= nextContact) {
-				for (Entity entity : GeneralMethods.getEntitiesAroundPoint(player.getLocation().add(0, 1, 0), 1.3)) {
-					if (!(entity instanceof LivingEntity living) || entity.equals(player) || player.getPassengers().contains(entity)
-                            || !AirWallImpact.allowed(this, living) || living.hasMetadata("BendingImmunity")
-                            || AirShield.blocksAttack(this, living.getEyeLocation())
-							|| GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation()) || !player.hasLineOfSight(entity)) continue;
-					double healthBefore = living.getHealth() + living.getAbsorptionAmount();
-                    if (contactDamage <= 0) continue;
-                    DamageHandler.damageEntity(entity, contactDamage, this);
-                    if (living.isDead() || living.getHealth() + living.getAbsorptionAmount() >= healthBefore) continue;
-					Vector push = motion.clone();
-					if (push.lengthSquared() > 4) push.normalize().multiply(2);
-					GeneralMethods.setVelocity(this, entity, push);
-					nextContact = player.getTicksLived() + 10;
-					break;
+			if (!hasSteeringRoute(motion)) motion.zero();
+			final Location start = player.getLocation();
+			final FlightMode steeringMode = mode;
+			if (GeneralMethods.trySetVelocity(this, player, motion,
+					(affected, actual) -> acceptsSteering(affected, actual, start, steeringMode))) {
+				final Vector applied = player.getVelocity();
+				particles();
+				if (steeringMode == FlightMode.SOAR && applied.lengthSquared() > .75 * .75
+						&& player.getTicksLived() >= nextContact) {
+					strike(applied);
 				}
 			}
 		}
@@ -265,6 +254,45 @@ public class FlightMultiAbility extends FlightAbility implements MultiAbility {
 			return;
 		}
 	}
+
+    private boolean hasSteeringRoute(final Vector motion) {
+        final double length = motion.lengthSquared();
+        if (!Double.isFinite(length) || length > 25 || !clearMotion(player, motion)) return false;
+        for (final Entity passenger : player.getPassengers()) {
+            if (!clearMotion(passenger, motion)) return false;
+        }
+        return true;
+    }
+
+    private boolean acceptsSteering(final Entity affected, final Vector actual, final Location start,
+                                    final FlightMode steeringMode) {
+        return affected == player && !isRemoved() && mode == steeringMode && player.isOnline() && !player.isDead()
+                && !player.isInsideVehicle() && player.getWorld() == start.getWorld()
+                && player.getLocation().distanceSquared(start) < .000001 && bPlayer.canBendIgnoreBinds(this)
+                && hasSteeringRoute(actual);
+    }
+
+    private void strike(final Vector applied) {
+        final Location center = player.getLocation().add(0, 1, 0);
+        final Vector centerPoint = center.toVector();
+        for (final Entity entity : GeneralMethods.getEntitiesAroundPoint(center, 1.3)) {
+            if (!(entity instanceof LivingEntity living) || living == player || player.getPassengers().contains(entity)
+                    || living.getBoundingBox().getCenter().distanceSquared(centerPoint) > 1.3 * 1.3
+                    || !AirWallImpact.allowed(this, living) || living.hasMetadata("BendingImmunity")
+                    || AirShield.blocksAttack(this, living.getEyeLocation())
+                    || GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation())
+                    || !player.hasLineOfSight(entity)) continue;
+            final double healthBefore = living.getHealth() + living.getAbsorptionAmount();
+            if (contactDamage <= 0) continue;
+            DamageHandler.damageEntity(entity, contactDamage, this);
+            if (living.isDead() || living.getHealth() + living.getAbsorptionAmount() >= healthBefore) continue;
+            final Vector push = applied.clone();
+            if (push.lengthSquared() > 4) push.normalize().multiply(2);
+            GeneralMethods.setVelocity(this, entity, push);
+            nextContact = player.getTicksLived() + 10;
+            break;
+        }
+    }
 
 	private void particles() {
 		this.player.getWorld().spawnParticle(Particle.CLOUD, GeneralMethods.getRightSide(this.player.getLocation(), 0.55).add(this.player.getVelocity().clone()), 1, 0, 0, 0, 0, null, true);
