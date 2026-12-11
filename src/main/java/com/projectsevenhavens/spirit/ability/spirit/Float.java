@@ -2,6 +2,9 @@ package com.projectsevenhavens.spirit.ability.spirit;
 
 import org.bukkit.Particle;
 import org.bukkit.Location;
+import org.bukkit.World;
+
+import com.projectsevenhavens.ability.util.MultiAbilityManager;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.entity.Player;
 import org.bukkit.potion.PotionEffectType;
@@ -18,6 +21,8 @@ public class Float extends SpiritAbility {
 	private static String path = "Abilities.Spirits.Neutral.Float.";
 	FileConfiguration config = SpiritModule.getConfig();
 	
+    private final int castSlot;
+    private final World castWorld;
 	private long cooldown;
 	private int floatPower;
 	private int durationTicks;
@@ -28,8 +33,10 @@ public class Float extends SpiritAbility {
 
 	public Float(Player player) {
 		super(player);
+        castSlot = bPlayer == null ? 0 : bPlayer.getCurrentSlot() + 1;
+        castWorld = player == null ? null : player.getWorld();
 		
-		if (!bPlayer.canBend(this) || hasAbility(player, Float.class)) {
+		if (bPlayer == null || !bPlayer.canBend(this) || hasAbility(player, Float.class)) {
 			return;
 		}
 		
@@ -42,9 +49,16 @@ public class Float extends SpiritAbility {
 	}
 
 
+    private boolean ownsCast() {
+        if (bPlayer == null || castWorld == null || castWorld != player.getWorld()) return false;
+        var saved = MultiAbilityManager.playerAbilities.get(player);
+        var binds = saved != null ? saved : bPlayer.getAbilities();
+        return getName().equalsIgnoreCase(binds.get(castSlot));
+    }
+
 	@Override
 	public void progress() {
-		if (!player.isOnline() || player.isDead() || elapsedTicks >= durationTicks || !bPlayer.canBendIgnoreBindsCooldowns(this)) {
+		if (!ownsCast() || !player.isOnline() || player.isDead() || elapsedTicks >= durationTicks || !bPlayer.canBendIgnoreBindsCooldowns(this)) {
 			remove();
 			return;
 		}
