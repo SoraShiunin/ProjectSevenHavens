@@ -6,6 +6,7 @@ import java.util.UUID;
 
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.ability.util.MultiAbilityManager;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.spirit.SpiritElement;
 import com.projectsevenhavens.spirit.SpiritModule;
@@ -18,6 +19,7 @@ import org.bukkit.FluidCollisionMode;
 import org.bukkit.Location;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
+import org.bukkit.World;
 import org.bukkit.entity.ArmorStand;
 import org.bukkit.entity.Enemy;
 import org.bukkit.entity.Entity;
@@ -39,6 +41,8 @@ public final class Shelter extends LightAbility {
     public enum ShelterType { CLICK, SHIFT }
 
     private final Map<UUID,Long> lifted = new HashMap<>(), struck = new HashMap<>();
+    private final World castWorld;
+    private final int castSlot;
     private boolean self, committed, knockedOut, blockArrows, removeIfFar, removeOnDamage;
     private UUID recipient;
     private Location center;
@@ -58,6 +62,8 @@ public final class Shelter extends LightAbility {
 
     public Shelter(Player player, ShelterType type) {
         super(player);
+        castWorld = player == null ? null : player.getWorld();
+        castSlot = bPlayer == null ? 0 : bPlayer.getCurrentSlot() + 1;
         self = type == ShelterType.SHIFT;
         if (bPlayer == null || !bPlayer.canBend(this) || bPlayer.isOnCooldown(recovery())
                 || hasAbility(player, Shelter.class)) return;
@@ -81,6 +87,10 @@ public final class Shelter extends LightAbility {
         recipient = selected.getUniqueId();
         start();
         if (!isStarted() || isRemoved()) return;
+        if (!ownsCast() || !bPlayer.canBendIgnoreBindsCooldowns(this) || !locate(selected)) {
+            remove();
+            return;
+        }
         committed = true;
         retargetAt = retargetDelay;
         player.getWorld().playSound(player.getLocation(), Sound.BLOCK_PORTAL_TRAVEL, .1f, 2f);
@@ -92,8 +102,17 @@ public final class Shelter extends LightAbility {
 
     private String recovery() { return self ? "ShelterSelf" : "ShelterOthers"; }
 
+    private boolean ownsCast() {
+        if (bPlayer == null || castWorld == null || player.getWorld() != castWorld) return false;
+        // A temporary multi-ability overlay is not a change to the remembered underlying hotbar bind.
+        final Map<Integer, String> saved = MultiAbilityManager.playerAbilities.get(player);
+        final Map<Integer, String> binds = saved != null ? saved : bPlayer.getAbilities();
+        return getName().equalsIgnoreCase(binds.get(castSlot));
+    }
+
     private boolean allowed(Location at) {
-        return at.getWorld() == player.getWorld() && !GeneralMethods.isRegionProtectedFromBuild(this, at);
+        return at.getWorld() == castWorld && player.getWorld() == castWorld
+                && !GeneralMethods.isRegionProtectedFromBuild(this, at);
     }
 
     private static boolean npc(Entity entity) { return entity.hasMetadata("NPC") || entity.hasMetadata("citizens_npc"); }
@@ -147,7 +166,7 @@ public final class Shelter extends LightAbility {
 
     private void retarget() {
         if (self || !committed || knockedOut || getRunningTicks() < retargetAt || retargets >= 16
-                || !bPlayer.canBendIgnoreBindsCooldowns(this)) return;
+                || !ownsCast() || !bPlayer.canBendIgnoreBindsCooldowns(this)) return;
         var target = aim();
         if (target == null || target.getUniqueId().equals(recipient) || !locate(target)) return;
         recipient = target.getUniqueId();
@@ -159,7 +178,7 @@ public final class Shelter extends LightAbility {
         long age = getRunningTicks();
         Entity target = recipient == null ? null : Bukkit.getEntity(recipient);
         if (!committed || knockedOut || !player.isOnline() || player.isDead() || self && !player.isSneaking()
-                || age >= Math.clamp(duration, 50, 60_000) / 50 || !bPlayer.canBendIgnoreBindsCooldowns(this)
+                || age >= Math.clamp(duration, 50, 60_000) / 50 || !ownsCast() || !bPlayer.canBendIgnoreBindsCooldowns(this)
                 || !(target instanceof LivingEntity living) || !locate(living)) {
             remove();
             return;
