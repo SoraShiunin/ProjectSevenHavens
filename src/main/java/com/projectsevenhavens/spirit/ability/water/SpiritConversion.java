@@ -74,7 +74,7 @@ abstract class SpiritConversion extends WaterAbility {
         damage = config.getDouble(path + "Damage", 4);
         playerDamage = config.getDouble(path + "PlayerDamage", 7);
         Location eye = caster.getEyeLocation();
-        if (!loaded(eye)) return;
+        if (!loaded(eye) || !canCastHere()) return;
         var hit = caster.getWorld().rayTraceEntities(eye, eye.getDirection(), range(), .35,
                 entity -> entity instanceof LivingEntity living && eligible(living));
         if (hit != null && hit.getHitEntity() instanceof LivingEntity living) {
@@ -87,7 +87,17 @@ abstract class SpiritConversion extends WaterAbility {
         return player.isOnline() && !player.isDead() && player.getWorld() == castWorld
                 && player.getInventory().getHeldItemSlot() == castSlot
                 && !MultiAbilityManager.hasMultiAbilityBound(player)
-                && getName().equalsIgnoreCase(bPlayer.getAbilities().get(castSlot));
+                && getName().equalsIgnoreCase(bPlayer.getAbilities().get(castSlot)) && canCastHere();
+    }
+
+    private boolean canCastHere() {
+        Location origin = player.getLocation();
+        return loaded(origin) && !GeneralMethods.isRegionProtectedFromBuild(this, origin);
+    }
+
+    private boolean hostile(LivingEntity living) {
+        return (!(living instanceof Player recipient) || recipient.getGameMode() != GameMode.CREATIVE)
+                && Methods.canTargetOpponent(player, living, this);
     }
 
     private static boolean loaded(Location point) {
@@ -106,7 +116,7 @@ abstract class SpiritConversion extends WaterAbility {
         return loaded(eye) && loaded(feet) && loaded(contact)
                 && feet.distanceSquared(player.getLocation()) <= range() * range()
                 && player.hasLineOfSight(living) && !GeneralMethods.isRegionProtectedFromBuild(this, feet)
-                && (light || Methods.canTargetOpponent(player, living, this));
+                && (light || hostile(living));
     }
 
     @Override
@@ -160,7 +170,7 @@ abstract class SpiritConversion extends WaterAbility {
     }
 
     private boolean canTransformTarget() {
-        if (!ownsGesture() || !eligible(target) || !Methods.canTargetOpponent(player, target, this)) return false;
+        if (!ownsGesture() || !eligible(target) || !hostile(target)) return false;
         var health = target.getAttribute(Attribute.MAX_HEALTH);
         return health != null && target.getHealth() <= health.getValue() * maximumHealthRatio;
     }
