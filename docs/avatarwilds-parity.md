@@ -1049,3 +1049,8 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 
 - Maintained AvatarWilds NeoForge working files at base `464ddf68`: `SpiritTethers.java` lines 306–322, SHA-256 `987c63d492b555c52efc98955347fc6f22a359b405736fb38f58f1414359d41e`. Area reinput cancels after the existing guard. A single-target chain permits 64 changes, then the next eligible tap disconnects before target selection; a same-target tap does not spend a retarget before the cap.
 - Existing PSH single-target tethers now carry the count across same-world replacement instances; fresh casts start at zero. Keep the existing area and no-target cancellation, repeat guard, permissions, configured cooldown gate and PSH cancellation cooldown. Activation/sustain, target rules and leases are unchanged. No build, test, or deployment.
+
+### Wave 163: Existing Primal tether recipient selection
+
+- Maintained AvatarWilds NeoForge working files at base `464ddf68`: `SpiritTethers.java` lines 245–260 and 348–351, SHA-256 `987c63d492b555c52efc98955347fc6f22a359b405736fb38f58f1414359d41e`. Primal casts select up to eight visible recipients, ordered by contact-center distance from the caster’s eye. Area links do not recheck line of sight during charge.
+- Existing PSH PrimalLightTether and PrimalDarkTether now use the same acquisition limit and nearest-first ordering with Bukkit body centers and line of sight. Preserve configured search radius, existing protected/hidden-target checks, charge and active-link rules, other tethers, and effect defaults. This does not port modeled hitboxes. No build, test, or deployment.

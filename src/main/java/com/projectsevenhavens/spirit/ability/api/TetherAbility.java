@@ -16,6 +16,7 @@ import com.projectsevenhavens.spirit.SpiritModule;
 /** Darkermoon's Spirit add-on tether family, integrated with native ProjectSevenHavens safety and configuration. */
 public abstract class TetherAbility extends SpiritAbility {
     private record LinkKey(UUID owner, String ability) { }
+    private static final int MAX_AREA_RECIPIENTS = 8;
     private static final int MAX_RETARGETS = 64;
     private static final Map<LinkKey, TetherAbility> ACTIVE = new HashMap<>();
     private static final class Link {
@@ -60,8 +61,14 @@ public abstract class TetherAbility extends SpiritAbility {
         if (isAreaTether()) {
             double radius = SpiritModule.getConfig().getDouble(path + "SelectionRange", 12);
             radius = Double.isFinite(radius) ? Math.max(1, Math.min(range, radius)) : 12;
-            for (Entity entity : GeneralMethods.getEntitiesAroundPoint(player.getLocation(), radius))
-                if (entity instanceof LivingEntity living && eligible(living)) links.add(new Link(living));
+            var eyePosition = player.getEyeLocation().toVector();
+            GeneralMethods.getEntitiesAroundPoint(player.getLocation(), radius).stream()
+                    .filter(LivingEntity.class::isInstance)
+                    .map(LivingEntity.class::cast)
+                    .filter(living -> eligible(living) && player.hasLineOfSight(living))
+                    .sorted(Comparator.comparingDouble(living -> living.getBoundingBox().getCenter().distanceSquared(eyePosition)))
+                    .limit(MAX_AREA_RECIPIENTS)
+                    .forEach(living -> links.add(new Link(living)));
         } else {
             var eye = player.getEyeLocation();
             var block = player.getWorld().rayTraceBlocks(eye, eye.getDirection(), range, FluidCollisionMode.NEVER, true);
