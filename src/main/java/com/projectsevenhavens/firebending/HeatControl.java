@@ -59,6 +59,8 @@ public class HeatControl extends FireAbility {
 	private long extinguishCooldown;
 	@Attribute("Extinguish" + Attribute.RADIUS) @DayNightFactor
 	private double extinguishRadius;
+	private static final List<BlockFace> SPONGE_NEIGHBORS = List.of(
+			BlockFace.UP, BlockFace.DOWN, BlockFace.NORTH, BlockFace.SOUTH, BlockFace.EAST, BlockFace.WEST);
 
 	// HeatControl Melt variables.
 	@Attribute("Melt" + Attribute.RANGE) @DayNightFactor
@@ -191,31 +193,7 @@ public class HeatControl extends FireAbility {
 				return;
 			}
 
-			if (player.getFireTicks() > 0) {
-				if (!commit()) { remove(); return; }
-				player.setFireTicks(0);
-			}
-			int changed = 0;
-            for (final Block block : GeneralMethods.getBlocksAroundPoint(this.player.getLocation(), this.extinguishRadius)) {
-                if (changed >= 128) break;
-				final Material material = block.getType();
-				if (isFire(material) && !GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())) {
-
-					if (!commit()) { remove(); return; }
-					if (TempBlock.isTempBlock(block)) TempBlock.get(block).revertBlock();
-					else block.setType(Material.AIR);
-					changed++;
-					block.getWorld().playEffect(block.getLocation(), Effect.EXTINGUISH, 0);
-				} else if (block.getType() == Material.WET_SPONGE) {
-					if (!isWater(block.getRelative(BlockFace.UP)) && !isWater(block.getRelative(BlockFace.DOWN)) && !isWater(block.getRelative(BlockFace.NORTH)) && !isWater(block.getRelative(BlockFace.SOUTH)) && !isWater(block.getRelative(BlockFace.EAST)) && !isWater(block.getRelative(BlockFace.WEST))) {
-						if (!GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation()) && !TempBlock.isTempBlock(block)) {
-                            if (!commit()) { remove(); return; }
-                            dryWetBlocks(block, this, ThreadLocalRandom.current().nextInt(5) == 0);
-                            changed++;
-                        }
-					}
-				}
-			}
+			this.extinguishNearby();
 
 		} else if (this.heatControlType == HeatControlType.SOLIDIFY) {
 
@@ -240,6 +218,66 @@ public class HeatControl extends FireAbility {
 			this.solidify(area);
 		}
 
+	}
+
+	private void extinguishNearby() {
+		if (player.getFireTicks() > 0) {
+			if (!commit()) { remove(); return; }
+			player.setFireTicks(0);
+		}
+		if (!Double.isFinite(this.extinguishRadius)) return;
+		final Location center = this.player.getLocation();
+		final World world = center.getWorld();
+		final double radius = this.extinguishRadius;
+		final double rangeSquared = radius * radius;
+		final Location min = center.clone().subtract(radius, radius, radius);
+		final Location max = center.clone().add(radius, radius, radius);
+		final int minY = Math.max(world.getMinHeight(), min.getBlockY());
+		final int maxY = Math.min(world.getMaxHeight() - 1, max.getBlockY());
+		int changed = 0;
+		for (int x = min.getBlockX(); x <= max.getBlockX(); ++x) {
+			for (int y = minY; y <= maxY; ++y) {
+				for (int z = min.getBlockZ(); z <= max.getBlockZ(); ++z) {
+					final double dx = x - center.getX();
+					final double dy = y - center.getY();
+					final double dz = z - center.getZ();
+					if (dx * dx + dy * dy + dz * dz > rangeSquared || !world.isChunkLoaded(x >> 4, z >> 4)) continue;
+					final Block block = world.getBlockAt(x, y, z);
+					final Material material = block.getType();
+					final boolean fire = isFire(material);
+					if ((!fire && material != Material.WET_SPONGE)
+							|| GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())) continue;
+					final TempBlock temporary = TempBlock.get(block);
+					if (fire) {
+						// Only retire the exposed fire lease, not an unrelated layer at this coordinate.
+						if (temporary != null && (temporary.isReverted()
+								|| !temporary.getBlockData().equals(block.getBlockData()))) continue;
+						if (!commit()) { remove(); return; }
+						if (temporary != null) temporary.revertBlock();
+						else block.setType(Material.AIR);
+						world.playEffect(block.getLocation(), Effect.EXTINGUISH, 0);
+					} else {
+						if (temporary != null || !canDrySponge(block)) continue;
+						if (!commit()) { remove(); return; }
+						dryWetBlocks(block, this, ThreadLocalRandom.current().nextInt(5) == 0);
+					}
+					if (++changed >= 128) return;
+				}
+			}
+		}
+	}
+
+	private static boolean canDrySponge(final Block block) {
+		final World world = block.getWorld();
+		for (final BlockFace face : SPONGE_NEIGHBORS) {
+			final int y = block.getY() + face.getModY();
+			if (y < world.getMinHeight() || y >= world.getMaxHeight()) continue;
+			final int x = block.getX() + face.getModX();
+			final int z = block.getZ() + face.getModZ();
+			// Don't load neighboring chunks to decide whether this sponge touches water.
+			if (!world.isChunkLoaded(x >> 4, z >> 4) || isWater(world.getBlockAt(x, y, z))) return false;
+		}
+		return true;
 	}
 
 	@Override

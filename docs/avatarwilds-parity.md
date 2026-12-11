@@ -168,6 +168,12 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - Source: maintained AvatarWilds `HeatControl.java:37–43,68–71,82–94,122–128,228–253` (SHA-256 `114c812ac66f982f5a3ce10da2616503c229aa5fda9e32bcd4d46b5045b0e712`); `BendingInventory.java:22–38,44–63` (SHA-256 `76b2e81ca61d5436852d3490ef399b8f4519e7b210267efe58a8bb406bef6c37`); `ability_catalog.json:158 (cook interval is game ticks)` (SHA-256 `a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c`).
 - Existing held cooking only. Uses PSH stamina, selected bind/protection, owner timing and recipe/blue torch, stable storage snapshots and no writes to equipped/offhand slots. Bukkit-visible ItemMeta is the conservative analogue of components-patch protection; no shared native inventory policy/rollback importer. Does not alter thaw/solidify/extinguish. No builds/tests/live/source-host writes/new abilities.
 
+## Wave 28: HeatControl extinguishing terrain ownership
+
+- **HeatControl (held extinguishing):** only checks loaded, editable cells; a temporary block must match the exposed fire exactly before the ability can remove it. Drying a wet sponge stops if any adjacent cell cannot be inspected safely.
+- Source: maintained AvatarWilds `HeatControl.java:130–142,170–191 (loaded/extent/protection/fire/sponge rules)` (SHA-256 `114c812ac66f982f5a3ce10da2616503c229aa5fda9e32bcd4d46b5045b0e712`); `TemporaryTerrain.java:87–92,162–176 (managed exposed state and exact lease identity)` (SHA-256 `0f8f1f86c55f03a0da91ed6ff9a7bc0fba67d177676cef2ab8173ae0b3a9283f`).
+- Existing held EXTINGUISH terrain branch only. Keeps existing actor fire clear, radius and processing order, 128-change budget, no additional stamina/cooldown and PSH region hooks. Exact exposed TempBlock data required before retirement; if bordering unobserved/unloaded water, keep sponge wet rather than load or dry. Aimed thaw, solidify, cooking, and a shared terrain manager untouched. No builds/tests/live/source-host writes/new abilities.
+
 ## Pending order
 
 1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.
@@ -256,7 +262,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | FrostBreath | [FrostBreath.java](../src/main/java/com/projectsevenhavens/waterbending/ice/FrostBreath.java) | `frostbreath` (ice/active) | Exact catalog ID; behavior review pending |
 | GracefulDescent | [GracefulDescent.java](../src/main/java/com/projectsevenhavens/airbending/passive/GracefulDescent.java) | `gracefuldescent` (air/passive) | Matched event cancellation and exhaustion gate |
 | HealingWaters | [HealingWaters.java](../src/main/java/com/projectsevenhavens/waterbending/healing/HealingWaters.java) | `healingwaters` (healing/active) | Exact catalog ID; behavior review pending |
-| HeatControl | [HeatControl.java](../src/main/java/com/projectsevenhavens/firebending/HeatControl.java) | `heatcontrol` (fire/active) | Adapted held cooking clocks and inventory safety; terrain modes pending (Wave 27) |
+| HeatControl | [HeatControl.java](../src/main/java/com/projectsevenhavens/firebending/HeatControl.java) | `heatcontrol` (fire/active) | Adapted cooking and held extinguishing; aimed thaw and solidify pending (Waves 27–28) |
 | HighJump | [HighJump.java](../src/main/java/com/projectsevenhavens/chiblocking/HighJump.java) | `highjump` (chi/active) | Exact catalog ID; behavior review pending |
 | HuntStance | [HuntStance.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/HuntStance.java) | `huntstance` (darkspirit/active) | Exact catalog ID; behavior review pending |
 | HydroSink | [HydroSink.java](../src/main/java/com/projectsevenhavens/waterbending/passive/HydroSink.java) | `hydrosink` (water/passive) | Matched common landing rules; ownership edges pending |
