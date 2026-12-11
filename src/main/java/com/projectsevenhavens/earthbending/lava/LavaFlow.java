@@ -387,7 +387,7 @@ public class LavaFlow extends LavaAbility {
 	 *
 	 * @param block the block that will be turned to lava
 	 */
-	private static long ticks(long milliseconds) {
+	private static long ticks(double milliseconds) {
 		return Math.max(0, (long) Math.ceil(milliseconds / 50.0));
 	}
 
