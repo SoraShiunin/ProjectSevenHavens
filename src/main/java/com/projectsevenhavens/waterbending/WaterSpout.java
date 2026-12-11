@@ -12,6 +12,7 @@ import com.projectsevenhavens.attribute.markers.DayNightFactor;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Particle;
+import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Player;
 import org.bukkit.potion.PotionEffectType;
@@ -19,6 +20,7 @@ import org.bukkit.potion.PotionEffectType;
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.ElementalAbility;
 import com.projectsevenhavens.ability.WaterAbility;
+import com.projectsevenhavens.ability.util.CastTiming;
 import com.projectsevenhavens.ability.util.Collision;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.util.TempBlock;
@@ -41,7 +43,8 @@ public class WaterSpout extends WaterAbility {
 	private long cooldown;
 	@Attribute(Attribute.DURATION) @DayNightFactor
 	private long duration;
-	private long startTime;
+	private World castWorld;
+	private int preparedSlot;
 	private double rotation;
 	@Attribute(Attribute.HEIGHT) @DayNightFactor(factor = 1.3F)
 	private double height;
@@ -73,7 +76,6 @@ public class WaterSpout extends WaterAbility {
 		this.height = Math.clamp(getConfig().getDouble("Abilities.Water.WaterSpout.Height"), 1, 24);
 		this.interval = getConfig().getLong("Abilities.Water.WaterSpout.Interval");
 		this.duration = getConfig().getLong("Abilities.Water.WaterSpout.Duration");
-		this.startTime = System.currentTimeMillis();
 
 		this.canSpoutHop = getConfig().getBoolean("Abilities.Water.WaterSpout.SpoutHop.Enabled");
 		this.spoutHopPower = getConfig().getDouble("Abilities.Water.WaterSpout.SpoutHop.Power");
@@ -88,6 +90,8 @@ public class WaterSpout extends WaterAbility {
         if (!hasSupportBelow(player.getLocation().getBlock())) return;
 
         if (spoutableWaterHeight(player.getLocation()) == -1) return;
+        this.castWorld = player.getWorld();
+        this.preparedSlot = player.getInventory().getHeldItemSlot() + 1;
 		this.flightHandler.createInstance(player, this.getName());
 		player.setAllowFlight(true);
 		this.start();
@@ -154,10 +158,12 @@ public class WaterSpout extends WaterAbility {
 
 	@Override
 	public void progress() {
-		if (this.player.isDead() || !this.player.isOnline() || !this.bPlayer.canBendIgnoreBindsCooldowns(this)) {
+		if (this.player.isDead() || !this.player.isOnline() || this.player.getWorld() != castWorld
+				|| !getName().equalsIgnoreCase(bPlayer.getAbilities().get(preparedSlot))
+				|| !this.bPlayer.canBendIgnoreBindsCooldowns(this)) {
 			this.remove();
 			return;
-		} else if (this.duration != 0 && System.currentTimeMillis() > this.startTime + this.duration) {
+		} else if (this.duration > 0 && getRunningTicks() >= CastTiming.ticksFromMillis(this.duration)) {
 			this.bPlayer.addCooldown(this);
 			this.remove();
 			return;

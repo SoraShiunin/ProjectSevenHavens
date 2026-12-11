@@ -10,6 +10,7 @@ import com.projectsevenhavens.attribute.markers.DayNightFactor;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Sound;
+import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.entity.Entity;
@@ -58,6 +59,9 @@ public class WaterSpoutWave extends WaterAbility {
 	private boolean revertIceSphere;
 	private int progressCounter;
 	private long time;
+	private long chargeTick;
+	private int preparedSlot;
+	private World castWorld;
 	@Attribute(Attribute.COOLDOWN) @DayNightFactor(invert = true)
 	private long cooldown;
 	private long revertSphereTime;
@@ -116,12 +120,14 @@ public class WaterSpoutWave extends WaterAbility {
 		this.affectedEntities = new ArrayList<>();
 		this.tasks = new ArrayList<>();
 
-		if (!this.bPlayer.canBend(this) || bPlayer.isOnCooldown("WaterSpoutWave")) {
+		if (this.bPlayer == null || !this.bPlayer.canBend(this) || bPlayer.isOnCooldown("WaterSpoutWave")) {
 			return;
 		}
 
 		this.time = System.currentTimeMillis();
 		this.type = type;
+		this.castWorld = player.getWorld();
+		this.preparedSlot = player.getInventory().getHeldItemSlot() + 1;
 
 		if (type == AbilityType.CLICK && CoreAbility.getAbility(player, WaterSpoutWave.class) != null) {
 			final WaterSpoutWave wave = CoreAbility.getAbility(player, WaterSpoutWave.class);
@@ -142,7 +148,11 @@ public class WaterSpoutWave extends WaterAbility {
 	@Override
 	public void progress() {
 		this.progressCounter++;
-		if (origin != null && !origin.getWorld().equals(player.getWorld()) || !this.bPlayer.canBendIgnoreBindsCooldowns(this)) {
+		if (!player.isOnline() || player.isDead() || player.getWorld() != castWorld
+                || !player.hasPermission("bending.ability.WaterSpout.Wave")
+                || !getName().equalsIgnoreCase(bPlayer.getAbilities().get(preparedSlot))
+                || !this.bPlayer.canBendIgnoreBindsCooldowns(this)
+                || !charging && type == AbilityType.CLICK && getRunningTicks() > 200) {
 			this.remove();
 			return;
 		}
@@ -150,16 +160,6 @@ public class WaterSpoutWave extends WaterAbility {
 		if (CoreAbility.hasAbility(this.player, WaterSpout.class)) {
 			final WaterSpout waterSpout = CoreAbility.getAbility(this.player, WaterSpout.class);
 			waterSpout.remove();
-		}
-
-		if (this.type != AbilityType.RELEASE) {
-			if (!this.player.hasPermission("bending.ability.WaterSpout.Wave")) {
-				this.remove();
-				return;
-			} else if (!this.bPlayer.getBoundAbilityName().equals(this.getName())) {
-				this.remove();
-				return;
-			}
 		}
 
 		if (this.type == AbilityType.CLICK) {
@@ -224,6 +224,7 @@ public class WaterSpoutWave extends WaterAbility {
                     return;
                 }
                 this.charging = true;
+                this.chargeTick = getRunningTicks();
                 this.time = System.currentTimeMillis();
                 this.animation = AnimateState.RISE;
                 this.location = this.origin.clone().add(.5, .5, .5);
@@ -233,7 +234,7 @@ public class WaterSpoutWave extends WaterAbility {
 
 			this.removeOldType(this.player, AbilityType.CLICK);
 			if (!this.player.isSneaking()) {
-				if (System.currentTimeMillis() - this.time > this.chargeTime) {
+				if (getRunningTicks() - chargeTick > Math.max(0, Math.round(this.chargeTime / 50.0))) {
 					this.setType(AbilityType.RELEASE);
 					this.setAnimation(AnimateState.SHRINK);
 				} else {

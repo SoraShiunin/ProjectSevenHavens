@@ -20,9 +20,15 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - **Shared support:** `CastTiming` is an internal, stateless translation of game-tick durations and prepared-charge decisions. It registers no ability.
 - This is a source increment; no build, player test, release, or live-server change.
 
+## Wave 2: WaterSpout ownership
+
+- Both existing paths keep the original WaterSpout bind as the owner of the cast. Looking at another hotbar slot no longer cancels preparation by itself; replacing the owning bind, leaving the world, or losing permission closes it. Uncommitted wave source selections time out after the reference’s 200-tick window.
+- Wave charge and the optional PSH column lifetime use game ticks; ride slowdown, two-height collision checks, and terrain and stamina APIs remain. Preserve PSH’s wave-first click priority. Gesture reservation against unrelated binds and the full NeoForge terrain lease model remain separate review items.
+- No new motion, combo, build, release, or server change.
+
 ## Pending order
 
-1. WaterSpout column/wave and shared flight or terrain behavior; preserve wave-first precedence.
+1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.
 2. Global and elemental passive gating; compare the on/off UX, prepared input lifetime, resource commit timing and cleanup.
 3. Proceed through Air, Fire, Earth, Water, Chi, Avatar and Spirits in bounded increments. Maintain per-ability rows; distinguish matched, adapted, platform-dependent, PSH-only and pending.
 4. Only close after every in-scope registration or technical helper has an explicit disposition, with material differences and owner playtest instructions recorded.
@@ -205,7 +211,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | WaterArmsWhip | [WaterArmsWhip.java](../src/main/java/com/projectsevenhavens/waterbending/multiabilities/WaterArmsWhip.java) | `waterarms` (candidate) | Parent appears in catalog; mapping needs source review |
 | WaterBubble | [WaterBubble.java](../src/main/java/com/projectsevenhavens/waterbending/WaterBubble.java) | `waterbubble` (water/active) | Exact catalog ID; behavior review pending |
 | WaterManipulation | [WaterManipulation.java](../src/main/java/com/projectsevenhavens/waterbending/WaterManipulation.java) | `watermanipulation` (water/active) | Exact catalog ID; behavior review pending |
-| WaterSpout | [WaterSpout.java](../src/main/java/com/projectsevenhavens/waterbending/WaterSpout.java), [WaterSpoutWave.java](../src/main/java/com/projectsevenhavens/waterbending/WaterSpoutWave.java) | `waterspout` (water/active) | Exact catalog ID; behavior review pending |
+| WaterSpout | [WaterSpout.java](../src/main/java/com/projectsevenhavens/waterbending/WaterSpout.java), [WaterSpoutWave.java](../src/main/java/com/projectsevenhavens/waterbending/WaterSpoutWave.java) | `waterspout` (water/active) | Initial behavior patch; further parity review |
 | Wish | [Wish.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/Wish.java) | `wish` (lightspirit/active) | Exact catalog ID; behavior review pending |
 | Wish2 | [Wish2.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/Wish2.java) | `wish2` (lightspirit/active) | Exact catalog ID; behavior review pending |
 | WishfulThinking | [WishfulThinking.java](../src/main/java/com/projectsevenhavens/spirit/ability/lightspirit/passive/WishfulThinking.java) | `wishfulthinking` (lightspirit/passive) | Exact catalog ID; behavior review pending |
