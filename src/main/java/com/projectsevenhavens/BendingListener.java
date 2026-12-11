@@ -1200,6 +1200,7 @@ public class BendingListener implements Listener {
 
 	@EventHandler
 	public void onPlayerChangeWorld(final PlayerChangedWorldEvent event) {
+		TetherAbility.casterChangedWorld(event.getPlayer(), event.getFrom());
 		AirScooter.check(event.getPlayer());
 		AirSwipe.releaseCharge(event.getPlayer());
 		Suffocate.worldChanged(event.getPlayer());

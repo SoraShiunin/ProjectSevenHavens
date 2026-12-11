@@ -117,6 +117,10 @@ public abstract class TetherAbility extends SpiritAbility {
         removeOwnedIf(owner, tether -> !tether.charged && tether.preparationSlot != selectedSlot);
     }
 
+    public static void casterChangedWorld(Player owner, World departedWorld) {
+        removeOwnedIf(owner, tether -> tether.castWorld == departedWorld);
+    }
+
     public static void originalBindingChanged(Player owner, int editedSlot, String replacement) {
         removeOwnedIf(owner, tether -> tether.preparationSlot + 1 == editedSlot
                 && !tether.getName().equalsIgnoreCase(replacement));

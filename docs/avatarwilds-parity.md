@@ -1069,3 +1069,8 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 
 - Maintained AvatarWilds NeoForge working files at base `464ddf68`: `SpiritTethers.java` lines 296–304 and 381–415, SHA-256 `987c63d492b555c52efc98955347fc6f22a359b405736fb38f58f1414359d41e`. Each windup trail and hoop point is clipped to a loaded location where the cast is permitted.
 - Existing PSH tether windup particles now stay in the original world and skip unloaded, out-of-height or locally protected points. Keep the existing particles, timing, recipient rules, active links and visuals; this does not add native particle networking or modeled hitboxes. No build, test, or deployment.
+
+### Wave 167: Existing Spirit tether departure cleanup
+
+- Maintained AvatarWilds NeoForge working files at base `464ddf68`: `SpiritTethers.java` lines 641–645 and 664–669, SHA-256 `987c63d492b555c52efc98955347fc6f22a359b405736fb38f58f1414359d41e`. Owner dimension changes immediately stop their pending and formed tethers.
+- Existing PSH tethers pinned to the caster’s departed world now close on the committed world-change event, even if the player returns before the next progress tick. This covers all five existing tethers without changing same-world moves, links owned by another caster, combo-specific cleanup, or existing resource and effect rules. Existing tick/query world guards and logout cleanup are retained. No build, test, or deployment.
