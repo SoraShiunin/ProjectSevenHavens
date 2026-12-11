@@ -111,17 +111,26 @@ public class SinisterAura extends DarkAbility implements PassiveAbility {
             double theta = Math.toRadians(angle) + rotation;
             Location point = center.clone().add(size * Math.cos(theta), 0, size * Math.sin(theta));
             if (GeneralMethods.isRegionProtectedFromBuild(this, point)) continue;
-            locations.add(point);
+            if (locations.size() < 2304) locations.add(point);
             Methods.spawnParticle(Particle.SMOKE, point, 1, .16F, .16F, .16F, 0);
             Methods.spawnParticle(Particle.WITCH, point, 1, .16F, .16F, .16F, 0);
         }
 
-        double extent = center.distance(origin) + range + 3;
+        if (locations.isEmpty()) {
+            bPlayer.addCooldown(this);
+            remove();
+            return;
+        }
+
+        double extent = Math.min(48, center.distance(origin) + range + 3);
+        int checked = 0;
         for (Entity entity : origin.getWorld().getNearbyEntities(origin, extent, extent, extent)) {
             if (!(entity instanceof LivingEntity target) || !Methods.canTargetOpponent(player, target, this)) continue;
+            if (++checked > 128) break;
             Location contact = null;
             double closest = 4;
             Location targetCenter = target.getBoundingBox().getCenter().toLocation(target.getWorld());
+            if (GeneralMethods.isRegionProtectedFromBuild(this, targetCenter)) continue;
             for (Location point : locations) {
                 double distance = point.distanceSquared(targetCenter);
                 if (distance <= closest) {
