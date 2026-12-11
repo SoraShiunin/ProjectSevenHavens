@@ -318,6 +318,12 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - Source: SafirosPC maintained AvatarWilds NeoForge working files at base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; src/main/java/com/avatarwilds/bending/FireBreaths.java:58–69,129–131,150–183,193–209 SHA-256 f632aa07150f26a3eb09d5dcc06f7120c4d631fdca2478f91f50dbdd433163f9; BendingMotion.java:16–18,53–76 (same exact maintained source verified earlier, SHA-256 35b3c5809599c86e6b63005a99bd72889482f9a720ecb58a753f6648e0328d20); exact catalog row 127 SHA-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c.
 - No builds, tests, release or server changes.
 
+## Wave 53: FireSpin checks ring contact and push paths
+
+- FireSpin uses its own live ring to check loaded terrain and shield crossings. Knockback requires accepted damage and a permitted path; FireKick and other FireComboStream users retain their behavior.
+- Source: Maintained AvatarWilds NeoForge working Java on SafirosPC base 464ddf68d33467d8c5fb8abb5ef09550a12f065d; FireRibbon.java:92–101,162–184,192–205 SHA-256 a843c878fcc41b8cdd40db487e4372a98a71dc3f0f30eb21502f9646eabf1277; BendingMotion.java:16–18,30–45,53–76 SHA-256 35b3c5809599c86e6b63005a99bd72889482f9a720ecb58a753f6648e0328d20; one exact firespin combo row ability_catalog.json:140 SHA-256 a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c.
+- No builds, tests, release or server changes.
+
 ## Pending order
 
 1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.
@@ -398,7 +404,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | FireShield | [FireShield.java](../src/main/java/com/projectsevenhavens/firebending/FireShield.java) | `fireshield` (fire/active) | Adapted active lifetime and fire contact; local registry retained (Wave 15) |
 | FireShots | [FireShots.java](../src/main/java/com/projectsevenhavens/firebending/FireShots.java) | `fireshots` (fire/active) | Exact catalog ID; behavior review pending |
 | FireSki | [FireSki.java](../src/main/java/com/projectsevenhavens/firebending/FireSki.java) | `fireski` (fire/active) | Initial behavior patch; further parity review |
-| FireSpin | [FireSpin.java](../src/main/java/com/projectsevenhavens/firebending/combo/FireSpin.java) | `firespin` (fire/combo) | Exact catalog ID; behavior review pending |
+| FireSpin | [FireSpin.java](../src/main/java/com/projectsevenhavens/firebending/combo/FireSpin.java) | `firespin` (fire/combo) | Exact catalog ID; loaded ring contact, live original-world rays and permitted push path adapted; local ring timing and tuning retained (Wave 53) |
 | FireWheel | [FireWheel.java](../src/main/java/com/projectsevenhavens/firebending/combo/FireWheel.java) | `firewheel` (fire/combo) | Exact catalog ID; behavior review pending |
 | Flight | [FlightMultiAbility.java](../src/main/java/com/projectsevenhavens/airbending/flight/FlightMultiAbility.java) | `flight` (flight/multi) | Exact catalog ID; behavior review pending |
 | Float | [Float.java](../src/main/java/com/projectsevenhavens/spirit/ability/spirit/Float.java) | `float` (spirit/active) | Exact catalog ID; behavior review pending |
