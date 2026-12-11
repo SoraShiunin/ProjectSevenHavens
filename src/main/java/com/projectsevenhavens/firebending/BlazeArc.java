@@ -5,6 +5,7 @@ import org.bukkit.Location;
 import com.projectsevenhavens.util.TempBlock;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
+import org.bukkit.block.TileState;
 import org.bukkit.entity.Player;
 import org.bukkit.util.Vector;
 
@@ -18,6 +19,10 @@ import com.projectsevenhavens.waterbending.plant.PlantRegrowth;
 public class BlazeArc extends FireAbility {
 
 	private static final long DISSIPATE_REMOVE_TIME = 400;
+	private static final int[] TERRAIN_STEPS = {1, 0, -1};
+	private static final BlockFace[] IGNITION_NEIGHBORS = {
+			BlockFace.NORTH, BlockFace.EAST, BlockFace.SOUTH, BlockFace.WEST, BlockFace.UP
+	};
 
 	private long time;
 	private long interval;
@@ -51,77 +56,82 @@ public class BlazeArc extends FireAbility {
 		this.start(false);
 	}
 
-	private void ignite(final Block block) {
-		if (!isFire(block.getType()) && !isAir(block.getType())) {
-			if (canFireGrief()) {
-				if (isPlant(block) || isSnow(block)) {
-					new PlantRegrowth(this.player, block);
-				}
-			}
+	private boolean ignite(final Block block) {
+		if (isFire(block.getType())) return true;
+		if (canFireGrief() && (isPlant(block) || isSnow(block))) {
+			if (!PlantRegrowth.canDrain(this, block)) return false;
+			new PlantRegrowth(this.player, block);
 		}
-
-		if (isIgnitable(block)) {
-			createTempFire(block.getLocation(), Math.max(1L, getConfig().getLong("Abilities.Fire.Blaze.FireDuration", DISSIPATE_REMOVE_TIME)));
-		}
+		// Regrowth callbacks can change the candidate. Recheck before changing terrain.
+		if (!canIgnite(block) || GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())) return false;
+		createTempFire(block.getLocation(), Math.max(1L, getConfig().getLong("Abilities.Fire.Blaze.FireDuration", DISSIPATE_REMOVE_TIME)));
+		return isFire(block.getType()) && TempBlock.isTempBlock(block);
 	}
 
 	@Override
 	public void progress() {
-		if (!this.bPlayer.canBendIgnoreBindsCooldowns(this)) {
+		if (!this.player.isOnline() || this.player.isDead() || this.player.getWorld() != this.origin.getWorld()
+				|| !this.bPlayer.canBendIgnoreBindsCooldowns(this)) {
 			this.remove();
 			return;
-		} else if (System.currentTimeMillis() - this.time >= this.interval) {
-			this.location = this.location.clone().add(this.direction);
-			this.time = System.currentTimeMillis();
-
-			final Block block = this.location.getBlock();
-			if (this.location.distanceSquared(this.origin) > this.range * this.range) {
-				this.remove();
-				return;
-			} else if (GeneralMethods.isRegionProtectedFromBuild(this, this.location)) {
-				this.remove();
-				return;
-			} else if (isFire(block.getType())) {
-				return;
-			}
-
-			final Block ignitable = getIgnitable(block);
-			if (ignitable != null && !GeneralMethods.isRegionProtectedFromBuild(this, ignitable.getLocation())) {
-				this.ignite(ignitable);
-				int difference = ignitable.getY() - this.location.getBlockY();
-				this.location.add(0, difference, 0);
-			} else {
-				remove();
-				return;
-			}
 		}
+		if (System.currentTimeMillis() - this.time < this.interval) return;
+
+		final Location next = this.location.clone().add(this.direction);
+		this.time = System.currentTimeMillis();
+		if (next.distanceSquared(this.origin) > this.range * this.range || !isLoaded(next)) {
+			this.remove();
+			return;
+		}
+
+		final Block ignitable = getIgnitable(next.getBlock());
+		if (ignitable == null || !this.ignite(ignitable)) {
+			this.remove();
+			return;
+		}
+		this.location = next.add(0, ignitable.getY() - next.getBlockY(), 0);
 	}
 
 	public Block getIgnitable(final Block block) {
-		return findIgnitable(block);
+		return findIgnitable(block, this);
 	}
 
-	static boolean canStartBranch(Location origin, Vector direction, FireAbility parent) {
-		Vector flat = direction.clone().setY(0);
+	static boolean canStartBranch(final Location origin, final Vector direction, final FireAbility parent) {
+		final Vector flat = direction.clone().setY(0);
 		if (flat.lengthSquared() < .000001) return false;
-		Location start = origin.clone().add(flat.normalize().multiply(2));
-		if (GeneralMethods.isRegionProtectedFromBuild(parent, start)) return false;
-		Block candidate = findIgnitable(start.getBlock());
-		return candidate != null && !GeneralMethods.isRegionProtectedFromBuild(parent, candidate.getLocation());
+		final Location start = origin.clone().add(flat.normalize().multiply(2));
+		return isLoaded(start) && findIgnitable(start.getBlock(), parent) != null;
 	}
 
-	private static Block findIgnitable(final Block block) {
+	private static Block findIgnitable(final Block block, final FireAbility ability) {
+		if (!isLoaded(block.getLocation()) || GeneralMethods.isRegionProtectedFromBuild(ability, block.getLocation())) return null;
+		if (isFire(block.getType())) return block;
+		for (final int step : TERRAIN_STEPS) {
+			final Block cell = block.getRelative(0, step, 0);
+			if (!isLoaded(cell.getLocation()) || GeneralMethods.isRegionProtectedFromBuild(ability, cell.getLocation())) continue;
+			if (isFire(cell.getType()) || canIgnite(cell)) return cell;
+		}
+		return null;
+	}
 
-		Block[] blockArr = { block.getRelative(BlockFace.UP), block, block.getRelative(BlockFace.DOWN) };
-
-		for (int i = 0; i < 3; i++) {
-			if (isFire(blockArr[i].getType()) || (!TempBlock.isTempBlock(blockArr[i])
-                    && isIgnitable(blockArr[i]) && blockArr[i].getRelative(BlockFace.DOWN).getType().isSolid())) {
-				return blockArr[i];
+	private static boolean canIgnite(final Block block) {
+		final Block support = block.getRelative(BlockFace.DOWN);
+		if (!isLoaded(block.getLocation()) || !isLoaded(support.getLocation()) || TempBlock.isTempBlock(block)
+				|| !block.isPassable() || block.getState() instanceof TileState || !support.getType().isSolid()) return false;
+		// The legacy fire helper may inspect adjacent fuel when the floor surface is too low.
+		final Location floor = support.getLocation();
+		if (!support.getBoundingBox().overlaps(floor.clone().add(0, .8, 0).toVector(), floor.add(1, 1, 1).toVector())) {
+			for (final BlockFace side : IGNITION_NEIGHBORS) {
+				if (!isLoaded(block.getRelative(side).getLocation())) return false;
 			}
 		}
+		return isIgnitable(block);
+	}
 
-		return null;
+	private static boolean isLoaded(final Location location) {
+		final var world = location.getWorld();
+		return world != null && location.getBlockY() >= world.getMinHeight() && location.getBlockY() < world.getMaxHeight()
+				&& world.isChunkLoaded(location.getBlockX() >> 4, location.getBlockZ() >> 4);
 	}
 
 	public static void removeAroundPoint(final Location location, final double radius) {
