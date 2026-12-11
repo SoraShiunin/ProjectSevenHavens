@@ -110,8 +110,8 @@ public final class Sap extends DarkAbility {
                     1, .15, .15, .15);
         }
         if (age % 20 == 0 && damage > 0) {
-            double drained = 0;
             for (var entity : center.getWorld().getNearbyEntities(center, radius, radius, radius)) {
+                if (isRemoved() || !canContinue()) { remove(); return; }
                 if (!(entity instanceof LivingEntity target) || target instanceof ArmorStand
                         || !FireAbility.canAffectTarget(this, target)
                         || target instanceof Player other && (other.getGameMode() == GameMode.CREATIVE
@@ -120,10 +120,11 @@ public final class Sap extends DarkAbility {
                         || !clear(center, target)) continue;
                 double before = target.getHealth();
                 DamageHandler.damageEntity(target, damage, this);
-                double after = target.isDead() ? 0 : target.getHealth();
-                drained += Math.max(0, Math.min(damage, before - after));
+                if (isRemoved() || !canContinue()) { remove(); return; }
+                if (target.getWorld() != castWorld || (!target.isValid() && !target.isDead())) continue;
+                double taken = Math.clamp(before - target.getHealth(), 0, damage);
+                if (taken > 0) heal(taken);
             }
-            if (drained > 0) heal(drained);
         }
         age++;
     }
@@ -136,17 +137,20 @@ public final class Sap extends DarkAbility {
     }
 
     private void heal(double amount) {
-        if (!player.isValid() || player.isDead()
-                || GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) return;
+        if (!player.isValid() || isRemoved() || !canContinue()) return;
         var maxHealth = player.getAttribute(Attribute.MAX_HEALTH);
         if (maxHealth == null) return;
         double healing = Math.min(amount, maxHealth.getValue() - player.getHealth());
         if (healing <= 0) return;
         var event = new EntityRegainHealthEvent(player, healing, EntityRegainHealthEvent.RegainReason.CUSTOM);
         player.getServer().getPluginManager().callEvent(event);
-        if (!event.isCancelled() && Double.isFinite(event.getAmount()) && event.getAmount() > 0
-                && player.isValid() && !player.isDead())
-            player.setHealth(Math.min(maxHealth.getValue(), player.getHealth() + event.getAmount()));
+        if (event.isCancelled() || !Double.isFinite(event.getAmount()) || event.getAmount() <= 0
+                || !player.isValid() || isRemoved() || !canContinue()) return;
+        var liveMax = player.getAttribute(Attribute.MAX_HEALTH);
+        if (liveMax != null && player.getHealth() < liveMax.getValue()) {
+            double payout = Math.min(amount, event.getAmount());
+            player.setHealth(Math.min(liveMax.getValue(), player.getHealth() + payout));
+        }
     }
 
     @Override public void remove() {
