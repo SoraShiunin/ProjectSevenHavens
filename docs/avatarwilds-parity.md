@@ -144,6 +144,12 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 - Source: maintained AvatarWilds `src/main/resources/data/avatarwilds/ability_catalog.json:18, 27 (airjumpflow rank-3 jump; airspeedflow rank-2 speed; no exact airagility ID)` (SHA-256 `a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c`); `SprintFlow.java:11–25,37–64` (SHA-256 `6ae912b3e762976d1d8e2976c19dcd67a7b0653707ad546d3c2e7b3eb199b5d7`); `BendingBuffs.java:13,30–57,69–84` (SHA-256 `c43693a554a32c01d5ecd17d452573b079ba3af6bfb21a541083714374f2b463`); `AbilityDirectoryCheck.java:20` (SHA-256 `e2b65fb49b590922aaf671e6ab6f28a3e5489b5cc016867c36ff31ce303f4e94`).
 - Combined PSH AirAgility remains one registered passive with owner-configured JumpPower/SpeedPower. Leave all currently present potion effects untouched even when weaker, and let PSH's existing 10-tick snapshots expire rather than assume ownership or forcibly remove. Does not recreate exact NeoForge shared lease, 20-tick renewal, independent progression/toggles/permissions, or explicit immediate cleanup. No build, player test, release, or server change.
 
+## Wave 24: AirSwipe charge timing and release
+
+- **AirSwipe:** the held charge and partial punch strength now advance on game ticks. Sneak release or a world change clears only the pending charge, and a valid ordinary punch or normal hotbar switch behaves as before. In-flight arcs/rays/push and local tuning are unchanged.
+- Source: maintained AvatarWilds `AirSwipe.java:24–44,48–104,112–118` (SHA-256 `bf70e24d82aa012e1f878f2aa5285fb24aabd8b037980583c55528607072dbc2`); `BendingBinds.java:216–228` (SHA-256 `ef7cc802453b527726c151184886a9d0b90d7dab083413b10595757c8688351d`); `SustainedCast.java:211–220,232–259 (world/cast eligibility at commit)` (SHA-256 `09833f287744dd7173bfcdb3499d395c75fc6267ac4eeae1cd5ad9c973846d55`); `ability_catalog.json:34 (slot change false; charge in ticks)` (SHA-256 `a38f301c642bdc670f5915154b9e779cd77b57b482a7f071376eab77064f569c`).
+- Scope: existing charge prep/use only. Keeps PSH binding changes via existing ability ownership, prep timeout, max factor override, protection/stamina/cooldown and all in-flight ray mechanics. Does not add reference's 1200-tick preparation timeout, cross-ability gesture reservation or bind-edit broadcast. Slot switches remain possible while charging, including away/back if Sneak is kept held. No build, player test, release, or server change.
+
 ## Pending order
 
 1. Follow up on WaterSpout gesture reservation, finite-source or terrain lease parity, and existing IceWave interactions.
@@ -171,7 +177,7 @@ PSH source baseline: `61d752b4c8a7a86ed09b126e69ae327af3410dc9`. This is a conse
 | AirStream | [AirStream.java](../src/main/java/com/projectsevenhavens/airbending/combo/AirStream.java) | `airstream` (air/combo) | Exact catalog ID; behavior review pending |
 | AirSuction | [AirSuction.java](../src/main/java/com/projectsevenhavens/airbending/AirSuction.java) | `airsuction` (air/active) | Exact catalog ID; behavior review pending |
 | AirSweep | [AirSweep.java](../src/main/java/com/projectsevenhavens/airbending/combo/AirSweep.java) | `airsweep` (air/combo) | Exact catalog ID; behavior review pending |
-| AirSwipe | [AirSwipe.java](../src/main/java/com/projectsevenhavens/airbending/AirSwipe.java) | `airswipe` (air/active) | Exact catalog ID; behavior review pending |
+| AirSwipe | [AirSwipe.java](../src/main/java/com/projectsevenhavens/airbending/AirSwipe.java) | `airswipe` (air/active) | Adapted charge timing and release; ray effects and reservation differ (Wave 24) |
 | Alleviate | [Alleviate.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/Alleviate.java) | `alleviate` (lightspirit/active) | Exact catalog ID; behavior review pending |
 | AvatarState | [AvatarState.java](../src/main/java/com/projectsevenhavens/avatar/AvatarState.java) | `avatarstate` (avatar/active) | Exact catalog ID; behavior review pending |
 | Awakening | [Awakening.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/combo/Awakening.java) | `awakening` (lightspirit/combo) | Exact catalog ID; behavior review pending |

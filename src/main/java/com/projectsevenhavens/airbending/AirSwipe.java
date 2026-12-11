@@ -8,6 +8,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.data.Levelled;
 import org.bukkit.entity.Entity;
@@ -33,6 +34,7 @@ public class AirSwipe extends AirAbility {
 	private static final int MAX_AFFECTABLE_ENTITIES = 10;
 
 	private boolean charging;
+	private World chargeWorld;
 	@Attribute("Arc")
 	private int arc;
 	private int particles;
@@ -68,20 +70,14 @@ public class AirSwipe extends AirAbility {
 		if (CoreAbility.hasAbility(player, AirSwipe.class)) {
 			for (final AirSwipe ability : CoreAbility.getAbilities(player, AirSwipe.class)) {
 				if (ability.charging) {
-					if (!charging && ability.bPlayer.canBend(ability) && com.projectsevenhavens.ability.util.Stamina.spend(ability, false)) {
-						double fraction = (System.currentTimeMillis() - ability.getStartTime()) / (double)Math.max(1, ability.maxChargeTime);
-						double factor = Math.max(1, ability.maxChargeFactor * Math.min(1, fraction));
-						ability.damage *= factor;
-						ability.pushFactor *= factor;
-						ability.charging = false;
-						ability.launch();
-					}
+					if (!charging) ability.finishCharge();
 					return;
 				}
 			}
 		}
 
 		this.charging = charging;
+		this.chargeWorld = player.getWorld();
 		this.origin = GeneralMethods.getMainHandLocation(player);
 		this.particles = getConfig().getInt("Abilities.Air.AirSwipe.Particles");
 		this.arc = getConfig().getInt("Abilities.Air.AirSwipe.Arc");
@@ -110,6 +106,30 @@ public class AirSwipe extends AirAbility {
 
 		this.start(!charging);
 		if (!charging && isStarted()) this.launch();
+	}
+
+	private long chargeTicks() {
+		return Math.max(1L, Math.round(this.maxChargeTime / 50.0));
+	}
+
+	private void finishCharge() {
+		if (!this.player.isSneaking() || !this.chargeWorld.equals(this.player.getWorld())
+				|| !this.bPlayer.canBend(this) || !com.projectsevenhavens.ability.util.Stamina.spend(this, false)) {
+			this.remove();
+			return;
+		}
+		double fraction = Math.clamp(this.getRunningTicks() / (double)this.chargeTicks(), 0, 1);
+		double factor = Math.max(1, this.maxChargeFactor * fraction);
+		this.damage *= factor;
+		this.pushFactor *= factor;
+		this.charging = false;
+		this.launch();
+	}
+
+	public static void releaseCharge(final Player player) {
+		for (final AirSwipe ability : List.copyOf(getAbilities(player, AirSwipe.class))) {
+			if (ability.charging && !ability.isRemoved()) ability.remove();
+		}
 	}
 
 	/**
@@ -249,9 +269,9 @@ public class AirSwipe extends AirAbility {
 			}
 			this.advanceSwipe();
 		} else {
-			if (!this.player.isSneaking()) {
+			if (!this.player.isSneaking() || !this.chargeWorld.equals(this.player.getWorld())) {
 				this.remove();
-			} else if (System.currentTimeMillis() >= this.getStartTime() + this.maxChargeTime) {
+			} else if (this.getRunningTicks() >= this.chargeTicks()) {
 				playAirbendingParticles(this.player.getEyeLocation(), this.particles);
 			}
 		}

@@ -1196,6 +1196,7 @@ public class BendingListener implements Listener {
 	@EventHandler
 	public void onPlayerChangeWorld(final PlayerChangedWorldEvent event) {
 		AirScooter.check(event.getPlayer());
+		AirSwipe.releaseCharge(event.getPlayer());
 		com.projectsevenhavens.waterbending.util.WaterReturn.discardRecoveredWater(event.getPlayer());
 		PassiveManager.registerPassives(event.getPlayer());
 		BendingBoardManager.changeWorld(event.getPlayer());
@@ -1514,6 +1515,11 @@ public class BendingListener implements Listener {
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onAirScooterDismount(final PlayerToggleSneakEvent event) {
         if (event.isSneaking()) AirScooter.check(event.getPlayer());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onAirSwipeChargeRelease(final PlayerToggleSneakEvent event) {
+        if (!event.isSneaking()) AirSwipe.releaseCharge(event.getPlayer());
     }
 
 	@EventHandler(priority = EventPriority.HIGHEST)
