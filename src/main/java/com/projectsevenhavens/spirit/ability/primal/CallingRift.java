@@ -172,6 +172,9 @@ public class CallingRift extends PrimalAbility {
 			double best = Double.POSITIVE_INFINITY;
 			for (Entity candidate : nearby) {
 				if (!(candidate instanceof LivingEntity living) || entities.contains(living)
+                        || (living instanceof Player candidatePlayer && (!candidatePlayer.isOnline()
+                        || candidatePlayer.getGameMode() == org.bukkit.GameMode.SPECTATOR
+                        || candidatePlayer.getGameMode() == org.bukkit.GameMode.CREATIVE))
                         || !Methods.canTargetOpponent(player, living, this)) continue;
 				double distance = spirit.getLocation().distanceSquared(living.getLocation());
 				if (distance < best) { best = distance; nearest = living; }
@@ -227,7 +230,10 @@ public class CallingRift extends PrimalAbility {
 
 	public void strike(Entity victim, double damage) {
         if (!(victim instanceof LivingEntity living) || !player.isOnline() || player.isDead()
-                || entities.contains(living) || !Methods.canTargetOpponent(player, living, this)) return;
+                || entities.contains(living) || (living instanceof Player candidatePlayer && (!candidatePlayer.isOnline()
+                        || candidatePlayer.getGameMode() == org.bukkit.GameMode.SPECTATOR
+                        || candidatePlayer.getGameMode() == org.bukkit.GameMode.CREATIVE))
+                        || !Methods.canTargetOpponent(player, living, this)) return;
 		com.projectsevenhavens.util.DamageHandler.damageEntity(living, player, damage, this);
 	}
 

@@ -124,7 +124,10 @@ public final class CallingRift2 extends PrimalAbility {
         Vector aim = eye.getDirection();
         for (var candidate : eye.getWorld().getNearbyEntities(eye, range, range, range)) {
             if (!(candidate instanceof LivingEntity living) || living == player || OWNED.contains(living.getUniqueId())
-                    || !Methods.canTargetOpponent(player, living, this)) continue;
+                    || (living instanceof Player candidatePlayer && (!candidatePlayer.isOnline()
+                        || candidatePlayer.getGameMode() == org.bukkit.GameMode.SPECTATOR
+                        || candidatePlayer.getGameMode() == org.bukkit.GameMode.CREATIVE))
+                        || !Methods.canTargetOpponent(player, living, this)) continue;
             Location at = living.getBoundingBox().getCenter().toLocation(eye.getWorld());
             Vector offset = at.toVector().subtract(eye.toVector());
             double distance = offset.length();

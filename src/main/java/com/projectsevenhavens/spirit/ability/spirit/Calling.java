@@ -125,7 +125,10 @@ public class Calling extends SpiritAbility {
 
     private boolean eligible(LivingEntity target) {
         if (target == null || !target.isValid() || target.isDead() || target.getWorld() != origin.getWorld()
-                || target.getType() == EntityType.VEX || !Methods.canTargetOpponent(player, target, this)) return false;
+                || target.getType() == EntityType.VEX || (target instanceof Player candidatePlayer && (!candidatePlayer.isOnline()
+                        || candidatePlayer.getGameMode() == org.bukkit.GameMode.SPECTATOR
+                        || candidatePlayer.getGameMode() == org.bukkit.GameMode.CREATIVE))
+                        || !Methods.canTargetOpponent(player, target, this)) return false;
         Location eye = player.getEyeLocation(), at = center(target);
         double radius = Math.clamp(attackRadius, 1, 32);
         return (attackYRadius == 9 || Math.abs(eye.getY() - at.getY()) <= Math.clamp(attackYRadius, 1, 32))
