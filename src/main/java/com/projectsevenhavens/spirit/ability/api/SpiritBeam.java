@@ -3,7 +3,6 @@ package com.projectsevenhavens.spirit.ability.api;
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.airbending.AirMovementRoute;
 import com.projectsevenhavens.airbending.AirShield;
-import com.projectsevenhavens.firebending.FireShield;
 import com.projectsevenhavens.util.DamageHandler;
 
 import java.util.ArrayList;
@@ -204,7 +203,8 @@ public final class SpiritBeam {
     }
 
     private boolean blocked(Location point) {
-        return AirShield.blocksAttack(ability, point) || FireShield.isWithinShield(point, ability.getPlayer());
+        // FireShield is an elemental fire interceptor, not a Spirit Beam barrier.
+        return AirShield.blocksAttack(ability, point);
     }
 
     private void render(double length, Vector direction, double width) {
