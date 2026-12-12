@@ -53,7 +53,10 @@ module.exports=async({cmd,until,read,wait,check,a,b})=>{
  await playerCommand('b board');check((await sample()).includes('board=false'),'hide sidebar');
  await playerCommand('b board');check((await sample()).includes('board=true'),'restore sidebar');
  mark('commands, ability help, combo recipes, saved binds and sidebar toggle passed');
- const core=await start('AirBlast',()=>a.punch());
+ // Same client frame. A stale head would send the gust south.
+ const core=await start('AirBlast',()=>{a.look(-90,0);a.punch()});
+ await until(/PACKET_CHECK TURN AirBlast east/,4,core.base);
+ mark('AirBlast launched east on an immediate turn');
  check(core.charge>0,'unpaid AirBlast');
  await until(/PACKET_CHECK COOLDOWN AuditOne AirBlast ADDED/,8,core.base);
  await wait(450);
@@ -137,5 +140,85 @@ module.exports=async({cmd,until,read,wait,check,a,b})=>{
  check(read().slice(struck.base).includes('DAMAGE AuditOne AuditTwo ENTITY_ATTACK'),'missing actual melee contact');
  check(struck.after.includes('active=true'),'SpiritStruck failed to hold');
  mark('Float2, release and melee contact passed');
+ // A fresh platform at the same elevation. Aim past mining reach so a client punch is a native air swing.
+ cmd('minecraft:fill 8 119 -4 26 119 12 minecraft:stone');
+ cmd('minecraft:fill 17 112 7 17 118 7 minecraft:dirt');
+ cmd('minecraft:setblock 17 119 7 minecraft:grass_block');
+ cmd('minecraft:setblock 17 120 7 minecraft:short_grass');
+ cmd('minecraft:fill 23 119 0 26 119 3 minecraft:grass_block');
+ cmd('minecraft:fill 8 119 0 11 119 3 minecraft:grass_block');
+ cmd('minecraft:setblock 11 119 1 minecraft:dirt');
+ cmd('minecraft:setblock 11 120 1 minecraft:short_grass');
+ cmd('minecraft:tp AuditOne 17.5 120 1.5 0 0');
+ cmd('minecraft:tp AuditTwo 24.5 120 9.5 180 0');
+ await wait(750);
+ a.move(0,0,0,true); b.move(0,0,0,true);
+ for(const line of ['b add earth','b add water','b add chi','b bind RaiseEarth 8','b bind Torrent 9',
+   'b help Torrent','b help OctopusForm','b help RapidPunch']) await playerCommand(line);
+ check((await sample()).includes('plant=true'),'Stock Water grant did not include plant access');
+ check(messages.filter(line=>line.includes('16 nearby plant blocks')).length>=2,'Missing ring plant costs in /b help');
+ check(messages.some(line=>line.includes('hit counter')),'Missing RapidPunch feedback help');
+ a.slot(7); a.lookAt(17.5,120.32,7.5); await wait(300);
+ const column=await start('RaiseEarth',()=>a.punch());
+ await until(/PACKET_CHECK FORMED RaiseEarth/,6,column.base);
+ mark('RaiseEarth lifted grass-covered soil eight blocks');
+ for (const [move,x,y] of [['Torrent',23.5,120],['OctopusForm',11.5,120.3]]) {
+   if (move==='OctopusForm') await playerCommand('b bind OctopusForm 9');
+   a.slot(8); a.lookAt(x,y,1.5); await wait(300);
+   check((await sample()).includes('bind='+move),move+' unavailable in slot 9');
+   const pull=await start(move,()=>a.punch());
+   check(pull.after.includes('active=true'),move+' lost its plant selection');
+   a.sneak(true);
+   await until(new RegExp('PACKET_CHECK FORMED '+move),8,pull.base);
+   if (move==='Torrent') { a.punch(); await wait(220); }
+   a.sneak(false); await wait(480);
+   mark(move+' formed from a grass patch via punch and sneak');
+ }
+ // A real cooldown and two uses of a single source. The second sneak looks away from all water.
+ await playerCommand('b bind WaterManipulation 9');
+ await playerCommand('b help WaterManipulation');
+ check(messages.some(line=>line.includes('steers all your flying streams')), 'Missing steering help');
+ cmd('minecraft:setblock 20 119 6 minecraft:water');
+ // Intersect the exposed surface. A ray toward the middle clips the nearer stone lip at z=5.
+ a.slot(8); a.lookAt(20.5,119.94,6.5); await wait(350);
+ const waterState=await sample();
+ check(waterState.includes('bind=WaterManipulation'), 'WaterManipulation missing');
+ check(waterState.includes('aim=WATER@20,119,6'),'Water aim did not reach the surface '+waterState);
+ const wm=read().length;
+ a.sneak(true);
+ await until(/PACKET_CHECK WATER initial/,5,wm);
+ a.sneak(false); a.look(180,-3); await wait(130);
+ a.punch(); await wait(120);
+ a.sneak(true);
+ await until(/PACKET_CHECK WATER recalled/,4,wm);
+ a.sneak(false); await wait(475);
+ a.punch();
+ await until(/PACKET_CHECK WATER pair/,4,wm);
+ a.look(-90,-3); a.punch();
+ await until(/PACKET_CHECK WATER redirect/,4,wm);
+ const wmLog=read().slice(wm);
+ check((wmLog.match(/PACKET_CHECK START AuditOne WaterManipulation /g)||[]).length===2 &&
+       (wmLog.match(/PACKET_CHECK COOLDOWN AuditOne WaterManipulation ADDED /g)||[]).length===2,
+       'WaterManipulation did not launch exactly two paid shots');
+ mark('WaterManipulation reused one source during cooldown and redirected both streams on an immediate turn');
+ await playerCommand('b bind RapidPunch 8');
+ cmd('minecraft:tp AuditTwo 17.5 120 3.5 180 0');
+ await wait(700);
+ a.slot(7); a.move(0,0,0,true); b.move(0,0,0,true);
+ a.lookAt(b.position.x,b.position.y+1,b.position.z);
+ await wait(450);
+ check((await sample()).includes('bind=RapidPunch'),'RapidPunch unavailable in slot 8');
+ const health=[b.health];
+ const record=value=>{if(health.at(-1)!==value)health.push(value)};
+ b.on('health',record);
+ const rapid=await start('RapidPunch',()=>{a.attack(b.entityId);a.punch()});
+ const limit=Date.now()+3500;
+ while(Date.now()<limit && (!messages.includes('RapidPunch · 4/4 hits') || health.length<5)) await wait(25);
+ b.off('health',record);
+ const counters=messages.filter(line=>/^RapidPunch · [1-4]\/4 hits$/.test(line));
+ mark('RapidPunch health='+health.join(',')+' counters='+counters.length);
+ check(rapid.charge===80 && counters.length===4 && counters.at(-1).includes('4/4'),'RapidPunch charge or confirmed hits');
+ check(health.length>=5 && health.slice(1,5).every((value,i)=>value===health[0]-2*(i+1)),
+  'Expected four separate 2-point PvP hits '+health.join(','));
  console.log('PSH_PACKET_PASS');
 }

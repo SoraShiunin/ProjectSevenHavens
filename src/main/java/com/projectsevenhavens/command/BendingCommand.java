@@ -278,6 +278,8 @@ public abstract class BendingCommand implements SubCommand {
 	 * configs again
 	 */
 	public static void reloadCommands() {
+		// The scheduler has dropped pending hints. Release their old profiles and end the session opt-in.
+		ChatUtil.clearFeedback();
 		instances.clear();
 		Commands.initializeCommands();
 	}

@@ -109,6 +109,7 @@ public class ToggleCommand extends BendingCommand {
 
 				} else {
 					Commands.isToggledForAll = true;
+					com.projectsevenhavens.ability.util.ComboManager.cleanupOldCombos();
 					for (final Player player : Bukkit.getOnlinePlayers()) {
 						ChatUtil.sendBrandingMessage(player, ChatColor.RED + this.toggleOffAll);
 					}

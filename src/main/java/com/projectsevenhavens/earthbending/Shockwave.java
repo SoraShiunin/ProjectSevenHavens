@@ -1,12 +1,20 @@
 package com.projectsevenhavens.earthbending;
 
 import com.projectsevenhavens.board.BendingBoardManager;
+import com.projectsevenhavens.BendingListener;
+import com.projectsevenhavens.BendingPlayer;
+import com.projectsevenhavens.Element;
+import com.projectsevenhavens.ability.util.MultiAbilityManager;
+import com.projectsevenhavens.command.Commands;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.block.Block;
@@ -23,6 +31,16 @@ import com.projectsevenhavens.ability.EarthAbility;
 import com.projectsevenhavens.attribute.Attribute;
 
 public class Shockwave extends EarthAbility {
+
+	private record Fall(BendingPlayer profile, int slot, Location at, long tick, double distance) {
+		boolean continuous(Player player, BendingPlayer current) {
+			return profile == current && slot == player.getInventory().getHeldItemSlot()
+					&& at.getWorld() == player.getWorld() && at.distanceSquared(player.getLocation()) <= 144
+					&& getCurrentTick() - tick >= 0 && getCurrentTick() - tick <= 1;
+		}
+	}
+	private static final Map<UUID, Fall> FALLS = new HashMap<>();
+	private static final Map<UUID, Long> IMPACTS = new HashMap<>();
 
 	private boolean charged;
 	private record Ray(Location position, Vector heading) {}
@@ -49,6 +67,10 @@ public class Shockwave extends EarthAbility {
 	boolean charging() { return !released; }
 
 	public Shockwave(final Player player, final boolean fall) {
+		this(player, fall, fall ? player.getFallDistance() : 0);
+	}
+
+	private Shockwave(final Player player, final boolean fall, double distance) {
 		super(player);
 
 		castSlot = bPlayer == null ? 0 : bPlayer.getCurrentSlot() + 1;
@@ -60,29 +82,36 @@ public class Shockwave extends EarthAbility {
 		this.threshold = getConfig().getDouble("Abilities.Earth.Shockwave.FallThreshold");
 		this.range = getConfig().getDouble("Abilities.Earth.Shockwave.Range");
 
-		if (!this.bPlayer.canBend(this) || hasAbility(player, Shockwave.class)) {
-			return;
-		}
-
 		if (fall) {
-			this.fallShockwave();
+			fallShockwave(distance);
 			return;
 		}
-
+		if (bPlayer == null || !bPlayer.canBend(this) || hasAbility(player, Shockwave.class)) return;
 		this.start(false);
 	}
 
 	public void fallShockwave() {
-		if (!this.bPlayer.canBendIgnoreCooldowns(this)) {
-			return;
-		} else if (this.player.getFallDistance() < this.threshold || this.earthSupport(this.player.getLocation()) == null) {
-			return;
-		} else if (this.bPlayer.isOnCooldown("Shockwave")) {
+		fallShockwave(player.getFallDistance());
+	}
+
+	private void fallShockwave(double distance) {
+		// Native damage and the sampled transition can describe the same landing.
+		// Claim it before callbacks, including callbacks that veto or immediately remove the wave.
+		UUID id = player.getUniqueId();
+		Fall previous = FALLS.remove(id);
+		if (previous != null && !previous.continuous(player, bPlayer)) return;
+		if (previous != null) distance = Math.max(distance, previous.distance());
+		if (!Double.isFinite(distance) || !Double.isFinite(threshold) || distance < threshold
+				|| !canLand(player, bPlayer) || IMPACTS.putIfAbsent(id, getCurrentTick()) != null) return;
+		if (hasAbility(player, Shockwave.class) || bPlayer.isOnCooldown(this) || !bPlayer.canBend(this)
+				|| earthSupport(player.getLocation()) == null) return;
+		this.start(false);
+		if (!isStarted() || isRemoved()) return;
+		if (!IMPACTS.containsKey(id) || !canLand(player, bPlayer) || castSlot != player.getInventory().getHeldItemSlot() + 1) {
+			remove();
 			return;
 		}
-
-		this.start(false);
-		if (isStarted() && !isRemoved()) areaShockwave();
+		areaShockwave();
 	}
 
 	@Override
@@ -109,13 +138,57 @@ public class Shockwave extends EarthAbility {
 				return;
 			}
 		} else if (this.charged && this.getRunningTicks() % 5 == 0) {
-			final Location location = this.player.getEyeLocation().add(this.player.getEyeLocation().getDirection());
+			final Location location = GeneralMethods.pointAhead(this.player, 1);
 			location.getWorld().spawnParticle(Particle.SMOKE, location, 1, 0, 0, 0, 0, null, true);
 		}
 	}
 
 	public static void progressAll() {
 		Ripple.progressAllCleanup();
+		long now = getCurrentTick();
+		IMPACTS.values().removeIf(tick -> now - tick > 1);
+		FALLS.values().removeIf(sample -> now - sample.tick() > 1);
+		for (Player player : Bukkit.getOnlinePlayers()) {
+			observeLanding(player, player.isOnGround(), player.getFallDistance());
+		}
+	}
+
+	private static boolean canLand(Player player, BendingPlayer profile) {
+		return profile != null && profile.getPlayer() == player && player.isOnline() && !player.isDead()
+				&& "Shockwave".equalsIgnoreCase(profile.getBoundAbilityName())
+				&& !Commands.isToggledForAll && profile.isToggled() && profile.hasElement(Element.EARTH)
+				&& profile.isElementToggled(Element.EARTH) && !profile.isPermaRemoved()
+				&& profile.canBendInWorld() && profile.canCurrentlyBendWithWeapons() && !profile.isChiBlocked()
+				&& !Stamina.exhausted(player) && !MultiAbilityManager.hasMultiAbilityBound(player)
+				&& !player.isFlying() && !player.isGliding() && !player.isInsideVehicle() && !player.isInWater()
+				&& !BendingListener.supportedByFlight(player) && !BendingListener.spiritInputReserved(player, "Shockwave");
+	}
+
+	private static void observeLanding(Player player, boolean grounded, double distance) {
+		UUID id = player.getUniqueId();
+		Fall previous = FALLS.remove(id);
+		if ((grounded && previous == null) || !Double.isFinite(distance) || (!grounded && distance <= 0)
+				|| IMPACTS.containsKey(id)) return;
+		var profile = BendingPlayer.getBendingPlayer(player);
+		if (!canLand(player, profile) || previous != null && !previous.continuous(player, profile)) return;
+		if (grounded) {
+			// Spigot normally resets fall distance before this tick, even on a damage-free landing.
+			new Shockwave(player, true, Math.max(previous.distance(), distance));
+		} else {
+			if (previous != null) distance = Math.max(distance, previous.distance());
+			FALLS.put(id, new Fall(profile, player.getInventory().getHeldItemSlot(), player.getLocation(),
+					getCurrentTick(), distance));
+		}
+	}
+
+	public static void forgetLanding(Player player) {
+		FALLS.remove(player.getUniqueId());
+		IMPACTS.remove(player.getUniqueId());
+	}
+
+	public static void clearLandings() {
+		FALLS.clear();
+		IMPACTS.clear();
 	}
 
 	public void areaShockwave() {
@@ -147,16 +220,27 @@ public class Shockwave extends EarthAbility {
 		int low = Math.max(at.getBlockY() - 2, world.getMinHeight());
 		for (int y = high; y >= low; y--) {
 			Block floor = world.getBlockAt(x, y, z);
+			if (floor.getType() == org.bukkit.Material.SNOW) {
+				if (!EarthLayers.openSurface(this, floor)) return null;
+				continue;
+			}
 			if (floor.isPassable()) {
 				if (floor.isLiquid()) return null;
 				continue;
 			}
 			Block above = world.getBlockAt(x, y + 1, z);
-			return isEarthbendable(floor) && !floor.isLiquid() && above.isPassable() && !above.isLiquid()
+			return isEarthbendable(floor) && !floor.isLiquid() && EarthLayers.openSurface(this, above) && !above.isLiquid()
 					&& !GeneralMethods.isRegionProtectedFromBuild(this, floor.getLocation().add(.5, .5, .5))
 					? floor : null;
 		}
 		return null;
+	}
+
+	private static double surfaceY(Block ground) {
+		Block above = ground.getRelative(org.bukkit.block.BlockFace.UP);
+		if (above.getBlockData() instanceof org.bukkit.block.data.type.Snow snow)
+			return above.getY() + (snow.getLayers() - 1.0) / snow.getMaximumLayers();
+		return above.getY();
 	}
 
 	private void launch(boolean cone) {
@@ -174,8 +258,9 @@ public class Shockwave extends EarthAbility {
 				? (cone ? Math.max(2, (int) Math.ceil(2 * Math.toDegrees(angle) / angularStep) + 1)
 						: (int) Math.ceil(360 / angularStep))
 				: (cone ? 7 : 32);
-		double facing = Math.toRadians(player.getLocation().getYaw() + 90);
+		double facing = Math.toRadians(GeneralMethods.getBendingPosition(player).getYaw() + 90);
 		Location origin = source.getLocation().add(.5, 1, .5);
+		origin.setY(surfaceY(source));
 		Set<Block> visited = new HashSet<>();
 		var lastHit = new java.util.HashMap<UUID, Long>();
 		for (int i = 0; i < count; i++) {
@@ -212,10 +297,17 @@ public class Shockwave extends EarthAbility {
 		Location next = at.clone().add(ray.heading().clone().multiply(.5));
 		Block ground = earthSupport(next);
 		if (ground == null) return false;
-		next.setY(ground.getY() + 1);
+		next.setY(surfaceY(ground));
 		if (Math.abs(next.getY() - at.getY()) > 1.1 || GeneralMethods.isRegionProtectedFromBuild(this, next)) return false;
 		Vector step = next.toVector().subtract(at.toVector());
-		if (at.getWorld().rayTraceBlocks(at.clone().add(0, .2, 0), step.clone().normalize(), step.length(), org.bukkit.FluidCollisionMode.NEVER, true) != null) return false;
+		Location rayStart = at.clone().add(0, .2, 0);
+		Vector path = step.clone();
+		// Follow an uneven layer on the same level while keeping real walls and steps solid.
+		if (at.getBlockY() == next.getBlockY() && at.getY() != next.getY()) {
+			rayStart.setY(Math.max(at.getY(), next.getY()) + .2);
+			path.setY(0);
+		}
+		if (at.getWorld().rayTraceBlocks(rayStart, path.clone().normalize(), path.length(), org.bukkit.FluidCollisionMode.NEVER, true) != null) return false;
 		at.add(step);
 		if (waveTick % 2 == 0) {
 			if (getConfig().getBoolean("Abilities.Earth.Shockwave.BlockDisplays", true)) {

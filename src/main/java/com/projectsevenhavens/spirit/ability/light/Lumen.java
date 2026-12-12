@@ -72,7 +72,7 @@ public final class Lumen extends LightAbility {
     }
 
     private LivingEntity aim() {
-        Location eye = player.getEyeLocation();
+        Location eye = GeneralMethods.getBendingEye(player);
         Vector start = eye.toVector(), direction = eye.getDirection().normalize();
         LivingEntity best = null;
         double bestDistance = Double.POSITIVE_INFINITY;

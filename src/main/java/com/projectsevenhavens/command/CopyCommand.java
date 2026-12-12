@@ -129,7 +129,7 @@ public class CopyCommand extends BendingCommand {
 			for (int slot = 1; slot <= 9; slot++) {
 				if (!abilities.containsKey(slot)) continue;
 				CoreAbility move = CoreAbility.getAbility(abilities.get(slot));
-				if (!Preset.selectable(move) || !target.canBind(move)) {
+				if (!Preset.selectable(target.getPlayer(), move) || !target.canBind(move)) {
 					abilities.remove(slot);
 					boundAll = false;
 				}

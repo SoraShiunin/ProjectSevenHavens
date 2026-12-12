@@ -9,7 +9,13 @@ import java.util.UUID;
 /** The existing SQL format, detached from JDBC before any Bukkit state is touched. */
 public record PlayerProfile(String elements, String subelements, boolean removed,
                             Map<Integer, String> slots, Map<String, Long> cooldowns,
-                            Map<String, Long> temporary) {
+                            Map<String, Long> temporary, Boolean bendingEnabled) {
+
+    public PlayerProfile(String elements, String subelements, boolean removed,
+                         Map<Integer, String> slots, Map<String, Long> cooldowns,
+                         Map<String, Long> temporary) {
+        this(elements, subelements, removed, slots, cooldowns, temporary, null);
+    }
 
     public static PlayerProfile read(Connection db, UUID uuid, String name, boolean includeCooldowns) throws SQLException {
         String id = uuid.toString();
@@ -17,6 +23,7 @@ public record PlayerProfile(String elements, String subelements, boolean removed
         String elements;
         String subelements;
         boolean removed;
+        Boolean bendingEnabled = null;
         Map<Integer, String> slots = new HashMap<>();
         boolean exists;
         try (var select = db.prepareStatement("SELECT * FROM psh_players WHERE uuid = ?")) {
@@ -27,6 +34,10 @@ public record PlayerProfile(String elements, String subelements, boolean removed
                 elements = exists ? row.getString("element") : null;
                 subelements = exists ? row.getString("subelement") : null;
                 removed = exists && Boolean.parseBoolean(row.getString("permaremoved"));
+                if (exists && DBConnection.hasBendingMirror()) {
+                    boolean enabled = row.getBoolean("bending_enabled");
+                    if (!row.wasNull()) bendingEnabled = enabled;
+                }
                 for (int i = 1; exists && i <= 9; i++) {
                     String move = row.getString("slot" + i);
                     if (move != null && !move.isBlank() && !"null".equalsIgnoreCase(move)) slots.put(i, move);
@@ -64,7 +75,7 @@ public record PlayerProfile(String elements, String subelements, boolean removed
                 while (rows.next()) temporary.put(rows.getString(1), rows.getLong(2));
             }
         }
-        return new PlayerProfile(elements, subelements, removed, slots, cooldowns, temporary);
+        return new PlayerProfile(elements, subelements, removed, slots, cooldowns, temporary, bendingEnabled);
     }
 
     /** Replace a single player's timed rows as one transaction, including empty snapshots. */

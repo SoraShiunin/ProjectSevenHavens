@@ -25,6 +25,10 @@ public class Paralyze extends ChiAbility {
 	private long holdTicks;
 	private World castWorld;
 	private Entity heldTarget;
+	private Runnable releaseChi;
+	private boolean holdReleased;
+	private boolean resolving;
+	private boolean recoveryStarted;
 	private boolean closing;
 
 	public Paralyze(final Player sourceplayer, final Entity targetentity) {
@@ -47,7 +51,16 @@ public class Paralyze extends ChiAbility {
 
 	@Override
 	public void progress() {
-		if (closing || isRemoved() || !isStarted()) return;
+		if (closing || resolving || isRemoved() || !isStarted()) return;
+		resolving = true;
+		try {
+			advanceHold();
+		} finally {
+			resolving = false;
+		}
+	}
+
+	private void advanceHold() {
 		if (!this.canMaintain()) {
 			this.remove();
 			return;
@@ -56,43 +69,59 @@ public class Paralyze extends ChiAbility {
 		if (this.hold == null) {
 			final LivingEntity victim = (LivingEntity) this.target;
 			final long ticks = Math.clamp(CastTiming.ticksFromMillis(this.duration), 1, 600);
-			final Runnable releaseChi = victim instanceof Player targetPlayer ? ChiPassive.blockChiFor(targetPlayer, ticks * 50) : () -> {};
-			if (this.isRemoved() || this.target != victim || !this.canMaintain()) {
-				releaseChi.run();
-				this.remove();
-				return;
-			}
-			final FootRestraint acquired = FootRestraint.apply(victim, this, releaseChi);
-			if (acquired == null) {
-				releaseChi.run();
-				this.remove();
-				return;
-			}
-			if (this.isRemoved() || this.target != victim || !this.canMaintain()) {
-				acquired.close();
+			final FootRestraint acquired = FootRestraint.apply(victim, this, this::releaseHeldChi);
+			if (acquired == null || !canMaintain()) {
+				if (acquired != null) acquired.close();
 				this.remove();
 				return;
 			}
 			this.hold = acquired;
 			this.holdTicks = ticks;
 			this.heldAt = this.getRunningTicks();
-			if (!(victim instanceof Player)) victim.getWorld().playSound(victim.getLocation(), Sound.ENTITY_ENDER_DRAGON_HURT, 2, 0);
+			if (victim instanceof Player targetPlayer) {
+				final Runnable cleanup = ChiPassive.blockChiFor(targetPlayer, ticks * 50);
+				if (this.hold != acquired || !canMaintain()) {
+					cleanup.run();
+					remove();
+					return;
+				}
+				this.releaseChi = cleanup;
+			} else {
+				victim.getWorld().playSound(victim.getLocation(), Sound.ENTITY_ENDER_DRAGON_HURT, 2, 0);
+			}
+			beginRecovery();
+			if (!canMaintain()) remove();
 		} else if (this.getRunningTicks() - this.heldAt >= this.holdTicks || !this.hold.progress()) {
 			this.remove();
 		}
 	}
 
+	private void releaseHeldChi() {
+		holdReleased = true;
+		final Runnable cleanup = releaseChi;
+		releaseChi = null;
+		if (cleanup != null) cleanup.run();
+	}
+
+	// Begin on the first successful hold, or on termination if the paid contact failed before then.
+	private void beginRecovery() {
+		if (recoveryStarted || !isStarted()) return;
+		recoveryStarted = true;
+		bPlayer.addCooldown(this);
+	}
+
 	private boolean canMaintain() {
 		final Entity victim = heldTarget;
-		return !closing && !isRemoved() && player.isOnline() && !player.isDead() && player.getWorld() == castWorld
+		return !closing && !holdReleased && !isRemoved() && player.isOnline() && !player.isDead() && player.getWorld() == castWorld
 				&& target == victim && bPlayer.canBendIgnoreBindsCooldowns(this) && canAffectTarget(victim)
 				&& target == victim && victim.getWorld() == castWorld && player.getWorld() == castWorld
 				&& canRestrain() && victim.getLocation().distanceSquared(player.getLocation()) <= 128 * 128
-				&& !closing && !isRemoved();
+				&& !closing && !holdReleased && !isRemoved();
 	}
 
 	private boolean canRestrain() {
-		return !target.isInsideVehicle() && (!(target instanceof Player victim) || ChiPassive.canReceiveChiBlock(victim));
+		return !target.isInsideVehicle() && !target.hasMetadata("BendingMovementImmunity")
+				&& (!(target instanceof Player victim) || ChiPassive.canReceiveChiBlock(victim));
 	}
 
 	@Override
@@ -103,14 +132,13 @@ public class Paralyze extends ChiAbility {
 		this.hold = null;
 		this.heldTarget = null;
 		try {
+			if (released != null) released.close();
+		} finally {
 			try {
-				if (released != null) released.close();
+				beginRecovery();
 			} finally {
 				super.remove();
-				if (released != null) this.bPlayer.addCooldown(this);
 			}
-		} finally {
-			this.closing = false;
 		}
 	}
 

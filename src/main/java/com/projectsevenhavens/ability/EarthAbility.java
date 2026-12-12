@@ -368,7 +368,7 @@ public abstract class EarthAbility extends ElementalAbility {
 	 * @return a valid Earth source block, or null if one could not be found.
 	 */
 	public static Block getEarthSourceBlock(final Player player, final String abilityName, final double range) {
-		Block block = BlockSource.aimed(player, range);
+		Block block = BlockSource.earthTarget(player, range);
 		return BlockSource.permitted(player, block) && isEarthbendable(player, abilityName, block) ? block : null;
 	}
 

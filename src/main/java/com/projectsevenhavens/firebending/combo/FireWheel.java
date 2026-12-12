@@ -62,7 +62,7 @@ public class FireWheel extends FireAbility implements ComboAbility {
 		this.height = getConfig().getInt("Abilities.Fire.FireWheel.Height");
 
 		this.affectedEntities = new ArrayList<>();
-		this.location = player.getLocation();
+		this.location = GeneralMethods.getBendingPosition(player);
 		this.direction = this.location.getDirection().setY(0);
 		if (direction.lengthSquared() < 1e-8) return;
 		direction.normalize();
@@ -107,7 +107,7 @@ public class FireWheel extends FireAbility implements ComboAbility {
 		double form = Math.min(1, age / 10.0);
 		radius = Math.max(.15, height * .5 * (.12 + .88 * form * form * (3 - 2 * form)));
 		if (player.isSneaking()) {
-			Vector look = player.getEyeLocation().getDirection();
+			Vector look = GeneralMethods.getBendingEye(player).getDirection();
 			double current = Math.atan2(direction.getZ(), direction.getX());
 			double relative = Math.IEEEremainder(Math.atan2(look.getZ(), look.getX()) - launchAngle, 2 * Math.PI);
 			double wanted = launchAngle + Math.clamp(relative, -Math.toRadians(35), Math.toRadians(35));

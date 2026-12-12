@@ -14,13 +14,17 @@ import com.projectsevenhavens.ability.PassiveAbility;
 import com.projectsevenhavens.ability.util.MultiAbilityManager;
 import com.projectsevenhavens.region.RegionProtection;
 import com.projectsevenhavens.spirit.SpiritElement;
+import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.TetherAbility;
+import com.projectsevenhavens.spirit.ability.primal.PrimalLink;
+import com.projectsevenhavens.spirit.ability.primal.PrimalLink2;
 import org.bukkit.Bukkit;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Sound;
 import org.bukkit.World;
 import org.bukkit.entity.Player;
+import org.bukkit.event.player.PlayerGameModeChangeEvent;
 import org.bukkit.event.player.PlayerTeleportEvent;
 
 /** Main-thread, transient ownership shared by the separate Primal link abilities. */
@@ -33,7 +37,8 @@ public final class PrimalConnectionLease implements AutoCloseable {
     private final boolean passenger;
     private final long expires;
     private final SpiritConcealment concealment = new SpiritConcealment();
-    private boolean closed, active, checking, mounting, ownsPassenger, releasing;
+    private boolean closed, active, checking, mounting, ownsPassenger, releasing, entering;
+    private PrimalFollow returnState;
     private Location previous, movingTo;
 
     private PrimalConnectionLease(Player caster, Player target, CoreAbility source, boolean passenger, int ticks) {
@@ -46,10 +51,15 @@ public final class PrimalConnectionLease implements AutoCloseable {
     }
 
     private static boolean eligible(Player player, boolean passenger) {
+        return eligible(player, passenger, false);
+    }
+
+    private static boolean eligible(Player player, boolean passenger, boolean following) {
         return player != null && player.isOnline() && player.isValid() && !player.isDead() && !player.hasMetadata("NPC")
-                && Bukkit.getPlayer(player.getUniqueId()) == player
+                && Bukkit.getPlayer(player.getUniqueId()) == player && !PrimalFollow.pending(player)
                 && (!passenger || !player.isInvulnerable())
-                && (player.getGameMode() == GameMode.SURVIVAL || player.getGameMode() == GameMode.ADVENTURE)
+                && (following ? player.getGameMode() == GameMode.SPECTATOR && player.getSpectatorTarget() == null
+                        : player.getGameMode() == GameMode.SURVIVAL || player.getGameMode() == GameMode.ADVENTURE)
                 && BendingPlayer.getBendingPlayer(player) != null && !MultiAbilityManager.hasMultiAbilityBound(player);
     }
 
@@ -88,6 +98,7 @@ public final class PrimalConnectionLease implements AutoCloseable {
     /** Caller must have checked the same-target tether recipe and consent for passenger mode. */
     public static PrimalConnectionLease open(Player caster, Player target, CoreAbility source, boolean passenger, int ticks) {
         if (!Bukkit.isPrimaryThread() || source == null || source.getPlayer() != caster
+                || source.getClass() != (passenger ? PrimalLink2.class : PrimalLink.class)
                 || !available(caster, target, passenger) || caster.isHandRaised()
                 || passenger && (caster.isSneaking() || target.isSneaking() || !target.hasLineOfSight(caster))) return null;
         var lease = new PrimalConnectionLease(caster, target, source, passenger, ticks);
@@ -110,9 +121,12 @@ public final class PrimalConnectionLease implements AutoCloseable {
                 } finally {
                     lease.mounting = false;
                 }
+                lease.previous = caster.getLocation();
+                if (!lease.tick()) return null;
+            } else if (!lease.followRoute(caster.getLocation(), target.getLocation())
+                    || !lease.valid() || PrimalFollow.capture(caster) == null) {
+                return null;
             }
-            lease.previous = caster.getLocation();
-            if (!lease.tick()) return null;
             success = true;
             return lease;
         } finally {
@@ -122,7 +136,20 @@ public final class PrimalConnectionLease implements AutoCloseable {
 
     /** Do not lend any access during mount, teleport, concealment or payment callbacks. */
     public boolean activate() {
-        if (!valid()) return false;
+        if (active || entering || !valid()) return false;
+        if (!passenger) {
+            // Mode changes and travel must wait until the configured activation cost has been paid.
+            returnState = PrimalFollow.capture(caster);
+            if (returnState == null) return false;
+            // A listener can end this very lease before setGameMode finishes applying its change.
+            entering = true;
+            try {
+                if (!returnState.enter(caster) || closed) return false;
+            } finally {
+                entering = false;
+            }
+            if (!tick()) return false;
+        }
         active = true;
         world.playSound(target.getLocation(), Sound.BLOCK_PORTAL_TRAVEL, .2f, 1.5f);
         return !closed;
@@ -135,7 +162,7 @@ public final class PrimalConnectionLease implements AutoCloseable {
 
     private boolean current() {
         return !closed && !checking && !source.isRemoved() && source.isEnabled() && CoreAbility.getCurrentTick() < expires
-                && eligible(caster, passenger) && eligible(target, passenger)
+                && eligible(caster, passenger, returnState != null) && eligible(target, passenger)
                 && caster.getWorld() == world && target.getWorld() == world;
     }
 
@@ -165,19 +192,26 @@ public final class PrimalConnectionLease implements AutoCloseable {
     public static boolean occupied(Player player) {
         if (player == null) return false;
         UUID id = player.getUniqueId();
-        return OWNERS.containsKey(id) || RECIPIENTS.containsKey(id);
+        return OWNERS.containsKey(id) || RECIPIENTS.containsKey(id) || PrimalFollow.pending(player);
     }
 
     public static boolean controlsCaster(Player caster) {
         if (caster == null) return false;
         var lease = OWNERS.get(caster.getUniqueId());
-        return lease != null && lease.caster == caster && !lease.closed;
+        return lease != null && lease.caster == caster && !lease.closed || PrimalFollow.pending(caster);
+    }
+
+    /** The spectator exception applies only to the same live automatic cast's own maintenance. */
+    public static boolean mayFollow(Player caster, CoreAbility ability) {
+        var lease = OWNERS.get(caster.getUniqueId());
+        return lease != null && lease.caster == caster && lease.source == ability
+                && !lease.closed && !lease.passenger && !lease.entering && lease.returnState != null;
     }
 
     public static boolean mayMaintain(Player caster, CoreAbility ability) {
         var lease = OWNERS.get(caster.getUniqueId());
         return lease != null && lease.caster == caster && !lease.closed && (lease.source == ability
-                || !lease.passenger && ability instanceof TetherAbility tether && tether.trackedBy(caster));
+                || !lease.active && !lease.passenger && ability instanceof TetherAbility tether && tether.trackedBy(caster));
     }
 
     public static boolean received(Player player) {
@@ -222,21 +256,22 @@ public final class PrimalConnectionLease implements AutoCloseable {
             return false;
         }
         previous = caster.getLocation();
-        concealment.maintain(caster);
+        if (passenger) concealment.maintain(caster);
         if (closed) concealment.release(caster);
         return !closed;
     }
 
-    // Follow with a real, vulnerable body. Never write game mode, flight flags or player saves.
+    private boolean followRoute(Location from, Location to) {
+        return safePath(from, to) && SpiritRelocation.canOccupy(source, caster, to) && !closed;
+    }
+
+    // Keep the caster's view direction. Spectator travel may cross solid terrain but never protection.
     private boolean follow() {
         Location from = caster.getLocation();
-        Location host = target.getLocation();
-        var delta = host.toVector().subtract(from.toVector());
-        double distance = delta.length();
-        if (!Double.isFinite(distance) || distance > 48) return false;
-        if (distance <= 1) return safePath(from, from);
-        Location to = from.clone().add(delta.multiply((distance - 1) / distance));
-        if (!safePath(from, to) || !SpiritRelocation.canOccupy(source, caster, to) || closed) return false;
+        Location to = target.getLocation();
+        to.setYaw(from.getYaw());
+        to.setPitch(from.getPitch());
+        if (!followRoute(from, to) || !samePoint(target.getLocation(), to)) return false;
         movingTo = to.clone();
         try {
             if (!caster.teleport(to, PlayerTeleportEvent.TeleportCause.PLUGIN) || closed || caster.getWorld() != world
@@ -272,7 +307,7 @@ public final class PrimalConnectionLease implements AutoCloseable {
                     if (!world.isChunkLoaded(x >> 4, z >> 4)) return false;
                     for (int y = Math.max(world.getMinHeight(), feet - 1); y < box.getMaxY(); y++) {
                         var block = world.getBlockAt(x, y, z);
-                        if (block.getCollisionShape().overlaps(box.clone().shift(-x, -y, -z))) return false;
+                        if (passenger && block.getCollisionShape().overlaps(box.clone().shift(-x, -y, -z))) return false;
                         if (y >= feet && seen.add(block) && !authorized(block.getLocation().add(.5, .5, .5))) return false;
                     }
                 }
@@ -282,10 +317,13 @@ public final class PrimalConnectionLease implements AutoCloseable {
     }
 
     public static boolean checkHostMove(Player moving, Location from, Location to) {
+        if (PrimalFollow.pending(moving)) return samePoint(from, to);
         var lease = RECIPIENTS.get(moving.getUniqueId());
         if (lease == null) lease = OWNERS.get(moving.getUniqueId());
-        if (lease == null || !lease.passenger || !lease.active || to == null || samePoint(from, to)
+        if (lease == null || to == null || samePoint(from, to)
                 || moving != lease.caster && moving != lease.target) return true;
+        if (!lease.passenger) return moving != lease.caster;
+        if (!lease.active) return true;
         Location rider = lease.caster.getLocation();
         Location destination = moving == lease.caster ? to : rider.clone().add(to.toVector().subtract(from.toVector()));
         if (lease.valid() && lease.authorized(to) && lease.safePath(rider, destination)) return true;
@@ -296,6 +334,21 @@ public final class PrimalConnectionLease implements AutoCloseable {
 
     public static void unload(World world) {
         for (var lease : new ArrayList<>(OWNERS.values())) if (lease.world == world) lease.close();
+    }
+
+    public static boolean internalMode(PlayerGameModeChangeEvent event) {
+        return PrimalFollow.internal(event.getPlayer(), event.getNewGameMode());
+    }
+
+    /** Reject spectator-menu travel and redirection of a checked follow teleport before it happens. */
+    public static boolean permitsTeleport(PlayerTeleportEvent event) {
+        Player player = event.getPlayer();
+        if (PrimalFollow.pending(player)) return false;
+        var lease = OWNERS.get(player.getUniqueId());
+        if (lease == null || lease.caster != player || lease.passenger) return true;
+        if (event.getCause() == PlayerTeleportEvent.TeleportCause.SPECTATE) return false;
+        return lease.movingTo == null || !lease.closed && event.getCause() == PlayerTeleportEvent.TeleportCause.PLUGIN
+                && samePoint(event.getTo(), lease.movingTo);
     }
 
     public static void teleported(PlayerTeleportEvent event) {
@@ -313,26 +366,42 @@ public final class PrimalConnectionLease implements AutoCloseable {
         if (lease != null && (lease.caster == player || lease.target == player)) lease.close();
     }
 
-    /** A cancelled dismount retains only cleanup ownership, never temporary bending access. */
+    public static void recover(Player player) {
+        if (!OWNERS.containsKey(player.getUniqueId())) PrimalFollow.restore(player, null);
+    }
+
+    /** A cancelled dismount or mode restore retains only cleanup ownership, never bending access. */
     public static void retryDismounts() {
         for (var lease : new ArrayList<>(OWNERS.values())) if (lease.closed) lease.close();
+        PrimalFollow.retry(false);
     }
 
     public static void closeAll() {
         for (var lease : new ArrayList<>(OWNERS.values())) lease.close();
+        PrimalFollow.retry(SpiritModule.plugin != null && !SpiritModule.plugin.isEnabled());
     }
 
     @Override public void close() {
         if (releasing || OWNERS.get(caster.getUniqueId()) != this || RECIPIENTS.get(target.getUniqueId()) != this) return;
         releasing = true;
+        boolean startCooldown = active && passenger;
         closed = true;
         active = false;
         try {
+            if (entering) return;
+            if (returnState != null) {
+                PrimalFollow.restore(caster, returnState);
+                returnState = null;
+            }
+            // Only an accepted ride incurs recovery, once, at the exact end of the grant.
+            if (startCooldown && source.getBendingPlayer() != null
+                    && source.getBendingPlayer() == BendingPlayer.getBendingPlayer(caster))
+                source.getBendingPlayer().addCooldown(source);
             // A mount callback can close the link before Bukkit actually attaches the passenger.
             if (!mounting && ownsPassenger && caster.getVehicle() == target) target.removePassenger(caster);
         } finally {
             try {
-                if (!mounting && (!ownsPassenger || caster.getVehicle() != target || !caster.isOnline()
+                if (!entering && !mounting && (!ownsPassenger || caster.getVehicle() != target || !caster.isOnline()
                         || !target.isOnline() || !caster.isValid() || !target.isValid())) {
                     OWNERS.remove(caster.getUniqueId(), this);
                     RECIPIENTS.remove(target.getUniqueId(), this);

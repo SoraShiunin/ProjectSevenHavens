@@ -16,14 +16,21 @@ import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.plugin.java.JavaPlugin;
 import com.projectsevenhavens.BendingPlayer;
+import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.airbending.AirBlast;
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.util.Stamina;
 import com.projectsevenhavens.event.*;
+import com.projectsevenhavens.earthbending.RaiseEarth;
+import com.projectsevenhavens.waterbending.OctopusForm;
+import com.projectsevenhavens.waterbending.Torrent;
+import com.projectsevenhavens.waterbending.WaterManipulation;
 import com.projectsevenhavens.board.BendingBoardManager;
 
 /** Only observes actions arriving over the 26.3 protocol. No grants, binds or artificial events. */
 public final class PacketCheck extends JavaPlugin implements Listener {
-    private static final Set<String> WATCH = Set.of("AirBlast", "FireBlast", "Agility2", "Agility", "Float2", "SpiritStruck", "AirShield", "AirSuction", "AirStream", "Tornado", "Twister");
+    private static final Set<String> WATCH = Set.of("AirBlast", "FireBlast", "Agility2", "Agility", "Float2", "SpiritStruck", "AirShield", "AirSuction", "AirStream", "Tornado", "Twister",
+            "RaiseEarth", "Torrent", "OctopusForm", "RapidPunch", "WaterManipulation");
     @Override public void onEnable() {
         if (!"127.0.0.1".equals(Bukkit.getIp()) || Bukkit.getOnlineMode()) throw new IllegalStateException("loopback only");
         Bukkit.getPluginManager().registerEvents(this, this);
@@ -34,6 +41,9 @@ public final class PacketCheck extends JavaPlugin implements Listener {
         var a=e.getAbility();
         if (a.getPlayer()==null || !WATCH.contains(a.getName())) return;
         var p=a.getPlayer();
+        if (a instanceof AirBlast gust && gust.getDirection().getX() > .99)
+            note("TURN AirBlast east raw=" + p.getEyeLocation().getYaw()
+                    + " aim=" + GeneralMethods.getBendingEye(p).getYaw());
         note("START "+p.getName()+" "+a.getName()+" "+a.getClass().getSimpleName()+" at "+Stamina.remaining(p));
         Bukkit.getScheduler().runTaskLater(this, ()->{
             if (!p.isOnline()) return;
@@ -46,7 +56,16 @@ public final class PacketCheck extends JavaPlugin implements Listener {
         if(e.getPlayer()!=null)note("COOLDOWN "+e.getPlayer().getName()+" "+e.getAbility()+" "+e.getResult()+" "+e.getCooldown());
     }
     @EventHandler(priority=EventPriority.MONITOR)
-    public void use(PlayerInteractEvent e){note("INTERACT "+e.getPlayer().getName()+" "+e.getAction()+" "+e.getHand());}
+    public void use(PlayerInteractEvent e) {
+        var p = e.getPlayer();
+        note("INTERACT "+p.getName()+" "+e.getAction()+" "+e.getHand());
+        if (!CoreAbility.getAbilities(p, WaterManipulation.class).isEmpty()) {
+            var target = p.getTargetBlockExact(25, org.bukkit.FluidCollisionMode.ALWAYS);
+            note("WATER input yaw="+p.getLocation().getYaw()+" used="+GeneralMethods.getBendingEye(p).getYaw()
+                    +" pitch="+p.getLocation().getPitch()+" nativeRay="
+                    +(target == null ? "open" : target.getType()+"@"+target.getLocation().toVector()));
+        }
+    }
     @EventHandler(priority=EventPriority.MONITOR)
     public void crouch(PlayerToggleSneakEvent e){note("SNEAK "+e.getPlayer().getName()+" "+e.isSneaking()+" canceled="+e.isCancelled());}
     @EventHandler(priority=EventPriority.MONITOR)
@@ -54,6 +73,44 @@ public final class PacketCheck extends JavaPlugin implements Listener {
         if(e.getDamager() instanceof Player p && e.getEntity() instanceof Player target)
             note("DAMAGE "+p.getName()+" "+target.getName()+" "+e.getCause()+" "+e.getFinalDamage()+" canceled="+e.isCancelled());
     }
+    private int waterSamples;
+    private final Set<String> observed = new java.util.HashSet<>();
+    @EventHandler(priority=EventPriority.MONITOR)
+    public void observe(AbilityProgressEvent event) {
+        var cast = event.getAbility();
+        if (cast.getPlayer() == null || !cast.getPlayer().getName().equals("AuditOne")
+                || observed.contains(cast.getName())) return;
+        if (cast instanceof WaterManipulation) {
+            var owner = cast.getPlayer();
+            var shots = CoreAbility.getAbilities(owner, WaterManipulation.class);
+            var active = shots.stream().filter(WaterManipulation::isProgressing).toList();
+            var pending = shots.stream().filter(WaterManipulation::isPrepared).findFirst().orElse(null);
+            if (pending != null && pending.getSourceBlock().equals(owner.getWorld().getBlockAt(20,119,6))
+                    && pending.getSourceBlock().getType() == org.bukkit.Material.WATER) {
+                if (active.isEmpty() && observed.add("initial")) note("WATER initial");
+                if (active.size() == 1 && BendingPlayer.getBendingPlayer(owner).isOnCooldown(pending)
+                        && observed.add("recalled")) note("WATER recalled");
+            }
+            if (observed.contains("pair") && !observed.contains("redirect") && waterSamples++ < 15) {
+                for (var shot : active) note("WATER trace yaw=" + owner.getLocation().getYaw()
+                        + " head=" + shot.getId() + " pos=" + shot.getLocation().toVector()
+                        + " dir=" + shot.getTargetDirection() + " setup=" + shot.isSettingUp());
+            }
+            if (active.size() == 2 && shots.size() == 2 && active.stream().noneMatch(WaterManipulation::isSettingUp)) {
+                if (active.stream().allMatch(shot -> shot.getTargetDirection().getZ() < -.7)
+                        && observed.add("pair")) note("WATER pair");
+                if (observed.contains("pair") && active.stream().allMatch(shot -> shot.getTargetDirection().getX() > .6)
+                        && observed.add("redirect")) note("WATER redirect");
+            }
+            return;
+        }
+        boolean reached = cast instanceof RaiseEarth pillar && pillar.getLocation().getBlockY() == 127
+                && pillar.getLocation().getBlock().getType() == org.bukkit.Material.GRASS_BLOCK
+                || cast instanceof Torrent torrent && torrent.isFormed() && !torrent.getBlocks().isEmpty()
+                || cast instanceof OctopusForm form && form.isFormed();
+        if (reached && observed.add(cast.getName())) note("FORMED " + cast.getName());
+    }
+
     private static String boardText(Player player) {
         var board = player.getScoreboard();
         var sidebar = board.getObjective(DisplaySlot.SIDEBAR);
@@ -71,11 +128,13 @@ public final class PacketCheck extends JavaPlugin implements Listener {
             if(bp==null){note("loading "+p.getName());continue;}
             var board=BendingBoardManager.getBoard(p);
             var active=CoreAbility.getAbilitiesByInstances().stream().filter(a->a.getPlayer()==p && WATCH.contains(a.getName())).map(CoreAbility::getName).sorted().toList();
+            var block = p.getTargetBlockExact(16, org.bukkit.FluidCollisionMode.ALWAYS);
+            String aim = block == null ? "none" : block.getType()+"@"+block.getX()+","+block.getY()+","+block.getZ();
             note("STATE "+p.getName()+" slot="+(p.getInventory().getHeldItemSlot()+1)+" bind="+bp.getBoundAbilityName()
                     +" stamina="+Stamina.remaining(p)+" board="+(board.isPresent()&&board.get().isVisible())
-                    +" elements="+bp.getElements().stream().map(t->t.getName()).collect(Collectors.joining(","))
+                    +" plant="+bp.canPlantbend()+" elements="+bp.getElements().stream().map(t->t.getName()).collect(Collectors.joining(","))
                     +" active="+active+" health="+p.getHealth()+" pos="+p.getLocation().toVector()
-                    +" rows="+boardText(p));
+                    +" aim="+aim+" rows="+boardText(p));
         }
         note("END STATE");
         return true;

@@ -1,5 +1,6 @@
 package com.projectsevenhavens.spirit.utilities;
 
+import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.board.BendingBoardManager;
 
 import java.util.ArrayList;
@@ -149,7 +150,7 @@ public class Methods {
 
     public static boolean blink(Player player, CoreAbility ability, double range) {
         if (!Double.isFinite(range) || player.isInsideVehicle() || !player.getPassengers().isEmpty()) return false;
-        Location start = player.getLocation();
+        Location start = GeneralMethods.getBendingPosition(player);
         Location destination = null;
         Vector direction = start.getDirection();
         double maximum = Math.min(range, 16);

@@ -96,6 +96,7 @@ final class EarthColumnShift {
     private final long duration;
     private final Map<Block, TempBlock> layers = new LinkedHashMap<>();
     private final BlockData[] mass;
+    private final EarthLayers.SnowCover topCover;
     private Block leading;
     private BlockData destination;
     private int waits;
@@ -115,6 +116,8 @@ final class EarthColumnShift {
         mass = new BlockData[depth];
         for (int i = 0; i < depth; i++) mass[i] = leading.getRelative(direction.getOppositeFace(), i).getBlockData();
         destination = leading.getRelative(direction).getBlockData();
+        topCover = direction == BlockFace.DOWN
+                ? EarthLayers.snowOver(owner, leading.getRelative(BlockFace.UP, depth - 1)) : null;
         cast.columns++;
     }
 
@@ -134,7 +137,7 @@ final class EarthColumnShift {
             Block cell = front.getRelative(direction.getOppositeFace(), i);
             if (!EarthColumnGuard.canReadDryCell(owner, cell)) return null;
             if (i == 0) {
-                if (!cell.isPassable()) return null;
+                if (direction == BlockFace.UP && steps == 0 ? !EarthLayers.openSurface(owner, cell) : !cell.isPassable()) return null;
                 if (destination == null) destination = cell.getBlockData();
             } else if (!owner.isEarthbendable(cell)) return null;
             BlockData before = i == 0 ? destination : mass[i - 1];
@@ -142,6 +145,11 @@ final class EarthColumnShift {
             Change change = new Change(cell, before, after, layers.get(cell));
             if (!change.matches() || i != 0 && !before.equals(after) && TempBlock.occupied(cell, after)) return null;
             plan.add(change);
+        }
+        if (direction == BlockFace.DOWN && steps == 0) {
+            if (topCover == null || !topCover.matches(owner)) return null;
+            if (topCover.before() != null)
+                plan.add(new Change(topCover.cell(), topCover.before(), Material.AIR.createBlockData(), null));
         }
         return active() && plan.stream().allMatch(Change::matches) ? plan : null;
     }
@@ -172,7 +180,7 @@ final class EarthColumnShift {
             if (reversible) {
                 if (!install(plan)) return Result.STOP;
             } else if (!EarthColumnGuard.canShift(owner, leading, direction, mass.length) || !active()
-                    || !owner.moveEarth(leading, direction.getDirection(), mass.length, false)) return Result.STOP;
+                    || !plan.stream().allMatch(Change::matches) || !movePermanently(plan)) return Result.STOP;
             for (int i = 0; i < mass.length; i++) mass[i] = plan.get(i).after();
             leading = front;
             destination = null;
@@ -188,6 +196,24 @@ final class EarthColumnShift {
             return Result.MOVED;
         } finally {
             shifting = false;
+        }
+    }
+
+    private boolean movePermanently(List<Change> plan) {
+        Change cover = direction == BlockFace.UP ? plan.getFirst() : plan.getLast();
+        if (cover.before().getMaterial() != Material.SNOW)
+            return owner.moveEarth(leading, direction.getDirection(), mass.length, false);
+        // The legacy mover can drop or carry a plant. Displace only the validated snow, without physics.
+        Block cell = cover.cell();
+        cell.setType(Material.AIR, false);
+        boolean moved = false;
+        try {
+            moved = cell.getType().isAir() && active() && owner.moveEarth(leading, direction.getDirection(), mass.length, false);
+            return moved;
+        } finally {
+            if (!moved && TempBlock.loaded(cell) && cell.getType().isAir() && EarthColumnGuard.unclaimed(cell)
+                    && plan.stream().allMatch(change -> change == cover || change.matches()))
+                cell.setBlockData(cover.before(), false);
         }
     }
 

@@ -126,7 +126,7 @@ public final class SelfScale extends SpiritAbility {
         switch (mode) {
             case JUMP -> {
                 if (jumpedAt >= 0 || !player.isOnGround() || bPlayer.isOnCooldown(JUMP)) return;
-                Vector velocity = horizontal(player.getEyeLocation().getDirection()).multiply(.4)
+                Vector velocity = horizontal(GeneralMethods.getBendingEye(player).getDirection()).multiply(.4)
                         .setY(number("JumpVelocity", 1.6, .5, 3));
                 if (!GeneralMethods.trySetVelocity(this, player, velocity, (affected, impulse) -> affected == player
                         && live() && AirMovementRoute.permitted(this, player.getLocation(), impulse) && !isRemoved()
@@ -220,7 +220,7 @@ public final class SelfScale extends SpiritAbility {
 
     private void impact(Location center, double radius, double damage, boolean forward) {
         if (!allowed(center)) return;
-        Vector aim = horizontal(player.getEyeLocation().getDirection());
+        Vector aim = horizontal(GeneralMethods.getBendingEye(player).getDirection());
         int scanned = 0;
         for (var candidate : origin.getNearbyEntities(center, radius, radius, radius)) {
             if (++scanned > 128) break;
@@ -246,7 +246,7 @@ public final class SelfScale extends SpiritAbility {
     }
 
     private void beam(long tick) {
-        Location eye = player.getEyeLocation();
+        Location eye = GeneralMethods.getBendingEye(player);
         Vector aim = eye.getDirection().normalize();
         double range = number("BeamRange", 20, 1, 32);
         Location end = eye;

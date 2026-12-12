@@ -243,8 +243,14 @@ public abstract class ElementalAbility extends CoreAbility {
 		return block != null && isPlant(block.getType());
 	}
 
+	/** Solid plant sources must not become breakable foliage or passable cells for other moves. */
 	public static boolean isPlant(final Material material) {
-		return PLANT_BLOCKS.contains(material.toString());
+		return isPlantSource(material) && material != Material.GRASS_BLOCK && !Tag.LOGS.isTagged(material);
+	}
+
+	public static boolean isPlantSource(final Material material) {
+		// The vanilla logs tag includes its own dry result. Never draw twice from stripped wood.
+		return PLANT_BLOCKS.contains(material.name()) && !material.name().startsWith("STRIPPED_");
 	}
 
 	public static boolean isPositiveEffect(final PotionEffectType effect) {

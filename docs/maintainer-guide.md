@@ -72,7 +72,11 @@ See [November 18 settings and costs](november18-parity.md#server-settings) befor
 
 ## Fresh player storage
 
-ProjectSevenHavens uses `projectsevenhavens.db` for SQLite, `psh_` tables for SQL storage and the `projectsevenhavens` namespace for saved preferences. It leaves older projects’ databases and tables untouched. On an existing PSH database it can add a missing nullable `subelement` column to `psh_players`. It keeps existing rows. Schema checks compare actual table and column names within the selected database.
+ProjectSevenHavens uses `projectsevenhavens.db` for SQLite, `psh_` tables for SQL storage and the `projectsevenhavens` namespace for saved preferences. It leaves older projects’ databases and tables untouched. On an existing PSH database it can add missing nullable `subelement` and `bending_enabled` columns to `psh_players`. It keeps existing rows. Schema checks compare actual table and column names within the selected database.
+
+The live player's saved bending toggle is authoritative. Login and toggle changes copy it to `psh_players.bending_enabled` for offline `/b who` queries. Unknown values stay blank until the user signs in. A database account without permission to add the column can leave the offline status unavailable.
+
+Automatic PrimalLink records the caster's previous survival or adventure mode, flight permission, flying state and speed in `projectsevenhavens:primal_follow_recovery`. The plugin restores that state on exit, including recovery on reconnect or plugin enable. If another plugin prevents the mode change, PSH restricts movement and bending while it retries. An unresolved spectator return at plugin disable can disconnect the caster for recovery on rejoin. Keep the player data with the world backup.
 
 The plugin also uses player and chunk persistent data for [temporary equipment and terrain recovery](november18-parity.md#recovery-after-an-interruption). Keep the corresponding world and player saves together when restoring a backup.
 
@@ -80,6 +84,6 @@ The plugin also uses player and chunk persistent data for [temporary equipment a
 
 Use `/b preset` to see the sets, `/b preset save <name>` to store the current nine slots, `/b preset load <name>` to equip one and `/b preset remove <name>` to delete it. `/psh` also works. A load requires every saved move to be available and permitted. Finish an active multi-ability before editing named presets.
 
-The swap-hands key exchanges the nine ordinary slots with `offhand_swap`. The first swap stores the current set and starts with an empty hotbar. A second swap restores the stored set. An accepted exchange ends the outgoing casts, including WaterArms and Flight controls. Canceling the event or failing the incoming eligibility check leaves both sets in place.
+The swap-hands key exchanges the nine ordinary slots with `offhand_swap`. A combo that accepts the empty-hand swap gesture consumes it before the preset exchange. The first swap stores the current set and starts with an empty hotbar. A second swap restores the stored set. An accepted exchange ends the outgoing casts, including WaterArms and Flight controls. Canceling the event or failing the incoming eligibility check leaves both sets in place.
 
 The reserved set counts first against `Properties.MaxPresets` and the player's preset permission. Other names follow in alphabetical order. If a limit is lowered, the player can still list, export or remove saved presets beyond it. Raising the limit restores access without recreating them.

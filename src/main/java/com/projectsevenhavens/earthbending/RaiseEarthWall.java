@@ -1,5 +1,6 @@
 package com.projectsevenhavens.earthbending;
 
+import com.projectsevenhavens.GeneralMethods;
 import org.bukkit.Location;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
@@ -72,7 +73,7 @@ public class RaiseEarthWall extends EarthAbility {
 	@Override
 	public void progress() {
 		if (!bPlayer.canBend(this) || bPlayer.isOnCooldown("RaiseEarthWall")) { remove(); return; }
-		final Location eye = player.getEyeLocation();
+		final Location eye = GeneralMethods.getBendingEye(player);
 		eye.setPitch(0);
 		final Vector direction = eye.getDirection();
 		double ox, oy, oz;
@@ -102,12 +103,13 @@ public class RaiseEarthWall extends EarthAbility {
 		for (int i = 0; i < count; i++) {
 			Block block = location.clone().add(orth.clone().multiply(i - count / 2.0)).getBlock();
 			if (!EarthColumnGuard.canReadRisingCell(this, block)) continue;
-			if (block.isPassable() && isTransparent(block)) {
+			if (block.getType() == org.bukkit.Material.SNOW || block.isPassable() && isTransparent(block)) {
 				for (int depth = 1; depth < Math.min(16, height); depth++) {
 					final Block below = block.getRelative(BlockFace.DOWN);
 					if (!EarthColumnGuard.canReadRisingCell(this, below)) break;
 					block = below;
-					if (EarthColumnGuard.canCaptureRisingSource(this, block) || !block.isPassable() || !isTransparent(block)) break;
+					if (EarthColumnGuard.canCaptureRisingSource(this, block)
+							|| block.getType() != org.bukkit.Material.SNOW && (!block.isPassable() || !isTransparent(block))) break;
 				}
 			} else if (EarthColumnGuard.canCaptureRisingSource(this, block)) {
 				for (int rise = 1; rise < Math.min(16, height); rise++) {

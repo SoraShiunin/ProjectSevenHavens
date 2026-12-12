@@ -18,6 +18,7 @@ import org.bukkit.Particle;
 import org.bukkit.Sound;
 import org.bukkit.World;
 import org.bukkit.block.Block;
+import org.bukkit.block.BlockFace;
 import org.bukkit.entity.Creeper;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.EntityType;
@@ -111,6 +112,9 @@ public class Lightning extends LightningAbility {
 	private static final int MAX_SAMPLES = 4096;
 	private static final int VISUAL_FRAMES = 6;
 	private static final int ROD_TICKS = 8;
+	// A 1.25-block center-to-center radius includes only these faces, in x/y/z scan order.
+	private static final List<BlockFace> ROD_NEIGHBORS = List.of(BlockFace.WEST, BlockFace.DOWN,
+			BlockFace.NORTH, BlockFace.SOUTH, BlockFace.UP, BlockFace.EAST);
 	private final ArrayList<Sample> samples = new ArrayList<>();
 	private final Set<UUID> struck = new HashSet<>();
 	private final Set<Block> visitedConductors = new HashSet<>();
@@ -119,6 +123,7 @@ public class Lightning extends LightningAbility {
 	private final List<TimedHold> holds = new ArrayList<>();
 	private final LightningVisual visual = new LightningVisual(this);
 	private boolean committed;
+	private boolean recoveryStarted;
 	private final World castWorld;
 	private int queuedArcs;
 	private int bodyChains;
@@ -232,7 +237,7 @@ public class Lightning extends LightningAbility {
 
 	private boolean receive(Location at) {
 		if (!canReleaseCharge() || !player.isSneaking() || !allowed(at)) return false;
-		final Location eye = player.getEyeLocation();
+		final Location eye = GeneralMethods.getBendingEye(player);
 		if (!allowed(player.getLocation()) || !allowed(eye) || eye.distanceSquared(at) > 2.5 * 2.5
 				|| !loadedCatchPath(at, eye) || blockedLine(at, eye) || !commit()) return false;
 		charged = true;
@@ -310,8 +315,10 @@ public class Lightning extends LightningAbility {
 	}
 
 	private void releaseCharge() {
-		final Location eye = player.getEyeLocation();
-		if (!canReleaseCharge() || !isReady(getRunningTicks()) || !allowed(player.getLocation())
+		final Location eye = GeneralMethods.getBendingEye(player);
+		// A held charge can still catch a bolt off-slot. Only the selected move receives the release.
+		if (!canReleaseCharge() || !getName().equalsIgnoreCase(bPlayer.getBoundAbilityName())
+				|| !isReady(getRunningTicks()) || !allowed(player.getLocation())
 				|| !allowed(eye) || !commit()) {
 			remove();
 			return;
@@ -328,7 +335,7 @@ public class Lightning extends LightningAbility {
 		charged |= isReady(age);
 		Location at;
 		if (charged) {
-			at = player.getEyeLocation().add(player.getEyeLocation().getDirection().multiply(1.2)).add(0, .3, 0);
+			at = GeneralMethods.pointAhead(player, 1.2).add(0, .3, 0);
 		} else {
 			double horizontal = particleRotation * Math.PI / 20;
 			double vertical = particleRotation * Math.PI / 50;
@@ -342,6 +349,12 @@ public class Lightning extends LightningAbility {
 		}
 	}
 
+	private void beginRecovery() {
+		if (!isStarted() || !committed || recoveryStarted) return;
+		recoveryStarted = true;
+		bPlayer.addCooldown(this);
+	}
+
 	private void launch(final Location eye) {
 		state = State.STRIKE;
 		origin = eye;
@@ -351,6 +364,8 @@ public class Lightning extends LightningAbility {
 			return;
 		}
 		destination = selectDestination(origin);
+		beginRecovery();
+		if (isRemoved()) return;
 		origin.getWorld().playSound(origin, Sound.ENTITY_LIGHTNING_BOLT_THUNDER, .6F, 1.6F);
 		origin.getWorld().playSound(origin, Sound.ENTITY_LIGHTNING_BOLT_IMPACT, .7F, 1.3F);
 		queueArc(origin, destination, getCurrentTick() + 2, null, 0);
@@ -364,28 +379,34 @@ public class Lightning extends LightningAbility {
 			Location next = start.clone().add(aim.clone().multiply(Math.min(distance, length)));
 			if (!allowed(next) || AirShield.blocksAttack(this, next)) break;
 			last = next;
-			LivingEntity target = null;
+			Location target = null;
 			double bestDistance = Double.POSITIVE_INFINITY;
 			for (Entity entity : next.getWorld().getNearbyEntities(next, .7, .7, .7)) {
 				if (!(entity instanceof LivingEntity living) || !opponent(living)) continue;
 				double squared = living.getBoundingBox().getCenter().distanceSquared(next.toVector());
 				if (squared < bestDistance) {
-					target = living;
+					Location position = living.getLocation();
+					if (!allowed(position) || AirShield.blocksAttack(this, position)) continue;
+					target = position;
 					bestDistance = squared;
 				}
 			}
-			if (target != null) return target.getLocation();
+			if (target != null) {
+				last = target;
+				break;
+			}
 			if (next.getBlock().getType().isSolid() || next.getBlock().isLiquid() || isLightningRod(next.getBlock())) break;
 			if (distance >= length) break;
 		}
 		Block block = last.getBlock();
-		if (!isCopper(block) && !isLightningRod(block)) {
-			Block nearRod = GeneralMethods.getBlocksAroundPoint(center(block), 1.25).stream()
-					.filter(this::isLightningRod).filter(rod -> allowed(center(rod)))
-					.min(Comparator.comparingDouble(rod -> center(rod).distanceSquared(center(block)))).orElse(null);
-			if (nearRod != null) return center(nearRod);
+		Location middle = center(block);
+		if (isCopper(block) || isLightningRod(block)) return middle;
+		for (BlockFace face : ROD_NEIGHBORS) {
+			Location candidate = middle.clone().add(face.getModX(), face.getModY(), face.getModZ());
+			if (allowed(candidate) && isLightningRod(candidate.getBlock())
+					&& !AirShield.blocksAttack(this, candidate)) return candidate;
 		}
-		return isCopper(block) || isLightningRod(block) ? center(block) : last;
+		return last;
 	}
 
 	private void queueArc(Location from, Location to, long start, Block conductor, int depth) {
@@ -753,7 +774,8 @@ public class Lightning extends LightningAbility {
 		holds.clear();
 		visual.close();
 		super.remove();
-		if (isStarted() && committed) bPlayer.addCooldown(this);
+		// A paid catch that never launched still owes recovery. Arc and stun cleanup never renew it.
+		beginRecovery();
 	}
 
 	/**

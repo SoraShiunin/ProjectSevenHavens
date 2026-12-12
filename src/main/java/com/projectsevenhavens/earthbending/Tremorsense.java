@@ -28,13 +28,17 @@ import org.bukkit.entity.Player;
 import org.bukkit.potion.PotionEffectType;
 
 import com.projectsevenhavens.BendingPlayer;
+import com.projectsevenhavens.ability.AddonAbility;
 import com.projectsevenhavens.ability.EarthAbility;
 import com.projectsevenhavens.ability.ElementalAbility;
+import com.projectsevenhavens.ability.PassiveAbility;
 import com.projectsevenhavens.attribute.Attribute;
+import com.projectsevenhavens.earthbending.metal.MetalClips;
 
 public class Tremorsense extends EarthAbility {
 
 	private static final Particle.DustOptions FOOTSTEP = new Particle.DustOptions(Color.fromRGB(214, 174, 108), .65f);
+	private static final Particle.DustOptions ACTIVITY = new Particle.DustOptions(Color.fromRGB(242, 135, 58), .8f);
 	private long senseUntil = -1;
 	private long sneakSince = -1;
 	private int senseDuration;
@@ -44,6 +48,7 @@ public class Tremorsense extends EarthAbility {
 	private double sandMultiplier;
 	private boolean earthOnly;
 	private boolean senseWaves;
+	private boolean senseEarthbending;
 	private boolean improvedWaves;
 	private double shockwaveRange;
 	private double currentRange;
@@ -103,6 +108,7 @@ public class Tremorsense extends EarthAbility {
 		sandMultiplier = getConfig().getDouble("Abilities.Earth.Tremorsense.SandMultiplier", .4);
 		earthOnly = getConfig().getBoolean("Abilities.Earth.Tremorsense.EarthOnly", false);
 		senseWaves = getConfig().getBoolean("Abilities.Earth.Tremorsense.SenseWaves", true);
+		senseEarthbending = getConfig().getBoolean("Abilities.Earth.Tremorsense.SenseEarthbending", true);
 		improvedWaves = getConfig().getBoolean("Abilities.Earth.Tremorsense.ImprovedWaves", true);
 		shockwaveRange = getConfig().getDouble("Abilities.Earth.Tremorsense.ShockwaveRange", 8);
 	}
@@ -219,6 +225,7 @@ public class Tremorsense extends EarthAbility {
 		if (now > senseUntil || senseRange <= 0) { contacts.clear(); pulses.clear(); return; }
 		contacts.values().removeIf(until -> until < now);
 		Block support = feet.clone().subtract(0, .06, 0).getBlock();
+		if (support.getType() == Material.SNOW && support.getY() > support.getWorld().getMinHeight()) support = support.getRelative(BlockFace.DOWN);
 		final double range = Math.clamp(senseRange * (blind ? blindMultiplier : 1)
 				* (isSand(support) ? sandMultiplier : 1), 1, 115);
 		if (!Double.isFinite(range)) { pulses.clear(); return; }
@@ -232,6 +239,8 @@ public class Tremorsense extends EarthAbility {
 			}
 		}
 		if ((now + this.player.getEntityId()) % 3 != 0) return;
+		if (blind && senseEarthbending) activity(feet, range * range);
+		if (isRemoved() || player.getWorld() != castWorld) return;
 		final var filter = GeneralMethods.getEntityFilter();
 		final var candidates = new ArrayList<LivingEntity>();
 		int inspected = 0;
@@ -259,6 +268,52 @@ public class Tremorsense extends EarthAbility {
 			this.player.spawnParticle(Particle.DUST, marker, 1, .08, .02, .08, 0, FOOTSTEP);
 			shown++;
 		}
+	}
+
+	// A stationary caster can have a moving effect. Do not retain these locations in contact memory.
+	private void activity(Location feet, double rangeSquared) {
+		Set<Block> shown = new HashSet<>();
+		int inspected = 0, candidates = 0;
+		for (var active : getAbilitiesByInstances()) {
+			if (++inspected > 256 || shown.size() >= 16 || isRemoved() || player.getWorld() != castWorld) break;
+			if (!(active instanceof EarthAbility cast) || cast instanceof PassiveAbility || cast instanceof Tremorsense
+					|| cast instanceof AddonAbility || !cast.isStarted() || cast.isRemoved()) continue;
+			Player owner = cast.getPlayer();
+			if (owner == null || owner == player || !owner.isOnline() || owner.getWorld() != castWorld) continue;
+			Location at = cast.getLocation();
+			if (at == null || at.getWorld() != castWorld || !Double.isFinite(at.distanceSquared(feet))
+					|| at.distanceSquared(feet) > rangeSquared || !EarthAim.loaded(at)) continue;
+			if (++candidates > 64) break;
+			at = at.clone();
+			Block cell = at.getBlock();
+			if (shown.contains(cell) || !visibleActor(owner, feet, rangeSquared)
+					|| RegionProtection.isRegionProtected(this, at) || !EarthAim.loaded(at)) continue;
+			// These two locations may be a restrained entity's feet, independent of caster visibility.
+			LivingEntity held = cast instanceof MetalClips clips ? clips.getTargetEntity()
+					: cast instanceof EarthGrab grab ? grab.getTarget() : null;
+			if (held != null && !visibleActor(held, feet, rangeSquared) || !EarthAim.loaded(at)) continue;
+			Location marker = cell.isPassable() ? at.clone() : cell.getLocation().add(.5, 1.05, .5);
+			if (feet.distanceSquared(marker) > rangeSquared || !clearSight(marker) || cast.isRemoved()
+					|| cast.getPlayer() != owner || isRemoved() || player.getWorld() != castWorld
+					|| !observable(owner) || held != null && !observable(held)
+					|| !player.hasPotionEffect(PotionEffectType.BLINDNESS)) continue;
+			player.spawnParticle(Particle.DUST, marker, 1, .07, .06, .07, 0, ACTIVITY);
+			shown.add(cell);
+		}
+	}
+
+	private boolean visibleActor(LivingEntity actor, Location feet, double rangeSquared) {
+		Location at = actor.getLocation();
+		return observable(actor) && at.distanceSquared(feet) <= rangeSquared && EarthAim.loaded(at)
+				&& !RegionProtection.isRegionProtected(this, at) && clearSight(at.add(0, .12, 0))
+				&& player.getWorld() == castWorld && actor.getWorld() == castWorld && player.hasLineOfSight(actor);
+	}
+
+	private boolean observable(LivingEntity actor) {
+		return actor.getWorld() == castWorld && !(actor instanceof ArmorStand) && !actor.isInvisible()
+				&& !actor.isDead() && !actor.hasMetadata("NPC")
+				&& (!(actor instanceof Player other) || other.getGameMode() != GameMode.CREATIVE && other.getGameMode() != GameMode.SPECTATOR)
+				&& GeneralMethods.getEntityFilter().test(actor) && player.canSee(actor) && actor.getTrackedBy().contains(player);
 	}
 
 	void receive(Player actor, Location origin, TremorEvents.Kind kind) {
@@ -296,6 +351,7 @@ public class Tremorsense extends EarthAbility {
 		Block cell = at.getBlock();
 		if (com.projectsevenhavens.util.TempBlock.isTempBlock(cell)) return Surface.BLOCKED;
 		if (cell.getType().isAir()) return Surface.OPEN;
+		if (cell.getType() == Material.SNOW) return EarthLayers.openSurface(this, cell) ? Surface.OPEN : Surface.BLOCKED;
 		if (cell.isLiquid() || isWater(cell.getBlockData()) || cell.getState() instanceof org.bukkit.block.TileState)
 			return Surface.BLOCKED;
 		if (!cell.getType().isSolid()) return Surface.OPEN;
@@ -368,13 +424,17 @@ public class Tremorsense extends EarthAbility {
 		if (!body.isOnGround() || !EarthAim.loaded(at) || RegionProtection.isRegionProtected(this, at)) return false;
 		final Location below = at.clone().subtract(0, .06, 0);
 		if (!EarthAim.loaded(below)) return false;
-		final Block floor = below.getBlock();
+		final Block footprint = below.getBlock();
+		if (footprint.getType() == Material.SNOW && (footprint.getY() <= at.getWorld().getMinHeight()
+				|| !EarthLayers.openSurface(this, footprint))) return false;
+		final Block floor = footprint.getType() == Material.SNOW ? footprint.getRelative(BlockFace.DOWN) : footprint;
 		if (!floor.getType().isSolid() || floor.isLiquid() || isWater(floor.getBlockData())
 				|| floor.getState() instanceof org.bukkit.block.TileState || com.projectsevenhavens.util.TempBlock.isTempBlock(floor)
-				|| earthOnly && !isEarthbendable(floor) || RegionProtection.isRegionProtected(this, below)) return false;
+				|| earthOnly && !isEarthbendable(floor) || RegionProtection.isRegionProtected(this, below)
+				|| footprint != floor && RegionProtection.isRegionProtected(this, floor.getLocation())) return false;
 		final var bounds = body.getBoundingBox().expand(.08);
-		for (var shape : floor.getCollisionShape().getBoundingBoxes()) {
-			if (shape.clone().shift(floor.getX(), floor.getY(), floor.getZ()).overlaps(bounds)) return true;
+		for (var shape : footprint.getCollisionShape().getBoundingBoxes()) {
+			if (shape.clone().shift(footprint.getX(), footprint.getY(), footprint.getZ()).overlaps(bounds)) return true;
 		}
 		return false;
 	}

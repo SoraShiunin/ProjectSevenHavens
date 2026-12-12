@@ -1,5 +1,6 @@
 package com.projectsevenhavens.airbending;
 
+import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.util.CastTiming;
 import com.projectsevenhavens.ability.util.Stamina;
 import java.util.ArrayList;
@@ -158,8 +159,9 @@ public class AirBurst extends AirAbility {
 
 	private void resolveHeld(final boolean cone) {
 		if (!this.pendingCharge()) return;
-		if (this.player.getWorld() != this.castWorld || !this.bPlayer.canBendIgnoreBinds(this)
-				|| !isFallBurst && (getRunningTicks() > 1200 || !AirInput.retains(this, preparedSlots))) {
+		// Switching away keeps the charge, but only an AirBurst bind receives the release.
+		if (this.player.getWorld() != this.castWorld || !getName().equalsIgnoreCase(this.bPlayer.getBoundAbilityName())
+				|| !this.bPlayer.canBendIgnoreBinds(this) || getRunningTicks() > 1200 || !AirInput.retains(this, preparedSlots)) {
 			this.chargeResolved = true;
 			this.remove();
 			return;
@@ -205,7 +207,7 @@ public class AirBurst extends AirAbility {
 			return;
 		}
 		waveOrigin = origin;
-		waveAim = player.getEyeLocation().getDirection();
+		waveAim = GeneralMethods.getBendingEye(player).getDirection();
 		waveCone = cone;
 		bPlayer.addCooldown(this);
 		if (getConfig().getBoolean("Properties.Air.PlaySound"))
@@ -316,7 +318,7 @@ public class AirBurst extends AirAbility {
 
 	private void startConeBurst() {
 		if (this.isCharged) {
-			final Location location = this.player.getEyeLocation();
+			final Location location = GeneralMethods.getBendingEye(this.player);
 			final Vector vector = location.getDirection();
 			final double angle = Math.toRadians(30);
 			double x, y, z;

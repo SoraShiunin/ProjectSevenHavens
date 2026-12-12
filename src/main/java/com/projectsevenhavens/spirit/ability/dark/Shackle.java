@@ -29,6 +29,7 @@ import com.projectsevenhavens.airbending.AirShield;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.DarkAbility;
+import com.projectsevenhavens.spirit.ability.light.Shelter;
 import com.projectsevenhavens.spirit.utilities.Methods;
 import com.projectsevenhavens.util.MovementHandler;
 
@@ -69,7 +70,7 @@ public class Shackle extends DarkAbility {
         if (!Double.isFinite(range) || !Double.isFinite(radius) || range <= 0 || radius <= 0) return;
         origin = player.getLocation().add(0, 1, 0);
         location = origin.clone();
-        direction = player.getLocation().getDirection().normalize();
+        direction = GeneralMethods.getBendingPosition(player).getDirection().normalize();
         if (DarkInputs.begin(this, 256)) {
             player.getWorld().playSound(origin, Sound.ENTITY_ENDER_EYE_DEATH, 1, .5f);
         }
@@ -126,7 +127,7 @@ public class Shackle extends DarkAbility {
         location.add(direction);
         if (origin.distanceSquared(location) > Math.pow(Math.min(48, range), 2)
                 || !com.projectsevenhavens.spirit.utilities.SpiritRelocation.allowed(this, location)
-                || AirShield.blocksAttack(this, previous, location)) { remove(); return; }
+                || AirShield.blocksAttack(this, previous, location) || Shelter.blocksAttack(this, location)) { remove(); return; }
         drawTether(location, false);
         if (closing) return;
         blastSpiral(location);

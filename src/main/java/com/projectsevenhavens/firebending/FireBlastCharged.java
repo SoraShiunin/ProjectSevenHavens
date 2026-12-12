@@ -368,7 +368,7 @@ public class FireBlastCharged extends FireAbility {
 		this.kickReservationUntil = -1;
 		this.deferredKickRelease = false;
 		this.deferredKickReleaseReady = false;
-		final Location eye = player.getEyeLocation();
+		final Location eye = GeneralMethods.getBendingEye(player);
 		if (!preparedEligible() || !hasReachedCharge() || !hasLaunchClearance(eye)
 				|| !com.projectsevenhavens.ability.util.Stamina.spend(this, false)) {
 			this.charged = false;
@@ -421,7 +421,7 @@ public class FireBlastCharged extends FireAbility {
 			if (!this.launched && !this.charged) {
 				return;
 			} else if (!this.launched) {
-				Location eye = this.player.getEyeLocation().clone().add(this.player.getEyeLocation().getDirection().clone());
+				Location eye = GeneralMethods.pointAhead(this.player, 1);
 				playFirebendingParticles(eye, 3, .001, .001, .001);
 				emitFirebendingLight(eye);
 				return;

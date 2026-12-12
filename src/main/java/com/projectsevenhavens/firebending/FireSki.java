@@ -55,7 +55,7 @@ public final class FireSki extends FireAbility {
         double clearance = Math.clamp(getConfig().getDouble(CONFIG + "RequiredHeight"), 0, 8);
         recalculateAttributes();
 
-        Location feet = player.getLocation();
+        Location feet = GeneralMethods.getBendingPosition(player);
         flightWorld = feet.getWorld();
         hoverHeight = feet.getY();
         if (getFloorHit(feet, clearance) || !FireJet.canTravel(this, player, velocity(feet))) return;
@@ -146,7 +146,7 @@ public final class FireSki extends FireAbility {
             return;
         }
 
-        Location feet = player.getLocation();
+        Location feet = GeneralMethods.getBendingPosition(player);
         Vector motion = velocity(feet);
         if (!FireJet.canTravel(this, player, motion) || !applyMotion(motion)) {
             remove();
@@ -163,7 +163,7 @@ public final class FireSki extends FireAbility {
     }
 
     private void handJets() {
-        Location eye = player.getEyeLocation();
+        Location eye = GeneralMethods.getBendingEye(player);
         Vector forward = heading(eye.getYaw());
         Vector side = new Vector(-forward.getZ(), 0, forward.getX());
         var random = ThreadLocalRandom.current();

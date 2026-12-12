@@ -1,5 +1,6 @@
 package com.projectsevenhavens.earthbending.metal;
 
+import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.board.BendingBoardManager;
 
 import java.util.concurrent.ThreadLocalRandom;
@@ -136,7 +137,7 @@ public class Extraction extends MetalAbility {
 		Material type;
 		ItemStack item;
 
-		final Location eye = player.getEyeLocation();
+		final Location eye = GeneralMethods.getBendingEye(player);
 		final double range = Math.clamp(selectRange, 1, 24);
 		final double loadedRange = loadedAimRange(eye, range);
 		if (loadedRange <= 0) return;
@@ -148,7 +149,7 @@ public class Extraction extends MetalAbility {
 			ItemStack[] rewardSlots = planReward(reward);
 			if (rewardSlots == null || !journal.golem(player, golem, rewardSlots,
 					() -> !isRemoved() && player.isOnline() && !player.isDead() && bPlayer.canBend(this)
-							&& eligibleGolem(golem, player.getEyeLocation(), range) && Stamina.spend(this, false),
+							&& eligibleGolem(golem, GeneralMethods.getBendingEye(player), range) && Stamina.spend(this, false),
 					() -> DamageHandler.damageEntityConfirmed(golem, damage, this))) return;
 			golem.getWorld().playSound(golem.getLocation(), org.bukkit.Sound.ENTITY_IRON_GOLEM_HURT, 1, 1);
 			bPlayer.addCooldown(this);

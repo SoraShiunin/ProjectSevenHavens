@@ -114,7 +114,7 @@ public class Suffocate extends AirAbility {
 				}
 			}
 		} else {
-			Location eye = player.getEyeLocation();
+			Location eye = GeneralMethods.getBendingEye(player);
 			var direction = eye.getDirection();
 			for (int step = 0; step < range && targets.isEmpty(); step++) {
 				var offset = direction.clone().multiply(step);
@@ -195,7 +195,7 @@ public class Suffocate extends AirAbility {
 				LivingEntity first = this.targets.get(0);
 				dist = this.player.getEyeLocation().distance(first.getLocation().add(0, first.getHeight() * .9, 0));
 			}
-			final Location eye = player.getEyeLocation();
+			final Location eye = GeneralMethods.getBendingEye(player);
             final Location targetLoc = eye.clone().add(eye.getDirection().multiply(dist));
 			double aimRadius = Math.clamp(this.constantAimRadius, .05, 16);
             final var aim = org.bukkit.util.BoundingBox.of(targetLoc.toVector(), aimRadius, aimRadius, aimRadius);

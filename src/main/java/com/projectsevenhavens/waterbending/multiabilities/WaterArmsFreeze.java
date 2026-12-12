@@ -51,13 +51,13 @@ public class WaterArmsFreeze extends IceAbility {
 		this.iceRange = getConfig().getDouble("Abilities.Water.WaterArms.Freeze.Range");
 		this.iceDamage = getConfig().getDouble("Abilities.Water.WaterArms.Freeze.Damage");
 		this.usageCooldown = getConfig().getLong("Abilities.Water.WaterArms.Arms.Cooldowns.UsageCooldown.Freeze");
-		this.direction = player.getEyeLocation().getDirection();
+		this.direction = GeneralMethods.getBendingEye(player).getDirection();
 
 		this.createInstance();
 	}
 
 	private void createInstance() {
-		this.waterArms = getAbility(this.player, WaterArms.class);
+		this.waterArms = WaterArms.active(this.player);
 		if (!this.ownsArms() || this.waterArms.exhausted() || !Double.isFinite(this.iceRange)
 				|| this.iceRange <= 0) return;
 
@@ -97,7 +97,7 @@ public class WaterArmsFreeze extends IceAbility {
 		final Location origin = left ? waterArms.getLeftArmEnd() : waterArms.getRightArmEnd();
 		if (!ArmAnchor.clear(waterArms, waterArms.shoulder(side), origin)) return false;
 		if (!waterArms.loaded(origin) || !this.canPlaceBlock(origin.getBlock()) || AirShield.blocksAttack(this, origin)) return false;
-		final Vector aim = this.player.getEyeLocation().getDirection();
+		final Vector aim = GeneralMethods.getBendingEye(this.player).getDirection();
 		if (!Double.isFinite(aim.lengthSquared()) || aim.lengthSquared() < 1e-8) return false;
 		this.arm = side;
 		this.location = origin;
@@ -108,8 +108,7 @@ public class WaterArmsFreeze extends IceAbility {
 	boolean belongsTo(WaterArms owner) { return owner == waterArms; }
 
 	private boolean ownsArms() {
-		return this.waterArms != null && !this.waterArms.isRemoved() && this.waterArms.hasFormedFreezeArms()
-				&& getAbility(this.player, WaterArms.class) == this.waterArms;
+		return this.waterArms != null && !this.waterArms.isRemoved() && this.waterArms.hasFormedFreezeArms();
 	}
 
 	private void setArmBusy(final boolean busy) {
@@ -274,7 +273,7 @@ public class WaterArmsFreeze extends IceAbility {
 
 	public void setDirection(final Vector direction) {
 		this.direction = direction;
-		if (shot != null) shot = new ArmShot(waterArms, this, direction, "Freeze", 2.5);
+		if (shot != null) shot.redirect(direction);
 	}
 
 	public WaterArms getWaterArms() {

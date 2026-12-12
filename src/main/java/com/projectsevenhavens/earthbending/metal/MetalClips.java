@@ -179,7 +179,7 @@ public class MetalClips extends MetalAbility {
 
 	private boolean launch(Item item) {
 		if (!Double.isFinite(shootSpeed) || shootSpeed <= 0 || !Double.isFinite(range) || range <= 0) return false;
-		Vector motion = player.getEyeLocation().getDirection().multiply(Math.clamp(shootSpeed, .1, 4));
+		Vector motion = GeneralMethods.getBendingEye(player).getDirection().multiply(Math.clamp(shootSpeed, .1, 4));
 		return propel(item, motion);
 	}
 
@@ -379,7 +379,7 @@ public class MetalClips extends MetalAbility {
 	}
 
 	public void selectForControl() {
-		var eye = player.getEyeLocation();
+		var eye = GeneralMethods.getBendingEye(player);
 		var contact = player.getWorld().rayTraceEntities(eye, eye.getDirection(), controlRange(),
 				.12, entity -> entity instanceof LivingEntity living && ENTITY_CLIPS_COUNT.getOrDefault(entity, 0) >= requiredClips()
 						&& liveMark(living) && player.hasLineOfSight(entity));
@@ -394,7 +394,7 @@ public class MetalClips extends MetalAbility {
 	public void launch() {
 		if (!canThrow || !fullyWrapped() || !liveMark(targetEntity) || !bPlayer.canBendIgnoreCooldowns(this)) return;
 		double strength = Math.clamp(getConfig().getDouble("Abilities.Earth.MetalClips.ThrowStrength", 1), 0, 3);
-		moveMark(targetEntity, player.getEyeLocation().getDirection().multiply(strength));
+		moveMark(targetEntity, GeneralMethods.getBendingEye(player).getDirection().multiply(strength));
 	}
 
 	public void releaseControl() {
@@ -526,7 +526,7 @@ public class MetalClips extends MetalAbility {
 		LivingEntity controlled = targetEntity;
 		if (isControlling && player.isSneaking() && fullyWrapped() && liveMark(controlled) && player.hasLineOfSight(controlled)
 				&& com.projectsevenhavens.ability.util.Stamina.spendForAction(this, "ControlTick")) {
-			Location eye = player.getEyeLocation();
+			Location eye = GeneralMethods.getBendingEye(player);
 			Location center = controlled.getLocation().add(0, controlled.getHeight() / 2, 0);
 			double speed = Math.clamp(getConfig().getDouble("Abilities.Earth.MetalClips.ControlSpeed", .6), 0, 2);
 			Location aim = eye.clone().add(eye.getDirection().multiply(Math.min(6, controlRange())));

@@ -95,7 +95,7 @@ public class FireJet extends FireAbility {
         if (hasAbility(player, FireSki.class)) return null;
 		FireJet carrier = getAbility(player, FireJet.class);
 		if (carrier != null && (carrier.changingBoost || !carrier.carrierEligible())) return null;
-		Vector velocity = player.getEyeLocation().getDirection().multiply(Math.clamp(speed, 0, 3));
+		Vector velocity = GeneralMethods.getBendingEye(player).getDirection().multiply(Math.clamp(speed, 0, 3));
 		if (!canTravel(combo, player, velocity)) return null;
 
 		boolean created = carrier == null;
@@ -243,7 +243,7 @@ public class FireJet extends FireAbility {
 	}
 
 	private Vector velocity(double strength) {
-		return player.getEyeLocation().getDirection().multiply(Math.clamp(strength, 0, 3));
+		return GeneralMethods.getBendingEye(player).getDirection().multiply(Math.clamp(strength, 0, 3));
 	}
 
 	static boolean canTravel(FireAbility ability, Player player, Vector velocity) {

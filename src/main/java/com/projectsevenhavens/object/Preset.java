@@ -131,6 +131,11 @@ public class Preset {
 		return true;
 	}
 
+	/** Personal presets can retain eligible operator binds. Shared presets keep the public roster. */
+	public static boolean selectable(Player player, CoreAbility ability) {
+		return selectable(ability) || com.projectsevenhavens.ability.util.ComboManager.canDebugBind(player, ability);
+	}
+
 	public static boolean selectable(CoreAbility ability) {
 		return ability != null && ability.isEnabled() && !ability.isHiddenAbility()
 				&& !(ability instanceof com.projectsevenhavens.ability.PassiveAbility)
@@ -181,7 +186,7 @@ public class Preset {
 			String name = slots.get(slot);
 			if (name == null || name.isBlank() || "null".equalsIgnoreCase(name)) continue;
 			CoreAbility ability = CoreAbility.getAbility(name);
-			if (!selectable(ability) || !profile.canBind(ability)) return null;
+			if (!selectable(profile.getPlayer(), ability) || !profile.canBind(ability)) return null;
 			result.put(slot, ability.getName());
 		}
 		return result;
@@ -551,7 +556,7 @@ public class Preset {
 						int slot = Integer.parseInt(bindData[0]);
 						if (slot >= 1 && slot <= 9) {
 							final CoreAbility coreAbil = CoreAbility.getAbility(bindData[1]);
-							if (!selectable(coreAbil)) {
+							if (!selectable(player, coreAbil)) {
 								ChatUtil.sendBrandingMessage(player, org.bukkit.ChatColor.RED + ConfigManager.languageConfig.get().getString("Commands.Preset.ImportAbilityNotFound").replace("{ability}", bindData[1]));
 								continue;
 							}

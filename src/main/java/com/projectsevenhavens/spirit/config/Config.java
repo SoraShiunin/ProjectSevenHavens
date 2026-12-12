@@ -51,12 +51,16 @@ public class Config {
         
         refreshStockHelp(config, "Language.Abilities.Spirit.Calling.Description", "Tap into the energies of the world and use your body as a medium to open a rift, which will let spirits out that target anything else. This will cost you health. You may also sacrifice all your energy to create a more powerful Rift", "Spend health (four by default, leaving at least two) to open a rift and summon short-lived spirits. They pursue an eligible target together, attribute damage to you and drop no rewards.");
         refreshStockHelp(config, "Language.Abilities.Spirit.Calling.Description", "Sacrifice some health to open a rift and summon temporary vexes. Each vex seeks its own eligible targets.", "Spend health (four by default, leaving at least two) to open a rift and summon short-lived spirits. They pursue an eligible target together, attribute damage to you and drop no rewards.");
+        refreshStockHelp(config, "Language.Abilities.Spirit.Calling.Description", "Spend health (four by default, leaving at least two) to open a rift and summon short-lived spirits. They pursue an eligible target together, attribute damage to you and drop no rewards.",
+        		"Spend health to summon short-lived vexes that pursue a shared target. They can be defeated and drop no rewards. The cast costs four health by default and must leave at least two.");
         config.addDefault("Language.Abilities.Spirit.Calling.Instructions", "Calling: Hold Sneak + Left Click");
         
         refreshStockHelp(config, "Language.Abilities.Spirit.Paint.Description", "Create a small disruption in the energy in front of you. Leaving a temporary mark", "Draw a temporary trail of colored marks in the air or place a single mark.");
         refreshStockHelp(config, "Language.Abilities.Spirit.Paint.Instructions", "Paint: Left Click", "Hold sneak to draw where you aim, or left-click to place one mark. Sneak and left-click to clear your marks and pause drawing until you release sneak.");
         
         refreshStockHelp(config, "Language.Abilities.Primal.CallingRift.Description", "Unleash Terror by using your massive energy to open a rift that immediatly sucks in something into your world from another plane. You need High Health to use Dark Terror. Terrors will attack ANYTHING.", "Open a small or large rift at a health cost to summon temporary attackers. Summons seek eligible nearby targets; they do not attack indiscriminately.");
+        refreshStockHelp(config, "Language.Abilities.Primal.CallingRift.Description", "Open a small or large rift at a health cost to summon temporary attackers. Summons seek eligible nearby targets; they do not attack indiscriminately.",
+        		"Open a small or large rift at a health cost. The summoned Terrors can be defeated and seek eligible targets every second.");
         refreshStockHelp(config, "Language.Abilities.Primal.CallingRift.Instructions", "Left-click to summon a Terror. Tap sneak or left-click while sneaking to open the dark rift.", "Punch to summon a Terror. For a dark rift, tap sneak or punch while sneaking. The dark rift requires near-full health and leaves you with one health point.");
         
         refreshStockHelp(config, "Language.Abilities.Spirit.Exchange.Description", "Change different materials in your hand", "Turn plain iron ore into the same amount of gold ore, or trade 64 diamond ore for one nether star.");
@@ -189,10 +193,14 @@ public class Config {
         config.addDefault("Abilities.Spirits.Neutral.Calling.AttackRadius", 22);
         referenceDefault(config, "Abilities.Spirits.Neutral.Calling.AttackYRadius", 9, 22, 2);
         
-        config.addDefault("Language.Abilities.Primal.CallingRift2.Description", "Spend health to open a short-lived primal rift. Its terror attacks eligible targets through your bending. A large rift requires at least three quarters of your maximum health.");
+        refreshStockHelp(config, "Language.Abilities.Primal.CallingRift2.Description", "Spend health to open a short-lived primal rift. Its terror attacks eligible targets through your bending. A large rift requires at least three quarters of your maximum health.",
+        		"Spend health to summon a Wither with a small rift or a Warden with a large rift. They pursue eligible targets and can be defeated. A large rift requires at least three quarters of your maximum health.");
         config.addDefault("Language.Abilities.Primal.CallingRift2.Instructions", "Punch for a small rift. Start sneaking for the large rift. Either cast must leave at least two health.");
-        config.addDefault("Language.Abilities.Primal.Combo.PrimalLink.Description", "Follow a companion in spirit form and temporarily awaken their permitted basic bending and Avatar moves. You remain vulnerable and cannot attack while linked.");
+        refreshStockHelp(config, "Language.Abilities.Primal.Combo.PrimalLink.Description", "Follow a companion in spirit form and temporarily awaken their permitted basic bending and Avatar moves. You remain vulnerable and cannot attack while linked.",
+        		"Follow a companion as a spectator and temporarily awaken their permitted basic bending and Avatar moves. You cannot attack, bend or travel independently while linked.");
         refreshStockHelp(config, "Language.Abilities.Primal.Combo.PrimalLink.Instructions", "Connect SpiritTether, LightTether, and DarkTether to the same nearby companion. Switch away from those binds to follow; sneak to leave.", "Link SpiritTether, LightTether and DarkTether to one player. Switch away to follow immediately or wait out the combo window. Either player can sneak to leave.");
+        refreshStockHelp(config, "Language.Abilities.Primal.Combo.PrimalLink.Instructions", "Link SpiritTether, LightTether and DarkTether to one player. Switch away to follow immediately or wait out the combo window. Either player can sneak to leave.",
+        		"Charge SpiritTether, LightTether and DarkTether on one nearby player. Follow begins automatically. Either player can sneak to leave.");
         config.addDefault("Language.Abilities.Primal.Combo.PrimalLink2.Description", "Merge as a passenger with a consenting companion. They temporarily gain access to permitted Primal and Avatar moves; you cannot attack or bend.");
         refreshStockHelp(config, "Language.Abilities.Primal.Combo.PrimalLink2.Instructions", "Connect all three tethers to the same companion, then punch on SpiritTether, LightTether, and DarkTether in order. The companion right-clicks you to accept. Either can sneak to leave.", "Link all three tethers to one player within four blocks. Punch on SpiritTether, LightTether, then DarkTether before automatic follow begins. Both release sneak. The companion right-clicks you to accept. Either can sneak to leave.");
         config.addDefault("Abilities.Spirits.Primal.PrimalLink.Enabled", true);
@@ -207,7 +215,8 @@ public class Config {
         config.addDefault("Abilities.Spirits.Primal.CallingRift2.PortalChargeTicks", 0);
         config.addDefault("Abilities.Spirits.Primal.CallingRift2.Range", 22.0);
         config.addDefault("Abilities.Spirits.Primal.CallingRift2.HealthCost", 10.0);
-        config.addDefault("Abilities.Spirits.Primal.CallingRift2.SmallDamage", 4.0);
+        // -1 follows the approved Wither hit. After this one-time migration, 4 means exactly four.
+        referenceDefault(config, "Abilities.Spirits.Primal.CallingRift2.SmallDamage", 4.0, -1.0, 3);
         config.addDefault("Abilities.Spirits.Primal.CallingRift2.LargeDamage", 8.0);
         config.addDefault("Abilities.Spirits.Primal.CallingRift.Enabled", true);
         config.addDefault("Abilities.Spirits.Primal.CallingRift.Cooldown", 100);
@@ -961,7 +970,7 @@ public class Config {
         refreshStockHelp(config, "Language.Abilities.Spirit.Combo.Skyrocket.Instructions", "Agility (Tap sneak) > Agility (Tap sneak) > Agility (Left click)", "");
 
         ConfigManager.languageConfig.save();
-        if (config.getInt(DEFAULTS_VERSION, 0) < 2) config.set(DEFAULTS_VERSION, 2);
+        if (config.getInt(DEFAULTS_VERSION, 0) < 3) config.set(DEFAULTS_VERSION, 3);
         config.options().copyDefaults(true);
         if (save) SpiritModule.saveConfig();
     }

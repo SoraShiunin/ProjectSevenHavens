@@ -21,7 +21,7 @@ final class ArmShot {
 	private final WaterArms arms;
 	private final CoreAbility shot;
 	private final Player player;
-	private final Vector direction;
+	private Vector direction;
 	private final double speed;
 	private final double radius;
 	private final ArmFrame trail = new ArmFrame();
@@ -79,8 +79,15 @@ final class ArmShot {
 
 	void display(Location tip, boolean spear, boolean ice) {
 		Location tail = tip.clone().subtract(direction.clone().multiply(spear ? 1.5 : .6));
-		trail.line(arms, tail, tip, ice ? org.bukkit.Material.ICE : org.bukkit.Material.WATER);
+		// The swept head has already cleared its path. A wall behind a short
+		// first step may clip the tail, but must not hide that head.
+		trail.line(arms, shot, tip, tail, ice ? org.bukkit.Material.ICE : org.bukkit.Material.WATER);
 		trail.flush(arms, shot);
+	}
+
+	void redirect(Vector aim) {
+		// Retain the current frame so the next advance (or removal) retires it.
+		direction = aim.clone().normalize();
 	}
 
 	void clear() {

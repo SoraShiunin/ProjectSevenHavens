@@ -177,6 +177,7 @@ public final class Stamina {
     }
 
     private static void exhaust(Player player, State state) {
+        ComboManager.forget(player);
         FileConfiguration config = ConfigManager.staminaConfig.get();
         state.remaining = 0;
         state.exhaustedUntil = tick + Math.clamp(config.getLong("ExhaustionTicks"), 1, Integer.MAX_VALUE);

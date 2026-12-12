@@ -2,6 +2,7 @@ package com.projectsevenhavens.earthbending;
 
 import com.projectsevenhavens.board.BendingBoardManager;
 
+import org.bukkit.Material;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.TileState;
@@ -38,7 +39,7 @@ final class EarthColumnGuard {
     }
 
     static boolean unclaimed(Block cell) {
-        return !TempBlock.isTempBlock(cell) && !TempBlock.owns(cell)
+        return !TempBlock.isTempBlock(cell) && !TempBlock.owns(cell) && !TempBlock.hasRecoveryRecord(cell)
                 && (!EarthAbility.isEarthRevertOn() || !EarthAbility.getMovedEarth().containsKey(cell));
     }
 
@@ -64,14 +65,17 @@ final class EarthColumnGuard {
         Block destination = leadingSource.getRelative(direction);
         final boolean rising = direction == BlockFace.UP;
         if (!canReadDryCell(ability, destination)
-                || !destination.isPassable() || !unclaimed(destination)) return false;
+                || !(rising ? EarthLayers.openSurface(ability, destination) : destination.isPassable()) || !unclaimed(destination)) return false;
         // Only the permanent legacy path also manipulates the adjacent plant.
-        if (!EarthAbility.isEarthRevertOn() && rising && !destination.getType().isAir()
+        if (!EarthAbility.isEarthRevertOn() && rising && !destination.getType().isAir() && destination.getType() != Material.SNOW
                 && !canReadRisingCell(ability, destination.getRelative(BlockFace.UP))) return false;
         Block cell = leadingSource;
         for (int i = 0; i < depth; i++, cell = cell.getRelative(direction.getOppositeFace())) {
             if (!canCaptureDrySource(ability, cell)) return false;
         }
+        // A descending column must own its top cover before removing the supporting turf.
+        if (!rising && cell.getY() < cell.getWorld().getMaxHeight()
+                && (!TempBlock.loaded(cell) || cell.getType() == Material.SNOW && !canReadRisingCell(ability, cell))) return false;
         // Native downward movement may shift one plant attached to the top of the original column.
         return EarthAbility.isEarthRevertOn() || direction != BlockFace.DOWN || canReadRisingCell(ability, cell);
     }
@@ -108,7 +112,7 @@ final class EarthColumnGuard {
                 if (!world.isChunkLoaded(x >> 4, z >> 4)) return false;
                 for (int y = low; y <= high; y++) {
                     Block room = world.getBlockAt(x, y, z);
-                    if (!room.isPassable() || !world.getWorldBorder().isInside(room.getLocation().add(.5, .5, .5))
+                    if (!(up ? EarthLayers.clearAtFeet(ability, room, box.getMinY()) : room.isPassable()) || !world.getWorldBorder().isInside(room.getLocation().add(.5, .5, .5))
                             || GeneralMethods.isRegionProtectedFromBuild(ability, room.getLocation())) return false;
                 }
             }

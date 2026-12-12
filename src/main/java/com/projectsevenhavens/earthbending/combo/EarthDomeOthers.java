@@ -42,7 +42,7 @@ public class EarthDomeOthers extends EarthAbility implements ComboAbility {
 			return;
 		}
 
-		this.loc = player.getLocation().clone();
+		this.loc = GeneralMethods.getBendingPosition(player).clone();
 
 		final Location source = this.loc.clone().subtract(0, 1, 0);
 		final BlockData expected = openingState(source);

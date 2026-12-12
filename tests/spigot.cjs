@@ -190,10 +190,36 @@ async function pass({ name, spec, phase, port, home, dir, sha }) {
       } else {
         for (const name of clients) clientsHere.push(new Client({ name, port, timeout: 60000 }));
         const [a, b] = clientsHere;
+        const actionBars = new Map(clientsHere.map(client => [client, []]));
+        const activity = new Map(clientsHere.map(client => [client, []]));
+        if (name === 'earth') {
+          for (const client of clientsHere) {
+            client.on('dust', e => {
+              if (e.rgb === 0xf2873a && Math.abs(e.size - .8) < .001) activity.get(client).push(e.point);
+            });
+          }
+          movement = setInterval(() => {
+            if (!serverLog.includes('EARTH_CHECK stage grounded earth observers')
+                || serverLog.includes('EARTH_CHECK stage blind activity finished')) return;
+            for (const client of clientsHere) {
+              if (client.ready && client.loaded && !client.closing) client.move(0, 0, 0, true);
+            }
+          }, 55);
+        }
+        const rapidSounds = [], rapidParticles = [];
+        if (name === 'combat') {
+          b.on('sound', e => {
+            if (e.holder === 1312 && e.category === 7 && Math.abs(e.volume - .58) < .001) rapidSounds.push(e);
+          });
+          b.on('crit', e => {
+            if (e.count === 5 && Math.abs(e.spread[0] - .055) < .001) rapidParticles.push(e);
+          });
+        }
         for (const client of clientsHere) {
           for (const type of ['message', 'disconnect', 'ready', 'teleport', 'slot', 'velocity', 'health', 'boss']) {
             client.on(type, (value, channel) => {
               const event = { name: client.name, type, value, channel };
+              if (channel === 'actionbar' && type === 'message') actionBars.get(client).push(value.replace(/§./g, ''));
               fs.appendFileSync(botFile, JSON.stringify(event) + '\n');
             });
           }
@@ -231,9 +257,34 @@ async function pass({ name, spec, phase, port, home, dir, sha }) {
           // Combat logs individual assertions before it restores the fixtures and emits the final status.
           const failure = name === 'combat' ? 'COMBATCHECK FAILED\\b'
             : '(?:PROFILE_CHECK|MOBILITY_CHECK|SPIRIT_CHECK|WATERCHECK|RECOVERY_CHECK|EARTH_CHECK|PROJECTILE_CHECK|FIELDS_CHECK) (?:FAILED|PARTIAL|FAIL\\b|rejected)';
-          const result = await until(new RegExp(expect + '|' + failure), 180, from);
+          const result = await until(new RegExp(expect + '|' + failure), name === 'earth' ? 245 : 180, from);
           await wait(850);
           check(result === expect, result + ' (wanted ' + expect + ')');
+          if (name === 'combat') {
+            const hits = actionBars.get(b).flatMap(line => /^RapidPunch · (\d+)\/4 hits$/.exec(line)?.slice(1) || []);
+            check(hits.slice(-9).join('') === '123412341', 'Wrong RapidPunch counters ' + hits.join(','));
+            check(rapidSounds.length === hits.length && rapidParticles.length === hits.length,
+              'RapidPunch effects ' + JSON.stringify({ hits, sounds: rapidSounds, particles: rapidParticles }));
+            for (const [i, hit] of hits.entries())
+              check(Math.abs(rapidSounds[i].pitch - (1.12 + (Number(hit) - 1) * .14)) < .001,
+                'RapidPunch pitch did not match strike ' + hit);
+            console.log('RapidPunch hit counters', hits.slice(-9).join(','), 'sounds', rapidSounds.length,
+              'impacts', rapidParticles.length);
+          }
+          if (name === 'earth') {
+            check(activity.get(a).length > 0 && activity.get(b).length === 0,
+              'Unexpected private Tremorsense packets ' + JSON.stringify([activity.get(a), activity.get(b)]));
+            console.log('Private active earth cues', activity.get(a).length, 'bystander', activity.get(b).length);
+          }
+          if (name === 'water') {
+            const notices = actionBars.get(a);
+            for (const prefix of ['WaterManipulation · Plantbending required', 'Torrent · 1/16 nearby plant blocks',
+              'Torrent · 15/16 nearby plant blocks', 'OctopusForm · 1/16 nearby plant blocks']) {
+              check(notices.some(line => line.startsWith(prefix)), 'No client action bar for ' + prefix);
+              check(!actionBars.get(b).some(line => line.startsWith(prefix)), 'Source feedback leaked to second player');
+            }
+            console.log('Water source feedback delivered to caster only');
+          }
         }
         check(a.ready && b.ready, 'Lost a client: ' + (a.reason || b.reason));
       }

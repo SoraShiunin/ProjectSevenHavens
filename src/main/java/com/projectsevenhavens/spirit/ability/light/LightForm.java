@@ -169,7 +169,7 @@ public final class LightForm extends LightAbility {
             Cluster c = clusters[i];
             c.job = mode;
             if (mode == SHOT) {
-                c.point = player.getEyeLocation();
+                c.point = GeneralMethods.getBendingEye(player);
                 c.direction = c.point.getDirection().normalize();
                 c.travel = 0;
                 recover(i);

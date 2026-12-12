@@ -4,6 +4,7 @@ import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.util.Stamina;
 import com.projectsevenhavens.util.ChatUtil;
+import com.projectsevenhavens.airbending.AirMovementRoute;
 import com.projectsevenhavens.airbending.AirShield;
 import com.projectsevenhavens.spirit.ability.dark.Corruption;
 import com.projectsevenhavens.spirit.ability.primal.CallingRift;
@@ -36,9 +37,13 @@ import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Mob;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Projectile;
+import org.bukkit.entity.Vex;
 import org.bukkit.entity.Warden;
 import org.bukkit.entity.Wither;
 import org.bukkit.entity.WitherSkull;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.potion.PotionEffect;
+import org.bukkit.potion.PotionEffectType;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
@@ -60,7 +65,17 @@ public final class SpiritSummons implements Listener {
     private static int pending;
     private static long generation;
 
-    private record Shot(Projectile projectile, Lease lease) {}
+    private record Shot(Projectile projectile, Lease lease, Location last) {
+        boolean advance(Location point) {
+            if (point.getWorld() != last.getWorld() || projectile.getShooter() != lease.mob
+                    || !AirMovementRoute.permitted(lease.cast, last, point.toVector().subtract(last.toVector()))
+                    || AirShield.blocksAttack(lease.cast, last, point)) return false;
+            last.setX(point.getX());
+            last.setY(point.getY());
+            last.setZ(point.getZ());
+            return true;
+        }
+    }
     private record Hit(Lease lease, LivingEntity victim, double damage) {}
 
     /** A nested start event must not open another rift before this cast is in CoreAbility's registry. */
@@ -231,11 +246,34 @@ public final class SpiritSummons implements Listener {
                     && permitted.test(victim) && !cast.isRemoved() && MOBS.get(mob.getUniqueId()) == this;
         }
 
+        boolean canStrike(LivingEntity victim) {
+            // A Warden can react to vibrations and retaliation independently of Bukkit's target event.
+            if ((mob instanceof Vex || mob instanceof Warden || cast instanceof CallingRift2) && victim != focus)
+                return false;
+            if (!permits(victim)) return false;
+            Location from = mob.getEyeLocation(), to = victim.getBoundingBox().getCenter().toLocation(world);
+            if (AirShield.blocksAttack(cast, from, to)) return false;
+            return !(mob instanceof Warden || mob instanceof Vex)
+                    || AirMovementRoute.clear(cast, from, to.toVector().subtract(from.toVector()), .08);
+        }
+
         void close() {
             if (!MOBS.remove(mob.getUniqueId(), this)) return;
             for (var shot : List.copyOf(SHOTS.values())) if (shot.lease == this) discard(shot);
             if (mob.isValid()) mob.remove();
         }
+    }
+
+    /** Calling and the two rifts share native pursuit and attack timing. Strength I is amplifier zero. */
+    public static Mob spawnAttacker(CoreAbility cast, Location at, Class<? extends Mob> type, int duration,
+            int strength, Predicate<LivingEntity> permitted) {
+        return spawn(cast, at, type, duration, permitted, mob -> {
+            mob.setAI(true);
+            mob.setInvulnerable(false);
+            mob.setCollidable(false);
+            if (mob.getEquipment() != null) mob.getEquipment().setItemInMainHand(new ItemStack(Material.AIR));
+            mob.addPotionEffect(new PotionEffect(PotionEffectType.STRENGTH, duration, Math.clamp(strength, 0, 255)));
+        });
     }
 
     /** The Bukkit spawn event can synchronously close the cast or try to spawn again. */
@@ -293,7 +331,7 @@ public final class SpiritSummons implements Listener {
         return tagged(entity) || entity instanceof Projectile shot && shot.getShooter() instanceof Mob mob && tagged(mob);
     }
 
-    /** Match the DarkAlliance target veto even for manually steered mobs. */
+    /** Match the DarkAlliance veto for focus selection and event-driven attacks. */
     public static boolean canHunt(CoreAbility cast, LivingEntity victim) {
         if (cast.isRemoved() || marked(victim) || !Methods.canHarm(cast, victim)) return false;
         if (!(victim instanceof Player target)) return true;
@@ -322,14 +360,17 @@ public final class SpiritSummons implements Listener {
         if (lease == null || lease.mob != mob || !lease.active()) return;
         LivingEntity target = lease.permits(desired) ? desired : null;
         if (MOBS.get(mob.getUniqueId()) != lease || lease.cast.isRemoved()) return;
+        LivingEntity previous = lease.focus;
         lease.focus = target;
-        if (mob.getTarget() != target) {
-            if (mob instanceof Warden warden && warden.hasAI()) {
-                if (warden.getTarget() != null) warden.clearAnger(warden.getTarget());
-                if (target != null) warden.setAnger(target, 100);
-            }
-            mob.setTarget(target);
-        }
+        if (mob instanceof Warden warden) {
+            // CraftWarden reads its target from the brain. Generic Mob.setTarget alone cannot steer it.
+            LivingEntity current = warden.getTarget();
+            if (previous != null && previous != target) warden.clearAnger(previous);
+            if (current != null && current != target) warden.clearAnger(current);
+            LivingEntity angry = warden.getEntityAngryAt();
+            if (angry != null && angry != target) warden.clearAnger(angry);
+            if (target != null && warden.getAnger(target) < 80) warden.setAnger(target, 100);
+        } else if (mob.getTarget() != target) mob.setTarget(target);
         if (mob instanceof Wither wither && lease.active()) {
             for (Wither.Head head : List.of(Wither.Head.LEFT, Wither.Head.RIGHT))
                 if (wither.getTarget(head) != target) wither.setTarget(head, target);
@@ -363,45 +404,45 @@ public final class SpiritSummons implements Listener {
         for (Lease lease : List.copyOf(MOBS.values())) if (!lease.active()) lease.close();
         for (Shot shot : List.copyOf(SHOTS.values())) {
             if (!shot.projectile.isValid() || shot.projectile.getWorld() != shot.lease.mob.getWorld()
-                    || !SpiritRelocation.allowed(shot.lease.cast, shot.projectile.getLocation())) discard(shot);
+                    || !shot.advance(shot.projectile.getLocation())) discard(shot);
         }
         if (HITS.isEmpty()) return;
         var work = List.copyOf(HITS);
         HITS.clear();
         for (Hit hit : work) {
             var lease = hit.lease;
-            if (!lease.permits(hit.victim) || AirShield.blocksAttack(lease.cast,
-                    lease.mob.getEyeLocation(), hit.victim.getEyeLocation())) continue;
+            if (!lease.canStrike(hit.victim)) continue;
             if (lease.cast instanceof Calling calling) calling.strike(hit.victim, hit.damage);
             else if (lease.cast instanceof CallingRift rift) rift.strike(hit.victim, hit.damage);
-            else if (lease.cast instanceof CallingRift2 charged) charged.strike(hit.victim);
+            else if (lease.cast instanceof CallingRift2 charged) charged.strike(hit.victim, hit.damage);
             else if (lease.cast instanceof Corruption field) field.strike(hit.victim, hit.damage);
         }
     }
 
     private static void hit(Lease lease, Entity entity, double damage) {
         if (lease != null && entity instanceof LivingEntity living && damage > 0 && Double.isFinite(damage)
-                && HITS.size() < 1024 && lease.permits(living)) HITS.add(new Hit(lease, living, Math.min(20, damage)));
+                && HITS.size() < 1024 && lease.canStrike(living)) HITS.add(new Hit(lease, living, Math.min(20, damage)));
     }
 
     @SuppressWarnings("deprecation")
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void attack(EntityDamageByEntityEvent event) {
-        Entity source = event.getDamager();
-        if (source instanceof Projectile && owned(source)) {
-            event.setCancelled(true); // Skull damage is handled once at impact.
-            return;
-        }
-        var lease = MOBS.get(source.getUniqueId());
-        if (lease == null) {
-            if (tagged(source)) event.setCancelled(true);
-            return;
-        }
+        Entity source = event.getDamageSource().getDirectEntity() instanceof WitherSkull skull
+                ? skull : event.getDamager();
+        if (!owned(source)) return;
         event.setCancelled(true);
-        // The canceled event never consumes absorption. Preserve that portion for the attributed hit,
-        // but do not convert a shield block or a zeroed hit into raw attack damage.
+        Lease lease;
+        if (source instanceof Projectile projectile) {
+            Shot shot = SHOTS.get(projectile.getUniqueId());
+            if (shot == null || shot.projectile != projectile || !shot.advance(projectile.getLocation())) return;
+            lease = shot.lease;
+            // Consume this contact once. The persistent tag still guards the ensuing explosion event.
+            discard(shot);
+        } else lease = MOBS.get(source.getUniqueId());
+        if (lease == null) return;
         double damage = event.getFinalDamage();
-        if (event.isApplicable(EntityDamageEvent.DamageModifier.ABSORPTION))
+        // Keep Corruption's existing absorption handling independent of the Calling attacks.
+        if (lease.cast instanceof Corruption && event.isApplicable(EntityDamageEvent.DamageModifier.ABSORPTION))
             damage -= Math.min(0, event.getDamage(EntityDamageEvent.DamageModifier.ABSORPTION));
         hit(lease, event.getEntity(), damage);
     }
@@ -415,26 +456,43 @@ public final class SpiritSummons implements Listener {
             if (tagged(mob)) event.setCancelled(true);
             return;
         }
-        if (!(projectile instanceof WitherSkull) || !mob.hasAI() || !lease.permits(lease.focus) || SHOTS.size() >= 512
+        if (!(projectile instanceof WitherSkull) || !mob.hasAI() || !lease.permits(lease.focus)
+                || !SpiritRelocation.allowed(lease.cast, projectile.getLocation()) || SHOTS.size() >= 512
                 || SHOTS.values().stream().filter(shot -> shot.lease == lease).count() >= 32) {
             event.setCancelled(true);
             return;
         }
         projectile.setPersistent(false);
         projectile.getPersistentDataContainer().set(SUMMONED, PersistentDataType.BYTE, (byte) 1);
-        SHOTS.put(projectile.getUniqueId(), new Shot(projectile, lease));
+        SHOTS.put(projectile.getUniqueId(), new Shot(projectile, lease, projectile.getLocation()));
     }
 
     @EventHandler(priority = EventPriority.HIGHEST)
     public void impact(ProjectileHitEvent event) {
         var shot = SHOTS.get(event.getEntity().getUniqueId());
         if (shot == null) return;
-        boolean permitted = !event.isCancelled();
+        // Let Spigot calculate direct contact damage, including armor and plugin vetoes. A block,
+        // protected path or invalid target ends the skull without a blast or a synthetic impact hit.
+        if (!event.isCancelled() && event.getHitEntity() instanceof LivingEntity victim
+                && shot.advance(shot.projectile.getLocation()) && shot.lease.canStrike(victim)) return;
         event.setCancelled(true);
-        if (permitted && SpiritRelocation.allowed(shot.lease.cast, shot.projectile.getLocation()))
-            hit(shot.lease, event.getHitEntity(), 8);
-        // Keep ownership through the rest of the impact so an explosion cannot escape the guard.
-        shot.projectile.remove();
+        discard(shot);
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void darkness(EntityPotionEffectEvent event) {
+        if (event.getCause() != EntityPotionEffectEvent.Cause.WARDEN || event.getNewEffect() == null
+                || event.getModifiedType() != PotionEffectType.DARKNESS || !(event.getEntity() instanceof Player victim)) return;
+        // Spigot 26.3 omits the source. Scope this guard to a leased Warden's own pulse tick and sphere.
+        for (Lease lease : List.copyOf(MOBS.values())) {
+            if (!(lease.mob instanceof Warden warden) || warden.getWorld() != victim.getWorld()
+                    || (warden.getTicksLived() + warden.getEntityId()) % 120 != 0
+                    || warden.getLocation().distanceSquared(victim.getLocation()) >= 20 * 20) continue;
+            if (!lease.canStrike(victim)) {
+                event.setCancelled(true);
+                return;
+            }
+        }
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)

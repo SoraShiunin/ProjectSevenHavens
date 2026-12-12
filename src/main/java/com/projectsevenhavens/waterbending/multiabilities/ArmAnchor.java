@@ -33,7 +33,7 @@ final class ArmAnchor {
 	static ArmAnchor aim(WaterArms arms, boolean cling, double range) {
 		if (!Double.isFinite(range) || range <= 0) return null;
 		range = Math.min(128, range);
-		Location eye = arms.getPlayer().getEyeLocation();
+		Location eye = GeneralMethods.getBendingEye(arms.getPlayer());
 		Vector look = eye.getDirection();
 		if (!loaded(arms, eye, eye.clone().add(look.clone().multiply(range)))) return null;
 		var hit = eye.getWorld().rayTraceBlocks(eye, look, range, FluidCollisionMode.NEVER, true);
@@ -46,7 +46,7 @@ final class ArmAnchor {
 		}
 		if (cling) return null;
 		// With empty space in the crosshair, try a visible foothold ahead of the caster.
-		Location feet = arms.getPlayer().getLocation();
+		Location feet = GeneralMethods.getBendingPosition(arms.getPlayer());
 		feet.setPitch(0);
 		for (int distance = 5; distance >= 2; --distance) {
 			Location start = feet.clone().add(feet.getDirection().multiply(distance));
@@ -132,7 +132,7 @@ final class ArmAnchor {
 			boolean jump = false;
 			try {
 				var input = player.getCurrentInput();
-				var look = player.getEyeLocation();
+				var look = GeneralMethods.getBendingEye(player);
 				look.setPitch(0);
 				Vector facing = look.getDirection();
 				Vector right = new Vector(-facing.getZ(), 0, facing.getX());

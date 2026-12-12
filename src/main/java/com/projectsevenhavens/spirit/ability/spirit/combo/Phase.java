@@ -120,7 +120,7 @@ public class Phase extends SpiritAbility implements ComboAbility {
         var input = player.getCurrentInput();
         if (getRunningTicks() < nextCrossing || !(input.isForward() != input.isBackward()
                 || input.isLeft() != input.isRight() || input.isJump())) return;
-        crossWall(player.getLocation());
+        crossWall(GeneralMethods.getBendingPosition(player));
     }
 
     private boolean live() {

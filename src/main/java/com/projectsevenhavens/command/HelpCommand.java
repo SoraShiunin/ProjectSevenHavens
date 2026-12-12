@@ -8,6 +8,7 @@ import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.PassiveAbility;
 import com.projectsevenhavens.ability.util.ComboManager;
 import com.projectsevenhavens.configuration.ConfigManager;
+import com.projectsevenhavens.object.Preset;
 import com.projectsevenhavens.util.ChatUtil;
 import net.md_5.bungee.api.ChatColor;
 import net.md_5.bungee.api.chat.ClickEvent;
@@ -92,7 +93,7 @@ public class HelpCommand extends BendingCommand {
 			
 			if (!isPassiveAbility && sender instanceof Player player && this.enableQuickBind
                     && player.hasPermission("bending.command.bind") && profile != null
-                    && !com.projectsevenhavens.ability.util.MultiAbilityManager.hasMultiAbilityBound(profile.getPlayer())
+                    && !Preset.editingMode(profile.getPlayer())
                     && player.hasPermission("bending.ability." + ability.getName()) && profile.canBindPreview(ability)) {
                 var selected = new net.md_5.bungee.api.chat.TextComponent("Bind to your selected slot");
                 selected.setColor(color);
@@ -166,6 +167,11 @@ public class HelpCommand extends BendingCommand {
 					}
 
                     for (String line : recipeLines(combo)) sender.sendMessage(ChatColor.WHITE + line);
+                    if (this.enableQuickBind && sender instanceof Player player && ComboManager.canDebugBind(player, ability)
+                            && !Preset.editingMode(player)) {
+                        BendingPlayer profile = ChatUtil.viewerProfile(player);
+                        if (profile != null && profile.canBindPreview(ability)) player.spigot().sendMessage(debugBind(ability));
+                    }
                     browse(sender, ability.getElement());
                     return;
 				}
@@ -206,7 +212,7 @@ public class HelpCommand extends BendingCommand {
         menuRow(sender, catalog == null ? "display" : catalog, catalog == null ? "My binds" : "Browse abilities", "who", "Benders");
         menuRow(sender, "firecolor", "Flame color", "preset", "Loadouts");
         menuRow(sender, "passive", "Passives", "toggle", "Toggle bending");
-        menuRow(sender, "status", "Cast feedback", "clear", "Clear a slot");
+        menuRow(sender, "status", "Status", "clear", "Clear a slot");
         menuRow(sender, "credits", "Credits", "remove", "Remove an element");
         var footer = new TextComponent();
         footer.addExtra(pageLink("All commands ›", 1));
@@ -222,6 +228,7 @@ public class HelpCommand extends BendingCommand {
             if (command == null || !command.visibleTo(sender)) continue;
             boolean suggest = switch (name) {
                 case "help", "bind", "clear", "toggle", "remove" -> true;
+                case "preset" -> !sender.hasPermission("bending.command.preset.list");
                 default -> false;
             };
             String shortcut = Arrays.stream(command.getAliases()).filter(a -> a.length() < name.length())
@@ -229,6 +236,10 @@ public class HelpCommand extends BendingCommand {
             String hint = command.getProperUse() + (shortcut.equals(name) ? "" : "\nShortcut /b " + shortcut);
             if (populated) row.addExtra(ChatColor.GRAY + "   ·   ");
             row.addExtra(action(name.equals(first) ? label : otherLabel, hint, "/b " + name + (suggest ? " " : ""), suggest));
+            if (name.equals("status")) {
+                row.addExtra(ChatColor.GRAY + "   ·   ");
+                row.addExtra(action("Cast feedback", "Toggle cast hints for this session", "/b status feedback", false));
+            }
             populated = true;
         }
         if (populated) sender.spigot().sendMessage(row);
@@ -282,10 +293,20 @@ public class HelpCommand extends BendingCommand {
         return ability instanceof AddonAbility && !(ability instanceof com.projectsevenhavens.spirit.ability.api.SpiritAbility);
     }
 
+    static TextComponent debugBind(CoreAbility ability) {
+        var language = ConfigManager.languageConfig.get();
+        var shortcut = new TextComponent(language.getString("Commands.Bind.DebugLabel", " [Debug bind]"));
+        shortcut.setColor(ChatColor.AQUA);
+        shortcut.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/b bind " + ability.getName()));
+        shortcut.setHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, new Text(language.getString(
+                "Commands.Bind.DebugHint", "Bind this combo and punch to start it. Normal costs, sources and prerequisites apply."))));
+        return shortcut;
+    }
+
     static String automatic(String combo) {
         return switch (combo) {
             case "TrueConnections" -> "Automatic when an eligible player has charged LightTether and DarkTether connections.";
-            case "PrimalLink" -> "Charge SpiritTether, LightTether and DarkTether on one player. Switch away to follow or wait for the combo window to close. Sneak to leave.";
+            case "PrimalLink" -> "Charge SpiritTether, LightTether and DarkTether on one player to follow automatically in spectator mode. Either player can sneak to leave.";
             default -> null;
         };
     }

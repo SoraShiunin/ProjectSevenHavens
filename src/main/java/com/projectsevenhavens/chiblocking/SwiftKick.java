@@ -60,7 +60,7 @@ public class SwiftKick extends ChiAbility {
 			victim.getWorld().playSound(victim.getBoundingBox().getCenter().toLocation(castWorld),
 					org.bukkit.Sound.ENTITY_PLAYER_ATTACK_KNOCKBACK, .5f, 1f);
 			if (getConfig().getBoolean("Abilities.Chi.SwiftKick.ExtraKnockback", false)) {
-				GeneralMethods.trySetVelocity(this, victim, player.getEyeLocation().getDirection().multiply(.7),
+				GeneralMethods.trySetVelocity(this, victim, GeneralMethods.getBendingEye(player).getDirection().multiply(.7),
 						(affected, velocity) -> {
 							if (affected != victim || !Double.isFinite(velocity.lengthSquared()) || !ownsContact()) return false;
 							Location end = victim.getLocation().add(velocity);

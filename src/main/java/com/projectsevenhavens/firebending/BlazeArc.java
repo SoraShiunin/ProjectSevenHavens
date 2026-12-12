@@ -9,9 +9,8 @@ import org.bukkit.block.TileState;
 import org.bukkit.entity.Player;
 import org.bukkit.util.Vector;
 
-import com.projectsevenhavens.Element.SubElement;
+import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.GeneralMethods;
-import com.projectsevenhavens.ability.BlueFireAbility;
 import com.projectsevenhavens.ability.FireAbility;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.waterbending.plant.PlantRegrowth;
@@ -34,16 +33,19 @@ public class BlazeArc extends FireAbility {
 	private Location origin;
 	private Location location;
 	private Vector direction;
+	private BlazeCast cast;
+	private boolean advancing;
 
 	public BlazeArc(final Player player, final Location location, final Vector direction, final double range) {
+		this(player, location, direction, range, null);
+	}
+
+	BlazeArc(final Player player, final Location location, final Vector direction, final double range, final BlazeCast cast) {
 		super(player);
+		this.cast = cast;
 		this.range = range;
 		this.speed = getConfig().getDouble("Abilities.Fire.Blaze.Speed");
 		this.interval = (long) Math.max(50, Math.ceil(1000.0 / Math.clamp(this.speed, .1, 200)));
-
-		/*if(bPlayer.canUseSubElement(SubElement.BLUE_FIRE)) {
-			this.range += BlueFireAbility.getRangeFactor() * range - range;
-		}*/
 
 		this.origin = location.clone();
 		this.location = this.origin.clone();
@@ -71,8 +73,22 @@ public class BlazeArc extends FireAbility {
 
 	@Override
 	public void progress() {
-		if (getRunningTicks() > 1200 || !this.player.isOnline() || this.player.isDead() || this.player.getWorld() != this.origin.getWorld()
-				|| !this.bPlayer.canBendIgnoreBindsCooldowns(this)) {
+		if (!isStarted() || isRemoved() || advancing || cast != null && !cast.ready()) return;
+		advancing = true;
+		try {
+			advance();
+		} finally {
+			advancing = false;
+		}
+	}
+
+	private boolean active() {
+		return !isRemoved() && this.player.isOnline() && !this.player.isDead() && this.player.getWorld() == this.origin.getWorld()
+				&& bPlayer != null && BendingPlayer.getBendingPlayer(player) == bPlayer && bPlayer.canBendIgnoreBindsCooldowns(this);
+	}
+
+	private void advance() {
+		if (getRunningTicks() > 1200 || !active() || isRemoved()) {
 			this.remove();
 			return;
 		}
@@ -81,13 +97,25 @@ public class BlazeArc extends FireAbility {
 
 		final Location next = this.location.clone().add(this.direction);
 		this.time = System.currentTimeMillis();
-		if (next.distanceSquared(this.origin) > this.range * this.range || !isLoaded(next)) {
+		if (!(this.range > 0) || next.distanceSquared(this.origin) > this.range * this.range || !isLoaded(next)) {
 			this.remove();
 			return;
 		}
 
-		final Block ignitable = getIgnitable(next.getBlock());
-		if (ignitable == null || !this.ignite(ignitable)) {
+		Block ignitable = getIgnitable(next.getBlock());
+		if (ignitable == null || isRemoved()) {
+			this.remove();
+			return;
+		}
+		if (cast != null) {
+			if (!cast.commit(this) || !active() || isRemoved() || !isLoaded(next)) {
+				this.remove();
+				return;
+			}
+			// A cooldown or parent end listener can edit the terrain or its protection.
+			ignitable = getIgnitable(next.getBlock());
+		}
+		if (ignitable == null || isRemoved() || !this.ignite(ignitable)) {
 			this.remove();
 			return;
 		}
@@ -99,11 +127,17 @@ public class BlazeArc extends FireAbility {
 		return findIgnitable(block, this);
 	}
 
-	static boolean canStartBranch(final Location origin, final Vector direction, final FireAbility parent) {
-		final Vector flat = direction.clone().setY(0);
-		if (flat.lengthSquared() < .000001) return false;
-		final Location start = origin.clone().add(flat.normalize().multiply(2));
-		return isLoaded(start) && findIgnitable(start.getBlock(), parent) != null;
+	void detach() {
+		cast = null;
+	}
+
+	@Override
+	public void remove() {
+		if (isRemoved()) return;
+		BlazeCast parent = cast;
+		detach();
+		super.remove();
+		if (parent != null) parent.discard(this);
 	}
 
 	private static Block findIgnitable(final Block block, final FireAbility ability) {

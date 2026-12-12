@@ -16,15 +16,23 @@ import com.projectsevenhavens.util.ClickType;
 
 public class EarthDomeSelf extends EarthAbility implements ComboAbility {
 
+	private final boolean startedDome;
+
 	public EarthDomeSelf(final Player player) {
 		super(player);
 		if (this.bPlayer == null || !this.bPlayer.canBendIgnoreBinds(this)) {
+			this.startedDome = false;
 			return;
 		}
-		new EarthDome(player);
+		EarthDome dome = new EarthDome(player);
+		this.startedDome = dome.isStarted() && !dome.isRemoved();
 	}
 
-	/** Keep the actual block use across the combo manager's one-tick dispatch delay. */
+	public boolean startedDome() {
+		return this.startedDome;
+	}
+
+	/** Keep the original block and state for callers that defer activation. */
 	public static Runnable capture(Player player, Block clicked) {
 		if (clicked == null || !clicked.getWorld().isChunkLoaded(clicked.getX() >> 4, clicked.getZ() >> 4)) return null;
 		final var expected = clicked.getBlockData();

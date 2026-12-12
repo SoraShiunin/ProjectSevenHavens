@@ -145,15 +145,13 @@ public class AirSwipe extends AirAbility {
 	public static boolean removeSwipesAroundPoint(final Location loc, final double radius) {
 		boolean removed = false;
 		for (final AirSwipe aswipe : getAbilities(AirSwipe.class)) {
-			for (final Vector vec : aswipe.streams.keySet()) {
-				final Location vectorLoc = aswipe.streams.get(vec);
-				if (vectorLoc != null && vectorLoc.getWorld().equals(loc.getWorld())) {
-					if (vectorLoc.distanceSquared(loc) <= radius * radius) {
-						aswipe.remove();
-						removed = true;
-					}
-				}
+			if (!aswipe.isCollidable()) continue;
+			for (var entry : aswipe.streams.entrySet()) {
+				Location head = entry.getValue();
+				if (head.getWorld() == loc.getWorld() && head.distanceSquared(loc) <= radius * radius
+						&& aswipe.streams.remove(entry.getKey(), head)) removed = true;
 			}
+			if (aswipe.streams.isEmpty()) aswipe.remove();
 		}
 		return removed;
 	}
@@ -176,7 +174,7 @@ public class AirSwipe extends AirAbility {
 				Vector increment = direction.clone().multiply(step / samples);
 				location.add(increment);
 				if (!AirMovementRoute.loaded(location) || AirShield.blocksAttack(this, previous, location)
-						|| !AirMovementRoute.clear(this, previous, increment, .01)
+						|| !AirMovementRoute.clearGust(this, previous, increment, .01)
 						|| !checkLocation(location.getBlock(), direction) || isRemoved()) {
                     allowed = false;
                     break;
@@ -196,8 +194,7 @@ public class AirSwipe extends AirAbility {
     }
 
     public boolean checkLocation(Block block, Vector direction) {
-        if (GeneralMethods.checkDiagonalWall(block.getLocation(), direction)
-                || GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())) return false;
+        if (GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())) return false;
         if (isLava(block)) {
 			if (touched.size() >= 128 || !touched.add(block)) return false;
 			if (LavaFlow.isLavaFlowBlock(block)) LavaFlow.removeBlock(block);
@@ -207,7 +204,7 @@ public class AirSwipe extends AirAbility {
             }
             return false;
         }
-        if (!block.isPassable() || block.isLiquid()) return false;
+        if (!block.isPassable() || block.isLiquid() && block.getType() != Material.WATER) return false;
 		if (touched.size() < 128 && scanned.size() < 128 && scanned.add(block)) {
 			double extent = Math.clamp(radius, .05, 8);
 			int span = (int) Math.ceil(extent);
@@ -222,7 +219,8 @@ public class AirSwipe extends AirAbility {
 				if (touched.size() >= 128) return true;
 			}
 		}
-		if (isPlant(block.getType()) && touched.size() < 128 && touched.add(block) && AirMechanisms.mayBreak(this, block)) {
+		if (block.getType() != Material.WATER && isPlant(block.getType()) && touched.size() < 128
+				&& touched.add(block) && AirMechanisms.mayHarvest(this, block)) {
 			return !block.breakNaturally();
         }
         return true;
@@ -270,7 +268,7 @@ public class AirSwipe extends AirAbility {
 
     private void launch() {
 		this.bPlayer.addCooldown("AirSwipe", this.cooldown);
-		this.origin = this.player.getEyeLocation();
+		this.origin = GeneralMethods.getBendingEye(this.player);
 		Vector forward = this.origin.getDirection().normalize();
         Vector right = new Vector(-forward.getZ(), 0, forward.getX());
         if (right.lengthSquared() < .00001) right.setX(1);

@@ -7,6 +7,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.ability.ElementalAbility;
+import org.bukkit.Material;
 import com.projectsevenhavens.configuration.ConfigManager;
 import org.bukkit.Bukkit;
 import org.bukkit.configuration.file.YamlConfiguration;
@@ -51,6 +53,8 @@ public final class OwnerSettingsCheck extends JavaPlugin {
                 });
         Path phase = Path.of("owner-phase.txt");
         boolean restarting = Files.exists(phase);
+        String plants = "Properties.Water.PlantBlocks";
+        String plantVersion = "ConfigVersion.PlantSources";
         if (!restarting) {
             require(GeneralMethods.getMaxPresets(op) == values.getInt(SETTING), "fresh runtime cap agrees with generated config");
             require(values.getInt(SETTING) != CUSTOM, "sentinel override differs from generated value");
@@ -79,6 +83,21 @@ public final class OwnerSettingsCheck extends JavaPlugin {
             require(values.getInt("Spirits.Abilities.Spirits.Neutral.Calling.Duration") == 16000
                     && values.getInt("Spirits.Abilities.Spirits.Neutral.Calling.AttackYRadius") == 22,
                     "Calling stock lifetime and vertical range");
+            var stock = values.getStringList(plants);
+            require(stock.containsAll(java.util.List.of("GRASS_BLOCK", "#logs")) && values.getInt(plantVersion) == 1
+                    && ElementalAbility.isPlantSource(Material.GRASS_BLOCK) && ElementalAbility.isPlantSource(Material.OAK_LOG)
+                    && !ElementalAbility.isPlantSource(Material.STRIPPED_OAK_LOG)
+                    && !ElementalAbility.isPlant(Material.GRASS_BLOCK) && !ElementalAbility.isPlant(Material.OAK_LOG),
+                    "solid water sources excluded from breakable foliage");
+            var oldPlants = new java.util.ArrayList<>(stock);
+            oldPlants.removeAll(java.util.List.of("GRASS_BLOCK", "#logs"));
+            values.set(plants, java.util.List.of("FERN"));
+            values.save(main);
+            require(Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "b reload"), "simulate custom plant list");
+            require(YamlConfiguration.loadConfiguration(main).getStringList(plants).equals(java.util.List.of("FERN"))
+                    && ElementalAbility.isPlantSource(Material.FERN) && !ElementalAbility.isPlantSource(Material.GRASS_BLOCK),
+                    "custom source restrictions honored");
+            values.set(plants, oldPlants);
             // Owner values can deliberately match the previous stock settings after migration.
             values.set("Abilities.Air.Twister.AlternateCombination", values.getStringList("Abilities.Air.Twister.Combination"));
             values.set("Stamina.Abilities.LightForm.Activation", 8.0);
@@ -90,9 +109,20 @@ public final class OwnerSettingsCheck extends JavaPlugin {
             require(GeneralMethods.getMaxPresets(op) == CUSTOM, "runtime preset cap observes owner override after /b reload");
             require(YamlConfiguration.loadConfiguration(main).getInt(OVERRIDE) == CUSTOM, "override persists in config.yml after reload");
             verifyTuning(main);
+            // /b reload re-reads owner edits. Schema upgrades run only at plugin startup.
+            var prior = YamlConfiguration.loadConfiguration(main);
+            prior.set(plantVersion, null);
+            prior.save(main);
             Files.writeString(phase, "restart");
             getLogger().info("OWNER_SETTINGS GENERATION_AND_RELOAD_PASS");
         } else {
+            var upgraded = values.getStringList(plants);
+            require(values.getInt(plantVersion) == 1 && upgraded.containsAll(java.util.List.of("GRASS_BLOCK", "#logs"))
+                    && ElementalAbility.isPlantSource(Material.GRASS_BLOCK) && ElementalAbility.isPlantSource(Material.OAK_LOG),
+                    "previous stock sources upgraded on startup");
+            upgraded.removeAll(java.util.List.of("GRASS_BLOCK", "#logs"));
+            values.set(plants, upgraded);
+            values.save(main);
             require(values.getInt(OVERRIDE) == CUSTOM, "stored owner override survives restart");
             require(GeneralMethods.getMaxPresets(op) == CUSTOM, "restart loads the custom runtime preset cap");
             require(Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "b reload"), "console dispatched /b reload after restart");
@@ -104,6 +134,10 @@ public final class OwnerSettingsCheck extends JavaPlugin {
 
     private void verifyTuning(File main) {
         var stored = YamlConfiguration.loadConfiguration(main);
+        require(stored.getStringList("Properties.Water.PlantBlocks").contains("SHORT_GRASS")
+                && !stored.getStringList("Properties.Water.PlantBlocks").contains("#logs")
+                && !ElementalAbility.isPlantSource(Material.OAK_LOG) && !ElementalAbility.isPlantSource(Material.GRASS_BLOCK),
+                "owner plant choices survive reload");
         require(stored.getStringList("Abilities.Air.Twister.AlternateCombination").equals(java.util.List.of("AirShield:SNEAK_DOWN", "AirShield:SNEAK_UP", "Tornado:SNEAK_DOWN", "Tornado:LEFT_CLICK")),
                 "one-time migration rewrote a later deliberate duplicate");
         require(stored.getInt("Spirits.Abilities.Spirits.Neutral.Calling.Duration") == 8000,

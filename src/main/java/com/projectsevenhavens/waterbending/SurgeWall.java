@@ -101,7 +101,7 @@ public class SurgeWall extends WaterAbility {
             return;
         }
 
-        SurgeWave wave = getAbility(player, SurgeWave.class);
+        SurgeWave wave = SurgeWave.active(player);
 		if (wave != null && !wave.isProgressing() && !this.bPlayer.isOnCooldown("SurgeWave")) {
 			wave.moveWater();
 			return;
@@ -121,7 +121,7 @@ public class SurgeWall extends WaterAbility {
         }
         if (shortSupply) return;
         if (WaterReturn.hasPortableWater(player) || WaterSourceVolume.hasRecovered(this)) {
-            Location eye = player.getEyeLocation();
+            Location eye = GeneralMethods.getBendingEye(player);
             Block block = eye.clone().add(eye.getDirection()).getBlock();
             if (block.isPassable() && !RegionProtection.isRegionProtected(this, block.getLocation())
                     && WaterSourceVolume.selectPortable(this)) {
@@ -131,7 +131,7 @@ public class SurgeWall extends WaterAbility {
                 start(false);
                 time = System.currentTimeMillis();
             }
-        } else WaterSourceVolume.shortDraw(this, null);
+        } else WaterSourceVolume.missingSource(this, selectRange);
     }
 
     private boolean shortSupply;
@@ -178,8 +178,7 @@ public class SurgeWall extends WaterAbility {
 		this.cancelPrevious();
 		final Block block = BlockSource.getWaterSourceBlock(this.player, this.selectRange, ClickType.LEFT_CLICK, true, true, this.bPlayer.canPlantbend());
 
-        shortSupply = block != null && !WaterSourceVolume.canDraw(this, block, WaterSourceVolume.RING_UNITS);
-        if (shortSupply) WaterSourceVolume.shortDraw(this, block);
+		shortSupply = block != null && !WaterSourceVolume.canSelect(this, block, WaterSourceVolume.RING_UNITS);
 		if (block != null && !shortSupply) {
 			this.sourceBlock = block;
 			this.focusBlock();
@@ -233,7 +232,7 @@ public class SurgeWall extends WaterAbility {
             paid = WaterSourceVolume.usePortable(this, () -> Stamina.spend(this, false));
         }
 		if (!paid || isRemoved()) { if (!isRemoved()) remove(); return; }
-        returnableWater = portable;
+        returnableWater = true;
 		progressing = true;
 		bPlayer.addCooldown("SurgeWall", cooldown);
 		if (isRemoved()) return;
@@ -277,7 +276,7 @@ public class SurgeWall extends WaterAbility {
 			this.remove();
 			return;
 		} else if (progressing && this.duration > 0 && getCurrentTick() - activatedAt >= Math.max(1L, Math.round(this.duration / 50.0))) {
-			this.remove();
+			release();
 			return;
 		} else if (!this.progressing && !sourceAvailable()) {
 			remove();
@@ -285,25 +284,29 @@ public class SurgeWall extends WaterAbility {
 		}
 
 		if (location == null || location.getWorld() != player.getWorld()) { remove(); return; }
-        this.locations.clear();
-
 		if (getRunningTicks() - lastFrame >= Math.max(1L, (long) Math.ceil(interval / 50d))) {
 			lastFrame = getRunningTicks();
 			this.time = System.currentTimeMillis();
 			final boolean matchesName = this.bPlayer.getBoundAbilityName().equals(this.getName());
 
-			if (!this.progressing && !matchesName) {
+			if (!matchesName) {
 				this.remove();
 				return;
-			} else if (this.progressing && (!this.player.isSneaking() || !matchesName)) {
-				this.remove();
+			} else if (this.progressing && !this.player.isSneaking()) {
+				release();
 				return;
 			} else if (!this.progressing) {
+				// Punching a source while already crouched produces no new sneak-down event.
+				if (player.isSneaking() && bPlayer.canCurrentlyBendWithWeapons() && !bPlayer.isOnCooldown("SurgeWall")) {
+					moveWater();
+					return;
+				}
 				this.sourceBlock.getWorld().spawnParticle(Particle.SMOKE, this.sourceBlock.getLocation().add(0.5, 0.5, 0.5), 1, 0, 0, 0, 0, null, true);
 				return;
 			}
 
 			if (this.forming) {
+				this.locations.clear();
 				if ((new Random()).nextInt(7) == 0) {
 					playWaterbendingSound(this.location);
 				}
@@ -311,7 +314,7 @@ public class SurgeWall extends WaterAbility {
 				final ArrayList<Block> blocks = new ArrayList<Block>();
 				final Location targetLoc = GeneralMethods.getTargetedLocation(this.player, (int) this.range, false, false, Material.WATER, Material.ICE);
 				this.location = targetLoc.clone();
-				final Vector eyeDir = this.player.getEyeLocation().getDirection();
+				final Vector eyeDir = GeneralMethods.getBendingEye(this.player).getDirection();
 				Vector vector;
 				Block block;
 				for (double i = 0; i <= Math.min(6, this.radius); i += 0.5) {
@@ -319,12 +322,16 @@ public class SurgeWall extends WaterAbility {
 						vector = GeneralMethods.getOrthogonalVector(eyeDir.clone(), angle, i);
 						block = targetLoc.clone().add(vector).getBlock();
 
-						if (!mayEditWallCell(block)) {
+						if (blocks.contains(block) || !mayEditWallCell(block)) {
 							continue;
 						} else if (WALL_BLOCKS.get(block) == player) {
 							updateWallMaterial(block);
+							if (isRemoved()) return;
+							TempBlock owned = tempBlocks.get(block);
+							if (owned == null || !owned.isExposed()) continue;
 							blocks.add(block);
-						} else if (!WALL_BLOCKS.containsKey(block) && !TempBlock.isTempBlock(block) && !blocks.contains(block) && (ElementalAbility.isAir(block.getType()) || FireAbility.isFire(block.getType()) || this.isWaterbendable(block)) && this.isTransparent(block)) {
+							this.locations.add(block.getLocation());
+						} else if (!WALL_BLOCKS.containsKey(block) && !TempBlock.isTempBlock(block) && (ElementalAbility.isAir(block.getType()) || FireAbility.isFire(block.getType()) || this.isWaterbendable(block)) && this.isTransparent(block)) {
 							if (!isWater(block) || frozen) {
 								if (!this.addWallBlock(block)) continue;
 								WALL_BLOCKS.put(block, this.player);
@@ -358,10 +365,13 @@ public class SurgeWall extends WaterAbility {
             Location next = location.clone().add(step);
             for (int i = 0; i <= 10; i++) {
                 Location cell = location.clone().add(step.clone().multiply(i / 10d));
-				if (!mayEditWallCell(cell.getBlock()) || RegionProtection.isRegionProtected(this, cell)
-                        || !cell.getBlock().isPassable() && !com.projectsevenhavens.waterbending.plant.PlantRegrowth.extracted(this, cell.getBlock())
-                        && (!cell.getBlock().equals(gatheringOrigin) || selected == null || !selected.matches(gatheringOrigin))) {
+				if (!mayEditWallCell(cell.getBlock()) || RegionProtection.isRegionProtected(this, cell)) {
                     remove();
+                    return;
+                }
+                if (!cell.getBlock().isPassable() && !com.projectsevenhavens.waterbending.plant.PlantRegrowth.extracted(this, cell.getBlock())
+                        && (!cell.getBlock().equals(gatheringOrigin) || selected == null || !selected.matches(gatheringOrigin))) {
+                    release();
                     return;
                 }
             }
@@ -415,11 +425,10 @@ public class SurgeWall extends WaterAbility {
 	@Override
 	public void remove() {
 		if (isRemoved()) return;
+		returnableWater = false;
 		WaterSourceVolume.releasePortable(this);
 		super.remove();
 		for (Block block : List.copyOf(tempBlocks.keySet())) finalRemoveWater(block);
-
-	    returnWater();
     }
 
 	private void removeWater(final Block block) {
@@ -466,7 +475,7 @@ public class SurgeWall extends WaterAbility {
 		}
 
         SurgeWall wall = getAbility(player, SurgeWall.class);
-        SurgeWave wave = getAbility(player, SurgeWave.class);
+        SurgeWave wave = SurgeWave.active(player);
         if (wave != null) {
             if (wave.isProgressing() && !wave.isFreezing() && bPlayer.canIcebend()) wave.setFreezing(true);
             return;
@@ -501,20 +510,20 @@ public class SurgeWall extends WaterAbility {
 		return false;
 	}
 
-	private void returnWater() {
-        if (!returnableWater || !forming || frozen || location == null || location.getWorld() != player.getWorld()
-                || RegionProtection.isRegionProtected(this, location)) return;
-        if (WaterReturn.canRefill(player)) {
-            returnableWater = false;
-            new WaterReturn(player, location.getBlock());
-        } else {
-            WaterSourceVolume.recover(this, () -> {
-                if (!returnableWater) return false;
-                returnableWater = false;
-                return true;
-            });
-        }
-    }
+	/** Normal release or expiry completes one paid draw. Slot loss and cancellation only remove it. */
+	public void release() {
+		if (!progressing || isRemoved()) return;
+		try {
+			if (!returnableWater) return;
+			returnableWater = false;
+			if (ownerSlot == player.getInventory().getHeldItemSlot() + 1
+					&& getName().equals(bPlayer.getBoundAbilityName()) && bPlayer.canBendIgnoreBindsCooldowns(this)) {
+				WaterSourceVolume.recallSurge(this, selected, portable, location);
+			}
+		} finally {
+			remove();
+		}
+	}
 
     @Override
 	public String getName() {

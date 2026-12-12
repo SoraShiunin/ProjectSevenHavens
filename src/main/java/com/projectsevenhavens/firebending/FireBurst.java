@@ -111,7 +111,7 @@ public class FireBurst extends FireAbility {
 	}
 
 	private void launch(final boolean cone) {
-		final Location eye = player.getEyeLocation();
+		final Location eye = GeneralMethods.getBendingEye(player);
 		if (!loadedPoint(eye) || GeneralMethods.isRegionProtectedFromBuild(this, eye) || isRemoved() || !loadedPoint(eye)) {
 			remove();
 			return;
@@ -144,10 +144,9 @@ public class FireBurst extends FireAbility {
 					remove();
 					return;
 				}
-				FireBlast blast = new FireBlast(eye, direction, player, damage, safeBlocks);
+				FireBlast blast = new FireBlast(eye, direction, player, damage, safeBlocks, this);
 				if (!blast.isStarted() || blast.isRemoved()) continue;
 				blast.joinBurst(group);
-				blast.setRange(Math.clamp(range, .1, 128));
 				blast.setShowParticles(cone);
 				blasts.add(blast);
 			}
@@ -181,7 +180,7 @@ public class FireBurst extends FireAbility {
 			return;
 		}
 		if (chargeReady()) {
-			final Location location = this.player.getEyeLocation();
+			final Location location = GeneralMethods.getBendingEye(this.player);
 			location.add(location.getDirection());
 			if (loadedPoint(location)) {
 				playFirebendingParticles(location, 1, .01, .01, .01);

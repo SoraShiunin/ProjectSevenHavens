@@ -153,17 +153,22 @@ public class TorrentWave extends WaterAbility {
 				final double dz = Math.sin(theta) * this.radius;
 
 				final Location location = this.origin.clone().add(dx, dy, dz);
-				if (!loaded(location) || RegionProtection.isRegionProtected(this, location)) {
+				boolean blocked = !loaded(location) || RegionProtection.isRegionProtected(this, location);
+				if (isRemoved()) return;
+				if (blocked || !loaded(location)) {
 					angles.remove(index);
 					continue;
 				}
 				final Block block = location.getBlock();
-				if (!torrentBlocks.add(block)) continue;
+				// The budget applies to this frame, including reused water exactly once.
+				// An overlapping ray or a full frame can separate again on the next step.
+				if (torrentBlocks.contains(block) || torrentBlocks.size() >= 2048) continue;
 				TempBlock retained = previous.get(block);
-				if (retained != null && retained.isExposed()) {
+				if (retained != null && retained.isExposed() && block.getType() == Material.WATER) {
 					previous.remove(block);
-				} else if (block.isPassable() && !TempBlock.isTempBlock(block)
-						&& !(block.getState() instanceof org.bukkit.block.TileState) && blocks.size() < 2048) {
+				} else if (block.isPassable() && block.getType() != Material.LAVA
+						&& !TempBlock.isTempBlock(block) && !TempBlock.hasRecoveryRecord(block)
+						&& !(block.getState() instanceof org.bukkit.block.TileState)) {
 					TempBlock water = new TempBlock(block, Material.WATER.createBlockData(), this).setBendableSource(false);
 					if (!water.isExposed() || isRemoved()) {
 						WaterSourceVolume.releaseLayer(water);
@@ -172,10 +177,10 @@ public class TorrentWave extends WaterAbility {
 					}
 					blocks.add(water);
 				} else {
-					torrentBlocks.remove(block);
 					angles.remove(index);
 					continue;
 				}
+				torrentBlocks.add(block);
 
 				if ((index + id + this.getStartTick()) % Math.max(1, (int)(this.radius * this.radius)) == 0) {
 					playWaterbendingSound(location);
@@ -282,7 +287,7 @@ public class TorrentWave extends WaterAbility {
 	public List<Location> getLocations() {
 		final ArrayList<Location> locations = new ArrayList<>();
 		for (final TempBlock tblock : this.blocks) {
-			locations.add(tblock.getLocation());
+			if (tblock.isExposed()) locations.add(tblock.getLocation());
 		}
 		return locations;
 	}

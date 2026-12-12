@@ -74,7 +74,7 @@ public abstract class SpiritConversion extends WaterAbility {
         try {
             if (!ownsGesture() || !bPlayer.canBend(this)) return;
             configureCast();
-            Location eye = caster.getEyeLocation();
+            Location eye = GeneralMethods.getBendingEye(caster);
             if (!Double.isFinite(range()) || !loaded(eye) || !ownsGesture()) return;
             var hit = castWorld.rayTraceEntities(eye, eye.getDirection(), range(), .35,
                     entity -> entity instanceof LivingEntity living && eligible(living));

@@ -14,6 +14,7 @@ import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.Element;
 import com.projectsevenhavens.Element.SubElement;
 import com.projectsevenhavens.ability.ComboAbility;
+import com.projectsevenhavens.ability.util.ComboManager;
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.PassiveAbility;
 import com.projectsevenhavens.configuration.ConfigManager;
@@ -56,7 +57,8 @@ public class BindCommand extends BendingCommand {
 		if (coreAbil == null || !coreAbil.isEnabled()) {
 			ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.abilityDoesntExist.replace("{ability}", args.get(0)));
 			return;
-		} else if (coreAbil instanceof PassiveAbility || coreAbil instanceof ComboAbility || coreAbil.isHiddenAbility()) {
+		} else if (coreAbil instanceof PassiveAbility || coreAbil.isHiddenAbility()
+				|| coreAbil instanceof ComboAbility && !ComboManager.canDebugBind((Player) sender, coreAbil)) {
 			ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.unbindable.replace("{ability}", args.get(0)));
 			return;
 		}
@@ -127,7 +129,9 @@ public class BindCommand extends BendingCommand {
 		if (args.size() == 0) {
 			if (bPlayer != null) {
 				for (final CoreAbility coreAbil : CoreAbility.getAbilitiesByName()) {
-					if (coreAbil.isEnabled() && !coreAbil.isHiddenAbility() && !(coreAbil instanceof PassiveAbility || coreAbil instanceof ComboAbility) && bPlayer.canBindPreview(coreAbil)) {
+					if (coreAbil.isEnabled() && !coreAbil.isHiddenAbility() && !(coreAbil instanceof PassiveAbility)
+							&& (!(coreAbil instanceof ComboAbility) || ComboManager.canDebugBind((Player) sender, coreAbil))
+							&& bPlayer.canBindPreview(coreAbil)) {
 						abilities.add(coreAbil.getName());
 					}
 				}

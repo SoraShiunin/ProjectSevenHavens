@@ -14,6 +14,6 @@ final class EarthAim {
 	}
 
 	static Block target(Player player, double range) {
-		return BlockSource.aimed(player, range);
+		return BlockSource.earthTarget(player, range);
 	}
 }

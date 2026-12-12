@@ -1,12 +1,16 @@
 package com.projectsevenhavens.chiblocking;
 
 import org.bukkit.Location;
+import org.bukkit.Particle;
+import org.bukkit.Sound;
+import org.bukkit.SoundCategory;
 import org.bukkit.World;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 
 import com.projectsevenhavens.ability.ChiAbility;
+import com.projectsevenhavens.util.ChatUtil;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.chiblocking.passive.ChiPassive;
 import com.projectsevenhavens.util.DamageHandler;
@@ -72,7 +76,22 @@ public class RapidPunch extends ChiAbility {
 				if (!isRemoved()) remove();
 				return;
 			}
-			if (!DamageHandler.rapidDamage(contact, damage, this) || !ownsContact()) {
+			Location impact = impactPoint();
+			if (!DamageHandler.rapidDamage(contact, damage, this)) {
+				if (!isRemoved()) remove();
+				return;
+			}
+			// Several native hits can share one hurt animation. Count only committed damage, including a final lethal hit.
+			int total = Math.clamp(punches, 1, 32);
+			++numPunches;
+			if (!isRemoved() && player.isOnline() && player.getWorld() == castWorld) {
+				// Vanilla coalesces hurt and arm animations faster than a swing. Punctuate each accepted strike.
+				castWorld.spawnParticle(Particle.CRIT, impact, 5, .055, .065, .055, .075);
+				castWorld.playSound(impact, Sound.ENTITY_PLAYER_ATTACK_WEAK, SoundCategory.PLAYERS,
+						.58f, 1.12f + ((numPunches - 1) % 4) * .14f);
+				ChatUtil.sendActionBar(getElement().getColor() + getName() + " · " + numPunches + "/" + total + " hits", player);
+			}
+			if (!ownsContact()) {
 				if (!isRemoved()) remove();
 				return;
 			}
@@ -80,10 +99,25 @@ public class RapidPunch extends ChiAbility {
 					&& ownsContact()) {
 				ChiPassive.blockChi(victim, chiDuration);
 			}
-			if (++numPunches >= Math.clamp(punches, 1, 32) && !isRemoved()) remove();
+			if (numPunches >= total && !isRemoved()) remove();
 		} finally {
 			resolving = false;
 		}
+	}
+
+	/** Alternate the points of contact on the target's near side, including low and moving targets. */
+	private Location impactPoint() {
+		var bounds = contact.getBoundingBox();
+		var point = bounds.getCenter();
+		var toward = player.getEyeLocation().toVector().subtract(point).setY(0);
+		if (toward.lengthSquared() > 1e-8) {
+			double radius = Math.min(.7, Math.min(bounds.getWidthX(), bounds.getWidthZ()) * .5);
+			toward.normalize();
+			double offset = ((numPunches & 1) == 0 ? 1 : -1) * radius * .48;
+			point.add(new org.bukkit.util.Vector(-toward.getZ() * offset, 0, toward.getX() * offset));
+			point.add(toward.multiply(radius + .05));
+		}
+		return point.toLocation(castWorld).add(0, bounds.getHeight() * ((numPunches & 1) == 0 ? .18 : .05), 0);
 	}
 
 	private boolean ownsContact() {

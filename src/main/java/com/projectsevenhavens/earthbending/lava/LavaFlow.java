@@ -155,7 +155,7 @@ public class LavaFlow extends LavaAbility {
 			if (source == null || TempBlock.isTempBlock(source)) return;
 		} else {
 			this.recalculateAttributes();
-			source = BlockSource.aimed(player, this.clickRange);
+			source = BlockSource.earthTarget(player, this.clickRange);
 			if (source == null || !BlockSource.permitted(player, source)) return;
 			if (DensityShift.isPassiveSand(source)) passive = TempBlock.get(source);
 			this.makeLava = !isLava(source);
@@ -324,9 +324,6 @@ public class LavaFlow extends LavaAbility {
 				Block cell = state.getBlock();
 				if (!editable(cell)) return;
 				var expected = state.getBlockData();
-				// Clearing snow updates the snowy property of the supporting block.
-				if (index == 0 && before.size() > 1 && before.get(1).getType() == Material.SNOW
-						&& expected instanceof org.bukkit.block.data.Snowable snowable) snowable.setSnowy(false);
 				if (!cell.getBlockData().equals(expected)) return;
 				if (index == 0 && allowNaturalFlow) {
 					block.setBlockData(GeneralMethods.getLavaData(0), true);

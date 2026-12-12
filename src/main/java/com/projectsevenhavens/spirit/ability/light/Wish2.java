@@ -6,7 +6,6 @@ import org.bukkit.Sound;
 import org.bukkit.World;
 import org.bukkit.attribute.Attribute;
 import org.bukkit.configuration.file.FileConfiguration;
-import org.bukkit.entity.BlockDisplay;
 import org.bukkit.Material;
 import org.bukkit.util.Transformation;
 import org.joml.Quaternionf;
@@ -17,10 +16,8 @@ import org.bukkit.potion.PotionEffectType;
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.util.MultiAbilityManager;
 
-import java.util.ArrayList;
-import java.util.List;
-
 import com.projectsevenhavens.spirit.utilities.Methods;
+import com.projectsevenhavens.spirit.utilities.SpiritDisplayParts;
 import com.projectsevenhavens.spirit.SpiritElement;
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.LightAbility;
@@ -38,7 +35,7 @@ public final class Wish2 extends LightAbility {
 
     private final int castSlot;
     private final World castWorld;
-    private final List<BlockDisplay> fragments = new ArrayList<>();
+    private final SpiritDisplayParts fragments = new SpiritDisplayParts(8);
     private long releaseTick = -1;
     private Location releaseOrigin;
 	private double absorptionHealthRatio;
@@ -168,7 +165,7 @@ public final class Wish2 extends LightAbility {
 
         }
         if (age - releaseTick >= 6 && !fragments.isEmpty()) {
-            clearFragments();
+            fragments.clear();
             for (int i = 0; i < 8; i++) {
                 double angle = i * Math.PI / 4;
                 Location point = releaseOrigin.clone().add(Math.cos(angle) * .5, 2.4, Math.sin(angle) * .5);
@@ -199,23 +196,19 @@ public final class Wish2 extends LightAbility {
     }
 
     private void drawFragments(Location center, double progress, long age, boolean released) {
-        for (int i = 0; i < 8; i++) {
+        for (int i = 0; !closing && i < 8; i++) {
             double angle = i * Math.PI / 4 + (released ? 0 : age * .045);
             double radius = released ? .5 : 1.15 - .87 * progress;
             double y = released ? 3 : .22 * Math.sin(angle * 2) * (1 - progress);
             Location point = center.clone().add(Math.cos(angle) * radius, y, Math.sin(angle) * radius);
-            if (closing || !allowed(point)) { clearFragments(); return; }
+            if (!allowed(point)) {
+                fragments.hide(i);
+                continue;
+            }
             point.setYaw(0);
             point.setPitch(0);
-            if (fragments.size() <= i) {
-                BlockDisplay fragment = point.getWorld().spawn(point, BlockDisplay.class);
-                if (closing || !fragment.isValid()) { fragment.remove(); clearFragments(); return; }
-                fragment.setBlock(Material.PEARLESCENT_FROGLIGHT.createBlockData());
-                fragment.setPersistent(false);
-                fragments.add(fragment);
-            }
-            BlockDisplay fragment = fragments.get(i);
-            if (!fragment.teleport(point) || closing) { clearFragments(); return; }
+            var fragment = fragments.place(i, point, Material.PEARLESCENT_FROGLIGHT);
+            if (fragment == null) continue;
             float width = released ? .065F : .12F;
             float height = released ? 6 : .12F;
             Quaternionf rotation = released ? new Quaternionf()
@@ -261,18 +254,12 @@ public final class Wish2 extends LightAbility {
                 Math.min(12000, regenerationDuration), Math.clamp(regenerationPower, 0, 15)));
     }
 
-    private void clearFragments() {
-        var owned = List.copyOf(fragments);
-        fragments.clear();
-        owned.forEach(BlockDisplay::remove);
-    }
-
     @Override
     public void remove() {
         if (closing) return;
         closing = true;
         try {
-            clearFragments();
+            fragments.close();
         } finally {
             super.remove();
         }

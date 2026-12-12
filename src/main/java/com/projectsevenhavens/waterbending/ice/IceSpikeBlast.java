@@ -94,7 +94,7 @@ public class IceSpikeBlast extends IceAbility {
         boolean recovered = WaterSourceVolume.hasRecovered(this);
         if (portableOrigin != null || recovered) {
             if (portableOrigin == null) {
-                Location eye = player.getEyeLocation();
+                Location eye = GeneralMethods.getBendingEye(player);
                 Location at = eye.clone().add(eye.getDirection());
                 if (at.getBlockY() < at.getWorld().getMinHeight() || at.getBlockY() >= at.getWorld().getMaxHeight()
                         || !at.getWorld().isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4)) return;
@@ -114,7 +114,10 @@ public class IceSpikeBlast extends IceAbility {
 		}
 
 		if (this.sourceBlock == null) {
-			if (!paidForIntercept) new IceSpikePillarField(player);
+			if (!paidForIntercept) {
+				WaterSourceVolume.explainPlantAccess(this, this.range);
+				new IceSpikePillarField(player);
+			}
 		} else if (RegionProtection.isRegionProtected(this, this.sourceBlock.getLocation())) {
 			return;
 		} else {
@@ -125,11 +128,12 @@ public class IceSpikeBlast extends IceAbility {
 	private boolean affect(final LivingEntity entity) {
 		if (!DamageHandler.damageEntityConfirmed(entity, this.damage, this)) return false;
 		if (isRemoved() || !hostile(player, entity)) return true;
-		if (entity instanceof Player) {
-			if (this.bPlayer.canBeSlowed()) {
+		if (entity instanceof Player recipient) {
+			BendingPlayer victim = BendingPlayer.getBendingPlayer(recipient);
+			if (victim != null && victim.canBeSlowed()) {
 				final PotionEffect effect = new PotionEffect(PotionEffectType.SLOWNESS, this.slowDuration, this.slowPotency);
 				new TempPotionEffect(entity, effect);
-				this.bPlayer.slow(this.slowCooldown);
+				victim.slow(this.slowCooldown);
 			}
 		} else {
 			final PotionEffect effect = new PotionEffect(PotionEffectType.SLOWNESS, this.slowDuration, this.slowPotency);
@@ -236,14 +240,24 @@ public class IceSpikeBlast extends IceAbility {
             }
             final Block block = next.getBlock();
             if (GeneralMethods.isRegionProtectedFromBuild(this, next) || AirShield.blocksAttack(this, this.location, next)
-                    || (!block.equals(sourceBlock) && (TempBlock.isTempBlock(block) || !block.isPassable()
-                            || block.isLiquid() && !isWater(block)))) {
+                    || isRemoved() || !BlockSource.loaded(next)) {
+                if (!isRemoved()) { remove(); returnWater(); }
+                return;
+            }
+            TempBlock current = TempBlock.get(block);
+            boolean returning = ownTrail(current);
+            if (!returning && (!block.equals(sourceBlock) || source != null)
+                    && (current != null || TempBlock.hasRecoveryRecord(block) || !block.isPassable()
+                    || block.isLiquid() && !isWater(block))) {
                 remove();
                 returnWater();
                 return;
             }
             this.location = next;
-            if (block.equals(sourceBlock)) return;
+            if (block.equals(sourceBlock)) {
+                if (returning) current.setRevertTime(150);
+                return;
+            }
 			for (final Entity entity : GeneralMethods.getEntitiesAroundPoint(this.location, this.collisionRadius + 0.5)) {
 				if (isRemoved()) return;
 				if (entity instanceof LivingEntity living && hostile(this.player, living) && this.affect(living)) {
@@ -264,7 +278,9 @@ public class IceSpikeBlast extends IceAbility {
 			}
 
 			this.sourceBlock = block;
-			this.source = new TempBlock(this.sourceBlock, this.sourceType.createBlockData(), this);
+			// A tight turn can revisit a still-exposed part of this very flight.
+			if (returning && !ownTrail(current)) { remove(); return; }
+			this.source = returning ? current : new TempBlock(this.sourceBlock, this.sourceType.createBlockData(), this);
 			if (isRemoved() || !source.isExposed()) {
 				WaterSourceVolume.releaseLayer(source);
 				remove();
@@ -289,20 +305,23 @@ public class IceSpikeBlast extends IceAbility {
                 && !com.projectsevenhavens.command.Commands.invincible.contains(other.getName());
     }
 
+	private boolean ownTrail(TempBlock layer) {
+		return layer != null && layer.getAbility().orElse(null) == this && layer.isExposed()
+				&& layer.getBlock().getType() == sourceType;
+	}
+
 	private boolean deflectable(Player other, boolean block) {
 		boolean own = player.equals(other);
 		if (!progressing || isRemoved() || block && own || other.getWorld() != location.getWorld()
 				|| !BlockSource.loaded(location) || !own && !hostile(other, player)
 				|| RegionProtection.isRegionProtected(other, location, getName())
 				|| RegionProtection.isRegionProtected(this, location)) return false;
-		Location eye = other.getEyeLocation();
+		Location eye = GeneralMethods.getBendingEye(other);
 		Vector path = location.toVector().subtract(eye.toVector());
 		if (path.lengthSquared() > range * range || path.dot(eye.getDirection()) <= 0
 				|| path.clone().crossProduct(eye.getDirection()).length() >= deflectRange) return false;
-		var hit = eye.getWorld().rayTraceBlocks(eye, path.clone().normalize(), path.length(),
-				org.bukkit.FluidCollisionMode.NEVER, true);
-		// The blast's own ice at the endpoint must not block a redirect.
-		return hit == null || source != null && source.isExposed() && source.getBlock().equals(hit.getHitBlock());
+		// Re-aim through this flight's exposed trail, stopping at real terrain or another shot.
+		return BlockSource.clearAim(eye, path.clone().normalize(), path.length(), this::ownTrail);
 	}
 
 	@Override
@@ -387,6 +406,9 @@ public class IceSpikeBlast extends IceAbility {
 	public static void activate(final Player player) {
 		final BendingPlayer profile = BendingPlayer.getBendingPlayer(player);
 		if (profile == null) return;
+		// A flight accepts the punch even if the aim misses. A prepared blast still gets the same input.
+		final boolean flightInput = hasFlight(player);
+		if (flightInput) intercept(player, false);
 		for (final IceSpikeBlast ice : getAbilities(player, IceSpikeBlast.class)) {
 			if (!ice.prepared) continue;
 			if (!profile.isOnCooldown("IceSpikeBlast")) {
@@ -395,29 +417,36 @@ public class IceSpikeBlast extends IceAbility {
 			}
 			return;
 		}
-		if (intercept(player, false) || profile.isOnCooldown("IceSpikePillar")) return;
+		if (flightInput || intercept(player, false) || profile.isOnCooldown("IceSpikePillar")) return;
 		// A launched blast has independent recovery from the single pillar.
 		final IceSpikePillar spike = new IceSpikePillar(player);
 		if (!spike.isStarted() && !spike.isRemoved() && !profile.isOnCooldown("IceSpikeBlast")) waterBottle(player);
+	}
+
+	private static boolean hasFlight(Player player) {
+		return getAbilities(player, IceSpikeBlast.class).stream()
+				.anyMatch(shot -> shot.progressing && !shot.isRemoved());
 	}
 
 	private static boolean intercept(Player player, boolean block) {
 		BendingPlayer profile = BendingPlayer.getBendingPlayer(player);
 		var definition = getAbility("IceSpike");
 		if (profile == null || definition == null || !profile.canBendIgnoreCooldowns(definition) || !profile.canIcebend()) return false;
-		boolean committed = !block && getAbilities(player, IceSpikeBlast.class).stream()
-				.anyMatch(shot -> shot.progressing && !shot.isRemoved());
+		boolean paidForHostile = false;
 		boolean intercepted = false;
-		for (IceSpikeBlast shot : getAbilities(IceSpikeBlast.class)) {
+		for (IceSpikeBlast shot : java.util.List.copyOf(getAbilities(IceSpikeBlast.class))) {
 			if (!shot.deflectable(player, block)) continue;
-			Location aim = block ? null : GeneralMethods.getTargetedLocation(player, shot.range, true);
+			Location aim = block ? null : BlockSource.projectileBlockAim(player, shot.range, shot::ownTrail);
+			if (!block && aim == null) continue;
 			if (!block && (aim.distanceSquared(shot.location) < .001 || aim.getBlock().equals(shot.sourceBlock))) {
-				aim = player.getEyeLocation().add(player.getEyeLocation().getDirection().multiply(shot.range));
+				aim = GeneralMethods.pointAhead(player, shot.range);
 			}
 			if (!block && aim.distanceSquared(shot.location) < .001) continue;
 			// A controller pays once to take ownership. Steering an already paid shot is free.
-			if (!committed && !Stamina.spendCombo(player, "IceSpike")) return true;
-			committed = true;
+			if (shot.getPlayer() != player && !paidForHostile) {
+				if (!Stamina.spendCombo(player, "IceSpike")) return true;
+				paidForHostile = true;
+			}
 			intercepted = true;
 			if (shot.isRemoved() || !shot.progressing) continue;
 			if (block) {
@@ -434,7 +463,7 @@ public class IceSpikeBlast extends IceAbility {
 
     private static void waterBottle(final Player player) {
         if (!WaterReturn.hasPortableWater(player)) return;
-        Location eye = player.getEyeLocation();
+        Location eye = GeneralMethods.getBendingEye(player);
         Location muzzle = eye.clone().add(eye.getDirection());
         if (!BlockSource.loaded(muzzle)) return;
         Block block = muzzle.getBlock();

@@ -27,6 +27,8 @@ import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.util.MultiAbilityManager;
 import com.projectsevenhavens.ability.util.Stamina;
 import com.projectsevenhavens.airbending.AirBlast;
+import com.projectsevenhavens.airbending.AirBurst;
+import com.projectsevenhavens.airbending.AirSpout;
 import com.projectsevenhavens.airbending.AirSuction;
 import com.projectsevenhavens.airbending.flight.FlightMultiAbility;
 import com.projectsevenhavens.board.BendingBoardManager;
@@ -47,8 +49,9 @@ import com.projectsevenhavens.util.Cooldown;
 /** Disposable server only. No block edits. The client must acknowledge the two positions and report ground state. */
 public final class MobilityCheck extends JavaPlugin implements Listener {
     private static final Map<Integer,String> SLOTS = Map.of(1, "AirBlast", 2, "AirSuction", 3, "WarriorStance",
-            4, "AcrobatStance", 5, "HighJump", 6, "FireJet", 7, "FireShots", 8, "Flight");
+            4, "AcrobatStance", 5, "HighJump", 6, "FireJet", 7, "FireShots", 8, "Flight", 9, "AirSpout");
     private static final List<Class<? extends CoreAbility>> TYPES = List.of(AirBlast.class, AirSuction.class,
+            AirSpout.class, AirBurst.class,
             WarriorStance.class, AcrobatStance.class, HighJump.class, FireJet.class, JetBlast.class, JetBlaze.class,
             FireShots.class, FlightMultiAbility.class);
     private final List<Element> granted = new ArrayList<>();
@@ -131,6 +134,7 @@ public final class MobilityCheck extends JavaPlugin implements Listener {
         originalSlot = player.getInventory().getHeldItemSlot();
         saved = new HashMap<>(bp.getAbilities());
         for (var name : SLOTS.values()) remember(name);
+        remember("AirBurst");
         remember("HighJump.Jump");
         remember("HighJump.AirJump");
         remember("JetBlast");
@@ -138,7 +142,8 @@ public final class MobilityCheck extends JavaPlugin implements Listener {
         permissions = player.addAttachment(this);
         for (String key : List.of("command.add", "command.remove", "command.bind", "command.board", "command.add.air",
                 "command.add.chi", "command.add.fire", "command.add.flight", "air.flight", "ability.JetBlast", "ability.JetBlaze",
-                "ability.Flight.Soar", "ability.Flight.Glide", "ability.Flight.Levitate", "ability.Flight.Ending")) {
+                "ability.Flight.Soar", "ability.Flight.Glide", "ability.Flight.Levitate", "ability.Flight.Ending",
+                "ability.AirBurst")) {
             permissions.setPermission("bending." + key, true);
         }
         for (var name : SLOTS.values()) permissions.setPermission("bending.ability." + name, true);
@@ -215,6 +220,7 @@ public final class MobilityCheck extends JavaPlugin implements Listener {
         check(suction.isProgressing() && bp.isOnCooldown("AirSuction"), "direct suction launched");
         cost(before, "AirSuction", "Activation");
         suction.remove();
+        airControls();
         mark("AIR_CASTS_PASS");
         phase = "stances";
         select(3);
@@ -264,6 +270,52 @@ public final class MobilityCheck extends JavaPlugin implements Listener {
                     skip("missing stable airborne report for HighJump follow-up and Flight");
                     finish();
                 });
+    }
+
+    private void airControls() {
+        phase = "AirSuction on AirSpout";
+        select(9);
+        double before = stamina();
+        swing();
+        var spout = active(AirSpout.class);
+        cost(before, "AirSpout", "Activation");
+        select(2);
+        bp.removeCooldown("AirSuction");
+        before = stamina();
+        swing();
+        var pull = active(AirSuction.class);
+        check(pull.isProgressing() && active(AirSpout.class) == spout, "direct pull interrupted hover");
+        cost(before, "AirSuction", "Activation");
+        pull.remove();
+        spout.remove();
+
+        phase = "AirBurst release slot";
+        command("bind AirBurst 9");
+        for (boolean returnToBurst : List.of(false, true)) {
+            player.getInventory().setHeldItemSlot(8);
+            check("AirBurst".equals(bp.getBoundAbilityName()), "AirBurst bind");
+            before = stamina();
+            var down = new PlayerToggleSneakEvent(player, true);
+            Bukkit.getPluginManager().callEvent(down);
+            check(!down.isCancelled(), "AirBurst preparation cancelled");
+            var burst = active(AirBurst.class);
+            burst.setCharged(true); // Exercise release routing without waiting through the charge.
+            select(2);
+            if (returnToBurst) player.getInventory().setHeldItemSlot(8);
+            var up = new PlayerToggleSneakEvent(player, false);
+            Bukkit.getPluginManager().callEvent(up);
+            check(!up.isCancelled(), "AirBurst release cancelled");
+            if (returnToBurst) {
+                cost(before, "AirBurst", "Activation");
+                check(active(AirBurst.class) == burst, "returning to AirBurst lost the wave");
+                burst.remove();
+            } else {
+                unchanged(before, "off-slot AirBurst release");
+                check(burst.isRemoved() && !bp.isOnCooldown("AirBurst"), "off-slot AirBurst launched");
+            }
+        }
+        command("bind AirSpout 9");
+        mark("AIR_CONTROLS_PASS");
     }
 
     private void fire() {
@@ -499,6 +551,7 @@ public final class MobilityCheck extends JavaPlugin implements Listener {
             for (var element : granted.reversed()) command("remove " + element.getName());
             bp.setAbilities(saved);
             for (String name : SLOTS.values()) bp.removeCooldown(name);
+            bp.removeCooldown("AirBurst");
             bp.removeCooldown("HighJump.Jump");
             bp.removeCooldown("HighJump.AirJump");
             bp.removeCooldown("JetBlast");

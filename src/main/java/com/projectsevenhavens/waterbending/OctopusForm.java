@@ -74,6 +74,8 @@ public class OctopusForm extends WaterAbility {
 	private Location sourceLocation;
 	private ArrayList<TempBlock> blocks;
 	private ArrayList<TempBlock> newBlocks;
+	// Footing remains owned through the cast. Only its exit starts the 1,000 tick thaw.
+	private final ArrayList<TempBlock> footing = new ArrayList<>();
 	
 
 	public OctopusForm(final Player player) {
@@ -129,11 +131,14 @@ public class OctopusForm extends WaterAbility {
             sourceBlock = BlockSource.getWaterSourceBlock(player, selectRange, ClickType.LEFT_CLICK, true, true, bPlayer.canPlantbend());
         }
         if (sourceBlock == null) {
-            Location eye = player.getEyeLocation();
+            Location eye = GeneralMethods.getBendingEye(player);
             Location at = supplied != null ? supplied.getLocation() : eye.clone().add(eye.getDirection());
             if (!loaded(at) || !at.getBlock().getType().isAir() || TempBlock.isTempBlock(at.getBlock())
                     || GeneralMethods.isRegionProtectedFromBuild(this, at)
-                    || !com.projectsevenhavens.waterbending.util.WaterSourceVolume.selectPortable(this)) return;
+                    || !WaterSourceVolume.selectPortable(this)) {
+                if (supplied == null) WaterSourceVolume.explainPlantAccess(this, selectRange);
+                return;
+            }
             portable = true;
             sourceBlock = at.getBlock();
         }
@@ -207,7 +212,7 @@ public class OctopusForm extends WaterAbility {
 		if (oldForm != null) {
 			oldForm.form();
         } else {
-            Location eye = player.getEyeLocation();
+            Location eye = GeneralMethods.getBendingEye(player);
             Location at = eye.clone().add(eye.getDirection());
             if (!loaded(at)) return;
             Block block = at.getBlock();
@@ -233,7 +238,7 @@ public class OctopusForm extends WaterAbility {
         if (isRemoved()) return;
         borrowedBottle = portable;
         incrementStep();
-		if (PlantRegrowth.drying(this)) return;
+		if (PlantRegrowth.drying(this) || selected != null && selected.matchesIce(sourceBlock)) return;
 		source = new TempBlock(sourceBlock, isCauldron(sourceBlock) ? sourceBlock.getBlockData() : GeneralMethods.getWaterData(0), this)
 				.setBendableSource(false);
 		if (isRemoved() || !source.isExposed()) {
@@ -273,7 +278,7 @@ public class OctopusForm extends WaterAbility {
 	}
 
 	private double facingAngle() {
-        Vector direction = player.getEyeLocation().getDirection();
+        Vector direction = GeneralMethods.getBendingEye(player).getDirection();
         return Math.toDegrees(Math.atan2(direction.getZ(), direction.getX()));
     }
 
@@ -359,7 +364,8 @@ public class OctopusForm extends WaterAbility {
 				else playFocusWaterEffect(this.sourceBlock);
 			} else if (this.settingUp) {
 				if (!loaded(sourceLocation) || GeneralMethods.isRegionProtectedFromBuild(this, sourceLocation)
-						|| (source == null ? !PlantRegrowth.extracted(this, sourceBlock) : !source.isExposed())) {
+						|| (source == null ? !PlantRegrowth.extracted(this, sourceBlock)
+							&& (selected == null || !selected.matchesIce(sourceBlock)) : !source.isExposed())) {
 					remove();
 					return;
 				}
@@ -476,11 +482,11 @@ public class OctopusForm extends WaterAbility {
 	}
 
 	private void tentacle(final Location base, int animationstep) {
-		if (!TempBlock.isTempBlock(base.getBlock())) {
-			return;
-		} else if (!this.blocks.contains(TempBlock.get(base.getBlock()))) {
-			return;
-		}
+		// Anchor to this frame's ring, including a newly placed root after the player moved.
+		// A blocked or covered root suppresses only its own arm.
+		if (!loaded(base)) return;
+		TempBlock root = TempBlock.get(base.getBlock());
+		if (root == null || !this.newBlocks.contains(root) || !root.isExposed()) return;
 
 		final Vector direction = GeneralMethods.getDirection(this.player.getLocation(), base);
 		direction.setY(0);
@@ -515,7 +521,8 @@ public class OctopusForm extends WaterAbility {
 	}
 
 	private void addWater(final Block block) {
-		if (isRemoved() || !loaded(block.getLocation()) || GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())
+		if (isRemoved() || !loaded(block.getLocation()) || selected != null && selected.matchesIce(block)
+				|| GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())
 				|| block.getState() instanceof org.bukkit.block.TileState) return;
 
 		if (TempBlock.isTempBlock(block)) {
@@ -539,12 +546,16 @@ public class OctopusForm extends WaterAbility {
 	}
 
 	private void freezeBelow(final Block block) {
+        if (isRemoved() || footing.size() >= 512) return;
 		final Block toFreeze = block.getRelative(BlockFace.DOWN);
 		if (bPlayer.canIcebend() && loaded(toFreeze.getLocation()) && isWater(toFreeze) && !TempBlock.isTempBlock(toFreeze)
 				&& !(toFreeze.getState() instanceof org.bukkit.block.TileState)) {
 			if (!GeneralMethods.isRegionProtectedFromBuild(this, toFreeze.getLocation()) && toFreeze.getWorld().getNearbyEntities(
                     toFreeze.getLocation().add(.5, .5, .5), .5, .5, .5, entity -> entity instanceof LivingEntity).isEmpty()) {
-                new TempBlock(toFreeze, Material.ICE.createBlockData(), this).setCanSuffocate(false).setRevertTime(50_000);
+                if (isRemoved() || !isWater(toFreeze) || TempBlock.isTempBlock(toFreeze)) return;
+                var ice = new TempBlock(toFreeze, Material.ICE.createBlockData(), this).setCanSuffocate(false);
+                if (ice.isExposed() && !isRemoved()) footing.add(ice);
+                else WaterSourceVolume.releaseLayer(ice);
             }
 		}
 	}
@@ -566,6 +577,10 @@ public class OctopusForm extends WaterAbility {
 		if (isRemoved()) return;
         com.projectsevenhavens.waterbending.util.WaterSourceVolume.releasePortable(this);
 		super.remove();
+        for (TempBlock ice : footing) {
+            if (!ice.isReverted()) ice.setRevertTime(50_000);
+        }
+        footing.clear();
 		this.returnWater();
 
 		WaterSourceVolume.releaseLayer(this.source);

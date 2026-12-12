@@ -99,7 +99,7 @@ public final class Alleviate extends LightAbility {
     }
 
     private LivingEntity findRecipient() {
-        Location eye = player.getEyeLocation();
+        Location eye = GeneralMethods.getBendingEye(player);
         Vector start = eye.toVector(), direction = eye.getDirection().normalize();
         LivingEntity nearest = null;
         double nearestDistance = Double.POSITIVE_INFINITY;

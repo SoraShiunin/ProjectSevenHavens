@@ -152,7 +152,7 @@ public class Twister extends AirAbility implements ComboAbility {
 		if (!Double.isFinite(this.range)) return false;
 		Location feet = this.player.getLocation();
 		double reach = Math.clamp(this.range, 0, 128);
-		this.direction = this.player.getEyeLocation().getDirection().normalize().setY(0);
+		this.direction = GeneralMethods.getBendingEye(this.player).getDirection().normalize().setY(0);
 		Location launch = feet.clone().add(this.direction.clone().multiply(Math.min(2, reach)));
 		if (!this.allowedCenter(launch)) return false;
 		this.currentLoc = this.aboveSupport(launch);

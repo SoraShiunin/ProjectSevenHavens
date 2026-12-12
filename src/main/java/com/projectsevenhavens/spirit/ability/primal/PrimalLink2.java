@@ -3,6 +3,7 @@ package com.projectsevenhavens.spirit.ability.primal;
 import java.util.ArrayList;
 import java.util.HashSet;
 import com.projectsevenhavens.spirit.ability.api.TetherAbility;
+import org.bukkit.Bukkit;
 import org.bukkit.World;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
@@ -37,6 +38,7 @@ import org.bukkit.event.player.PlayerChangedWorldEvent;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.player.PlayerInteractAtEntityEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.event.player.PlayerToggleSneakEvent;
@@ -155,6 +157,13 @@ public final class PrimalLink2 extends PrimalLink {
     }
 
     public static final class Controls implements Listener {
+        public Controls() {
+            for (Player player : Bukkit.getOnlinePlayers()) PrimalConnectionLease.recover(player);
+        }
+
+        @EventHandler(priority = EventPriority.LOWEST)
+        public void join(PlayerJoinEvent event) { PrimalConnectionLease.recover(event.getPlayer()); }
+
         @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
         public void acceptAt(PlayerInteractAtEntityEvent event) {
             accept(event);
@@ -182,13 +191,19 @@ public final class PrimalLink2 extends PrimalLink {
         @EventHandler public void quit(PlayerQuitEvent event) { forget(event.getPlayer()); }
         @EventHandler public void death(PlayerDeathEvent event) { forget(event.getEntity()); }
         @EventHandler public void changedWorld(PlayerChangedWorldEvent event) { forget(event.getPlayer()); }
+        @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+        public void limitTravel(PlayerTeleportEvent event) {
+            if (!PrimalConnectionLease.permitsTeleport(event)) event.setCancelled(true);
+        }
         @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
         public void teleport(PlayerTeleportEvent event) {
             forgetOffer(event.getPlayer());
             PrimalConnectionLease.teleported(event);
         }
         @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
-        public void mode(PlayerGameModeChangeEvent event) { forget(event.getPlayer()); }
+        public void mode(PlayerGameModeChangeEvent event) {
+            if (!PrimalConnectionLease.internalMode(event)) forget(event.getPlayer());
+        }
         @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
         public void unload(WorldUnloadEvent event) {
             for (var offer : new HashSet<>(OFFERS.values())) if (offer.world == event.getWorld()) offer.close();
@@ -196,6 +211,7 @@ public final class PrimalLink2 extends PrimalLink {
         }
         @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
         public void move(PlayerMoveEvent event) {
+            if (event instanceof PlayerTeleportEvent) return;
             if (!PrimalConnectionLease.checkHostMove(event.getPlayer(), event.getFrom(), event.getTo()))
                 event.setCancelled(true);
         }

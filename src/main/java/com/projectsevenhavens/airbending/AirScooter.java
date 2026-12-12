@@ -174,7 +174,7 @@ public class AirScooter extends AirAbility {
 			return;
 		}
 
-		Vector velocity = this.player.getEyeLocation().getDirection().clone().normalize();
+		Vector velocity = GeneralMethods.getBendingEye(this.player).getDirection().clone().normalize();
 		velocity = velocity.clone().normalize().multiply(this.speed);
 		/*
 		 * checks the players speed and ends the move if they are going too slow

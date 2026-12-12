@@ -48,7 +48,7 @@ public class DarkDash extends DarkAbility {
     }
 
     private Vector velocity() {
-        return player.getEyeLocation().getDirection().multiply(Math.clamp(distance, 0, 3));
+        return GeneralMethods.getBendingEye(player).getDirection().multiply(Math.clamp(distance, 0, 3));
     }
 
     @Override

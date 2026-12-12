@@ -1,5 +1,6 @@
 package com.projectsevenhavens.spirit.ability.spirit;
 
+import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.util.Stamina;
 import com.projectsevenhavens.event.AbilityVelocityAffectEntityEvent;
 import com.projectsevenhavens.spirit.SpiritModule;
@@ -66,7 +67,7 @@ public final class MomentumExchange extends SpiritAbility {
     }
 
     private LivingEntity aimedTarget() {
-        Location eye = player.getEyeLocation();
+        Location eye = GeneralMethods.getBendingEye(player);
         Vector axis = eye.getDirection().normalize();
         LivingEntity nearest = null;
         double nearestDistance = Double.POSITIVE_INFINITY;

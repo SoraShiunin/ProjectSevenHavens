@@ -24,6 +24,14 @@ public final class AirMovementRoute {
         return clear(ability, null, start, motion, radius);
     }
 
+    public static boolean clearGust(CoreAbility ability, Location start, Vector motion, double radius) {
+        return clear(ability, null, start, motion, radius, true);
+    }
+
+    static boolean clearGustCorner(Location from, Location to) {
+        return !GeneralMethods.crossesClosedCorner(from, to);
+    }
+
     /** Sample the final, event-adjusted impulse without loading chunks or bypassing region hooks. */
     public static boolean permitted(CoreAbility ability, Location start, Vector motion) {
         return permitted(ability, null, start, motion);
@@ -48,7 +56,7 @@ public final class AirMovementRoute {
     }
 
     static Location aimGust(Player player, String ability, double range) {
-        Location eye = player.getEyeLocation();
+        Location eye = GeneralMethods.getBendingEye(player);
         if (!loaded(eye) || !Double.isFinite(range)) return eye;
         Vector direction = eye.getDirection();
         Location previous = eye;
@@ -90,12 +98,17 @@ public final class AirMovementRoute {
 
     /** Flight passengers must be allowed through the route under their own permissions too. */
     public static boolean clear(CoreAbility ability, Player rider, Location start, Vector motion, double radius) {
+        return clear(ability, rider, start, motion, radius, false);
+    }
+
+    private static boolean clear(CoreAbility ability, Player rider, Location start, Vector motion, double radius, boolean gust) {
         if (start == null || motion == null) return false;
         var world = start.getWorld();
         double length = motion.lengthSquared();
         if (world == null || !Double.isFinite(length) || length > 128 * 128
                 || !Double.isFinite(radius) || radius < 0 || radius > 4) return false;
         int steps = Math.max(1, (int) Math.ceil(Math.sqrt(length) / .2));
+        Location previous = start;
         for (int step = 0; step <= steps; step++) {
             Location next = start.clone().add(motion.clone().multiply(step / (double) steps));
             if (!loaded(next) || !loaded(next.clone().subtract(radius, radius, radius))
@@ -103,6 +116,8 @@ public final class AirMovementRoute {
                     || GeneralMethods.isRegionProtectedFromBuild(ability, next)
                     || rider != null && RegionProtection.isRegionProtected(rider, next, ability)) return false;
             if (step == 0) continue;
+            if (gust && !clearGustCorner(previous, next)) return false;
+            previous = next;
             BoundingBox box = BoundingBox.of(next.toVector(), radius, radius, radius);
             for (int x = (int) Math.floor(box.getMinX()); x <= Math.floor(box.getMaxX()); x++) {
                 for (int z = (int) Math.floor(box.getMinZ()); z <= Math.floor(box.getMaxZ()); z++) {

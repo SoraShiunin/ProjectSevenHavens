@@ -1,7 +1,6 @@
 package com.projectsevenhavens.command;
 
 import com.projectsevenhavens.configuration.ConfigManager;
-import com.projectsevenhavens.ability.util.PassiveManager;
 import com.projectsevenhavens.ability.util.ComboManager;
 import com.projectsevenhavens.util.ChatUtil;
 import com.projectsevenhavens.spirit.ability.spirit.combo.TrueConnections;
@@ -165,9 +164,13 @@ public class ListCommand extends BendingCommand {
                 .sorted(Comparator.comparing(CoreAbility::getName, String.CASE_INSENSITIVE_ORDER)).toList();
         String selected = tab == null ? TABS.stream().filter(t -> abilities.stream().anyMatch(a -> category(a).equals(t))).findFirst().orElse("Combat") : tab;
         var entries = abilities.stream().filter(a -> category(a).equals(selected)).collect(java.util.stream.Collectors.toCollection(ArrayList::new));
+        // Check the shared gates without invoking admission hooks or trying to start a combo.
+        boolean combosEnabled = bp != null && selected.equals("Combos") && !bp.isPermaRemoved()
+                && !Commands.isToggledForAll && bp.isToggled() && bp.canBendInWorld() && !bp.isChiBlocked();
+        Predicate<CoreAbility> comboEnabled = a -> combosEnabled && bp.isElementToggled(a.getElement());
         if (bp != null && selected.equals("Combos")) {
             entries.sort(Comparator.comparingInt(a -> !known.test(a) ? 2
-                    : missingBinds(bp, a).filter(List::isEmpty).isPresent() ? 0 : 1));
+                    : comboEnabled.test(a) && missingBinds(bp, a).filter(List::isEmpty).isPresent() ? 0 : 1));
         }
         int pages = Math.max(1, (entries.size() + 7) / 8);
         page = Math.min(page, pages);
@@ -232,36 +235,28 @@ public class ListCommand extends BendingCommand {
                 name.addExtra(" · Unavailable");
             } else if (bp != null && a instanceof ComboAbility) {
                 if (HelpCommand.automatic(a.getName()) != null) {
-                    name.addExtra(" · Automatic");
+                    name.addExtra(comboEnabled.test(a) ? " · Automatic" : " · Automatic · Unavailable");
                 } else {
-                    missingBinds(bp, a).ifPresent(missing ->
-                            name.addExtra(missing.isEmpty() ? " · Binds ready" : " · Bind " + String.join(", ", missing)));
+                    if (player != null && ComboManager.canDebugBind(player, a)
+                            && !com.projectsevenhavens.object.Preset.editingMode(player)) {
+                        name.addExtra(HelpCommand.debugBind(a));
+                    }
+                    missingBinds(bp, a).ifPresent(missing -> {
+                        if (!missing.isEmpty()) name.addExtra(" · Bind " + String.join(", ", missing));
+                        else name.addExtra(comboEnabled.test(a) ? " · Binds ready" : " · Unavailable");
+                    });
                     if (a.getName().equals("EarthDome")) {
                         CoreAbility projected = CoreAbility.getAbility("EarthDomeOthers");
                         if (projected != null && projected.isEnabled() && known.test(projected)) {
-                            missingBinds(bp, projected).ifPresent(missing -> hover.append("\n")
-                                    .append(missing.isEmpty() ? "Projected binds ready" : "Projected · Bind " + String.join(", ", missing)));
+                            missingBinds(bp, projected).ifPresent(missing -> {
+                                if (!missing.isEmpty()) hover.append("\nProjected · Bind ").append(String.join(", ", missing));
+                                else hover.append(comboEnabled.test(projected) ? "\nProjected binds ready" : "\nProjected · Unavailable");
+                            });
                         }
                     }
                 }
             } else if (bp != null && a instanceof PassiveAbility) {
-                var own = a.getElement();
-                var parent = own instanceof Element.SubElement sub ? sub.getParentElement() : own;
-                if ((Commands.isToggledForAll || !bp.isToggled()) && ConfigManager.defaultConfig.get().getBoolean("Properties.TogglePassivesWithAllBending")) {
-                    name.addExtra(" \u2022 Bending disabled");
-                } else if (!bp.isToggledPassives()) {
-                    name.addExtra(" \u2022 All passives disabled");
-                } else if (!bp.isElementToggled(own) || !bp.isPassiveToggled(own) || !bp.isElementToggled(parent) || !bp.isPassiveToggled(parent)) {
-                    name.addExtra(" \u2022 Disabled for this element");
-                } else if (bp.individualPassiveEnabled(a) && !PassiveManager.hasPassive(bp.getPlayer(), a)) {
-                    name.addExtra(" \u2022 Temporarily inactive");
-                }
-                if (player.hasPermission("bending.command.passive")) {
-                    var toggle = PassiveCommand.toggleLink(a, bp, false);
-                    toggle.setHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, new Text(
-                            bp.individualPassiveEnabled(a) ? "Turn off " + a.getName() : "Turn on " + a.getName())));
-                    name.addExtra(toggle);
-                }
+                name.addExtra(PassiveCommand.status(player, bp, a, PassiveCommand.View.BROWSER));
             }
             name.setHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, new Text(hover.toString())));
             sender.spigot().sendMessage(name);

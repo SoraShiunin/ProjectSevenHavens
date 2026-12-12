@@ -18,6 +18,7 @@ public class DBConnection {
 	private static String pass;
 	private static String properties;
 	private static volatile boolean isOpen = false;
+	private static volatile boolean bendingMirrorAvailable;
 
 	public static void close() {
 		isOpen = false;
@@ -26,6 +27,7 @@ public class DBConnection {
 
 	public static void init() {
 		isOpen = false;
+		bendingMirrorAvailable = false;
 		DBConnection.host = ConfigManager.getConfig().getString("Storage.MySQL.host");
 		DBConnection.port = ConfigManager.getConfig().getInt("Storage.MySQL.port");
 		DBConnection.pass = ConfigManager.getConfig().getString("Storage.MySQL.pass");
@@ -45,7 +47,7 @@ public class DBConnection {
 
 			if (!sql.tableExists("psh_players")) {
 				ProjectSevenHavens.log.info("Creating psh_players table");
-				final String query = "CREATE TABLE `psh_players` (" + "`uuid` varchar(36) NOT NULL," + "`player` varchar(16) NOT NULL," + "`element` varchar(255)," + "`subelement` varchar(255)," + "`permaremoved` varchar(5)," + "`slot1` varchar(255)," + "`slot2` varchar(255)," + "`slot3` varchar(255)," + "`slot4` varchar(255)," + "`slot5` varchar(255)," + "`slot6` varchar(255)," + "`slot7` varchar(255)," + "`slot8` varchar(255)," + "`slot9` varchar(255)," + " PRIMARY KEY (uuid));";
+				final String query = "CREATE TABLE `psh_players` (" + "`uuid` varchar(36) NOT NULL," + "`player` varchar(16) NOT NULL," + "`element` varchar(255)," + "`subelement` varchar(255)," + "`permaremoved` varchar(5)," + "`bending_enabled` BOOLEAN," + "`slot1` varchar(255)," + "`slot2` varchar(255)," + "`slot3` varchar(255)," + "`slot4` varchar(255)," + "`slot5` varchar(255)," + "`slot6` varchar(255)," + "`slot7` varchar(255)," + "`slot8` varchar(255)," + "`slot9` varchar(255)," + " PRIMARY KEY (uuid));";
 				sql.modifyQuerySync(query);
 			} else if (!ensureSubelements(true)) {
 				return;
@@ -82,7 +84,7 @@ public class DBConnection {
 
 			if (!sql.tableExists("psh_players")) {
 				ProjectSevenHavens.log.info("Creating psh_players table.");
-				final String query = "CREATE TABLE `psh_players` (" + "`uuid` TEXT(36) PRIMARY KEY," + "`player` TEXT(16)," + "`element` TEXT(255)," + "`subelement` TEXT(255)," + "`permaremoved` TEXT(5)," + "`slot1` TEXT(255)," + "`slot2` TEXT(255)," + "`slot3` TEXT(255)," + "`slot4` TEXT(255)," + "`slot5` TEXT(255)," + "`slot6` TEXT(255)," + "`slot7` TEXT(255)," + "`slot8` TEXT(255)," + "`slot9` TEXT(255));";
+				final String query = "CREATE TABLE `psh_players` (" + "`uuid` TEXT(36) PRIMARY KEY," + "`player` TEXT(16)," + "`element` TEXT(255)," + "`subelement` TEXT(255)," + "`permaremoved` TEXT(5)," + "`bending_enabled` INTEGER," + "`slot1` TEXT(255)," + "`slot2` TEXT(255)," + "`slot3` TEXT(255)," + "`slot4` TEXT(255)," + "`slot5` TEXT(255)," + "`slot6` TEXT(255)," + "`slot7` TEXT(255)," + "`slot8` TEXT(255)," + "`slot9` TEXT(255));";
 				sql.modifyQuerySync(query);
 			} else if (!ensureSubelements(false)) {
 				return;
@@ -109,21 +111,36 @@ public class DBConnection {
 				sql.modifyQuerySync(query);
 			}
 		}
+		// Old rows remain unknown until their player data is available on login.
+		try {
+			ensurePlayerColumn("bending_enabled", sql instanceof MySQL ? "BOOLEAN" : "INTEGER");
+			bendingMirrorAvailable = true;
+		} catch (SQLException failure) {
+			// A display-only column must not stop servers with restricted ALTER permissions.
+			ProjectSevenHavens.log.log(java.util.logging.Level.WARNING,
+					"Offline bending status is unavailable. Player toggle preferences still use player data.", failure);
+		}
 	}
 
+	public static boolean hasBendingMirror() {
+		return bendingMirrorAvailable;
+	}
+
+	private static void ensurePlayerColumn(String name, String type) throws SQLException {
+		Connection connection = sql.getConnection();
+		if (Database.columnExists(connection, "psh_players", name)) return;
+		try (var statement = connection.createStatement()) {
+			statement.executeUpdate("ALTER TABLE psh_players ADD " + name + " " + type);
+		} catch (SQLException failure) {
+			// Another instance may have finished the same migration.
+			if (!Database.columnExists(connection, "psh_players", name)) throw failure;
+		}
+	}
 
 	/** SQL NULL already means an empty grant list. Never rewrite existing profiles during migration. */
 	private static boolean ensureSubelements(boolean mysql) {
-		Connection connection = sql.getConnection();
 		try {
-			if (Database.columnExists(connection, "psh_players", "subelement")) return true;
-			try (var statement = connection.createStatement()) {
-				statement.executeUpdate(mysql ? "ALTER TABLE psh_players ADD subelement varchar(255)"
-						: "ALTER TABLE psh_players ADD subelement TEXT(255)");
-			} catch (SQLException failure) {
-				// Another instance may have finished the same migration.
-				if (!Database.columnExists(connection, "psh_players", "subelement")) throw failure;
-			}
+			ensurePlayerColumn("subelement", mysql ? "varchar(255)" : "TEXT(255)");
 			return true;
 		} catch (SQLException failure) {
 			isOpen = false;

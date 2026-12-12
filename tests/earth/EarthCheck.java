@@ -16,12 +16,23 @@ import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.World;
 import org.bukkit.block.Block;
+import org.bukkit.block.BlockFace;
+import org.bukkit.block.data.Bisected;
 import org.bukkit.block.data.BlockData;
+import org.bukkit.block.data.Snowable;
+import org.bukkit.block.data.type.Snow;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
+import org.bukkit.event.Event;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.HandlerList;
+import org.bukkit.event.Listener;
 import org.bukkit.event.block.Action;
+import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
+import org.bukkit.event.entity.ItemSpawnEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerItemHeldEvent;
 import org.bukkit.event.player.PlayerToggleSneakEvent;
@@ -30,6 +41,8 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.permissions.PermissionAttachment;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.potion.PotionEffect;
+import org.bukkit.potion.PotionEffectType;
 import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.util.Vector;
 
@@ -43,11 +56,17 @@ import com.projectsevenhavens.ability.util.Stamina;
 import com.projectsevenhavens.configuration.ConfigManager;
 import com.projectsevenhavens.region.RegionProtection;
 
+import com.projectsevenhavens.earthbending.Collapse;
+import com.projectsevenhavens.earthbending.EarthArmor;
 import com.projectsevenhavens.earthbending.EarthBlast;
 import com.projectsevenhavens.earthbending.EarthSmash;
 import com.projectsevenhavens.earthbending.EarthDome;
 import com.projectsevenhavens.earthbending.RaiseEarth;
+import com.projectsevenhavens.earthbending.Shockwave;
 import com.projectsevenhavens.earthbending.Tremorsense;
+import com.projectsevenhavens.earthbending.combo.EarthPillars;
+import com.projectsevenhavens.event.AbilityVelocityAffectEntityEvent;
+import com.projectsevenhavens.util.BlockSource;
 import com.projectsevenhavens.util.TempArmor;
 import com.projectsevenhavens.util.TempBlock;
 
@@ -70,6 +89,8 @@ public final class EarthCheck extends JavaPlugin {
     private Block source;
     private EarthBlast shot;
     private EarthSmash boulder;
+    private GrassTarget grass;
+    private Observers observers;
     private TempBlock overlay;
     private long scheduledAt;
     private double initial, health;
@@ -102,10 +123,14 @@ public final class EarthCheck extends JavaPlugin {
             source = cell(7, 1, 8);
             put(source, Material.STONE);
             put(cell(7, 0, 4), Material.STONE);
-            put(cell(6, 1, 4), Material.GLOWSTONE);
+            // Keep the light for the bright Tremorsense denial outside the launched rock's one-block radius.
+        put(cell(4, 1, 4), Material.GLOWSTONE);
             for (Session session : sessions) session.prepare();
             RegionProtection.registerRegionProtection(this, (p, at, ability) -> {
-                if (!protect || p != one || !source.equals(at.getBlock())) return false;
+                if (p == one && observers != null && observers.deny(at, ability)) return true;
+                if (!protect || p != one) return false;
+                Block guarded = grass != null && grass.cover.veto() == Veto.SUPPORT ? grass.ground : source;
+                if (!guarded.equals(at.getBlock())) return false;
                 denied++;
                 return true;
             });
@@ -176,7 +201,9 @@ public final class EarthCheck extends JavaPlugin {
 
         void restore() {
             if (permissions == null) return;
-            for (var type : List.of(EarthBlast.class, Tremorsense.class, EarthSmash.class, EarthDome.class, RaiseEarth.class)) {
+            Shockwave.forgetLanding(p);
+            for (var type : List.of(EarthBlast.class, Tremorsense.class, EarthSmash.class, EarthDome.class, Shockwave.class,
+                    RaiseEarth.class, Collapse.class, EarthArmor.class, EarthPillars.class)) {
                 for (CoreAbility a : List.copyOf(CoreAbility.getAbilities(p, type))) if (!a.isRemoved()) a.remove();
             }
             ComboManager.forget(p);
@@ -209,7 +236,7 @@ public final class EarthCheck extends JavaPlugin {
             current = step.name();
             checkPlayers();
             for (Session s : sessions) require(profile(s.p) == s.bp && s.p.getWorld() == world, "session changed");
-            require(++total <= 1600, "overall timeout");
+            require(++total <= 3600, "overall timeout");
             if (!step.done().getAsBoolean()) {
                 require(++elapsed < step.timeout(), "timeout " + elapsed + " ticks");
                 return;
@@ -232,6 +259,11 @@ public final class EarthCheck extends JavaPlugin {
             RegionProtection.invalidate(two);
             registered = false;
         }
+        if (observers != null) {
+            HandlerList.unregisterAll(observers);
+            if (observers.blinded && one.isOnline()) one.removePotionEffect(PotionEffectType.BLINDNESS);
+            observers = null;
+        }
         for (Session session : sessions) {
             try { session.restore(); }
             catch (Throwable error) {
@@ -240,6 +272,7 @@ public final class EarthCheck extends JavaPlugin {
             }
         }
         try {
+            if (grass != null) grass.close();
             if (overlay != null) overlay.revertBlock();
             clearTerrainProofs();
             for (var entry : arena.entrySet()) entry.getKey().setBlockData(entry.getValue(), false);
@@ -327,8 +360,12 @@ public final class EarthCheck extends JavaPlugin {
     }
 
     private void borrowed() {
-        TempBlock layer = TempBlock.get(source);
-        require(!shot.isRemoved() && layer != null && layer.isExposed() && source.getType().isAir()
+        borrowed(source);
+    }
+
+    private void borrowed(Block selected) {
+        TempBlock layer = TempBlock.get(selected);
+        require(!shot.isRemoved() && layer != null && layer.isExposed() && selected.getType().isAir()
                 && layer.getAbility().orElse(null) == shot, "source layer missing or wrong owner");
     }
 
@@ -346,7 +383,11 @@ public final class EarthCheck extends JavaPlugin {
     }
 
     private boolean launching() {
-        borrowed();
+        return launching(source);
+    }
+
+    private boolean launching(Block selected) {
+        borrowed(selected);
         if (!shot.isProgressing()) return false;
         double cost = ConfigManager.staminaConfig.get().getDouble("Abilities.EarthBlast.Activation");
         require(initial - Stamina.remaining(one) <= cost + 1e-6, "launch charged a second activation");
@@ -629,9 +670,659 @@ public final class EarthCheck extends JavaPlugin {
         });
     }
 
+    private enum Veto { NONE, COVER, SUPPORT }
+
+    private record Cover(Material type, int layers, boolean snowy, boolean dynamic, boolean side, Veto veto) {
+        Cover(Material type, boolean veto) {
+            this(type, 0, false, type != Material.TALL_GRASS, false, veto ? Veto.COVER : Veto.NONE);
+        }
+
+        boolean blocked() {
+            return veto != Veto.NONE || type == Material.GLASS || type == Material.SNOW_BLOCK || type == Material.POWDER_SNOW;
+        }
+
+        String label() {
+            if (type != Material.SNOW) return (veto == Veto.NONE ? "" : "protected ") + type;
+            return "SNOW layers=" + layers + " snowy=" + snowy + " dynamic=" + dynamic
+                    + (side ? " side" : " top") + (veto == Veto.NONE ? "" : " protected " + veto);
+        }
+    }
+
+    /** Aim at an actual outline and use the normal input routers. Only the server advances these casts. */
+    private final class GrassTarget implements Listener {
+        private static final int HEIGHT = 8;
+        private final Cover cover;
+        private final Block ground = source.getRelative(BlockFace.DOWN);
+        private final Map<Block, BlockData> baseline = new LinkedHashMap<>();
+        private final Map<Block, BlockData> planted = new LinkedHashMap<>();
+        private EarthAbility cast;
+        private int steps, drops;
+        private double before;
+        private long raised;
+
+        GrassTarget(Cover cover) { this.cover = cover; }
+
+        @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+        public void spawned(ItemSpawnEvent event) {
+            var at = event.getLocation();
+            if (world == at.getWorld() && Math.abs(at.getX() - ground.getX() - .5) < 1.5
+                    && Math.abs(at.getZ() - ground.getZ() - .5) < 1.5
+                    && Math.abs(at.getY() - ground.getY()) <= HEIGHT + 1) drops++;
+        }
+
+        private void bind(int slot, String ability) {
+            ComboManager.forget(one);
+            BlockSource.forget(one);
+            profile(one).getAbilities().put(slot, ability);
+            select(slot - 1);
+            require(ability.equals(profile(one).getBoundAbilityName()) && !one.isSneaking()
+                    && EarthAbility.isEarthRevertOn(), ability + " input not ready");
+        }
+
+        private void remember(Block cell) {
+            require(!TempBlock.isTempBlock(cell) && !TempBlock.hasRecoveryRecord(cell), "stale grass fixture " + cell);
+            baseline.putIfAbsent(cell, cell.getBlockData());
+        }
+
+        // A floating block can hide a pickup path that clips the first neighbor on level terrain.
+        private void floor(Material below) {
+            for (int dx = -1; dx <= 1; dx++) for (int dz = -4; dz <= 1; dz++) {
+                for (int dy = 0; dy <= 2; dy++) {
+                    Block cell = ground.getRelative(dx, dy, dz);
+                    remember(cell);
+                    cell.setType(dy == 0 ? Material.GRASS_BLOCK : Material.AIR, false);
+                }
+            }
+            Block lower = ground.getRelative(BlockFace.DOWN);
+            remember(lower);
+            lower.setType(below, false);
+        }
+
+        private PlayerInteractEvent aim(int height) {
+            Material type = cover.type();
+            for (int dy = 1 - height; dy <= Math.max(2, height); dy++) {
+                Block cell = ground.getRelative(0, dy, 0);
+                remember(cell);
+                if (dy < 0) cell.setType(dy % 2 == 0 ? Material.STONE : Material.DIRT, false);
+                else if (dy == 0) {
+                    var turf = (Snowable) Material.GRASS_BLOCK.createBlockData();
+                    turf.setSnowy(cover.snowy());
+                    cell.setBlockData(turf, false);
+                } else if (dy == 1 && type == Material.SNOW) {
+                    var snow = (Snow) type.createBlockData();
+                    snow.setLayers(cover.layers());
+                    cell.setBlockData(snow, false);
+                } else if (type == Material.TALL_GRASS && dy <= 2) {
+                    var half = (Bisected) type.createBlockData();
+                    half.setHalf(dy == 1 ? Bisected.Half.BOTTOM : Bisected.Half.TOP);
+                    cell.setBlockData(half, false);
+                } else cell.setType(dy == 1 ? type : Material.AIR, false);
+            }
+            baseline.keySet().forEach(cell -> planted.put(cell, cell.getBlockData()));
+            if (type == Material.SNOW) {
+                require(planted.get(source) instanceof Snow snow && snow.getLayers() == cover.layers()
+                        && planted.get(ground) instanceof Snowable turf && turf.isSnowy() == cover.snowy(),
+                        "wrong initial snow or grass data for " + cover);
+            }
+            Location feet = new Location(world, 7.5, floor + 1, 4.5);
+            boolean upper = type == Material.TALL_GRASS;
+            boolean snowTarget = type == Material.SNOW || type == Material.SNOW_BLOCK || type == Material.POWDER_SNOW;
+            double top = type == Material.SNOW ? 1 + cover.layers() / 8.0 : snowTarget ? 2 : upper ? 2.35 : 1;
+            Location target = cover.side() ? ground.getLocation().add(.5, 1 + cover.layers() / 16.0, 0)
+                    : ground.getLocation().add(.5, top, .5);
+            feet.setDirection(target.subtract(feet.clone().add(0, one.getEyeHeight(), 0)).toVector());
+            require(one.teleport(feet), "grass aim");
+            var eyes = one.getEyeLocation();
+            var hit = world.rayTraceBlocks(eyes, eyes.getDirection(), 4.5, org.bukkit.FluidCollisionMode.ALWAYS, false);
+            Block clicked = type.isAir() ? ground : upper ? source.getRelative(BlockFace.UP) : source;
+            require(hit != null && clicked.equals(hit.getHitBlock()), "wrong first-person outline for " + cover);
+            if (snowTarget) require(hit.getHitBlockFace() == (cover.side() ? BlockFace.NORTH : BlockFace.UP),
+                    "wrong snow face for " + cover + " reached " + hit.getHitBlockFace());
+            Bukkit.getPluginManager().registerEvents(this, EarthCheck.this);
+            protect = cover.veto() != Veto.NONE;
+            denied = 0;
+            RegionProtection.invalidate(one);
+            before = Stamina.remaining(one);
+            return new PlayerInteractEvent(one, Action.LEFT_CLICK_BLOCK, null, clicked, hit.getHitBlockFace(), EquipmentSlot.HAND);
+        }
+
+        private void route(Runnable input) {
+            String dynamic = "Properties.Earth.DynamicSourcing";
+            boolean previous = ConfigManager.getConfig().getBoolean(dynamic);
+            if (previous != cover.dynamic()) ConfigManager.getConfig().set(dynamic, cover.dynamic());
+            try {
+                input.run();
+            } finally {
+                if (previous != cover.dynamic()) ConfigManager.getConfig().set(dynamic, previous);
+            }
+        }
+
+        void click() {
+            bind(4, "RaiseEarth");
+            require(profile(one).getBoundAbility() instanceof RaiseEarth && !profile(one).isOnCooldown("RaiseEarthPillar"),
+                    "pillar input not ready");
+            var input = aim(HEIGHT);
+            route(() -> Bukkit.getPluginManager().callEvent(input));
+            cast = CoreAbility.getAbility(one, RaiseEarth.class);
+            require(before == Stamina.remaining(one) && !profile(one).isOnCooldown("RaiseEarthPillar"),
+                    "paid before the first shift");
+            if (cover.blocked()) {
+                require(cast == null && (!protect || denied > 0), "ignored covered source obstruction");
+                return;
+            }
+            require(cast instanceof RaiseEarth raise && cast.isStarted() && ground.equals(raise.getBlock()) && raise.getDistance() == HEIGHT,
+                    "did not select the full grass-block column under " + cover);
+            if (!cover.type().isAir()) checkMining(input);
+        }
+
+        private void checkMining(PlayerInteractEvent input) {
+            if (input.useInteractedBlock() != Event.Result.DENY) {
+                var mining = new BlockBreakEvent(input.getClickedBlock(), one);
+                Bukkit.getPluginManager().callEvent(mining);
+                require(mining.isCancelled(), "selection allowed instant cover mining");
+            }
+        }
+
+        void blast() {
+            bind(1, "EarthBlast");
+            require(!profile(one).isOnCooldown("EarthBlast"), "blast input not ready");
+            floor(Material.DIRT);
+            aim(1);
+            initial = before;
+            route(() -> { sneak(true); sneak(false); });
+            cast = shot = CoreAbility.getAbility(one, EarthBlast.class);
+            if (cover.blocked()) {
+                require(shot == null && (!protect || denied > 0) && before == Stamina.remaining(one)
+                        && !profile(one).isOnCooldown("EarthBlast"), "blocked blast admitted or charged");
+                return;
+            }
+            require(shot != null && !shot.isProgressing() && ground.equals(shot.getSourceBlock()),
+                    "blast missed grass block under " + cover);
+            borrowed(ground);
+            if (cover.type() == Material.SNOW) borrowed(source);
+            paid();
+            face(one, null);
+            punch(one);
+            require(!shot.isProgressing() && !shot.isRemoved(), "blast skipped covered pickup");
+            paid();
+        }
+
+        boolean gathering() {
+            if (cover.type() == Material.SNOW && !shot.isProgressing()) borrowed(source);
+            return launching(ground);
+        }
+
+        void blastDenied() {
+            require(!CoreAbility.hasAbility(one, EarthBlast.class) && before == Stamina.remaining(one)
+                    && !profile(one).isOnCooldown("EarthBlast"), "blocked blast admitted or charged");
+            restored();
+        }
+
+        void blastFlight() {
+            borrowed(ground);
+            var here = shot.getLocation();
+            here.checkFinite();
+            require(shot.isProgressing() && here.getZ() > previous.getZ() && here.getY() >= floor + 1,
+                    "blast failed to clear level turf");
+            shot.remove();
+            restored();
+        }
+
+        void armor() {
+            bind(5, "EarthArmor");
+            require(!TempArmor.hasTempArmor(one) && !profile(one).isOnCooldown("EarthArmor"), "armor input not ready");
+            floor(Material.DIRT);
+            aim(1);
+            sneak(true);
+            sneak(false);
+            cast = CoreAbility.getAbility(one, EarthArmor.class);
+            require(cast instanceof EarthArmor armor && !armor.isFormed() && ground.equals(armor.getHeadBlock())
+                    && ground.getRelative(BlockFace.DOWN).equals(armor.getLegsBlock())
+                    && before == Stamina.remaining(one), "armor missed two covered sources or prepaid");
+        }
+
+        boolean formed() {
+            require(!cast.isRemoved() && drops == 0, "armor failed to gather through grass");
+            if (!((EarthArmor) cast).isFormed()) return false;
+            require(TempArmor.hasTempArmor(one), "armor formed without equipment");
+            ColumnChecks.paidOnce(one, before, "EarthArmor");
+            cast.remove();
+            require(!TempArmor.hasTempArmor(one), "equipment remained after armor removal");
+            restored();
+            return true;
+        }
+
+        void collapse() {
+            bind(6, "Collapse");
+            require(!profile(one).isOnCooldown("CollapsePillar"), "collapse input not ready");
+            floor(Material.AIR);
+            var input = aim(1);
+            route(() -> Bukkit.getPluginManager().callEvent(input));
+            cast = CoreAbility.getAbility(one, Collapse.class);
+            require(cast instanceof Collapse down && cast.isStarted() && ground.equals(cast.getLocation().getBlock())
+                    && down.getDistance() == 1 && before == Stamina.remaining(one)
+                    && !profile(one).isOnCooldown("CollapsePillar"), "collapse missed covered block or prepaid");
+            checkMining(input);
+        }
+
+        boolean lowered() {
+            if (!cast.isRemoved()) return false;
+            ColumnChecks.checkCoveredCollapse(one, (Collapse) cast, ground, planted.get(ground), before);
+            raised = CoreAbility.getCurrentTick();
+            return true;
+        }
+
+        boolean shifted() {
+            int now = cast.getLocation().getBlockY() - ground.getY();
+            require(now == steps || now == steps + 1, "skipped or reversed shift " + steps + " -> " + now);
+            require(now > 0 && now <= HEIGHT && drops == 0, "missing shift or grass loot");
+            steps = now;
+            for (int dy = 1 - HEIGHT; dy <= steps; dy++) {
+                Block cell = ground.getRelative(0, dy, 0);
+                var expected = planted.get(cell.getRelative(0, -steps, 0));
+                // While the turf is away from its cover only the grass material matters. Expiry must restore both exactly.
+                boolean movingTurf = cover.type() == Material.SNOW && dy == steps;
+                require(movingTurf ? cell.getType() == Material.GRASS_BLOCK
+                                : expected == null ? cell.getType().isAir() : expected.equals(cell.getBlockData()),
+                        "wrong terrain at step " + steps + " offset " + dy + ": " + cell.getBlockData());
+            }
+            double cost = ConfigManager.staminaConfig.get().getDouble("Abilities.RaiseEarth.Activation");
+            require(cost > 0 && Math.abs(before - Stamina.remaining(one) - cost) < 1e-6,
+                    "expected one pillar activation at shift " + steps);
+            if (steps == 1) require(profile(one).isOnCooldown("RaiseEarthPillar"), "missing pillar cooldown");
+            require(cast.isRemoved() == (steps == HEIGHT), "pillar ended at the wrong height");
+            if (steps < HEIGHT) return false;
+            raised = CoreAbility.getCurrentTick();
+            return true;
+        }
+
+        boolean settled() {
+            require(drops == 0, "pillar spawned loot");
+            if (cast == null) {
+                require(!CoreAbility.hasAbility(one, RaiseEarth.class) && before == Stamina.remaining(one)
+                        && !profile(one).isOnCooldown("RaiseEarthPillar"), "obstruction admitted a deferred pillar");
+            } else if (planted.keySet().stream().anyMatch(TempBlock::isTempBlock)) return false;
+            else require(CoreAbility.getCurrentTick() - raised >= 119, "pillar expired early");
+            restored();
+            return true;
+        }
+
+        private void restored() {
+            require(drops == 0, "grass or source spawned loot");
+            planted.forEach((cell, data) -> require(data.equals(cell.getBlockData()) && !TempBlock.isTempBlock(cell)
+                    && !TempBlock.hasRecoveryRecord(cell), "did not restore " + data + " at " + cell.getLocation()));
+            close();
+        }
+
+        void close() {
+            HandlerList.unregisterAll(this);
+            protect = false;
+            RegionProtection.invalidate(one);
+            BlockSource.forget(one);
+            ComboManager.forget(one);
+            if (cast != null && !cast.isRemoved()) cast.remove();
+            baseline.forEach((cell, data) -> {
+                TempBlock layer = TempBlock.get(cell);
+                if (cast != null && layer != null && layer.getAbility().orElse(null) == cast) layer.revertBlock();
+                if (!TempBlock.isTempBlock(cell)) cell.setBlockData(data, false);
+            });
+            grass = null;
+        }
+    }
+
+    private void grassPillar(Material cover, boolean veto) {
+        grassPillar(new Cover(cover, veto));
+    }
+
+    private void grassPillar(Cover cover) {
+        String label = "RaiseEarth " + cover.label();
+        once(label + " aim", () -> {
+            grass = new GrassTarget(cover);
+            grass.click();
+        });
+        if (!cover.blocked()) stages.add(new Stage(label + " shifts", 28, () -> grass.shifted()));
+        stages.add(new Stage(label + " restoration", 135, () -> grass.settled()));
+    }
+
+    private void grassBlast(Material cover, boolean veto) {
+        grassBlast(new Cover(cover, veto));
+    }
+
+    private void grassBlast(Cover cover) {
+        String label = "EarthBlast " + cover.label();
+        recover("recover before " + label);
+        once(label + " aim", () -> {
+            grass = new GrassTarget(cover);
+            grass.blast();
+        });
+        if (cover.blocked()) {
+            once(label + " denial", () -> grass.blastDenied());
+        } else {
+            stages.add(new Stage(label + " gather", 30, () -> grass.gathering()));
+            once(label + " forward flight", () -> grass.blastFlight());
+        }
+    }
+
+    private void snowChecks() {
+        var covers = List.of(
+                new Cover(Material.SNOW, 1, true, true, false, Veto.NONE),
+                new Cover(Material.SNOW, 2, true, false, false, Veto.NONE),
+                new Cover(Material.SNOW, 4, true, true, false, Veto.NONE),
+                new Cover(Material.SNOW, 8, true, false, false, Veto.NONE),
+                // Preserve a manually placed, non-snowy grass state even after a side hit on the layer.
+                new Cover(Material.SNOW, 4, false, true, true, Veto.NONE),
+                new Cover(Material.SNOW, 4, true, false, false, Veto.COVER),
+                new Cover(Material.SNOW, 8, true, true, false, Veto.SUPPORT),
+                new Cover(Material.SNOW_BLOCK, false),
+                new Cover(Material.POWDER_SNOW, false));
+        recover("recover before aimed snow columns");
+        covers.forEach(this::grassPillar);
+        covers.forEach(this::grassBlast);
+        recover("recover before snow Collapse");
+        once("Collapse eight-layer snow aim", () -> {
+            grass = new GrassTarget(new Cover(Material.SNOW, 8, true, true, false, Veto.NONE));
+            grass.collapse();
+        });
+        stages.add(new Stage("Collapse snow shift", 8, () -> grass.lowered()));
+        stages.add(new Stage("Collapse snow restoration", 135, () -> grass.settled()));
+    }
+
+    // Both clients are idle. Feed only the two observations normally read from Spigot.
+    // The real player's binding, protection, support, activation and payment paths remain live.
+    private void observeFall(boolean grounded, double distance) {
+        try {
+            var sample = Shockwave.class.getDeclaredMethod("observeLanding", Player.class, boolean.class, double.class);
+            sample.setAccessible(true);
+            sample.invoke(null, one, grounded, distance);
+        } catch (ReflectiveOperationException error) {
+            throw new IllegalStateException("Shockwave landing sample", error);
+        }
+    }
+
+    private void landingChecks() {
+        var caster = profile(one);
+        Block prior = source;
+        int previousDenials = denied;
+        var cooldown = caster.getCooldowns().get("Shockwave");
+        boolean allowFlight = one.getAllowFlight(), flying = one.isFlying();
+        double before = Stamina.remaining(one);
+        double cost = ConfigManager.staminaConfig.get().getDouble("Abilities.Shockwave.Activation");
+        require(cost == 40 && !caster.getAbilities().containsKey(9) && !flying, "stock Shockwave fixture");
+        try {
+            caster.removeCooldown("Shockwave");
+            caster.getAbilities().put(9, "Shockwave");
+            select(8);
+            source = cell(7, 0, 4);
+            require(source.getType() == Material.STONE, "missing Shockwave floor");
+            observeFall(false, 5);
+            observeFall(true, 0);
+            observeFall(false, 8);
+            select(0);
+            observeFall(false, 9);
+            select(8);
+            observeFall(true, 0);
+            observeFall(false, 8);
+            require(one.teleport(one.getLocation().add(.1, 0, 0)), "short teleport interrupted");
+            observeFall(true, 0);
+            one.setAllowFlight(true);
+            one.setFlying(true);
+            observeFall(false, 8);
+            one.setFlying(false);
+            one.setAllowFlight(allowFlight);
+            observeFall(true, 0);
+            require(!CoreAbility.hasAbility(one, Shockwave.class) && before == Stamina.remaining(one)
+                    && !caster.isOnCooldown("Shockwave"), "short, interrupted, teleported or flying cast");
+
+            protect = true;
+            RegionProtection.invalidate(one);
+            observeFall(false, 8);
+            observeFall(true, 0);
+            require(denied > previousDenials && !CoreAbility.hasAbility(one, Shockwave.class)
+                    && before == Stamina.remaining(one) && !caster.isOnCooldown("Shockwave"), "protected landing charged");
+            protect = false;
+            RegionProtection.invalidate(one);
+            Shockwave.forgetLanding(one);
+            observeFall(false, 8);
+            require(!CoreAbility.hasAbility(one, Shockwave.class), "airborne Shockwave");
+            observeFall(true, 0);
+            Shockwave landed = CoreAbility.getAbility(one, Shockwave.class);
+            require(landed != null && landed.isStarted() && !landed.isRemoved() && caster.isOnCooldown("Shockwave")
+                    && Math.abs(before - Stamina.remaining(one) - cost) < 1e-6, "damage-free landing did not launch once");
+
+            // A second signal must be harmless even if an addon removed the cast and its cooldown.
+            landed.remove();
+            caster.removeCooldown("Shockwave");
+            one.setFallDistance(8);
+            new Shockwave(one, true);
+            require(!CoreAbility.hasAbility(one, Shockwave.class) && !caster.isOnCooldown("Shockwave")
+                    && Math.abs(before - Stamina.remaining(one) - cost) < 1e-6, "landing charged a second time");
+            Shockwave.forgetLanding(one);
+            observeFall(false, 8);
+            Shockwave nativeFall = new Shockwave(one, true);
+            require(nativeFall.isStarted() && !nativeFall.isRemoved() && caster.isOnCooldown("Shockwave")
+                    && Math.abs(before - Stamina.remaining(one) - 2 * cost) < 1e-6, "native fall fallback lost");
+            nativeFall.remove();
+            caster.removeCooldown("Shockwave");
+            observeFall(true, 0);
+            require(!CoreAbility.hasAbility(one, Shockwave.class) && !caster.isOnCooldown("Shockwave")
+                    && Math.abs(before - Stamina.remaining(one) - 2 * cost) < 1e-6, "native fallback left a second landing");
+        } finally {
+            protect = false;
+            denied = previousDenials;
+            RegionProtection.invalidate(one);
+            source = prior;
+            one.setFallDistance(0);
+            if (one.isFlying() != flying) one.setFlying(flying);
+            one.setAllowFlight(allowFlight);
+            Shockwave.forgetLanding(one);
+            caster.removeCooldown("Shockwave");
+            if (cooldown != null) caster.getCooldowns().put("Shockwave", cooldown);
+            select(0);
+            caster.getAbilities().remove(9, "Shockwave");
+            face(one, null);
+        }
+    }
+
+    /** The protocol harness acknowledges these two stationary players and checks private DUST receipts. */
+    private final class Observers implements Listener {
+        private final Block floorOne = cell(7, 0, 4), floorTwo = cell(12, 0, 4), rock = cell(12, 1, 8);
+        private EarthBlast held;
+        private EarthPillars pillars;
+        private Block forbidden;
+        private boolean blinded, hideEffect;
+        private int hidden, visible, vetoes, lifts;
+        private double before, targetHealth;
+
+        void position() {
+            require(!one.hasPotionEffect(PotionEffectType.BLINDNESS) && profile(one).isTremorSensing(),
+                    "expected an unblinded observer with sensing enabled");
+            put(floorOne, Material.STONE);
+            put(floorTwo, Material.STONE);
+            put(rock, Material.STONE);
+            ComboManager.forget(one);
+            ComboManager.forget(two);
+            BlockSource.forget(two);
+            select(1);
+            two.getInventory().setHeldItemSlot(0);
+            face(one, null);
+            face(two, rock);
+        }
+
+        boolean deny(Location at, CoreAbility ability) {
+            if (ability instanceof Tremorsense && held != null && !held.isRemoved()
+                    && at.getBlock().equals(held.getLocation().getBlock())) {
+                if (hideEffect) hidden++;
+                else visible++;
+                return hideEffect;
+            }
+            if (ability instanceof EarthPillars && at.getBlock().equals(forbidden)) {
+                vetoes++;
+                return true;
+            }
+            return false;
+        }
+
+        boolean beginSight() {
+            if (!one.isOnGround() || !two.isOnGround() || !two.getTrackedBy().contains(one)) return false;
+            require(one.hasLineOfSight(two) && one.canSee(two) && profile(two).getBoundAbility() instanceof EarthBlast,
+                    "observer and caster must be visible");
+            hideEffect = true;
+            RegionProtection.invalidate(one);
+            blinded = one.addPotionEffect(new PotionEffect(PotionEffectType.BLINDNESS, 160, 0, false, false, false));
+            require(blinded, "blindness denied");
+            for (boolean down : List.of(true, false)) {
+                var input = new PlayerToggleSneakEvent(two, down);
+                Bukkit.getPluginManager().callEvent(input);
+                require(!input.isCancelled(), "second player's earth pickup denied");
+                two.setSneaking(down);
+            }
+            held = CoreAbility.getAbility(two, EarthBlast.class);
+            require(held != null && rock.equals(held.getSourceBlock()), "missing second player's real earth effect");
+            scheduledAt = CoreAbility.getCurrentTick();
+            return true;
+        }
+
+        boolean allowSight() {
+            require(!held.isRemoved(), "earth effect ended during protected observation");
+            if (CoreAbility.getCurrentTick() - scheduledAt < 16 || hidden == 0) return false;
+            require(visible == 0 && CoreAbility.hasAbility(one, Tremorsense.class), "missing blind protected sensing");
+            hideEffect = false;
+            RegionProtection.invalidate(one);
+            scheduledAt = CoreAbility.getCurrentTick();
+            return true;
+        }
+
+        boolean endSight() {
+            require(!held.isRemoved() && !held.isProgressing() && one.hasPotionEffect(PotionEffectType.BLINDNESS),
+                    "caster or viewer ended early");
+            if (CoreAbility.getCurrentTick() - scheduledAt < 12 || visible == 0) return false;
+            held.remove();
+            held = null;
+            one.removePotionEffect(PotionEffectType.BLINDNESS);
+            blinded = false;
+            RegionProtection.invalidate(one);
+            require(rock.getType() == Material.STONE && !TempBlock.isTempBlock(rock), "observer shot leaked terrain");
+            return true;
+        }
+
+        void admit() { admit(false); }
+
+        void admit(boolean useRecipe) {
+            require(two.isOnGround() && two.getLocation().getBlock().getRelative(BlockFace.DOWN).equals(floorTwo)
+                    && !profile(one).isOnCooldown("EarthPillars") && !CoreAbility.hasAbility(one, EarthPillars.class),
+                    "expected one grounded target and a free EarthPillars slot");
+            before = Stamina.remaining(one);
+            targetHealth = two.getHealth();
+            require(world.getPVP() && targetHealth > 6, "healthy EarthPillars target required");
+            if (useRecipe) {
+                var binds = profile(one).getAbilities();
+                require(!binds.containsKey(8) && !binds.containsKey(9), "occupied recipe slots");
+                binds.put(8, "Shockwave");
+                binds.put(9, "Catapult");
+                ComboManager.forget(one);
+                select(7);
+                sneak(true);
+                sneak(false);
+                sneak(true);
+                select(8);
+                sneak(false);
+                pillars = CoreAbility.getAbility(one, EarthPillars.class);
+                require(pillars != null && !CoreAbility.hasAbility(one, Shockwave.class)
+                        && ComboManager.getRecentlyUsedAbilities(one, 4).isEmpty(), "release did not consume accepted combo");
+                select(1);
+                binds.remove(8);
+                binds.remove(9);
+            } else {
+                pillars = new EarthPillars(one, false);
+            }
+            require(pillars.isStarted() && !pillars.isRemoved() && before == Stamina.remaining(one),
+                    "EarthPillars rejected valid admission or charged before progress");
+        }
+
+        boolean rejected() {
+            if (!pillars.isRemoved()) return false;
+            require(before == Stamina.remaining(one) && !profile(one).isOnCooldown("EarthPillars")
+                    && two.getHealth() >= targetHealth && !TempBlock.isTempBlock(floorTwo),
+                    "invalidated EarthPillars paid or acted");
+            return true;
+        }
+
+        void protect(Block block) {
+            forbidden = block;
+            vetoes = 0;
+            RegionProtection.invalidate(one);
+        }
+
+        @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+        public void lift(AbilityVelocityAffectEntityEvent event) {
+            if (event.getAbility() == pillars && event.getAffected() == two) {
+                lifts++;
+                // Deny the headroom only after damage and the original movement check.
+                protect(floorTwo.getRelative(0, 3, 0));
+            }
+        }
+
+        boolean paidLaunch() {
+            if (lifts == 0) return false;
+            require(lifts == 1 && vetoes > 0 && two.getHealth() < targetHealth
+                    && profile(one).isOnCooldown("EarthPillars"), "missing paid hit or late headroom recheck");
+            ColumnChecks.paidOnce(one, before, "EarthPillars");
+            require(world.getNearbyEntities(floorTwo.getLocation().add(.5, 1, .5), 1, 2, 1).stream()
+                    .noneMatch(org.bukkit.entity.BlockDisplay.class::isInstance), "vetoed lift still animated");
+            return true;
+        }
+    }
+
+    private void observerChecks() {
+        recover("recover before earth observers");
+        once("grounded earth observers", () -> {
+            observers = new Observers();
+            observers.position();
+        });
+        stages.add(new Stage("blind activity protected", 60, () -> observers.beginSight()));
+        stages.add(new Stage("blind activity permitted", 40, () -> observers.allowSight()));
+        stages.add(new Stage("blind activity finished", 32, () -> observers.endSight()));
+        once("EarthPillars changed support", () -> {
+            observers.admit();
+            put(observers.floorOne, Material.DIRT);
+        });
+        stages.add(new Stage("EarthPillars rejects new bendable support", 6, () -> {
+            if (!observers.rejected()) return false;
+            put(observers.floorOne, Material.STONE);
+            return true;
+        }));
+        once("EarthPillars protect after admission", () -> {
+            observers.admit();
+            observers.protect(observers.floorOne);
+        });
+        stages.add(new Stage("EarthPillars rechecks protected support", 6, () -> {
+            if (!observers.rejected()) return false;
+            require(observers.vetoes > 0, "EarthPillars never consulted changed protection");
+            observers.protect(null);
+            return true;
+        }));
+        once("EarthPillars move after admission", () -> {
+            observers.admit();
+            put(cell(8, 0, 4), Material.STONE);
+            require(one.teleport(one.getLocation().add(1, 0, 0)), "move to adjacent stone");
+        });
+        stages.add(new Stage("EarthPillars rejects changed origin", 6, () -> {
+            if (!observers.rejected()) return false;
+            face(one, null);
+            return true;
+        }));
+        once("EarthPillars valid grounded pair", () -> {
+            Bukkit.getPluginManager().registerEvents(observers, this);
+            observers.admit(true);
+        });
+        stages.add(new Stage("EarthPillars one payment and late movement veto", 6, () -> observers.paidLaunch()));
+    }
+
     private void plan() {
         stages.add(new Stage("warmup", 280, () -> two.getTicksLived() >= 80
                 && Stamina.remaining(one) == Stamina.maximum() && one.getLocation().getBlock().getLightLevel() >= 7));
+        once("Shockwave damage-free landing and native duplicate suppression", this::landingChecks);
+        recover("recover after Shockwave landings");
         terrainChecks();
         once("temporary armor recovery", () -> EquipmentRecoveryChecks.run(one));
         once("bright Tremorsense denial", () -> {
@@ -727,6 +1418,21 @@ public final class EarthCheck extends JavaPlugin {
             require(distance >= shot.getRange() - 2, "premature termination at " + distance);
             return true;
         }));
+        recover("recover before narrow slit");
+        once("queue shot through one-block slit", () -> {
+            health = two.getHealth();
+            require(two.teleport(new Location(world, 7.5, floor + 1, 12.5)), "position protected target");
+            for (int x : List.of(6, 8)) for (int dy = 1; dy <= 4; dy++) put(cell(x, dy, 9), Material.STONE);
+            queueLaunch();
+        });
+        stages.add(new Stage("slit launch", 24, this::launching));
+        stages.add(new Stage("terrain clips expanded hit volume", 36, () -> {
+            if (!travel()) return false;
+            require(distance > 1 && distance < 3 && two.getHealth() == health,
+                    "EarthBlast crossed slit or stopped early at " + distance);
+            for (int x : List.of(6, 8)) for (int dy = 1; dy <= 4; dy++) put(cell(x, dy, 9), Material.AIR);
+            return true;
+        }));
         recover("recover before PvP");
         once("queue PvP shot", () -> {
             health = two.getHealth();
@@ -792,6 +1498,8 @@ public final class EarthCheck extends JavaPlugin {
         }));
         recover("recover before column shifts");
         once("earth columns", () -> ColumnChecks.run(one, cell(4, 2, 12)));
+        recover("recover before snow columns");
+        once("snow columns", () -> ColumnChecks.snow(this, one, cell(4, 2, 12)));
         recover("recover before grouped dome");
         // Both rings always sample the positive X axis. Place only these two independent
         // seeds at the top of the arena so the second one has an extra step to travel.
@@ -832,5 +1540,30 @@ public final class EarthCheck extends JavaPlugin {
                     && cell(7, 7, 12).getType().isAir() && cell(7, 8, 12).getType().isAir(), "dome cleanup or duration");
             return true;
         }));
+        recover("recover before aimed grass columns");
+        grassPillar(Material.AIR, false);
+        grassPillar(Material.SHORT_GRASS, false);
+        grassPillar(Material.TALL_GRASS, false);
+        grassPillar(Material.GLASS, false);
+        grassPillar(Material.SHORT_GRASS, true);
+        grassPillar(Material.TALL_GRASS, true);
+        grassBlast(Material.SHORT_GRASS, false);
+        grassBlast(Material.TALL_GRASS, false);
+        grassBlast(Material.GLASS, false);
+        grassBlast(Material.TALL_GRASS, true);
+        once("EarthArmor tall grass aim", () -> {
+            grass = new GrassTarget(new Cover(Material.TALL_GRASS, false));
+            grass.armor();
+        });
+        stages.add(new Stage("EarthArmor covered formation", 36, () -> grass.formed()));
+        recover("recover before covered Collapse");
+        once("Collapse short grass aim", () -> {
+            grass = new GrassTarget(new Cover(Material.SHORT_GRASS, false));
+            grass.collapse();
+        });
+        stages.add(new Stage("Collapse covered shift", 8, () -> grass.lowered()));
+        stages.add(new Stage("Collapse covered restoration", 135, () -> grass.settled()));
+        snowChecks();
+        observerChecks();
     }
 }

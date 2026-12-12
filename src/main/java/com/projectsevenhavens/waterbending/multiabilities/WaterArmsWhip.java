@@ -126,7 +126,7 @@ public class WaterArmsWhip extends WaterAbility {
 	}
 
 	private void createInstance() {
-		waterArms = getAbility(player, WaterArms.class);
+		waterArms = WaterArms.active(player);
 		if (!ownsArm() || waterArms.exhausted()) return;
 		if (!waterArms.isFullSource()) whipLength = whipLengthWeak;
 		if (whipLength <= 0) return;
@@ -197,7 +197,7 @@ public class WaterArmsWhip extends WaterAbility {
 
 	private boolean ownsArm() {
 		return !closing && !isRemoved() && waterArms != null && !waterArms.isRemoved()
-				&& getAbility(player, WaterArms.class) == waterArms && waterArms.hasFormedFreezeArms();
+				&& WaterArms.active(player) == waterArms && waterArms.hasFormedFreezeArms();
 	}
 
 	private boolean legalTarget(LivingEntity target) {
@@ -245,7 +245,7 @@ public class WaterArmsWhip extends WaterAbility {
 		}
 		touched.clear();
 		end = root;
-		Vector direction = grapple == null ? player.getEyeLocation().getDirection()
+		Vector direction = grapple == null ? GeneralMethods.getBendingEye(player).getDirection()
 				: grapple.point().toVector().subtract(root.toVector());
 		if (direction.lengthSquared() < 1e-8) {
 			remove();
@@ -348,7 +348,7 @@ public class WaterArmsWhip extends WaterAbility {
 			return;
 		}
 		if (waterArms.focusedGrab == this && player.getInventory().getHeldItemSlot() == 3) {
-			Location eye = player.getEyeLocation();
+			Location eye = GeneralMethods.getBendingEye(player);
 			grabHold = eye.clone().add(eye.getDirection().multiply(grabDistance));
 		}
 		Vector pull = grabHold.toVector().subtract(grabbedEntity.getBoundingBox().getCenter());
@@ -357,13 +357,13 @@ public class WaterArmsWhip extends WaterAbility {
 	}
 
 	static void throwHeldTarget(Player player) {
-        WaterArms arms = getAbility(player, WaterArms.class);
+        WaterArms arms = WaterArms.active(player);
         WaterArmsWhip whip = arms == null ? null : arms.focusedGrab;
         if (whip == null || !whip.grabbed || whip.grabbedEntity == null) return;
         LivingEntity target = whip.grabbedEntity;
         boolean eligible = whip.canKeepGrab();
         whip.releaseGrab();
-        if (eligible) whip.move(target, player.getEyeLocation().getDirection().multiply(1.2));
+        if (eligible) whip.move(target, GeneralMethods.getBendingEye(player).getDirection().multiply(1.2));
         whip.remove();
     }
 	public static void checkValidEntities() {

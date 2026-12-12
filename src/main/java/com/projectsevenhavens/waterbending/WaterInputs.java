@@ -36,6 +36,7 @@ public final class WaterInputs {
         IceBlast.slotChanged(player, newSlot);
         IceSpikeBlast.slotChanged(player, newSlot);
         HealingWaters.slotChanged(player, newSlot);
+		WaterArms.slotChanged(player, newSlot);
         cancelSwitchedCasts(player, newSlot + 1);
     }
 
@@ -96,7 +97,7 @@ public final class WaterInputs {
         Torrent.release(player);
         OctopusForm.release(player);
         SurgeWall wall = CoreAbility.getAbility(player, SurgeWall.class);
-        if (wall != null && wall.isProgressing()) wall.remove();
+        if (wall != null && wall.isProgressing()) wall.release();
         WaterBubble.release(player);
         Bloodbending held = CoreAbility.getAbility(player, Bloodbending.class);
         if (held != null) held.remove();

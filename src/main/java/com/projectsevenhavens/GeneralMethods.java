@@ -39,6 +39,7 @@ import com.projectsevenhavens.firebending.util.FirebendingManager;
 import com.projectsevenhavens.object.Preset;
 import com.projectsevenhavens.region.RegionProtection;
 import com.projectsevenhavens.storage.DBConnection;
+import com.projectsevenhavens.util.BlockSource;
 import com.projectsevenhavens.util.ChatUtil;
 import com.projectsevenhavens.util.ColoredParticle;
 import com.projectsevenhavens.util.LightManager;
@@ -201,29 +202,33 @@ public class GeneralMethods {
 		return player.hasPermission("bending.ability." + ability);
 	}
 
-	/**
-	 * Checks if there is a diagonal wall in front of the location in the given
-	 * direction, in any 2 dimensions and all 3
-	 *
-	 * @param location spot to check
-	 * @param direction which way to check
-	 * @return true if diagonal wall is found
-	 */
+	/** Check a short step between loaded samples. Ignore walls on axes the step never crosses. */
+	public static boolean crossesClosedCorner(Location from, Location to) {
+		int x = from.getBlockX(), y = from.getBlockY(), z = from.getBlockZ();
+		int nx = to.getBlockX(), ny = to.getBlockY(), nz = to.getBlockZ();
+		if ((x != nx ? 1 : 0) + (y != ny ? 1 : 0) + (z != nz ? 1 : 0) < 2) return false;
+		var world = from.getWorld();
+		if (world == null || to.getWorld() != world || !world.isChunkLoaded(nx >> 4, z >> 4)
+				|| !world.isChunkLoaded(x >> 4, nz >> 4)) return true;
+		int closed = 0;
+		if (x != nx && world.getBlockAt(nx, y, z).getType().isSolid()) closed++;
+		if (y != ny && world.getBlockAt(x, ny, z).getType().isSolid()) closed++;
+		if (z != nz && world.getBlockAt(x, y, nz).getType().isSolid()) closed++;
+		return closed >= 2;
+	}
+
+	/** The direction is the intended displacement, including fractional and multi-block steps. */
 	public static boolean checkDiagonalWall(final Location location, final Vector direction) {
-		Block block = location.getBlock();
-		boolean[] xyzSolid = { false, false, false };
-		for (int axis = 0; axis < 3; axis++) {
-			double value = switch(axis) {
-				case 0 -> direction.getX();
-				case 1 -> direction.getY();
-				default -> direction.getZ();
-			};
-			xyzSolid[axis] = block.getRelative(getBlockFaceFromValue(axis, value)).getType().isSolid();
+		double length = direction.length();
+		if (!Double.isFinite(length) || length > 128 || !BlockSource.loaded(location)) return true;
+		int steps = (int) Math.ceil(length / .2);
+		Location previous = location;
+		for (int i = 1; i <= steps; i++) {
+			Location next = location.clone().add(direction.clone().multiply(i / (double) steps));
+			if (!BlockSource.loaded(next) || crossesClosedCorner(previous, next)) return true;
+			previous = next;
 		}
-		final boolean xz = xyzSolid[0] && xyzSolid[2];
-		final boolean xy = xyzSolid[0] && xyzSolid[1];
-		final boolean yz = xyzSolid[1] && xyzSolid[2];
-		return xz || xy || yz;
+		return false;
 	}
 
 	public static int compareArmor(Material first, Material second) {
@@ -659,10 +664,14 @@ public class GeneralMethods {
 	}
 
 	public static Vector getOrthogonalVector(final Vector axis, final double degrees, final double length) {
+		if (length == 0 || !Double.isFinite(length) || !Double.isFinite(degrees)) return new Vector();
+		double axisLength = axis.lengthSquared();
+		if (!(axisLength > 0) || !Double.isFinite(axisLength)) return new Vector();
 		Vector ortho = new Vector(axis.getY(), -axis.getX(), 0);
-		ortho = ortho.normalize();
-		ortho = ortho.multiply(length);
-
+		// Looking exactly along Z makes the usual XY perpendicular zero.
+		if (ortho.lengthSquared() < axisLength * 1.0e-12)
+			ortho = new Vector(axis.getZ(), 0, -axis.getX());
+		ortho.normalize().multiply(length);
 		return rotateVectorAroundVector(axis, ortho, degrees);
 	}
 
@@ -704,13 +713,9 @@ public class GeneralMethods {
 	public static Location getHandLocation(Player player, boolean mainHand) {
 		double y = 1.2 - (player.isSneaking() ? 0.4 : 0);
 		boolean rightHanded = player.getMainHand() == MainHand.RIGHT;
-		if (rightHanded == mainHand) {
-			return getRightSide(player.getLocation(), .55).add(0, y, 0)
-					.add(player.getLocation().getDirection().multiply(0.8));
-		} else {
-			return getLeftSide(player.getLocation(), .55).add(0, y, 0)
-					.add(player.getLocation().getDirection().multiply(0.8));
-		}
+		final Location feet = getBendingPosition(player);
+		final Location hand = rightHanded == mainHand ? getRightSide(feet, .55) : getLeftSide(feet, .55);
+		return hand.add(0, y, 0).add(feet.getDirection().multiply(.8));
 	}
 
 	public static BlockData getLavaData(final int level) {
@@ -750,17 +755,36 @@ public class GeneralMethods {
         }
     }
 
+	/** Aim with this frame's accepted horizontal turn, preserving the live eye position and pitch. */
+	public static Location getBendingEye(final Player player) {
+		final Location eye = player.getEyeLocation();
+		BendingListener.applyCastTurn(player, eye);
+		return eye;
+	}
+
+	/** A point along the cast ray. Use one eye sample for both the origin and direction. */
+	public static Location pointAhead(final Player player, final double distance) {
+		final Location eye = getBendingEye(player);
+		return eye.add(eye.getDirection().multiply(distance));
+	}
+
+	/** Use the same turn for casts whose anchors are relative to the caster's feet. */
+	public static Location getBendingPosition(final Player player) {
+		final Location feet = player.getLocation();
+		BendingListener.applyCastTurn(player, feet);
+		return feet;
+	}
+
 	public static Entity getTargetedEntity(final Player player, final double range, final List<Entity> avoid) {
 		Entity target = null;
 		double targetDistanceSquared = Math.pow(range + 1, 2);
-		final Location origin = player.getEyeLocation();
-		final Vector direction = player.getEyeLocation().getDirection();
+		final Location origin = getBendingEye(player);
+		final Vector direction = origin.getDirection();
 		final Location forward = origin.clone().add(direction);
 		final Location backwards = origin.clone().add(direction.clone().multiply(-1));
-		final Predicate<Entity> filter = getEntityFilter().and(entity -> !avoid.contains(entity)
+		final Predicate<Entity> filter = getEntityFilter().and(entity -> !entity.equals(player) && !avoid.contains(entity)
 				&& entity.getWorld().equals(origin.getWorld())
 				&& entity instanceof LivingEntity);
-		avoid.add(player);
 
 		for (Entity entity : getEntitiesAroundPoint(origin, range, filter)) {
 			Location location = entity.getLocation();
@@ -779,27 +803,22 @@ public class GeneralMethods {
 	}
 
 	public static Location getTargetedLocation(final Player player, final double range, final boolean ignoreTempBlocks, final boolean checkDiagonals, final Material... toIgnore) {
-		final Location origin = player.getEyeLocation();
+		final Location origin = getBendingEye(player);
 		final Vector direction = origin.getDirection();
-		final Location location = origin.clone();
-		final Vector vec = direction.multiply(0.2);
+		Location location = origin;
+		if (!Double.isFinite(range) || !BlockSource.loaded(origin)) return origin;
 		final Set<Material> ignore = toIgnore == null ? Set.of() : new HashSet<>(Arrays.asList(toIgnore));
-
-		for (double i = 0; i < range; i += 0.2) {
-			location.add(vec);
-
-			if (checkDiagonals && checkDiagonalWall(location, vec)) {
-				location.subtract(vec);
-				break;
-			}
-
-			Block block = location.getBlock();
+		for (double distance = 0; distance < range;) {
+			distance = Math.min(range, distance + .2);
+			Location next = origin.clone().add(direction.clone().multiply(distance));
+			if (!BlockSource.loaded(next) || checkDiagonals && crossesClosedCorner(location, next)) break;
+			Block block = next.getBlock();
 			Material type = block.getType();
-			TempBlock temp = TempBlock.get(block);
-			if (!type.isAir() && !ignore.contains(type) && (!ignoreTempBlocks || (temp == null || WaterAbility.isBendableWaterTempBlock(temp) || EarthAbility.isBendableEarthTempBlock(temp)))) {
-				location.subtract(vec);
-				break;
+			if (!type.isAir() && !ignore.contains(type)) {
+				TempBlock temp = ignoreTempBlocks ? TempBlock.get(block) : null;
+				if (temp == null || WaterAbility.isBendableWaterTempBlock(temp) || EarthAbility.isBendableEarthTempBlock(temp)) break;
 			}
+			location = next;
 		}
 
 		return location;
@@ -936,6 +955,32 @@ public class GeneralMethods {
 
 	public static boolean isInteractable(final Material material) {
 		return material != Material.LIGHT && material.isInteractable();
+	}
+
+	/** Test one sample along a swept projectile path without loading neighboring chunks. */
+	public static boolean projectileClear(org.bukkit.World world, Vector point, double radius) {
+		return projectileClear(world, point, radius, null);
+	}
+
+	public static boolean projectileClear(org.bukkit.World world, Vector point, double radius,
+			java.util.function.Predicate<Block> ignored) {
+		if (world == null || !Double.isFinite(radius) || radius < 0 || radius > 8
+				|| !Double.isFinite(point.getX()) || !Double.isFinite(point.getY()) || !Double.isFinite(point.getZ())
+				|| Math.abs(point.getX()) > 30_000_000 || Math.abs(point.getZ()) > 30_000_000) return false;
+		var box = org.bukkit.util.BoundingBox.of(point, radius, radius, radius);
+		int low = Location.locToBlock(box.getMinY()), high = Location.locToBlock(box.getMaxY());
+		if (low < world.getMinHeight() || high >= world.getMaxHeight()) return false;
+		for (int x = Location.locToBlock(box.getMinX()); x <= Location.locToBlock(box.getMaxX()); x++) {
+			for (int z = Location.locToBlock(box.getMinZ()); z <= Location.locToBlock(box.getMaxZ()); z++) {
+				if (!world.isChunkLoaded(x >> 4, z >> 4)) return false;
+				for (int y = low; y <= high; y++) {
+					Block block = world.getBlockAt(x, y, z);
+					if (!block.isPassable() && block.getBoundingBox().overlaps(box)
+							&& (ignored == null || !ignored.test(block))) return false;
+				}
+			}
+		}
+		return true;
 	}
 
 	public static boolean isObstructed(final Location location1, final Location location2) {
@@ -1177,9 +1222,12 @@ public class GeneralMethods {
 		final double angle = Math.toRadians(degrees);
 		Vector rotation = axis.clone();
 		final Vector rotate = rotator.clone();
-		rotation = rotation.normalize();
-
-		final Vector thirdaxis = rotation.crossProduct(rotate).normalize().multiply(rotate.length());
+		if (rotate.lengthSquared() == 0) return new Vector();
+		if (!(rotation.lengthSquared() > 0) || !Double.isFinite(rotation.lengthSquared()) || !Double.isFinite(degrees)) return rotate;
+		rotation.normalize();
+		final Vector thirdaxis = rotation.crossProduct(rotate);
+		if (!(thirdaxis.lengthSquared() > 0) || !Double.isFinite(thirdaxis.lengthSquared())) return rotate;
+		thirdaxis.normalize().multiply(rotate.length());
 
 		return rotate.multiply(Math.cos(angle)).add(thirdaxis.multiply(Math.sin(angle)));
 	}

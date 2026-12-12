@@ -41,6 +41,7 @@ public class FireBlast extends FireAbility {
 	private boolean showParticles;
 	private boolean dissipate;
 	private boolean isFireBurst = false;
+	private boolean inheritsBurstAttributes;
 	private boolean fireBurstIgnite;
 	private int ticks;
 	@Attribute(Attribute.COOLDOWN) @DayNightFactor(invert = true)
@@ -104,6 +105,10 @@ public class FireBlast extends FireAbility {
 	}
 
 	public FireBlast(final Location location, final Vector direction, final Player player, final double damage, final List<Block> safeBlocks) {
+		this(location, direction, player, damage, safeBlocks, null);
+	}
+
+	FireBlast(final Location location, final Vector direction, final Player player, final double damage, final List<Block> safeBlocks, FireBurst parent) {
 		super(player);
 
 		if (bPlayer == null || !loaded(location) || player.getWorld() != location.getWorld() || immersed(location.getBlock())) {
@@ -113,14 +118,20 @@ public class FireBlast extends FireAbility {
 		this.setFields(true);
 		this.safeBlocks = safeBlocks;
 		this.damage = damage;
+		// Inherit the parent's final values before start() caches attributes for future recalculation.
+		if (parent != null) {
+			inheritsBurstAttributes = true;
+			range = Math.clamp(parent.getRange(), .1, 128);
+		}
 		this.location = location.clone();
 		this.origin = location.clone();
 		this.direction = direction.clone().normalize();
 
-		// The following code determines the total additive modifier between Blue Fire & Day Modifiers
-		//this.applyModifiers(this.damage, this.range);
-
 		this.start(false);
+	}
+
+	public boolean inheritsBurstAttributes() {
+		return inheritsBurstAttributes;
 	}
 	
 	public FireBlast(final Player player) {
@@ -128,7 +139,7 @@ public class FireBlast extends FireAbility {
 
 		if (this.bPlayer == null || this.bPlayer.isOnCooldown("FireBlast") || FireBlastCharged.isCharging(player)
 				|| blastCapacityUsed() >= 256) return;
-		final Location eye = player.getEyeLocation();
+		final Location eye = GeneralMethods.getBendingEye(player);
 		if (!loaded(eye) || immersed(eye.getBlock()) || RegionProtection.isRegionProtected(this, eye)) return;
 
 		this.setFields(false);

@@ -131,7 +131,9 @@ public class Catapult extends EarthAbility {
 		if (!usableGround(first)) return null;
 		final Location base = first.getLocation();
 		final Block front = loadedBlock(base.clone().add(direction));
-		if (front == null || front.equals(first) || !front.isPassable() || wet(front)) return null;
+		if (front == null || front.equals(first) || wet(front)) return null;
+		if (front.equals(first.getRelative(org.bukkit.block.BlockFace.UP))
+				? !EarthLayers.openSurface(this, front) : !front.isPassable()) return null;
 
 		final var changes = new LinkedHashMap<Block, ShiftCell>();
 		Block prior = first;
@@ -226,13 +228,13 @@ public class Catapult extends EarthAbility {
 		}
 
 		this.origin = player.getLocation();
-		Vector direction = player.getEyeLocation().getDirection().normalize();
+		Vector direction = GeneralMethods.getBendingEye(player).getDirection().normalize();
 		if (!bPlayer.canBendIgnoreBinds(this)) {
 			remove();
 			return;
 		}
 
-		if (this.up.angle(this.player.getEyeLocation().getDirection()) > this.angle) {
+		if (this.up.angle(GeneralMethods.getBendingEye(this.player).getDirection()) > this.angle) {
 			if (this.cancelWithAngle) {
 				this.remove();
 				return;

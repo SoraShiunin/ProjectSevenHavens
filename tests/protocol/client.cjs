@@ -186,6 +186,28 @@ class Client extends EventEmitter {
     switch (id) {
       case 9: return this.boss(r);
       case 11: return this.send(play.chunks, float(5));
+      case 48: { // Level particles in protocol 777. DUST carries RGB and size. CRIT has no options.
+        const particle = r.vi();
+        if (particle === 21 && this.listenerCount('dust')) {
+          const rgb = r.int() & 0xffffff, size = r.float();
+          r.take(2);
+          return this.emit('dust', { rgb, size, point: [r.double(), r.double(), r.double()] });
+        }
+        if (particle !== 13 || !this.listenerCount('crit')) return;
+        r.take(2);
+        const point = [r.double(), r.double(), r.double()];
+        const spread = [r.float(), r.float(), r.float()];
+        r.take(12);
+        return this.emit('crit', { point, spread, count: r.vi() });
+      }
+      case 119: { // Positional sound. A registered event is encoded with its numeric ID plus one.
+        if (!this.listenerCount('sound')) return;
+        const holder = r.vi();
+        if (!holder) return;
+        const category = r.vi();
+        const point = [r.int() / 8, r.int() / 8, r.int() / 8];
+        return this.emit('sound', { holder, category, point, volume: r.float(), pitch: r.float() });
+      }
       case 50:
         this.entityId = r.int();
         if (this.loaded && this.joined) this.joined();

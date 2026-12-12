@@ -61,7 +61,7 @@ public class AirSuction extends AirAbility {
 			return;
 		} else if (!loaded(player.getEyeLocation()) || player.getEyeLocation().getBlock().isLiquid()) {
 			return;
-		} else if (hasAbility(player, AirSpout.class) || hasAbility(player, WaterSpout.class)) {
+		} else if (hasAbility(player, WaterSpout.class)) {
 			return;
 		}
 
@@ -261,7 +261,7 @@ public class AirSuction extends AirAbility {
 
 	public void shoot() {
 		if (progressing || isRemoved() || AirInput.gustLimitReached()) return;
-		Location eye = player.getEyeLocation();
+		Location eye = GeneralMethods.getBendingEye(player);
         if (!loaded(eye) || eye.getBlock().isLiquid() || !bPlayer.canBend(this)
                 || !ownsSelection() || origin.getBlock().isLiquid() || !origin.getBlock().isPassable()) {
             remove();

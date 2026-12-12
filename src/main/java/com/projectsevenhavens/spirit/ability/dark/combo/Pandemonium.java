@@ -21,6 +21,7 @@ import com.projectsevenhavens.command.Commands;
 import com.projectsevenhavens.util.ClickType;
 
 import com.projectsevenhavens.spirit.utilities.Methods;
+import com.projectsevenhavens.spirit.utilities.SpiritDisplayParts;
 import com.projectsevenhavens.spirit.utilities.SpiritFieldTargets;
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.DarkAbility;
@@ -45,7 +46,7 @@ public class Pandemonium extends DarkAbility implements ComboAbility {
 	private Location origin;
 	private boolean closing;
 	
-	private final ArrayList<org.bukkit.entity.BlockDisplay> shards = new ArrayList<>();
+	private final SpiritDisplayParts shards = new SpiritDisplayParts(8);
 	Random rand = new Random();
 
 	public Pandemonium(Player player) {
@@ -168,25 +169,17 @@ public class Pandemonium extends DarkAbility implements ComboAbility {
     }
 
     private void drawShards() {
-        for (int i = 0; i < 8; i++) {
+        for (int i = 0; !closing && i < 8; i++) {
             double angle = i * Math.PI / 4 + rotation * .075;
             Vector radial = new Vector(Math.cos(angle), 0, Math.sin(angle));
             Location at = origin.clone().add(radial.clone().multiply(Math.max(0, size))).add(0, .28, 0);
             if (!SpiritFieldTargets.allowed(this, at)) {
-                while (shards.size() > i) shards.removeLast().remove();
-                return;
+                shards.hide(i);
+                continue;
             }
             at.setDirection(radial);
-            if (shards.size() <= i) {
-                var shard = at.getWorld().spawn(at, org.bukkit.entity.BlockDisplay.class);
-                if (isRemoved()) { shard.remove(); return; }
-                shard.setPersistent(false);
-                shard.setBlock((i % 2 == 0 ? org.bukkit.Material.OBSIDIAN : org.bukkit.Material.CRYING_OBSIDIAN).createBlockData());
-                shards.add(shard);
-            }
-            var shard = shards.get(i);
-            shard.teleport(at);
-            if (isRemoved()) return;
+            var shard = shards.place(i, at, i % 2 == 0 ? org.bukkit.Material.OBSIDIAN : org.bukkit.Material.CRYING_OBSIDIAN);
+            if (shard == null) continue;
             float length = (float) Math.clamp(size * .28, .12, .7);
             var rotation = new org.joml.Quaternionf().rotateZ((float) (angle * .3));
             shard.setTransformation(new org.bukkit.util.Transformation(
@@ -199,8 +192,7 @@ public class Pandemonium extends DarkAbility implements ComboAbility {
     public void remove() {
         if (closing || isRemoved()) return;
         closing = true;
-        shards.forEach(Entity::remove);
-        shards.clear();
+        shards.close();
         super.remove();
     }
 

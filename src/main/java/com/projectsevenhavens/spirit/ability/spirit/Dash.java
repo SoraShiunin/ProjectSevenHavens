@@ -40,7 +40,7 @@ public class Dash extends SpiritAbility {
         }
 
         setFields();
-        if (!com.projectsevenhavens.spirit.ability.spirit.Dash.clearRoute(this, player, player.getLocation().getDirection().multiply(Math.clamp(distance, 0, 3)).setY(.2))) return;
+        if (!com.projectsevenhavens.spirit.ability.spirit.Dash.clearRoute(this, player, GeneralMethods.getBendingPosition(player).getDirection().multiply(Math.clamp(distance, 0, 3)).setY(.2))) return;
         //Even though this is just a dash ability, we do it via start() so that attribute modifiers can work
         Methods.startAgility(this);
 

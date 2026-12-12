@@ -297,7 +297,7 @@ public class HeatControl extends FireAbility {
 					final TempBlock layer = TempBlock.get(block);
 					if (layer != null && !layer.isExposed()) continue;
 					final var before = block.getBlockData();
-					if (!payCell()) return;
+					if (!commit()) return;
 					if (!player.isOnline() || player.isDead() || player.getWorld() != world) return;
 					if (!canReadThaw(world, x, y, z) || !before.equals(block.getBlockData())
 							|| TempBlock.get(block) != layer || layer != null && !layer.isExposed()
@@ -311,7 +311,7 @@ public class HeatControl extends FireAbility {
 	/** Melting can center on empty space. Cooling always requires a real block under the crosshair. */
 	private static Location aimedThawCenter(final Player player, final double range, final boolean allowMiss) {
 		if (!Double.isFinite(range)) return null;
-		final Location eye = player.getEyeLocation();
+		final Location eye = GeneralMethods.getBendingEye(player);
 		final World world = eye.getWorld();
 		if (!canReadThaw(world, eye.getBlockX(), eye.getBlockY(), eye.getBlockZ())) return null;
 		if (range == 0) return allowMiss ? eye : null;
@@ -364,7 +364,8 @@ public class HeatControl extends FireAbility {
 		return committed;
 	}
 
-	private boolean payCell() {
+	// Terrain shares one activation. Only cooking adds the configured Cell cost per item.
+	private boolean payForCooking() {
 		if (!commit()) return false;
 		return com.projectsevenhavens.ability.util.Stamina.spendForAction(this, "Cell");
 	}
@@ -408,7 +409,7 @@ public class HeatControl extends FireAbility {
 		}
 
 		if (inventory.getHeldItemSlot() != held || !Arrays.equals(seen, inventory.getStorageContents())) return;
-		if (!payCell()) {
+		if (!payForCooking()) {
 			remove();
 			return;
 		}
@@ -566,7 +567,7 @@ public class HeatControl extends FireAbility {
 
 		final TempBlock previous = TempBlock.get(b);
 		if (previous != null && !previous.isExposed()) return;
-		if (!payCell()) { remove(); return; }
+		if (!commit()) { remove(); return; }
 		if (isRemoved() || !player.isOnline() || player.isDead() || player.getWorld() != castWorld
 				|| !canReadThaw(castWorld, b.getX(), b.getY(), b.getZ()) || TempBlock.get(b) != previous
 				|| !originalLava.equals(b.getBlockData()) || RegionProtection.isRegionProtected(this, b.getLocation())) return;

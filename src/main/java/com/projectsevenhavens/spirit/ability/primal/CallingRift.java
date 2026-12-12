@@ -5,29 +5,21 @@ import java.util.List;
 import java.util.Random;
 
 import org.bukkit.Particle;
-import org.bukkit.Bukkit;
 import org.bukkit.Location;
-import org.bukkit.Material;
 import org.bukkit.Sound;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.EntityType;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Mob;
 import org.bukkit.entity.Player;
-import org.bukkit.inventory.ItemStack;
-import org.bukkit.potion.PotionEffect;
-import org.bukkit.potion.PotionEffectType;
+import org.bukkit.entity.Warden;
+import org.bukkit.entity.Wither;
 
 import com.projectsevenhavens.GeneralMethods;
-import com.projectsevenhavens.ProjectSevenHavens;
 import com.projectsevenhavens.attribute.Attribute;
-import com.projectsevenhavens.command.Commands;
 
 import com.projectsevenhavens.spirit.utilities.Methods;
 import com.projectsevenhavens.spirit.utilities.SpiritSummons;
-import com.projectsevenhavens.spirit.utilities.SpiritRelocation;
-import com.projectsevenhavens.airbending.AirMovementRoute;
-import com.projectsevenhavens.airbending.AirShield;
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.PrimalAbility;
 import net.md_5.bungee.api.ChatColor;
@@ -148,19 +140,12 @@ public class CallingRift extends PrimalAbility {
 			for (Location at : openings) {
 				if (!summonSpace(at)) continue;
 				int ticks = Math.clamp(duration / 50, 1, 1200) + 10;
-                Mob spirit = bigRift
-                        ? SpiritSummons.spawn(this, at, org.bukkit.entity.Warden.class, ticks, this::eligible, mob -> {
-                            // Vanilla darkness and sonic displacement bypass the summon damage event.
-                            mob.setAI(false);
-                            mob.setCollidable(false);
-                        })
-                        : SpiritSummons.spawn(this, at, org.bukkit.entity.Wither.class, ticks, this::eligible, mob -> {});
+                Mob spirit = SpiritSummons.spawnAttacker(this, at, bigRift ? Warden.class : Wither.class,
+                        ticks, spiritDamage, this::eligible);
                 if (isRemoved()) return;
                 if (spirit == null) continue;
 				entities.add(spirit);
 				SpiritSummon = spirit;
-                spirit.addPotionEffect(new PotionEffect(PotionEffectType.STRENGTH, ticks, Math.clamp(spiritDamage, 0, 255)));
-                if (isRemoved()) return;
 				spirit.setCustomName(ChatColor.AQUA + "" + ChatColor.BOLD + (bigRift ? "Dark Terror" : "Light Terror"));
 				Methods.spawnParticle(Particle.PORTAL, at, 4, .2F, .2F, .2F, .2F);
 				Methods.spawnParticle(Particle.NAUTILUS, at, 2, .2F, .2F, .2F, .2F);
@@ -169,7 +154,7 @@ public class CallingRift extends PrimalAbility {
             openings.clear();
             SpiritSummons.releaseReservation(this);
 		}
-		entities.removeIf(entity -> !entity.isValid());
+		entities.removeIf(entity -> !entity.isValid() || entity.isDead());
 		if (entities.isEmpty()) { remove(); return; }
 		boolean acquire = targetTicks++ % 20 == 0;
 		int range = Math.clamp(attackRadius, 0, 48);
@@ -187,50 +172,10 @@ public class CallingRift extends PrimalAbility {
 				if (distance < best) { best = distance; nearest = living; }
 			}
 			if (acquire) SpiritSummons.direct(spirit, nearest);
-			else nearest = SpiritSummons.maintainFocus(this, spirit);
-			if (bigRift && nearest != null && !isRemoved() && SpiritSummons.focused(this, spirit, nearest))
-				pursue(spirit, nearest);
+			else SpiritSummons.maintainFocus(this, spirit);
 		}
 	}
 
-	/** Keep the named Warden mortal, with attacks confined to its authorized focus. */
-	private void pursue(Mob spirit, LivingEntity victim) {
-		Location from = spirit.getLocation();
-		Location eye = spirit.getEyeLocation();
-		Location at = victim.getBoundingBox().getCenter().toLocation(from.getWorld());
-		var ray = at.toVector().subtract(eye.toVector());
-		double square = ray.lengthSquared();
-		if (!Double.isFinite(square) || square < .0001) return;
-		boolean melee = square <= 9;
-		if (!melee && targetTicks % 2 == 0) {
-			var step = victim.getLocation().toVector().subtract(from.toVector()).setY(0);
-			if (step.lengthSquared() > .25) {
-				step.normalize().multiply(.36);
-				Location next = from.clone().add(step);
-				next.setDirection(ray);
-				if (SpiritRelocation.canOccupy(this, spirit, next) && !isRemoved()) {
-					if (!spirit.teleport(next)) return;
-					if (isRemoved() || !spirit.isValid()) return;
-					if (spirit.getWorld() != next.getWorld() || !SpiritRelocation.canOccupy(this, spirit, spirit.getLocation())
-							|| spirit.getLocation().distanceSquared(next) > .25) {
-						SpiritSummons.release(spirit);
-						return;
-					}
-				}
-			}
-		}
-		if (targetTicks % (melee ? 20 : 60) != 0 || square > 15 * 15 || !SpiritSummons.focused(this, spirit, victim)) return;
-		eye = spirit.getEyeLocation();
-		at = victim.getBoundingBox().getCenter().toLocation(eye.getWorld());
-		if (eye.distanceSquared(at) > (melee ? 9 : 15 * 15)
-				|| !AirMovementRoute.clear(this, eye, at.toVector().subtract(eye.toVector()), .08)
-				|| AirShield.blocksAttack(this, eye, at)) return;
-		var attack = spirit.getAttribute(org.bukkit.attribute.Attribute.ATTACK_DAMAGE);
-		double damage = melee && attack != null ? attack.getValue() : 10;
-		if (!melee) eye.getWorld().spawnParticle(Particle.SONIC_BOOM, eye, 1, 0, 0, 0, 0);
-		if (Double.isFinite(damage) && damage > 0 && SpiritSummons.focused(this, spirit, victim))
-			strike(victim, Math.min(20, damage));
-	}
 	@Override
 	public void remove() {
 		if (isRemoved()) return;

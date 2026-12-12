@@ -221,7 +221,7 @@ public class AirSpout extends AirAbility {
             allowFlight();
             return true;
         }
-		Location feet = player.getLocation();
+		Location feet = GeneralMethods.getBendingPosition(player);
 		double ground = floor.getY() + 1;
 		targetY = Math.clamp(targetY + (input.isJump() ? .2 : 0) - (input.isSneak() ? .2 : 0),
 				ground + .15, ground + Math.clamp(height, .15, 24));

@@ -17,6 +17,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.FireAbility;
 import com.projectsevenhavens.ability.WaterAbility;
+import com.projectsevenhavens.ability.EarthAbility;
 import org.bukkit.Bukkit;
 import org.bukkit.Chunk;
 import org.bukkit.Location;
@@ -147,7 +148,10 @@ public class TempBlock {
 			reverted = true;
 			return;
 		}
-		boolean clearsSnow = block.getType() == Material.SNOW && newData.getMaterial() == Material.AIR;
+		// Earth casts track the supporting cell independently. An implicit neighbour write
+		// would invalidate its snapshot or change a replacement during restoration.
+		boolean clearsSnow = block.getType() == Material.SNOW && newData.getMaterial() == Material.AIR
+				&& !(ability.orElse(null) instanceof EarthAbility);
 		put(block, this);
 		try {
 			if (!this.newData.equals(block.getBlockData()))
@@ -673,7 +677,8 @@ public class TempBlock {
 		BlockData original = state.getBlockData();
 		if (!block.getBlockData().equals(original))
 			block.setBlockData(original, applyPhysics(state.getType()) && !(original instanceof Bisected));
-		if (this.state.getType() == Material.SNOW && canReadCurrentBlock() && block.getType() == Material.SNOW) {
+		if (this.state.getType() == Material.SNOW && !(ability.orElse(null) instanceof EarthAbility)
+				&& canReadCurrentBlock() && block.getType() == Material.SNOW) {
 			updateSnowableBlock(block.getRelative(BlockFace.DOWN), true);
 		}
 	}

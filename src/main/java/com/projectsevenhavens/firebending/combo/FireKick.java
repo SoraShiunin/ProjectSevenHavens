@@ -59,9 +59,11 @@ public class FireKick extends FireAbility implements ComboAbility {
 		this.speed = getConfig().getDouble("Abilities.Fire.FireKick.Speed");
 
 		this.destination = start;
-		this.aim = player.getEyeLocation().getDirection();
+		this.aim = GeneralMethods.getBendingEye(player).getDirection();
 		this.start();
 		if (this.isStarted() && !this.isRemoved()) {
+			bPlayer.addCooldown(this);
+			if (isRemoved()) return;
 			start.getWorld().playSound(start, Sound.ITEM_FIRECHARGE_USE, .55F, 1.15F);
 		}
 	}
@@ -105,7 +107,7 @@ public class FireKick extends FireAbility implements ComboAbility {
 		this.tasks.removeIf(task -> task instanceof FireComboStream stream && stream.isCancelled());
 		age = (int) getRunningTicks();
 		if (age > 180 || !this.bPlayer.canBendIgnoreBindsCooldowns(this) || !this.allowedOrigin(destination)) { remove(); return; }
-		Vector desired = player.getEyeLocation().getDirection();
+		Vector desired = GeneralMethods.getBendingEye(player).getDirection();
 		double angle = aim.angle(desired);
 		if (angle <= Math.toRadians(8)) aim.copy(desired);
 		else {
@@ -131,7 +133,6 @@ public class FireKick extends FireAbility implements ComboAbility {
 	public void remove() {
 		if (isRemoved()) return;
 		super.remove();
-		if (isStarted()) bPlayer.addCooldown(this);
 		for (final BukkitRunnable task : this.tasks) {
 			task.cancel();
 		}

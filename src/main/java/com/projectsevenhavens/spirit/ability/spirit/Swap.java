@@ -1,5 +1,6 @@
 package com.projectsevenhavens.spirit.ability.spirit;
 
+import com.projectsevenhavens.GeneralMethods;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -13,6 +14,7 @@ import org.bukkit.entity.Player;
 import org.bukkit.util.BoundingBox;
 import org.bukkit.util.Vector;
 
+import com.projectsevenhavens.ability.util.Collision;
 import com.projectsevenhavens.ability.util.MultiAbilityManager;
 import com.projectsevenhavens.ability.util.Stamina;
 import com.projectsevenhavens.airbending.AirMovementRoute;
@@ -21,6 +23,7 @@ import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.firebending.FireShield;
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.SpiritAbility;
+import com.projectsevenhavens.spirit.ability.light.Shelter;
 import com.projectsevenhavens.spirit.utilities.SpiritRelocation;
 
 /** A single paid cast owns up to three independently traveling portals. */
@@ -86,7 +89,7 @@ public class Swap extends SpiritAbility {
     }
 
     private void launch() {
-        shots.add(new Portal(player.getEyeLocation()));
+        shots.add(new Portal(GeneralMethods.getBendingEye(player)));
         next = getRunningTicks() + 6;
         launched++;
         world.playSound(player.getLocation(), Sound.ENTITY_EVOKER_CAST_SPELL, 1, .5F);
@@ -139,7 +142,7 @@ public class Swap extends SpiritAbility {
             Location destination = point.clone().add(motion);
             if (!SpiritRelocation.allowed(Swap.this, destination) || !AirMovementRoute.clear(Swap.this, point, motion, .2)
                     || AirShield.blocksAttack(Swap.this, point, destination)
-                    || FireShield.isWithinShield(destination, player)) return false;
+                    || FireShield.isWithinShield(destination, player) || Shelter.blocksAttack(Swap.this, destination)) return false;
             var target = contact(destination, step);
             if (target != null) {
                 Location impact = target.getBoundingBox().getCenter().toLocation(world);
@@ -190,6 +193,23 @@ public class Swap extends SpiritAbility {
                 if (SpiritRelocation.allowed(Swap.this, at) && AirMovementRoute.clear(Swap.this, point, offset, .02))
                     world.spawnParticle(Particle.DUST, at, 1, 0, 0, 0, 0, color);
             }
+        }
+    }
+
+    @Override public void handleCollision(Collision collision) {
+        if (!collision.isRemovingFirst() || closing || isRemoved()) return;
+        Location contact = collision.getLocationFirst();
+        if (contact == null) {
+            super.handleCollision(collision);
+            return;
+        }
+        // The collision manager reports one portal's exact position, even for a three-shot cast.
+        if (contact.getWorld() != world) return;
+        for (int i = 0; i < shots.size(); i++) {
+            if (shots.get(i).point.distanceSquared(contact) != 0) continue;
+            shots.remove(i);
+            if (cooling && shots.isEmpty()) remove();
+            return;
         }
     }
 

@@ -13,6 +13,7 @@ import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.spirit.SpiritElement;
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.LightAbility;
+import com.projectsevenhavens.spirit.ability.api.SpiritAbility;
 import com.projectsevenhavens.spirit.utilities.Methods;
 import com.projectsevenhavens.util.DamageHandler;
 
@@ -151,6 +152,29 @@ public final class Shelter extends LightAbility {
         return true;
     }
 
+    /** Resolve contact before a spell can hit and disappear between scheduled collision passes. */
+    public static boolean blocksAttack(SpiritAbility attack, Location point) {
+        return blocksAttack(attack, point, true);
+    }
+
+    public static boolean blocksAttack(SpiritAbility attack, Location point, boolean impact) {
+        for (Shelter shelter : getAbilities(Shelter.class)) {
+            Player defender = shelter.getPlayer();
+            if (defender == attack.getPlayer() || defender.getWorld() != point.getWorld() || shelter.isRemoved()) continue;
+            Location center = shelter.center;
+            double radius = shelter.getCollisionRadius();
+            if (center == null || center.getWorld() != point.getWorld()
+                    || center.distanceSquared(point) > radius * radius
+                    || GeneralMethods.isRegionProtectedFromBuild(shelter, defender.getLocation())
+                    || !shelter.protects(point)) continue;
+            if (impact && !attack.isRemoved() && !GeneralMethods.isRegionProtectedFromBuild(attack, point)) {
+                point.getWorld().spawnParticle(Particle.FIREWORK, point, 8, .1, .1, .1, 0);
+            }
+            return true;
+        }
+        return attack.isRemoved();
+    }
+
     /** Read the live recipient position for a barrier contact between ordinary progress calls. */
     public boolean protects(Location at) {
         if (at == null || !committed || knockedOut || recipient == null || !ownsCast()
@@ -163,7 +187,7 @@ public final class Shelter extends LightAbility {
     }
 
     private LivingEntity aim() {
-        Location eye = player.getEyeLocation();
+        Location eye = GeneralMethods.getBendingEye(player);
         Vector start = eye.toVector(), delta = eye.getDirection().multiply(finite(range, .1, 16, 5));
         double closest = range * range;
         LivingEntity best = null;

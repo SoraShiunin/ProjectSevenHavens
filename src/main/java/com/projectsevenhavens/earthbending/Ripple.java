@@ -117,13 +117,15 @@ public class Ripple extends EarthAbility {
 	private final class Crest {
 		private final Block floor;
 		private final List<BlockData> source = new ArrayList<>(2);
+		private final EarthLayers.SnowCover cover;
 		private final List<List<TempBlock>> stages = new ArrayList<>(2);
 		private int phase;
 		private int attempts;
 
 		private Crest(Block floor) {
 			this.floor = floor;
-			if (usableSource(floor)) {
+			cover = EarthLayers.snowOver(Ripple.this, floor);
+			if (cover != null && usableSource(floor)) {
 				source.add(floor.getBlockData());
 				Block below = floor.getRelative(BlockFace.DOWN);
 				if (usableSource(below)) source.add(below.getBlockData());
@@ -138,7 +140,8 @@ public class Ripple extends EarthAbility {
 				return !stages.isEmpty();
 			}
 			Block front = floor.getRelative(0, phase + 1, 0);
-			if (!available(front) || !front.getType().isAir()) return false;
+			if (!available(front) || (phase == 0 && cover.before() != null
+					? !cover.matches(Ripple.this) : !front.getType().isAir())) return false;
 			for (int offset = 0; offset < source.size(); offset++) {
 				Block from = front.getRelative(0, -offset - 1, 0);
 				BlockData expected = phase == 0 ? source.get(offset) : harden(source.get(offset));
@@ -233,7 +236,8 @@ public class Ripple extends EarthAbility {
 		for (int dy : new int[]{0, 1, 2, -1, -2}) {
 			Block floor = location.getBlock().getRelative(0, dy, 0);
 			Block top = floor.getRelative(BlockFace.UP);
-			if (usableSource(floor) && editable(top) && top.getType().isAir() && !TempBlock.isTempBlock(top)) return floor;
+			if (usableSource(floor) && editable(top) && !TempBlock.isTempBlock(top)
+					&& (top.getType().isAir() || top.getType() == Material.SNOW && EarthLayers.openSurface(this, top))) return floor;
 		}
 		return null;
 	}

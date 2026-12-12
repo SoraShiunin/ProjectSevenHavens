@@ -143,7 +143,7 @@ public class EarthSmash extends EarthAbility {
 				if (smash.state == State.GRABBED && smash.player == player) {
 					if (!com.projectsevenhavens.ability.util.Stamina.spendForAction(smash, "Throw")) return;
 					smash.state = State.SHOT;
-					smash.destination = player.getEyeLocation().clone().add(player.getEyeLocation().getDirection().normalize().multiply(smash.shootRange));
+					smash.destination = GeneralMethods.pointAhead(player, smash.shootRange);
 					smash.location.getWorld().playEffect(smash.location, Effect.GHAST_SHOOT, 0, 10);
 				}
 			}
@@ -228,7 +228,7 @@ public class EarthSmash extends EarthAbility {
 					return;
 				}
 			} else if (this.getRunningTicks() * 50L > this.chargeTime) {
-				final Location tempLoc = this.player.getEyeLocation().add(this.player.getEyeLocation().getDirection().normalize().multiply(1.2));
+				final Location tempLoc = GeneralMethods.pointAhead(this.player, 1.2);
 				tempLoc.add(0, 0.3, 0);
 				tempLoc.getWorld().spawnParticle(Particle.SMOKE, tempLoc, 4, 0.3, 0.1, 0.3, 0, null, true);
 			}
@@ -240,7 +240,7 @@ public class EarthSmash extends EarthAbility {
 		} else if (this.state == State.GRABBED) {
 			if (this.player.isSneaking()) {
 				final Location oldLoc = this.location.clone();
-				Location aim = player.getEyeLocation().add(player.getEyeLocation().getDirection().multiply(grabbedDistance));
+				Location aim = GeneralMethods.pointAhead(player, grabbedDistance);
 				Vector movement = aim.toVector().subtract(location.toVector());
 				if (movement.lengthSquared() > .36) movement.normalize().multiply(.6);
 				Location next = oldLoc.clone().add(movement);
@@ -362,7 +362,7 @@ public class EarthSmash extends EarthAbility {
 		if (!bPlayer.canBendIgnoreCooldowns(this) || castSlot != bPlayer.getCurrentSlot() + 1
 				|| location == null || location.getWorld() != player.getWorld() || !clearSeat(location)) return;
 		Location target = seat(location);
-		target.setDirection(player.getEyeLocation().getDirection());
+		target.setDirection(GeneralMethods.getBendingEye(player).getDirection());
 		if (!player.teleport(target) || state != State.GRABBED || isRemoved()
 				|| player.getWorld() != target.getWorld() || player.getLocation().distanceSquared(target) > .01
 				|| !player.isSneaking() || !clearSeat(location)) return;
@@ -406,7 +406,7 @@ public class EarthSmash extends EarthAbility {
 			int index = (piece.x + 1) * 3 + piece.z + 1;
 			if (feet[index] == null || feet[index].y > piece.y) feet[index] = piece;
 		}
-		Location eye = player.getEyeLocation();
+		Location eye = GeneralMethods.getBendingEye(player);
 		Vector step = eye.toVector().add(eye.getDirection().multiply(6)).subtract(location.toVector()).setY(0);
 		if (step.lengthSquared() > .0001) step.normalize().multiply(Math.clamp(flightSpeed, .1, .5));
 		Location next = location.clone().add(step);
@@ -433,6 +433,7 @@ public class EarthSmash extends EarthAbility {
 			if (this.animationCounter == 0) {
 				// Check all of the blocks and make sure that they can be removed AND make sure there is enough dirt.
 				int totalBendableBlocks = 0;
+				var covers = new java.util.LinkedHashMap<Block, EarthLayers.SnowCover>();
 				for (int x = -1; x <= 1; x++) {
 					for (int y = -2; y <= -1; y++) {
 						for (int z = -1; z <= 1; z++) {
@@ -442,6 +443,9 @@ public class EarthSmash extends EarthAbility {
 								return;
 							}
 							if (eligibleSource(block)) {
+								var cover = EarthLayers.snowOver(this, block);
+								if (cover == null) { remove(); return; }
+								covers.put(block, cover);
 								totalBendableBlocks++;
 							}
 						}
@@ -454,7 +458,8 @@ public class EarthSmash extends EarthAbility {
 				// Make sure there is a clear path upward otherwise remove.
 				for (int y = 0; y <= 3; y++) {
 					final Block tempBlock = this.location.clone().add(0, y, 0).getBlock();
-					if (!EarthAim.loaded(tempBlock.getLocation()) || !tempBlock.isPassable() || tempBlock.isLiquid() || TempBlock.isTempBlock(tempBlock)
+					if (!EarthAim.loaded(tempBlock.getLocation()) || (y == 0 ? !EarthLayers.openSurface(this, tempBlock) : !tempBlock.isPassable())
+							|| tempBlock.isLiquid() || TempBlock.isTempBlock(tempBlock)
                             || GeneralMethods.isRegionProtectedFromBuild(this, tempBlock.getLocation())) {
 						this.remove();
 						return;
@@ -466,6 +471,11 @@ public class EarthSmash extends EarthAbility {
 				}
 				bPlayer.addCooldown(this);
 				if (isRemoved() || state != State.LIFTING || location.getWorld() != player.getWorld()) return;
+				// Clear each captured layer before taking its support, including off-centre pieces.
+				for (var entry : covers.entrySet()) {
+					if (!eligibleSource(entry.getKey()) || !entry.getValue().borrow(this, excavated)) { remove(); return; }
+				}
+
 				// Design what this EarthSmash looks like by using BlockRepresenters.
 				final Location tempLoc = this.location.clone().add(0, -2, 0);
 				for (int x = -1; x <= 1; x++) {
@@ -487,7 +497,7 @@ public class EarthSmash extends EarthAbility {
 					for (int z = -1; z <= 1; z++) {
 						if ((Math.abs(x) + Math.abs(z)) % 2 == 1) {
 							final Block block = this.location.clone().add(x, -2, z).getBlock();
-							if (eligibleSource(block) && !EarthLayers.place(this, block, Material.AIR.createBlockData(), excavated)) {
+							if (covers.containsKey(block) && (!eligibleSource(block) || !EarthLayers.place(this, block, Material.AIR.createBlockData(), excavated))) {
 								remove();
 								return;
 							}
@@ -495,7 +505,7 @@ public class EarthSmash extends EarthAbility {
 
 						// Remove the first level of dirt.
 						final Block block = this.location.clone().add(x, -1, z).getBlock();
-						if (eligibleSource(block) && !EarthLayers.place(this, block, Material.AIR.createBlockData(), excavated)) {
+						if (covers.containsKey(block) && (!eligibleSource(block) || !EarthLayers.place(this, block, Material.AIR.createBlockData(), excavated))) {
 							remove();
 							return;
 						}
@@ -771,7 +781,7 @@ public class EarthSmash extends EarthAbility {
 			return null;
 		}
 
-        Location eye = player.getEyeLocation();
+        Location eye = GeneralMethods.getBendingEye(player);
         Vector aim = eye.getDirection();
         EarthSmash nearest = null;
         double nearestDistance = grabRange;

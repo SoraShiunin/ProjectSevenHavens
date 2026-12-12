@@ -100,7 +100,7 @@ public class LavaSurgeWall extends LavaAbility {
 	}
 
 	public void moveLava() {
-		if (this.sourceBlock != null) {
+		if (!isRemoved() && !progressing && this.sourceBlock != null) {
 			this.targetDestination = this.getTargetEarthBlock((int) this.range).getLocation();
 
 			if (this.targetDestination.distanceSquared(this.location) <= 1) {
@@ -194,38 +194,39 @@ public class LavaSurgeWall extends LavaAbility {
 				return;
 			}
 
-			if (this.sourceBlock.getLocation().distanceSquared(this.firstDestination) < 0.5 * 0.5 && this.settingUp) {
-				this.settingUp = false;
-			}
-
-			Vector direction;
-			if (this.settingUp) {
-				direction = this.firstDirection;
-			} else {
-				direction = this.targetDirection;
-			}
-
-			this.location = this.location.clone().add(direction);
-			Block block = this.location.getBlock();
-			if (block.getLocation().equals(this.sourceBlock.getLocation())) {
-				this.location = this.location.clone().add(direction);
-				block = this.location.getBlock();
-			}
-
-			if (!ElementalAbility.isAir(block.getType())) {
-				this.breakBlock();
-				return;
-			} else if (!this.progressing) {
-				this.breakBlock();
-				return;
-			}
-
-			if (!addLava(block, false)) {
+			TempBlock current = LAYERS.get(sourceBlock);
+			if (current == null || current.getAbility().orElse(null) != this || !current.isExposed()
+					|| RegionProtection.isRegionProtected(player, sourceBlock.getLocation(), "LavaSurge")) {
 				remove();
 				return;
 			}
-			this.removeLava(this.sourceBlock);
-			this.sourceBlock = block;
+			if (this.settingUp && this.location.distanceSquared(this.firstDestination) < .000001) {
+				this.settingUp = false;
+			}
+
+			// These vectors describe whole segments. Advance at most one block
+			// per interval, keeping the owned layer on diagonal sub-block steps.
+			Vector step = (settingUp ? firstDirection : targetDirection).clone();
+			if (!GeneralMethods.isFinite(step) || step.lengthSquared() == 0) {
+				remove();
+				return;
+			}
+			if (step.lengthSquared() > 1) step.normalize();
+			Location next = location.clone().add(step);
+			if (!BlockSource.loaded(next) || RegionProtection.isRegionProtected(player, next, "LavaSurge") || isRemoved()) {
+				remove();
+				return;
+			}
+			Block block = next.getBlock();
+			if (!block.equals(sourceBlock)) {
+				if (!ElementalAbility.isAir(block.getType()) || !addLava(block, false)) {
+					remove();
+					return;
+				}
+				removeLava(sourceBlock);
+				sourceBlock = block;
+			}
+			location = next;
 			if (this.location.distanceSquared(this.targetDestination) < 1) {
 				this.removeLava(this.sourceBlock);
 				this.forming = true;

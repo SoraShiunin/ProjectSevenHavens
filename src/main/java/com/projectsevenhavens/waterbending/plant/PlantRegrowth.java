@@ -26,6 +26,7 @@ import com.projectsevenhavens.ability.PlantAbility;
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.region.RegionProtection;
 import com.projectsevenhavens.util.TempBlock;
+import com.projectsevenhavens.waterbending.util.WaterSourceVolume;
 
 public class PlantRegrowth extends PlantAbility {
 
@@ -243,7 +244,8 @@ public class PlantRegrowth extends PlantAbility {
 	}
 
     public static boolean canDrain(CoreAbility ability, Block source) {
-		if (!available(source) || RegionProtection.isRegionProtected(ability, source.getLocation()) || !loaded(source)) return false;
+		if (!available(source) || RegionProtection.isRegionProtected(ability, source.getLocation()) || !loaded(source)
+				|| WaterSourceVolume.reusableIce(source.getType())) return false;
         Block root = rootOf(source);
         if (!root.equals(source) && (!available(root) || RegionProtection.isRegionProtected(ability, root.getLocation())
                 || !loaded(root))) return false;
@@ -464,7 +466,9 @@ public class PlantRegrowth extends PlantAbility {
 
     private BlockData dryResult(boolean waterSource) {
         boolean showDry = waterSource && ConfigManager.ownerSettings().getBoolean("Abilities.Water.DriedBlocks.Enabled");
-        return showDry || waterSource && (type == Material.WATER_CAULDRON || type == Material.POWDER_SNOW_CAULDRON
+        // Disabling decorative dry blocks must never punch holes through turf or timber.
+        return showDry || waterSource && (type == Material.GRASS_BLOCK || Tag.LOGS.isTagged(type)
+                || type == Material.WATER_CAULDRON || type == Material.POWDER_SNOW_CAULDRON
                 || data instanceof org.bukkit.block.data.Waterlogged wet && wet.isWaterlogged())
                 ? dryData() : Material.AIR.createBlockData();
     }

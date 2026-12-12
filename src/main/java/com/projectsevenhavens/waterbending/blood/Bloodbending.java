@@ -132,7 +132,7 @@ public class Bloodbending extends BloodAbility {
 	}
 
 	private Entity aimed(boolean held) {
-		Location eye = player.getEyeLocation();
+		Location eye = GeneralMethods.getBendingEye(player);
 		double reach = Math.clamp(range, 0, 64);
 		if (!(reach > 0) || isRemoved() || closing || player.getWorld() != castWorld) return null;
 		var hit = castWorld.rayTraceEntities(eye, eye.getDirection(), reach, .45, entity ->
@@ -277,7 +277,7 @@ public class Bloodbending extends BloodAbility {
             if (group.isEmpty()) return;
             group.sort(java.util.Comparator.comparing(Entity::getUniqueId));
             double spacing = group.stream().mapToDouble(entity -> entity.getWidth() + .25).reduce(1.25, Math::max);
-            Vector aim = player.getEyeLocation().getDirection();
+            Vector aim = GeneralMethods.getBendingEye(player).getDirection();
             var offsets = formation(group.size(), spacing, aim);
             double spread = offsets.stream().mapToDouble(Vector::length).max().orElse(0);
             double distance = Math.min(6, Math.max(1, range - spread - 1.7));

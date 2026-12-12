@@ -69,7 +69,7 @@ public class FireShield extends FireAbility {
 		this.random = new Random();
 
 		if (bPlayer == null || getAbilities(FireShield.class).size() >= 128 || hasAbility(player, FireShield.class) || !bPlayer.canBend(this)) return;
-		final Location eye = player.getEyeLocation();
+		final Location eye = GeneralMethods.getBendingEye(player);
 		this.castWorld = eye.getWorld();
 		this.location = shieldCenter(eye);
 		if (!dryAt(eye) || !allowedAt(eye) || !allowedAt(this.location)) return;
@@ -109,7 +109,7 @@ public class FireShield extends FireAbility {
 				|| this.shield && !player.isSneaking()
 				|| (!this.shield || getDuration() > 0) && getRunningTicks() > CastTiming.ticksFromMillis(getDuration())
 				|| !bPlayer.canBendIgnoreBindsCooldowns(this)) return null;
-		final Location eye = player.getEyeLocation();
+		final Location eye = GeneralMethods.getBendingEye(player);
 		if (!dryAt(eye) || !allowedAt(eye)) return null;
 		final Location center = shieldCenter(eye);
 		return allowedAt(center) ? center : null;
@@ -253,7 +253,7 @@ public class FireShield extends FireAbility {
 	public Location getLocation() {
 		// Expose the live eye/aim position to collision broad-phase even before the next progress tick.
 		return isStarted() && !isRemoved() && player != null && player.getWorld() == castWorld
-				? shieldCenter(player.getEyeLocation()) : this.location;
+				? shieldCenter(GeneralMethods.getBendingEye(player)) : this.location;
 	}
 
 	@Override

@@ -6,6 +6,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 import java.util.logging.Level;
 import org.bukkit.Bukkit;
 import org.bukkit.GameMode;
@@ -41,11 +42,20 @@ import com.projectsevenhavens.ability.util.Stamina;
 import com.projectsevenhavens.airbending.AirBlast;
 import com.projectsevenhavens.airbending.AirShield;
 import com.projectsevenhavens.airbending.AirSwipe;
+import com.projectsevenhavens.attribute.Attribute;
+import com.projectsevenhavens.attribute.AttributeModification;
 import com.projectsevenhavens.configuration.ConfigManager;
 import com.projectsevenhavens.event.AbilityCollisionEvent;
 import com.projectsevenhavens.event.AbilityDamageEntityEvent;
 import com.projectsevenhavens.event.AbilityStartEvent;
 import com.projectsevenhavens.firebending.FireBlast;
+import com.projectsevenhavens.firebending.FireBreath;
+import com.projectsevenhavens.firebending.FireBurst;
+import com.projectsevenhavens.firebending.FireShield;
+import com.projectsevenhavens.firebending.FireShots;
+import com.projectsevenhavens.firebending.combo.FireKick;
+import com.projectsevenhavens.firebending.combo.FireSpin;
+import com.projectsevenhavens.firebending.lightning.Lightning;
 import com.projectsevenhavens.region.RegionProtection;
 
 /** Disposable flat world only. Bukkit input events simulate gestures on idle loopback clients.
@@ -56,7 +66,9 @@ public final class ProjectileCheck extends JavaPlugin implements Listener {
     private final List<Session> sessions = new ArrayList<>();
     private final Map<Block, BlockData> floor = new HashMap<>();
     private static final List<Class<? extends CoreAbility>> TYPES =
-            List.of(AirSwipe.class, AirShield.class, FireBlast.class, AirBlast.class);
+            List.of(AirSwipe.class, AirShield.class, FireBlast.class, AirBlast.class,
+                    Lightning.class, FireKick.class, FireSpin.class, FireBreath.class, FireShots.class,
+                    FireBurst.class, FireShield.class);
     private Player one, two;
     private World world;
     private BukkitTask task;
@@ -65,7 +77,9 @@ public final class ProjectileCheck extends JavaPlugin implements Listener {
     private String current = "setup";
     private AirSwipe swipe;
     private AirShield shield;
+    private FireShield comboDisc;
     private FireBlast shot;
+    private Lightning charge;
     private double baseDamage, targetHealth;
     private CoreAbility left, right, survivor;
     private int clashes;
@@ -160,7 +174,12 @@ public final class ProjectileCheck extends JavaPlugin implements Listener {
             bp.getSubElements().clear();
             bp.getAbilities().clear();
             bp.getAbilities().put(1, p == one ? "AirSwipe" : "AirShield");
-            if (p == one) bp.getAbilities().put(2, "FireBlast");
+            if (p == one) {
+                bp.getAbilities().put(2, "FireBlast");
+                bp.getSubElements().add(Element.LIGHTNING);
+                bp.getAbilities().put(3, "Lightning");
+                bp.getAbilities().put(5, "FireShield");
+            }
             p.getInventory().setHeldItemSlot(0);
             resetInputs();
             p.setHealth(20);
@@ -373,6 +392,101 @@ public final class ProjectileCheck extends JavaPlugin implements Listener {
                         + two.getHealth() + ", fire " + two.getFireTicks());
     }
 
+    private void prepareLightning() {
+        ComboManager.forget(one);
+        one.getInventory().setHeldItemSlot(2);
+        double before = Stamina.remaining(one);
+        sneak(one, true);
+        charge = CoreAbility.getAbility(one, Lightning.class);
+        require(charge != null && charge.getState() == Lightning.State.START
+                && !profile(one).isOnCooldown("Lightning") && before == Stamina.remaining(one),
+                "Lightning preparation failed or charged early");
+    }
+
+    private void ribbonRecovery(Supplier<CoreAbility> create) {
+        double before = Stamina.remaining(one);
+        CoreAbility cast = create.get();
+        String name = cast.getName();
+        require(cast.isStarted() && !cast.isRemoved() && profile(one).isOnCooldown(name),
+                name + " missing recovery during windup");
+        paid(one, name, before);
+        double after = Stamina.remaining(one);
+        require(!create.get().isStarted() && after == Stamina.remaining(one), name + " admitted an early repeat");
+        profile(one).removeCooldown(name);
+        cast.remove();
+        require(!profile(one).isOnCooldown(name), name + " cleanup restarted recovery");
+    }
+
+    private void checkBlueFire(Class<? extends CoreAbility> type) {
+        var permission = sessions.getFirst().attachment;
+        permission.setPermission("bending.fire.bluefirefactor", false);
+        profile(one).getAbilities().put(4, type.getSimpleName());
+        one.getInventory().setHeldItemSlot(3);
+        ComboManager.forget(one);
+        sneak(one, true);
+        var cast = CoreAbility.getAbility(one, type);
+        require(cast != null && !cast.isRemoved(), "missing " + type.getSimpleName());
+        var expected = new HashMap<>(Map.of(Attribute.RANGE, AttributeModification.BLUE_FIRE_RANGE,
+                Attribute.DAMAGE, AttributeModification.BLUE_FIRE_DAMAGE,
+                Attribute.COOLDOWN, AttributeModification.BLUE_FIRE_COOLDOWN));
+        if (cast instanceof FireBreath) expected.put(FireBreath.MOB_DAMAGE, AttributeModification.BLUE_FIRE_DAMAGE);
+        for (boolean allowed : List.of(false, true)) {
+            permission.setPermission("bending.fire.bluefirefactor", allowed);
+            cast.recalculateAttributes();
+            expected.forEach((name, key) -> {
+                var attribute = CoreAbility.getAttributeCache(cast).get(name);
+                require(attribute != null && attribute.getCurrentModifications().get(cast).stream()
+                        .filter(mod -> key.equals(mod.getModificationName())).count() == (allowed ? 1 : 0),
+                        cast.getName() + " incorrect Blue Fire factor for " + name + " with permission " + allowed);
+            });
+        }
+        sneak(one, false);
+        if (!cast.isRemoved()) cast.remove();
+    }
+
+    private void burstScaling() {
+        profile(one).getAbilities().put(4, "FireBurst");
+        ComboManager.forget(one);
+        sneak(one, true);
+        var burst = CoreAbility.getAbility(one, FireBurst.class);
+        require(burst != null && !burst.isRemoved(), "missing FireBurst preparation");
+        burst.setCharged(true); // Only exercise the parent-to-child attribute transfer here.
+        punch();
+        sneak(one, false);
+        var rays = List.copyOf(CoreAbility.getAbilities(one, FireBlast.class));
+        require(burst.isRemoved() && !rays.isEmpty(), "empty burst cone");
+        for (var ray : rays) {
+            require(ray.inheritsBurstAttributes() && ray.getDamage() == burst.getDamage()
+                    && ray.getRange() == burst.getRange(), "burst scaled twice at launch");
+            ray.recalculateAttributes();
+            require(ray.getDamage() == burst.getDamage() && ray.getRange() == burst.getRange(),
+                    "burst changed after recalculation");
+            ray.remove();
+        }
+    }
+
+    private void shieldExclusion(boolean sphere) {
+        ComboManager.forget(one);
+        profile(one).removeCooldown("FireShield");
+        profile(one).removeCooldown("FireBlast");
+        one.getInventory().setHeldItemSlot(4);
+        if (sphere) sneak(one, true);
+        else punch();
+        var active = CoreAbility.getAbility(one, FireShield.class);
+        require(active != null && active.isShield() == sphere, "wrong or missing FireShield form");
+        one.getInventory().setHeldItemSlot(1);
+        require(!profile(one).isOnCooldown("FireBlast") && Stamina.canAffordActivation(one, CoreAbility.getAbility(FireBlast.class)),
+                "FireBlast unavailable before shield guard");
+        double before = Stamina.remaining(one);
+        punch();
+        require(!active.isRemoved() && !CoreAbility.hasAbility(one, FireBlast.class)
+                && !profile(one).isOnCooldown("FireBlast") && before == Stamina.remaining(one),
+                "FireBlast stacked with FireShield, charged, or dismissed it");
+        if (sphere) sneak(one, false);
+        else active.remove();
+        require(active.isRemoved(), "FireShield cleanup failed");
+    }
+
     private void plan() {
         stages.add(new Stage("join warmup", 100, () -> two.getTicksLived() >= 80 && two.getNoDamageTicks() <= 0));
         once("AirSwipe prepare", this::prepareSwipe);
@@ -482,6 +596,73 @@ public final class ProjectileCheck extends JavaPlugin implements Listener {
             if (clashes == 0) return false;
             require(clashes == 1 && left.isRemoved() && right.isRemoved(), "default clash did not retire both shots");
             decision = null;
+            return true;
+        }));
+        once("Lightning prepare", this::prepareLightning);
+        stages.add(new Stage("Lightning ready and switch", 100, () -> {
+            require(!charge.isRemoved(), "Lightning charge lost");
+            if (!charge.isCharged()) return false;
+            one.getInventory().setHeldItemSlot(1);
+            return true;
+        }));
+        once("Lightning release on another bind", () -> {
+            require(!charge.isRemoved(), "switch ended receiving before release");
+            double before = Stamina.remaining(one);
+            sneak(one, false);
+            require(charge.isRemoved() && !profile(one).isOnCooldown("Lightning")
+                    && before == Stamina.remaining(one), "off-bind Lightning launched or charged");
+        });
+        once("Lightning prepare again", this::prepareLightning);
+        stages.add(new Stage("Lightning recovery at launch", 100, () -> {
+            require(!charge.isRemoved(), "second Lightning charge lost");
+            if (!charge.isCharged()) return false;
+            double before = Stamina.remaining(one);
+            sneak(one, false);
+            require(!charge.isRemoved() && charge.getState() == Lightning.State.STRIKE
+                    && profile(one).isOnCooldown("Lightning"), "missing recovery while bolt is in flight");
+            paid(one, "Lightning", before);
+            double after = Stamina.remaining(one);
+            sneak(one, true);
+            require(CoreAbility.getAbilities(one, Lightning.class).size() == 1
+                    && !charge.isRemoved() && after == Stamina.remaining(one), "Lightning admitted an early repeat");
+            sneak(one, false);
+            profile(one).removeCooldown("Lightning");
+            charge.remove();
+            require(!profile(one).isOnCooldown("Lightning"), "Lightning cleanup restarted recovery");
+            return true;
+        }));
+        once("FireKick recovery at admission", () -> ribbonRecovery(() -> new FireKick(one)));
+        once("FireSpin recovery at admission", () -> ribbonRecovery(() -> new FireSpin(one)));
+        once("Blue Fire permission and scaling", () -> {
+            profile(one).getSubElements().add(Element.BLUE_FIRE);
+            checkBlueFire(FireShots.class);
+            checkBlueFire(FireBreath.class);
+            burstScaling();
+        });
+        once("FireShield disc blocks FireBlast", () -> shieldExclusion(false));
+        once("FireShield sphere blocks FireBlast", () -> shieldExclusion(true));
+        once("FireSpin gestures through FireShield", () -> {
+            profile(one).removeCooldown("FireSpin");
+            profile(one).removeCooldown("FireShield");
+            one.getInventory().setHeldItemSlot(1);
+            fire(); // Two FireBlast punches, including a retry during recovery.
+            shot.remove();
+            one.getInventory().setHeldItemSlot(4);
+            punch();
+            comboDisc = CoreAbility.getAbility(one, FireShield.class);
+            require(comboDisc != null && !comboDisc.isShield(), "FireSpin missing opening disc");
+            sneak(one, true);
+            require(!comboDisc.isRemoved(), "disc ended before the combo completed");
+            sneak(one, false);
+            require(comboDisc.isRemoved() && CoreAbility.hasAbility(one, FireSpin.class),
+                    "shield combo did not consume the release");
+        });
+        stages.add(new Stage("FireSpin consumes disc", 8, () -> {
+            var spin = CoreAbility.getAbility(one, FireSpin.class);
+            if (spin == null) return false;
+            require(comboDisc.isRemoved() && !CoreAbility.hasAbility(one, FireShield.class)
+                    && profile(one).isOnCooldown("FireSpin"), "FireSpin failed to replace the disc or start recovery");
+            spin.remove();
             return true;
         }));
     }

@@ -1,5 +1,6 @@
 package com.projectsevenhavens.spirit.ability.spirit;
 
+import com.projectsevenhavens.GeneralMethods;
 import org.bukkit.Color;
 import org.bukkit.Location;
 import org.bukkit.Particle;
@@ -65,7 +66,7 @@ public class Paint extends SpiritAbility {
         if (registered == null || profile == null || block == null || block.getWorld() != player.getWorld()
                 || SelfScale.ownsModeInput(player) || com.projectsevenhavens.spirit.ability.light.LightForm.ownsModeInput(player)
                 || !profile.canBend(registered) || !loaded(block.getLocation())) return false;
-        Location eye = player.getEyeLocation();
+        Location eye = GeneralMethods.getBendingEye(player);
         double reach = range() + 1;
         Location center = block.getLocation().add(.5, .5, .5);
         if (eye.distanceSquared(center) > reach * reach || !loadedRay(eye, reach)) return false;
@@ -102,7 +103,7 @@ public class Paint extends SpiritAbility {
     }
 
     private void add(boolean manual) {
-        Location eye = player.getEyeLocation();
+        Location eye = GeneralMethods.getBendingEye(player);
         Vector direction = eye.getDirection();
         double range = range();
         if (!loadedRay(eye, range)) return;

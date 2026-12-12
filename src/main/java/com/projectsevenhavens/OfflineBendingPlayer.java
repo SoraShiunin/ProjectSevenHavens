@@ -1,6 +1,7 @@
 package com.projectsevenhavens;
 
 import com.projectsevenhavens.ability.Ability;
+import com.projectsevenhavens.ability.ComboAbility;
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.util.MultiAbilityManager;
 import com.projectsevenhavens.command.CooldownCommand;
@@ -70,6 +71,7 @@ public class OfflineBendingPlayer {
     protected final UUID uuid;
     protected boolean permaRemoved;
     protected boolean toggled;
+    private Boolean savedBendingEnabled;
     protected boolean allPassivesToggled;
     protected boolean loading;
 
@@ -110,6 +112,7 @@ public class OfflineBendingPlayer {
         this.uuid = player.uuid;
         this.permaRemoved = player.permaRemoved;
         this.toggled = player.toggled;
+        this.savedBendingEnabled = player.savedBendingEnabled;
         this.allPassivesToggled = player.allPassivesToggled;
         this.loading = false;
 
@@ -280,6 +283,8 @@ public class OfflineBendingPlayer {
         if (secondary.contains("r")) subelements.add(Element.BLUE_FIRE);
         restoreExtras(data.subelements(), true);
         permaRemoved = data.removed();
+        savedBendingEnabled = data.bendingEnabled();
+        if (savedBendingEnabled != null) toggled = savedBendingEnabled;
         data.slots().forEach((slot, name) -> {
             CoreAbility ability = CoreAbility.getAbility(name);
             if (ability != null && ability.isEnabled()) abilities.put(slot, ability.getName());
@@ -471,7 +476,8 @@ public class OfflineBendingPlayer {
             Bukkit.getPluginManager().callEvent(event);
             if (event.isCancelled() || !currentForEdit()) return false;
             if (move != null && (isPermaRemoved() || CoreAbility.getAbility(replacement) != move
-                    || this instanceof BendingPlayer active && !active.canBind(move))) return false;
+                    || move instanceof ComboAbility && !(this instanceof BendingPlayer)
+                    || this instanceof BendingPlayer active && !active.canBindSlot(move))) return false;
             // Include permission callbacks in the comparison. A preset or a new overlay wins the race.
             if (!currentForEdit() || original != abilities || !java.util.Objects.equals(previous, original.get(slot))) return false;
             if (move == null) original.remove(slot);
@@ -961,6 +967,11 @@ public class OfflineBendingPlayer {
         return this.toggled;
     }
 
+    /** Last preference read from player data, or null for a legacy profile that has not logged in. */
+    public @Nullable Boolean getSavedBendingEnabled() {
+        return savedBendingEnabled;
+    }
+
     /**
      * Checks if the {@link BendingPlayer} has bending passives toggled on.
      *
@@ -1069,6 +1080,7 @@ public class OfflineBendingPlayer {
         if (!(this instanceof BendingPlayer active) || !ownsProfile()) return;
         var data = active.getPlayer().getPersistentDataContainer();
         toggled = !data.has(toggleKey("bending", null), PersistentDataType.BYTE);
+        rememberBendingToggle();
         allPassivesToggled = !data.has(toggleKey("passives", null), PersistentDataType.BYTE);
         toggledElements.clear();
         toggledPassives.clear();
@@ -1092,6 +1104,17 @@ public class OfflineBendingPlayer {
     public void toggleBending() {
         this.toggled = !this.toggled;
         saveToggle("bending", null, !toggled);
+        if (this instanceof BendingPlayer && ownsProfile()) rememberBendingToggle();
+    }
+
+    /** Only mirror a current login's PDC preference, in the same FIFO queue as offline profile reads. */
+    private void rememberBendingToggle() {
+        if (savedBendingEnabled != null && savedBendingEnabled == toggled) return;
+        savedBendingEnabled = toggled;
+        if (DBConnection.hasBendingMirror()) {
+            DBConnection.sql.modifyQuery("UPDATE psh_players SET bending_enabled = ? WHERE uuid = ?",
+                    toggled ? 1 : 0, uuid.toString());
+        }
     }
 
     public void toggleAllPassives() {

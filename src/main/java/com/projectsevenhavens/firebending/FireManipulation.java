@@ -22,6 +22,8 @@ import org.bukkit.util.Vector;
 
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.FireAbility;
+import com.projectsevenhavens.ability.util.Collision;
+import com.projectsevenhavens.airbending.AirMovementRoute;
 import com.projectsevenhavens.util.DamageHandler;
 
 public class FireManipulation extends FireAbility {
@@ -147,7 +149,7 @@ public class FireManipulation extends FireAbility {
 	}
 
 	private Location aimedPoint(double range) {
-		Location eye = player.getEyeLocation();
+		Location eye = GeneralMethods.getBendingEye(player);
 		Location previous = eye;
 		Vector direction = eye.getDirection();
 		for (double distance = .25; distance <= range; distance += .25) {
@@ -193,28 +195,43 @@ public class FireManipulation extends FireAbility {
 
 	private void gather() {
 		if (!focalPoint.getWorld().equals(player.getWorld()) || !FireBlast.hasLoadedPath(focalPoint, focalPoint)
-				|| GeneralMethods.isRegionProtectedFromBuild(this, focalPoint)) { remove(); return; }
+				|| GeneralMethods.isRegionProtectedFromBuild(this, focalPoint)
+				|| !GeneralMethods.projectileClear(castWorld, focalPoint.toVector(), .08)) { remove(); return; }
 		boolean gathered = true;
 		Map<Location, Long> moved = new LinkedHashMap<>();
 		for (var entry : points.entrySet()) {
 			Location point = entry.getKey();
 			Location next = point.clone().add(focalPoint.toVector().subtract(point.toVector())
 					.multiply(Math.clamp(streamSpeed / 5, .01, .8)));
-			if (!clear(point, next, .08)) {
-				remove();
-				return;
-			}
+			// Each strand can take a different route. Include the final snap to the common focus.
+			boolean arrived = next.distanceSquared(focalPoint) <= 1;
+			Location end = arrived ? focalPoint : next;
+			if (!AirMovementRoute.clear(this, point, end.toVector().subtract(point.toVector()), .08)
+					|| !clear(point, end, .08)) continue;
+			if (isRemoved()) return;
 			moved.put(next, entry.getValue());
 			render(next, Math.clamp(shieldParticles, 1, 16), .25);
-			gathered &= next.distanceSquared(focalPoint) <= 1;
+			gathered &= arrived;
 		}
 		points.clear();
-		if (gathered) {
+		if (moved.isEmpty()) {
+			remove();
+		} else if (gathered) {
 			shotPoint = focalPoint.clone();
 			firing = true;
 		} else {
 			points.putAll(moved);
 		}
+	}
+
+	@Override
+	public void handleCollision(Collision collision) {
+		if (!collision.isRemovingFirst()) return;
+		if (charging && !firing && collision.getLocationFirst() != null) {
+			points.remove(collision.getLocationFirst());
+			if (!points.isEmpty()) return;
+		}
+		super.handleCollision(collision);
 	}
 
 	public boolean isPreparing() {
@@ -232,7 +249,7 @@ public class FireManipulation extends FireAbility {
 		} else if (streamSneaking) {
 			streamSneaking = false;
 			streamReleasedTick = getRunningTicks();
-			streamSneakDirection = player.getEyeLocation().getDirection();
+			streamSneakDirection = GeneralMethods.getBendingEye(player).getDirection();
 		}
 	}
 
@@ -244,7 +261,7 @@ public class FireManipulation extends FireAbility {
 			remove();
 			return;
 		}
-		Vector direction = streamSneaking ? player.getEyeLocation().getDirection() : streamSneakDirection;
+		Vector direction = streamSneaking ? GeneralMethods.getBendingEye(player).getDirection() : streamSneakDirection;
 		double speed = Math.clamp(streamSpeed, .05, 4);
 		int steps = Math.max(1, (int) Math.ceil(speed / .25));
 		Vector step = direction.clone().multiply(speed / steps);
@@ -311,17 +328,7 @@ public class FireManipulation extends FireAbility {
 		int steps = (int) Math.ceil(delta.length() / .2);
 		for (int step = 1; step <= steps; step++) {
 			Vector sample = from.toVector().add(delta.clone().multiply(step / (double) steps));
-			var box = org.bukkit.util.BoundingBox.of(sample, width, width, width);
-			for (int x = (int) Math.floor(box.getMinX()); x <= Math.floor(box.getMaxX()); x++) {
-				for (int z = (int) Math.floor(box.getMinZ()); z <= Math.floor(box.getMaxZ()); z++) {
-					if (!world.isChunkLoaded(x >> 4, z >> 4)) return false;
-					for (int y = (int) Math.floor(box.getMinY()); y <= Math.floor(box.getMaxY()); y++) {
-						if (y < world.getMinHeight() || y >= world.getMaxHeight()) return false;
-						Block block = world.getBlockAt(x, y, z);
-						if (!block.isPassable() && block.getBoundingBox().overlaps(box)) return false;
-					}
-				}
-			}
+			if (!GeneralMethods.projectileClear(world, sample, width)) return false;
 		}
 		return true;
 	}

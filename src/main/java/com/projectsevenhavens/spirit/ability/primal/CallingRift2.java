@@ -19,7 +19,7 @@ import org.bukkit.entity.Warden;
 import org.bukkit.entity.Wither;
 import org.bukkit.util.Vector;
 
-/** Charged primal rift with a visual body and owner-attributed attacks. */
+/** Charged primal rift with a short-lived, damageable terror and owner-attributed attacks. */
 public final class CallingRift2 extends PrimalAbility {
     private static final String PATH = "Abilities.Spirits.Primal.CallingRift2.";
     private long cooldown;
@@ -43,7 +43,7 @@ public final class CallingRift2 extends PrimalAbility {
         if (!Double.isFinite(range)) return;
         double configured = cfg.getDouble(PATH + "HealthCost", 10);
         if (!Double.isFinite(configured) || configured < 0 || !canPay(configured)) return;
-        Location eye = player.getEyeLocation();
+        Location eye = GeneralMethods.getBendingEye(player);
         origin = player.getLocation().add(eye.getDirection().multiply(2)).add(0, 1, 0);
         if (GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation()) || !allowed(origin)
                 || !origin.getBlock().isPassable() || origin.getBlock().isLiquid() || !clear(eye, origin)) return;
@@ -73,8 +73,8 @@ public final class CallingRift2 extends PrimalAbility {
 
     private boolean open(Location spawn) {
         if (!spawnSpace(spawn) || !clear(origin, spawn) || isRemoved()) return false;
-        terror = large ? SpiritSummons.spawn(this, spawn, Warden.class, duration, this::eligible, CallingRift2::initialize)
-                : SpiritSummons.spawn(this, spawn, Wither.class, duration, this::eligible, CallingRift2::initialize);
+        terror = SpiritSummons.spawnAttacker(this, spawn, large ? Warden.class : Wither.class,
+                duration, 0, this::eligible);
         if (terror == null) return false;
         opened = getRunningTicks();
         spawn.getWorld().playSound(spawn, Sound.ENTITY_ENDERMAN_TELEPORT, 1, .5f);
@@ -82,15 +82,6 @@ public final class CallingRift2 extends PrimalAbility {
         return true;
     }
 
-    private static void initialize(Mob mob) {
-        mob.setAI(false);
-        mob.setGravity(false);
-        mob.setCollidable(false);
-        mob.setPersistent(false);
-        mob.setInvulnerable(true);
-        mob.setSilent(true);
-        mob.setRemoveWhenFarAway(false);
-    }
     private boolean allowed(Location at) {
         var world = at.getWorld();
         return world == origin.getWorld() && at.getBlockY() >= world.getMinHeight() && at.getBlockY() < world.getMaxHeight()
@@ -127,7 +118,7 @@ public final class CallingRift2 extends PrimalAbility {
         if (opened < 0 && !open(origin.clone().add(.6, 0, 0))) { remove(); return; }
         if (terror == null || !terror.isValid() || terror.isDead() || tick - opened >= duration
                 || terror.getWorld() != origin.getWorld() || !allowed(terror.getLocation())) { remove(); return; }
-        Location eye = player.getEyeLocation(), from = terror.getEyeLocation();
+        Location eye = GeneralMethods.getBendingEye(player), from = terror.getEyeLocation();
         LivingEntity best = null;
         double bestScore = Double.POSITIVE_INFINITY;
         Vector aim = eye.getDirection();
@@ -138,31 +129,18 @@ public final class CallingRift2 extends PrimalAbility {
             double distance = offset.length();
             if (distance < .001 || distance > range || distance >= bestScore) continue;
             double score = distance + (1 - aim.dot(offset.multiply(1 / distance))) * 3;
-            if (score < bestScore && eligible(living) && allowed(at) && clear(eye, at) && clear(from, at)
+            if (score < bestScore && eligible(living) && allowed(at) && clear(eye, at)
                     && !AirShield.blocksAttack(this, from, at)) { bestScore = score; best = living; }
         }
         SpiritSummons.direct(terror, best);
-        if (best == null || tick <= opened || (tick - opened) % (large ? 30 : 20) != 0
-                || isRemoved() || terror == null || !SpiritSummons.focused(this, terror, best)) return;
-        Location at = best.getBoundingBox().getCenter().toLocation(eye.getWorld());
-        Vector delta = at.toVector().subtract(from.toVector());
-        for (int i = 1; i <= 16; i++) {
-            Location point = from.clone().add(delta.clone().multiply(i / 16d));
-            if (!allowed(point)) return;
-        }
-        if (large) from.getWorld().spawnParticle(Particle.SONIC_BOOM, from, 1, 0, 0, 0, 0);
-        else for (int i = 1; i <= 16; i++) {
-            Location point = from.clone().add(delta.clone().multiply(i / 16d));
-            point.getWorld().spawnParticle(Particle.ASH, point, 1, 0, 0, 0, 0);
-        }
-        strike(best);
     }
 
-    public void strike(LivingEntity victim) {
+    public void strike(LivingEntity victim, double eventDamage) {
         if (isRemoved() || terror == null || !SpiritSummons.focused(this, terror, victim)) return;
         Location from = terror.getEyeLocation(), at = victim.getBoundingBox().getCenter().toLocation(victim.getWorld());
         if (!clear(player.getEyeLocation(), at) || !clear(from, at) || AirShield.blocksAttack(this, from, at)) return;
-        double damage = SpiritModule.getConfig().getDouble(PATH + (large ? "LargeDamage" : "SmallDamage"), large ? 8 : 4);
+        double damage = SpiritModule.getConfig().getDouble(PATH + (large ? "LargeDamage" : "SmallDamage"), large ? 8 : -1);
+        if (!large && damage == -1) damage = eventDamage;
         if (Double.isFinite(damage) && damage > 0) DamageHandler.damageEntity(victim, Math.min(20, damage), this);
     }
 

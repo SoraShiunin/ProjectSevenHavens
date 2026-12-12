@@ -1,11 +1,13 @@
 package com.projectsevenhavens.firebending;
 
+import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.board.BendingBoardManager;
 
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.FireAbility;
 import com.projectsevenhavens.ability.util.Stamina;
 import com.projectsevenhavens.airbending.AirShield;
+import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.firebending.util.FireDamageTimer;
 import com.projectsevenhavens.region.RegionProtection;
 import com.projectsevenhavens.util.DamageHandler;
@@ -30,12 +32,12 @@ public final class FireShots extends FireAbility {
     private static final double SWEEP = 0.2;
     private static final long MAX_VOLLEY_TICKS = 2400;
     private final World castingWorld;
-    private final double range;
-    private final double damage;
+    @Attribute(Attribute.RANGE) private double range;
+    @Attribute(Attribute.DAMAGE) private double damage;
     private final double radius;
     private final int fireDuration;
     private final long preparationTicks;
-    private final long cooldown;
+    @Attribute(Attribute.COOLDOWN) private long cooldown;
     private boolean main = true;
     private boolean committed;
     private boolean started;
@@ -48,7 +50,7 @@ public final class FireShots extends FireAbility {
         super(player);
         this.castingWorld = player == null ? null : player.getWorld();
         this.remaining = Math.clamp(getConfig().getInt(CONFIG + "Shots", 5), 1, 32);
-        this.range = Math.floor(Math.clamp(getConfig().getDouble(CONFIG + "Range", 35), 1, 128)) - 1;
+        this.range = getConfig().getDouble(CONFIG + "Range", 35);
         this.damage = Math.max(0, getConfig().getDouble(CONFIG + "Damage", 1.5));
         this.radius = Math.clamp(getConfig().getDouble(CONFIG + "Radius", .5), .05, 8);
         this.fireDuration = Math.clamp(getConfig().getInt(CONFIG + "FireDurationTicks", 80), 0, 1200);
@@ -114,7 +116,7 @@ public final class FireShots extends FireAbility {
     }
 
     private Location hand() {
-        final Location at = this.player.getLocation();
+        final Location at = GeneralMethods.getBendingPosition(this.player);
         at.setPitch(0);
         final Vector flat = at.getDirection();
         final double sign = (this.player.getMainHand() == MainHand.LEFT ? -1 : 1) * (this.main ? 1 : -1);
@@ -141,9 +143,10 @@ public final class FireShots extends FireAbility {
             return;
         }
 
-        final Location hold = this.hand().add(this.player.getLocation().getDirection().multiply(.8));
+        final Location hold = this.hand().add(GeneralMethods.getBendingPosition(this.player).getDirection().multiply(.8));
         if (!this.allowed(hold)) {
-            this.remove();
+            // A blocked hand ends preparation. Existing bolts still check their own swept paths.
+            this.dismiss();
             return;
         }
         this.location = hold;
@@ -166,8 +169,9 @@ public final class FireShots extends FireAbility {
         if (isRemoved() || !canPrepare() || !allowed(from)) return;
         this.committed = true;
         this.remaining--;
-        if (this.range > 0) {
-            flying.add(new Shot(from));
+        final double limit = Math.floor(Math.clamp(range, 1, 128)) - 1;
+        if (limit > 0) {
+            flying.add(new Shot(from, limit, damage));
         }
         if (this.remaining <= 0) dismiss();
     }
@@ -206,11 +210,15 @@ public final class FireShots extends FireAbility {
     }
 
     private final class Shot {
+        private final double limit;
+        private final double impactDamage;
         private Location point;
         private double traveled;
 
-        private Shot(final Location from) {
+        private Shot(final Location from, double limit, double impactDamage) {
             this.point = from;
+            this.limit = limit;
+            this.impactDamage = impactDamage;
         }
 
         private void cancel() {
@@ -223,8 +231,8 @@ public final class FireShots extends FireAbility {
                 return;
             }
             final World world = this.point.getWorld();
-            final Vector direction = player.getLocation().getDirection().normalize();
-            final double step = Math.min(STEP, range - this.traveled);
+            final Vector direction = GeneralMethods.getBendingPosition(player).getDirection().normalize();
+            final double step = Math.min(STEP, limit - this.traveled);
             final int samples = Math.max(1, (int) Math.ceil(step / SWEEP));
             Location end = point.clone().add(direction.clone().multiply(step));
             final var candidates = world.getNearbyEntities(BoundingBox.of(point, end).expand(radius)).stream()
@@ -287,8 +295,8 @@ public final class FireShots extends FireAbility {
                     final Location struckAt = target.getLocation();
                     final double health = target.getHealth();
                     final double absorption = target.getAbsorptionAmount();
-                    if (damage > 0) {
-                        DamageHandler.damageEntity(target, damage, FireShots.this);
+                    if (impactDamage > 0) {
+                        DamageHandler.damageEntity(target, impactDamage, FireShots.this);
                         if (target.getHealth() + target.getAbsorptionAmount() >= health + absorption) {
                             return;
                         }
@@ -309,7 +317,7 @@ public final class FireShots extends FireAbility {
             }
             this.point = previous;
             this.traveled += step;
-            if (this.traveled >= range) {
+            if (this.traveled >= limit) {
                 this.cancel();
             }
         }

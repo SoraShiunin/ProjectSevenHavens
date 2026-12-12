@@ -1,5 +1,6 @@
 package com.projectsevenhavens.spirit.ability.light;
 
+import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.airbending.AirShield;
 import com.projectsevenhavens.airbending.AirMovementRoute;
 
@@ -66,7 +67,7 @@ public class LightShot extends LightAbility {
         this.selfDamage = SpiritModule.getConfig().getDouble("Abilities.Spirits.LightSpirit.LightShot.SelfDamage");
         this.aoeRadius = SpiritModule.getConfig().getDouble("Abilities.Spirits.LightSpirit.LightShot.AoeRadius");
         this.potionduration = Math.clamp(SpiritModule.getConfig().getInt("Abilities.Spirits.LightSpirit.LightShot.PotionDuration"), 1, 12000);
-        this.origin = player.getEyeLocation();
+        this.origin = GeneralMethods.getBendingEye(player);
         this.location = origin.clone();
         this.direction = origin.getDirection().normalize();
 
@@ -88,7 +89,8 @@ public class LightShot extends LightAbility {
         Vector motion = direction.clone().multiply(step / samples);
         for (int i = 0; i < samples; i++) {
             Location next = location.clone().add(motion);
-            if (!allowed(next) || !widthLoaded(next) || AirShield.blocksAttack(this, location, next)) {
+            if (!allowed(next) || !widthLoaded(next) || AirShield.blocksAttack(this, location, next)
+                    || Shelter.blocksAttack(this, next)) {
                 if (!isRemoved()) remove();
                 return;
             }

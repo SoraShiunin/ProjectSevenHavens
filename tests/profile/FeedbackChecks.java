@@ -22,6 +22,7 @@ import com.projectsevenhavens.ability.util.Stamina;
 import com.projectsevenhavens.airbending.AirBlast;
 import com.projectsevenhavens.airbending.AirInput;
 import com.projectsevenhavens.airbending.combo.AirSweep;
+import com.projectsevenhavens.command.Commands;
 import com.projectsevenhavens.earthbending.RaiseEarth;
 import com.projectsevenhavens.earthbending.RaiseEarthWall;
 import com.projectsevenhavens.event.AbilityStartEvent;
@@ -37,7 +38,7 @@ final class FeedbackChecks implements Listener {
     private final ProfileCheck.Reply messages = new ProfileCheck.Reply();
     private final List<Supplier<Runnable>> trials = List.of(this::protectedArea, this::access, this::cancelled,
             this::recovery, () -> column(false), () -> column(true), this::replaced, this::changedSlot, this::revoked,
-            this::changedSession, this::selection, this::combo);
+            this::changedSession, this::selection, this::blockedRecipe, this::combo);
     private int index, pause;
     private Runnable verify;
     private PermissionAttachment permission;
@@ -211,6 +212,38 @@ final class FeedbackChecks implements Listener {
         AirBlast.setOrigin(one);
         check(pending(one) && AirInput.active(one, "AirBlast") && before == Stamina.remaining(one)
                 && !air.isOnCooldown("AirBlast"), "free AirBlast selection failed or charged");
+        return this::silent;
+    }
+
+    private Runnable blockedRecipe() {
+        ComboManager.forget(one);
+        boolean previous = Commands.isToggledForAll;
+        try {
+            double before = Stamina.remaining(one);
+            air.addCooldown("AirBlast", 30_000L);
+            ComboManager.punch(one, false);
+            check(air.isOnCooldown("AirBlast") && ComboManager.getRecentlyUsedAbilities(one, 32).size() == 1,
+                    "a cooling move must still contribute to a recipe");
+            check(!RegionProtection.getActiveProtections().containsKey(plugin), "fixture protection already registered");
+            RegionProtection.registerRegionProtection(plugin, (player, location, ability) ->
+                    player == one && ability instanceof AirBlast);
+            protection = true;
+            RegionProtection.invalidate(one);
+            check(!ComboManager.sneak(one, true) && ComboManager.getRecentlyUsedAbilities(one, 32).isEmpty(),
+                    "protected release consumed input or retained the recipe prefix");
+            RegionProtection.unloadPlugin(plugin);
+            protection = false;
+            ComboManager.punch(one, false);
+            check(ComboManager.getRecentlyUsedAbilities(one, 32).size() == 1, "fresh recipe after protection");
+            Commands.isToggledForAll = true;
+            check(!ComboManager.punch(one, false) && ComboManager.getRecentlyUsedAbilities(one, 32).isEmpty(),
+                    "disabled punch retained a recipe");
+            check(before == Stamina.remaining(one), "recording a gesture spent stamina");
+        } finally {
+            Commands.isToggledForAll = previous;
+            ComboManager.forget(one);
+            air.removeCooldown("AirBlast");
+        }
         return this::silent;
     }
 

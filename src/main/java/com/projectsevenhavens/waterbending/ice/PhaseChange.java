@@ -248,7 +248,7 @@ public class PhaseChange extends IceAbility {
 
 	private Block aimedBlock() {
 		if (!live() || !Double.isFinite(sourceRange) || sourceRange <= 0) return null;
-		Location eye = player.getEyeLocation();
+		Location eye = GeneralMethods.getBendingEye(player);
 		Vector direction = eye.getDirection();
 		double reach = Math.min(128, sourceRange);
 		double loaded = 0;

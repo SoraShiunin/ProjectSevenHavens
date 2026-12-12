@@ -1,5 +1,6 @@
 package com.projectsevenhavens.spirit.ability.light;
 
+import com.projectsevenhavens.GeneralMethods;
 import org.bukkit.World;
 import org.bukkit.GameMode;
 import com.projectsevenhavens.BendingPlayer;
@@ -37,7 +38,7 @@ public final class EnergyTransfer extends LightAbility {
         maximum = bounded(cfg.getDouble(PATH + "MaximumDonation", 200), 1, 1000, 200);
         cooldown = Math.clamp(cfg.getLong(PATH + "Cooldown", 5000), 0L, 60000L);
         world = player.getWorld();
-        Location eye = player.getEyeLocation();
+        Location eye = GeneralMethods.getBendingEye(player);
         var direction = eye.getDirection().normalize();
         double nearest = Double.POSITIVE_INFINITY;
         for (var candidate : world.getNearbyEntities(eye, range + 1, range + 1, range + 1)) {

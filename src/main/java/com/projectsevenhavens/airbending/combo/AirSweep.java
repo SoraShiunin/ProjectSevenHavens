@@ -136,7 +136,7 @@ public class AirSweep extends AirAbility implements ComboAbility {
 		}
 
 		if (this.origin == null) {
-			this.direction = this.player.getEyeLocation().getDirection().normalize();
+			this.direction = GeneralMethods.getBendingEye(this.player).getDirection().normalize();
 			this.origin = GeneralMethods.getMainHandLocation(player).add(this.direction.clone().multiply(10));
 		}
 		if (this.progressCounter < 8) {
@@ -210,7 +210,7 @@ public class AirSweep extends AirAbility implements ComboAbility {
     /** The compatibility stream delegates AirSweep-only contact before touching the world. */
     public boolean canAdvanceStream(final Location from, final Vector motion) {
         return !this.isRemoved() && loaded(from.clone().add(0, 1, 0))
-                && com.projectsevenhavens.airbending.AirMovementRoute.clear(this, from, motion, .05)
+                && com.projectsevenhavens.airbending.AirMovementRoute.clearGust(this, from, motion, .05)
                 && !com.projectsevenhavens.airbending.AirShield.blocksAttack(this, from, from.clone().add(motion))
                 && !com.projectsevenhavens.firebending.FireShield.isWithinShield(from.clone().add(motion), player);
     }

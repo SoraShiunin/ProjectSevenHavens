@@ -185,7 +185,7 @@ public class ChatUtil {
                 yield !sneak && player.isSneaking() && form != null && form.isFormed() ? "OctopusAttack" : null;
             }
             case "Surge" -> {
-                SurgeWave wave = CoreAbility.getAbility(player, SurgeWave.class);
+                SurgeWave wave = SurgeWave.active(player);
                 if (wave != null) yield !sneak && !wave.isProgressing() ? "SurgeWave" : null;
                 if (CoreAbility.hasAbility(player, SurgeWall.class)) yield null;
                 yield sneak ? "SurgeWave" : "SurgeWall";

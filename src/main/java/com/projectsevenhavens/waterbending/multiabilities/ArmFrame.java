@@ -18,15 +18,21 @@ final class ArmFrame {
 	private final Map<Block, TempBlock> held = new HashMap<>();
 	private final Map<Block, BlockData> next = new HashMap<>();
 
-	void line(WaterArms owner, Location from, Location to, Material type) {
+	void line(WaterArms owner, CoreAbility source, Location from, Location to, Material type) {
 		var delta = to.toVector().subtract(from.toVector());
 		int steps = Math.clamp((int) Math.ceil(delta.length() * 2), 1, 128);
 		var data = type.createBlockData();
 		for (int i = 0; i <= steps; i++) {
 			Location at = from.clone().add(delta.clone().multiply(i / (double) steps));
-			if (!owner.loaded(at)) break;
+			if (!owner.loaded(at) || GeneralMethods.isRegionProtectedFromBuild(source, at)
+					|| owner.isRemoved() || source.isRemoved()) break;
 			Block block = at.getBlock();
-			if (!block.isEmpty() && block.getType() != Material.WATER && !held.containsKey(block)) break;
+			// A passable plant or existing water occupies only its own cell. Leave
+			// it intact and continue the visible line on the other side.
+			if (!block.isEmpty() && !contains(block)) {
+				if (block.getType() == Material.WATER || block.isPassable()) continue;
+				break;
+			}
 			add(owner, block, data);
 		}
 	}

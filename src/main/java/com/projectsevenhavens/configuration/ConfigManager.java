@@ -1,6 +1,7 @@
 package com.projectsevenhavens.configuration;
 
 import com.projectsevenhavens.Element;
+import com.projectsevenhavens.waterbending.util.WaterSourceVolume;
 import net.md_5.bungee.api.ChatColor;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
@@ -199,7 +200,22 @@ public class ConfigManager {
 			config.addDefault("Commands.ProperUsage", "Proper Usage: {command}");
 
 			config.addDefault("Commands.Who.Description", "This command will tell you what element all players that are online are (If you don't specify a player) or give you information about the player that you specify.");
-			config.addDefault("Commands.Who.NoPlayersOnline", "There is no one online.");
+			config.addDefault("Commands.Passive.BendingDisabled", "Bending disabled");
+		config.addDefault("Commands.Passive.AllDisabled", "All passives disabled");
+		config.addDefault("Commands.Passive.ElementDisabled", "Disabled for this element");
+		config.addDefault("Commands.Passive.Inactive", "Temporarily inactive");
+		config.addDefault("Commands.Passive.On", "On");
+		config.addDefault("Commands.Passive.Off", "Off");
+		config.addDefault("Commands.Passive.TurnOn", "Turn on {ability}");
+		config.addDefault("Commands.Passive.TurnOff", "Turn off {ability}");
+		config.addDefault("Commands.Passive.Unavailable", "That passive is unavailable.");
+		config.addDefault("Commands.Passive.SavedOn", "Saved preference on");
+		config.addDefault("Commands.Passive.SavedOff", "Saved preference off");
+		config.addDefault("Commands.Who.BendingOn", "Bending on");
+		config.addDefault("Commands.Who.BendingOff", "Bending off");
+		config.addDefault("Commands.Bind.DebugLabel", " [Debug bind]");
+		config.addDefault("Commands.Bind.DebugHint", "Bind this combo and punch to start it. Normal costs, sources and prerequisites apply.");
+		config.addDefault("Commands.Who.NoPlayersOnline", "There is no one online.");
 			config.addDefault("Commands.Who.DatabaseOverload", "The database appears to be overloaded. Please try again later.");
 			config.addDefault("Commands.Who.PlayerOffline", "{target} is currently offline. Please wait a moment...");
 			config.addDefault("Commands.Who.PlayerUnknown", "{target} has not played on this server before");
@@ -222,7 +238,8 @@ public class ConfigManager {
 			config.addDefault("Commands.Credits.Message", "ProjectSevenHavens is a standalone plugin built with contributions from multiple projects. Upstream credits and license notices are included with the plugin.");
 			config.addDefault("Commands.Version.Description", "Displays the installed version of Project Seven Havens.");
 
-			config.addDefault("Commands.Toggle.Description", "This command will toggle a player's own bending on or off. If toggled off, all abilities should stop working until it is toggled back on. Logging off will automatically toggle your Bending back on. If you run the command /bending toggle all, Bending will be turned off for all players and cannot be turned back on until the command is run again.");
+			refreshStockHelp(config, "Commands.Toggle.Description", "This command will toggle a player's own bending on or off. If toggled off, all abilities should stop working until it is toggled back on. Logging off will automatically toggle your Bending back on. If you run the command /bending toggle all, Bending will be turned off for all players and cannot be turned back on until the command is run again.",
+					"Use /b toggle to turn your bending on or off. Your choice survives reconnects. With permission, /b toggle all changes bending for everyone.");
 			config.addDefault("Commands.Toggle.ToggledOn", "You have turned your bending back on.");
 			config.addDefault("Commands.Toggle.ToggledOff", "Your bending has been toggled off. You will not be able to use most abilities until you toggle it back.");
 			config.addDefault("Commands.Toggle.ToggledPassivesOn", "You have turned your passives back on.");
@@ -351,7 +368,8 @@ public class ConfigManager {
 			config.addDefault("Commands.Help.BindEnd", "&7&l▶");
 			config.addDefault("Commands.Help.HoverBind", "Click to bind {ability} to slot {slot}!");
 
-			config.addDefault("Commands.Display.Description", "This command will show you all of the elements you have bound if you do not specify an element. If you do specify an element (Air, Water, Earth, Fire, or Chi), it will show you all of the available abilities of that element installed on the server.");
+			refreshStockHelp(config, "Commands.Display.Description", "This command will show you all of the elements you have bound if you do not specify an element. If you do specify an element (Air, Water, Earth, Fire, or Chi), it will show you all of the available abilities of that element installed on the server.",
+					"Browse abilities by element with /b display. Use /b display binds to see your own slots.");
 			config.addDefault("Commands.Display.NoCombosAvailable", "There are no {element} combos available.");
 			config.addDefault("Commands.Display.NoPassivesAvailable", "There are no {element} passives available.");
 			config.addDefault("Commands.Display.NoAbilitiesAvailable", "There are no {element} abilities on this server.");
@@ -372,7 +390,8 @@ public class ConfigManager {
 			config.addDefault("Commands.Debug.Description", "Outputs information on the current Project Seven Havens installation to /plugins/ProjectSevenHavens/debug.txt");
 			config.addDefault("Commands.Debug.SuccessfullyExported", "Debug File Created as debug.txt in the ProjectSevenHavens plugin folder.");
 
-			config.addDefault("Commands.Board.Description", "Toggle bending board visibility.");
+			refreshStockHelp(config, "Commands.Board.Description", "Toggle bending board visibility.",
+					"Use /b board to toggle the bending sidebar and /b board stamina to toggle the separate stamina bar.");
 			config.addDefault("Commands.Board.Disabled", "Bending board is disabled.");
 			config.addDefault("Commands.Board.ToggledOn", "You have made your bending board visible again.");
 			config.addDefault("Commands.Board.ToggledOff", "You have hidden your bending board.");
@@ -494,7 +513,8 @@ public class ConfigManager {
 			config.addDefault("Abilities.Air.AirBurst.DeathMessage", "{victim} was thrown down by {attacker}'s {ability}");
 			config.addDefault("Abilities.Air.AirBurst.HorizontalVelocityDeath", "{victim} experienced a fatal collision by {attacker}'s {ability}");
 			config.addDefault("Abilities.Air.AirScooter.Description", "AirScooter is a fast means of transportation. It can be used to escape from enemies or confuse them by using air scooter around them.");
-			config.addDefault("Abilities.Air.AirScooter.Instructions", "Sprint, jump, and left click while in the air to activate air scooter. You will then move forward in the direction you're looking.");
+			refreshStockHelp(config, "Abilities.Air.AirScooter.Instructions", "Sprint, jump, and left click while in the air to activate air scooter. You will then move forward in the direction you're looking.",
+					"Sprint, jump and left-click in midair to ride. Look where you want to go. Left-click again or sneak to stop.");
 			config.addDefault("Abilities.Air.Tornado.Description", "Tornado is one of the most powerful and advanced abilities that an Airbender knows. If the tornado meets a player or mob, it will push them around. Tornado can also be used to push back projectiles and used for mobility. Use a tornado directly under you to propel yourself upwards.");
 			config.addDefault("Abilities.Air.Tornado.Instructions", "Hold sneak and a tornado will form gradually wherever you look.");
 			config.addDefault("Abilities.Air.AirShield.Description", "AirShield is one of the most powerful defensive techniques in existence. This ability is mainly used when you are low health and need protection. It's also useful when you're surrounded by mobs.");
@@ -517,7 +537,8 @@ public class ConfigManager {
 			config.addDefault("Abilities.Air.Flight.CarryAlreadyRequest", "Already requested to carry that player!");
 			config.addDefault("Abilities.Air.Flight.PassengerRequest", "Requested to carry {target}");
 			config.addDefault("Abilities.Air.Flight.RequestedPlayerNoLongerFound", "Requested player no longer found, cancelling request!");
-			config.addDefault("Abilities.Air.Flight.PlayerRequest", "{target} has requested to carry you, right-click them to accept!");
+			refreshStockHelp(config, "Abilities.Air.Flight.PlayerRequest", "{target} has requested to carry you, right-click them to accept!",
+				"{target} offered you a flight. Right-click them within 10 seconds to ride. Sneak to leave.");
 			config.addDefault("Abilities.Air.Flight.CarryRequestAccepted", "{target} has accepted your carry request!");
 			config.addDefault("Abilities.Air.Flight.FlightCancelledReason", "* Flight cancelled due to {reason} *");
 			config.addDefault("Abilities.Air.Suffocate.Description", "This ability is one of the most dangerous abilities an Airbender possesses. Although it is difficult to perform, it's extremely deadly once the ability starts, making it difficult for enemies to escape.");
@@ -548,27 +569,45 @@ public class ConfigManager {
 			config.addDefault("Abilities.Water.FrostBreath.Description", "FrostBreath is an ability that lets the user to icebend through their lungs. Breathe out a cold air to freeze your enemies!");
 			config.addDefault("Abilities.Water.FrostBreath.Instructions", "Hold sneak and look at your target to freeze them.");
 			config.addDefault("Abilities.Water.IceBlast.Description", "IceBlast is a powerful ability that deals damage to entities it comes into contact with. Because IceBlast's travel time is pretty quick, it's incredibly useful for finishing off low health targets.");
-			config.addDefault("Abilities.Water.IceBlast.Instructions", "Tap sneak while looking at ice or snow, then punch to launch. Punch again while it is flying to steer it toward your aim.");
+			refreshStockHelp(config, "Abilities.Water.IceBlast.Instructions", "Tap sneak while looking at ice or snow, then punch to launch. Punch again while it is flying to steer it toward your aim.",
+					"Tap sneak at ice or snow to preview a shot. Punch to launch and punch again to steer. Recovery starts when the shot ends.");
 			config.addDefault("Abilities.Water.IceBlast.DeathMessage", "{victim} was shattered by {attacker}'s {ability}");
 			config.addDefault("Abilities.Water.IceSpike.Description", "This ability offers a powerful ice utility for Waterbenders. It can be used to fire an ice blast or raise an ice spike. If the ice blast or ice spike comes into contact with another entity, it will give them slowness and deal some damage to them..");
-			config.addDefault("Abilities.Water.IceSpike.Instructions", "\n" + "(Blast) Tap sneak on a water source and then left click in a direction to fire an ice blast in a direction. Additionally, you can left click to manipulate the ice blast while it's in the air to change the direction of the blast." + "\n" + "(Spike) While in range of ice, tap sneak to raise ice pillars from the ice. If a player is caught in these ice pillars they will be propelled into the air. You cannot be looking at ice or water or this feature will not activate. Alternatively, you can left click an ice block to raise a single pilar of ice.");
+			refreshStockHelp(config, "Abilities.Water.IceSpike.Instructions", "\n" + "(Blast) Tap sneak on a water source and then left click in a direction to fire an ice blast in a direction. Additionally, you can left click to manipulate the ice blast while it's in the air to change the direction of the blast." + "\n" + "(Spike) While in range of ice, tap sneak to raise ice pillars from the ice. If a player is caught in these ice pillars they will be propelled into the air. You cannot be looking at ice or water or this feature will not activate. Alternatively, you can left click an ice block to raise a single pilar of ice.",
+					"Tap sneak at a source to prepare a blast. Left-click to launch and steer. Aim at an incoming spike and sneak to block it or left-click to redirect it. Left-click ice to raise one pillar, or tap sneak near ice while looking away from sources to raise a field.");
+		refreshStockHelp(config, "Abilities.Water.IceSpike.Instructions", "Tap sneak at a source to prepare a blast. Left-click to launch and steer. Aim at an incoming spike and sneak to block it or left-click to redirect it. Left-click ice to raise one pillar, or tap sneak near ice while looking away from sources to raise a field.",
+				"Tap sneak at a source to prepare a blast. Left-click to launch or steer. A flying spike takes priority over a pillar. Aim at an incoming spike and sneak to block it or left-click to redirect it. Left-click ice to raise a pillar, or tap sneak near ice while looking away from sources to raise a field.");
 			config.addDefault("Abilities.Water.IceSpike.DeathMessage", "{victim} was impaled by {attacker}'s {ability}");
 //			config.addDefault("Abilities.Water.PlantTether.Description", "PlantTether is unique ability that creates a vine from some plant source to either constrict and draw in an enemy, or pull the user.");
 //			config.addDefault("Abilities.Water.PlantTether.Instructions", "Tap sneak while looking at a plant source. Then tap sneak again at the source to pull yourself towards it. Or, tap sneak at a target entity to have them pulled towards the plant source.");
 //			config.addDefault("Abilities.Water.PlantTether.DeathMessage", "{victim} was constricted by {attacker}'s {ability}");
 			config.addDefault("Abilities.Water.OctopusForm.Description", "OctopusForm is one of the most advanced abilities in a waterbender's arsenal. It has the possibility of doing high damage to anyone it comes into contact with.");
-			config.addDefault("Abilities.Water.OctopusForm.Instructions", "Left click a water source and then hold sneak to form a set of water tentacles. This ability will channel as long as you are holding sneak. Additionally, if you left click this ability will whip targets you're facing dealing damage and knockback, if they're in range.");
+			refreshStockHelp(config, "Abilities.Water.OctopusForm.Instructions", "Left click a water source and then hold sneak to form a set of water tentacles. This ability will channel as long as you are holding sneak. Additionally, if you left click this ability will whip targets you're facing dealing damage and knockback, if they're in range.",
+					"Left-click a source and hold sneak to form tentacles. Plantbending needs " + WaterSourceVolume.RING_UNITS + " nearby plant blocks. Keep holding sneak and left-click to whip a target.");
+		refreshStockHelp(config, "Abilities.Water.OctopusForm.Instructions",
+				"Left-click a source and hold sneak to form tentacles. Plantbending needs " + WaterSourceVolume.RING_UNITS + " nearby plant blocks. Keep holding sneak and left-click to whip a target.",
+				"Left-click a source and hold sneak to form tentacles. One ice block is reusable. Plantbending needs " + WaterSourceVolume.RING_UNITS + " nearby plant blocks. Keep holding sneak and left-click to whip a target.");
 			config.addDefault("Abilities.Water.OctopusForm.DeathMessage", "{victim} was slapped to death by {attacker}'s {ability}");
 			refreshStockHelp(config, "Abilities.Water.PhaseChange.Description", "PhaseChange is one of the most useful utility moves that a waterbender possess. This ability is better used when fighting, allowing you to create a platform on water that you can fight on and being territorial by manipulating your environment. It's also useful for travelling across seas.", "Temporarily freeze eligible water, including the sides of a water bubble, or thaw eligible ice and snow.");
 			refreshStockHelp(config, "Abilities.Water.PhaseChange.Instructions", "\n" + "(Melt) To melt ice, hold sneak while looking at an ice block." + "\n" + "(Freeze) To freeze water and turn it into ice, simply left click at water. This ice will stay so long as you are in range, otherwise it will revert back to water. This only freezes the top layer of ice.", "Left-click at water to freeze nearby eligible blocks. The area and depth follow server settings, and the ice reverts outside control range. Hold sneak while aiming at ice or snow to thaw it in expanding layers. Left-click during a WaterSpout wave to turn it into IceWave if that combo is available.");
 			config.addDefault("Abilities.Water.Surge.Description", "Surge offers great utility and is one of the most important defence abilities for waterbender's. It can be used to push entities back, used to push yourself in a direction, trap entities and protect yourself with a shield.");
-			config.addDefault("Abilities.Water.Surge.Instructions", "\n" + "(Shield) Left click on a water source and then hold sneak while looking up to create a water shield that will move wherever you look. Additionally, you can left click to turn this shield into ice. If you let go of sneak at any point, this ability will cancel." + "\n" + "(Surge) Tap sneak at a water source and click in a direction to fire a surge of water that will knock entities back. Additionally, if you tap sneak again before the surge reaches an entity, when it hits them it will encase them in ice.");
+			refreshStockHelp(config, "Abilities.Water.Surge.Instructions", "\n" + "(Shield) Left click on a water source and then hold sneak while looking up to create a water shield that will move wherever you look. Additionally, you can left click to turn this shield into ice. If you let go of sneak at any point, this ability will cancel." + "\n" + "(Surge) Tap sneak at a water source and click in a direction to fire a surge of water that will knock entities back. Additionally, if you tap sneak again before the surge reaches an entity, when it hits them it will encase them in ice.",
+					"Left-click a source, then hold sneak to form a shield. Aim to move it and left-click to freeze or thaw it. Release sneak to drop it. For a wave, tap sneak at a source, then left-click to launch. Tap sneak again to freeze targets on impact.");
 			config.addDefault("Abilities.Water.Torrent.Description", "Torrent is one of the strongest moves in a waterbender's arsenal. It has the potential to do immense damage and to be comboed with other abilities to perform a deal a large damage burst. Torrent is fundamental for waterbender's. ");
-			config.addDefault("Abilities.Water.Torrent.Instructions", "\n" + "(Torrent) Left click at a water source and hold sneak to form the torrent. Then, left click and the torrent will shoot out, moving in the direction you're looking. If the torrent hits an entity, it can drag them and deal damage. Additionally, if you left click before the torrent hits a surface or entity it will freeze on impact." + "\n" + "(Wave) Left click a water source and hold sneak to form a torrent around you. Then, release sneak to send a wave of water expanding outwards every direction that will push entities back.");
+			refreshStockHelp(config, "Abilities.Water.Torrent.Instructions", "\n" + "(Torrent) Left click at a water source and hold sneak to form the torrent. Then, left click and the torrent will shoot out, moving in the direction you're looking. If the torrent hits an entity, it can drag them and deal damage. Additionally, if you left click before the torrent hits a surface or entity it will freeze on impact." + "\n" + "(Wave) Left click a water source and hold sneak to form a torrent around you. Then, release sneak to send a wave of water expanding outwards every direction that will push entities back.",
+					"Left-click a source and hold sneak to form a ring. Plantbending needs " + WaterSourceVolume.RING_UNITS + " nearby plant blocks. Left-click to launch, then click again to freeze on impact if you can bend ice. Release sneak with a full ring to send out a wave.");
+		refreshStockHelp(config, "Abilities.Water.Torrent.Instructions",
+				"Left-click a source and hold sneak to form a ring. Plantbending needs " + WaterSourceVolume.RING_UNITS + " nearby plant blocks. Left-click to launch, then click again to freeze on impact if you can bend ice. Release sneak with a full ring to send out a wave.",
+				"Left-click a source and hold sneak to form a ring. One ice block is reusable. Plantbending needs " + WaterSourceVolume.RING_UNITS + " nearby plant blocks. Left-click to launch, then click again to freeze on impact if you can bend ice. Release sneak with a full ring to send out a wave.");
+			refreshStockHelp(config, "Abilities.Water.Torrent.Instructions",
+				"Left-click a source and hold sneak to form a ring. One ice block is reusable. Plantbending needs " + WaterSourceVolume.RING_UNITS + " nearby plant blocks. Left-click to launch, then click again to freeze on impact if you can bend ice. Release sneak with a full ring to send out a wave.",
+				"Left-click a source and hold sneak to form a ring. One ice block is reusable. Plantbending needs " + WaterSourceVolume.RING_UNITS + " nearby plant blocks. Keep holding sneak, left-click to throw and look to steer. Click again to freeze on impact if you can bend ice. Release sneak before throwing to send out a wave.");
 			config.addDefault("Abilities.Water.Torrent.DeathMessage", "{victim} was washed away by {attacker}'s {ability}");
 			refreshStockHelp(config, "Abilities.Water.WaterArms.Description", "One of the most diverse moves in a Waterbender's arsenal, this move creates tendrils " + "of water from the players arms to emulate their actual arms. It has the potential to do a variety of things that can either do mass amounts of damage, or used for mobility.", "Draw water into two temporary arms and use the new hotbar to pull, punch, grapple, grab, freeze, spear, or cling.");
 			refreshStockHelp(config, "Abilities.Water.WaterArms.Instructions", "To activate this ability, tap sneak at a water source. Additionally, to de-activate this ability, hold sneak and left click." + "\n" + "(Pull) Left click at a target and your arms will expand outwards, pulling entities towards you if they're in range." + "\n" + "(Punch) Left click and one arm will expand outwards, punching anyone it hits and dealing damage." + "\n" + "(Grapple) Left click to send your arms forward, pulling you to whatever surface they land on." + "\n" + "(Grab) Left click to grab an entity that's in range. They will then be controlled and moved in whatever direction you look. Tap sneak to throw the target you are holding." + "\n" + "(Freeze) Left click to rapidly fire ice blasts at a target, damaging the target and giving them slowness." + "\n" + "(Spear) Left click to send an ice spear out, damaging and freezing whoever it hits in ice blocks." + "\n" + "(Cling) Attach to a surface. Tap sneak to detach." + "\n" + "(Ending) Recall your arms and recover intact bottle water.", "Sneak or punch toward a water source to gather water and open the mode hotbar. Select a mode and left-click. Pull draws a target toward you, Punch strikes, Grapple pulls you to a surface, Grab holds and moves an entity, Freeze fires slowing ice, Spear can freeze a victim in ice, and Cling attaches to a surface. Sneak and punch once in Grab to throw. Sneak to detach Cling. Select Ending or sneak and punch twice within 10 ticks to recall the arms. Ending can recover intact bottle water.");
 			refreshStockHelp(config, "Abilities.Water.WaterArms.Instructions", "Tap sneak while aiming at a water source to gather water and open the mode hotbar. Select a mode and left-click: Pull draws a target toward you; Punch strikes; Grapple pulls you to a surface; Grab holds and moves an entity; Freeze fires slowing ice; Spear can freeze a victim in ice; Cling attaches to a surface. Tap sneak in Grab to throw or in Cling to detach. Select Ending, or hold sneak and left-click, to recall the arms; intact bottle water can be recovered.", "Sneak or punch toward a water source to gather water and open the mode hotbar. Select a mode and left-click. Pull draws a target toward you, Punch strikes, Grapple pulls you to a surface, Grab holds and moves an entity, Freeze fires slowing ice, Spear can freeze a victim in ice, and Cling attaches to a surface. Sneak and punch once in Grab to throw. Sneak to detach Cling. Select Ending or sneak and punch twice within 10 ticks to recall the arms. Ending can recover intact bottle water.");
+			refreshStockHelp(config, "Abilities.Water.WaterArms.Instructions", "Sneak or punch toward a water source to gather water and open the mode hotbar. Select a mode and left-click. Pull draws a target toward you, Punch strikes, Grapple pulls you to a surface, Grab holds and moves an entity, Freeze fires slowing ice, Spear can freeze a victim in ice, and Cling attaches to a surface. Sneak and punch once in Grab to throw. Sneak to detach Cling. Select Ending or sneak and punch twice within 10 ticks to recall the arms. Ending can recover intact bottle water.",
+					"Sneak or punch at a source to gather water. Finite terrain is spent on the first pull. Select a mode and left-click. Pull draws a target closer, Punch strikes, Grapple pulls you to a surface and Grab holds a target. Sneak and punch once in Grab to throw. Freeze fires slowing ice. Spear can trap a target in ice. Sneak to release Cling. Select Ending or sneak and punch twice within 10 ticks to recall the arms. Ending can recover intact bottle water.");
 			config.addDefault("Abilities.Water.WaterArms.SneakMessage", "Active Ability:");
 			config.addDefault("Abilities.Water.WaterArms.Punch.DeathMessage", "{victim} was too slow for {attacker}'s {ability}");
 			config.addDefault("Abilities.Water.WaterArms.Freeze.DeathMessage", "{victim} was frozen by {attacker}'s {ability}");
@@ -576,17 +615,31 @@ public class ConfigManager {
 			refreshStockHelp(config, "Abilities.Water.WaterBubble.Description", "WaterBubble is a basic waterbending ability that allows the bender to create air pockets under water. This is incredibly useful for building under water.", "Creates a temporary air pocket that grows around you and follows your movement. Water returns behind you as the pocket moves or shrinks.");
 			refreshStockHelp(config, "Abilities.Water.WaterBubble.Instructions", "Hold sneak when in range of water to push the water back and create a water bubble. Alternatively, you can click to create a bubble for a short amount of time.", "Hold sneak near water for a sustained bubble or left-click for a brief one. Release sneak to let the sustained bubble shrink. The bubble spends stamina when it first displaces water, then drains stamina while active.");
 			config.addDefault("Abilities.Water.WaterManipulation.Description", "WaterManipulation is a fundamental ability for waterbenders. Although it is a basic move, it allows for fast damage due to its rapid fire nature, which is incredibly useful when wanting to finish off low health targets.");
-			config.addDefault("Abilities.Water.WaterManipulation.Instructions", "Tap sneak while looking at a water source and left click to send a water manipulation to the point that you clicked. Additionally, you can left click again to change the direction of this move. This includes other players' WaterManipulations.");
+			refreshStockHelp(config, "Abilities.Water.WaterManipulation.Instructions", "Tap sneak while looking at a water source and left click to send a water manipulation to the point that you clicked. Additionally, you can left click again to change the direction of this move. This includes other players' WaterManipulations.",
+					"Tap sneak at a water source or one bendable plant, then aim and left-click to launch. Left-click again to redirect a stream, including another player's.");
+			refreshStockHelp(config, "Abilities.Water.WaterManipulation.Instructions",
+					"Tap sneak at a water source or one bendable plant, then aim and left-click to launch. Left-click again to redirect a stream, including another player's.",
+					"Tap sneak at water or a bendable plant, then left-click to fire. Sneak again during cooldown to prepare your next shot. Left-click steers all your flying streams and fires a ready shot. When idle, left-click a source to prepare or aim at an enemy stream to intercept it.");
+		refreshStockHelp(config, "Abilities.Water.WaterManipulation.Instructions",
+				"Tap sneak at water or a bendable plant, then left-click to fire. Sneak again during cooldown to prepare your next shot. Left-click steers all your flying streams and fires a ready shot. When idle, left-click a source to prepare or aim at an enemy stream to intercept it.",
+				"Tap sneak at water, reusable ice or a bendable plant, then left-click to fire. Sneak again during cooldown to prepare your next shot. Left-click steers all your flying streams and fires a ready shot. When idle, left-click a source to prepare or aim at an enemy stream to intercept it.");
+		refreshStockHelp(config, "Abilities.Water.WaterManipulation.Instructions", "Tap sneak at water, reusable ice or a bendable plant, then left-click to fire. Sneak again during cooldown to prepare your next shot. Left-click steers all your flying streams and fires a ready shot. When idle, left-click a source to prepare or aim at an enemy stream to intercept it.",
+				"Tap sneak at water, reusable ice or a bendable plant, then left-click to fire. Sneak during cooldown to prepare your next shot. Left-click steers all your flying streams and fires a ready shot. When idle, left-click to prepare a source or intercept an opposing stream. A bottle also requires a second click to launch.");
 			config.addDefault("Abilities.Water.WaterManipulation.DeathMessage", "{victim} was drowned by {attacker}'s {ability}");
 			refreshStockHelp(config, "Abilities.Water.WaterSpout.Description", "This ability provides a Waterbender with a means of transportation. It's the most useful mobility move that a waterbender possesses and is great for chasing down targets or escaping.", "Ride a vertical water column to gain height or gather a source into a steerable ground wave.");
 			refreshStockHelp(config, "Abilities.Water.WaterSpout.Instructions", "\n" + "(Spout) Left click to activate a spout beneath you and hold spacebar to go higher. If you wish to go lower, simply hold sneak. To disable this ability, left click once again." + "\n" + "(SpoutHop) While WaterSpout is active, hold sneak and left-click to jump forward!" + "\n" + "(Wave) Left click a water source and hold sneak until water has formed around you. Then, release sneak to ride a water wave that transports you in the direction you're looking. To cancel this water wave, left click with WaterSpout.", "Left-click while aiming at a valid water source to select it for Wave. Hold sneak to gather it, then release to ride in the direction you look. If no wave source is selected and a valid water, ice, or snow surface is below you, left-click instead starts a vertical spout. Use jump and sneak to raise and lower it. Left-click again to end the active mode; when Spout Hop is enabled, sneak and left-click to hop off the vertical spout.");
 			config.addDefault("Abilities.Water.Combo.IceBullet.Description", "Using a large cavern of ice, you can punch ice shards at your opponent causing moderate damage. To rapid fire, you must alternate between Left clicking and right clicking with IceBlast.");
 			config.addDefault("Abilities.Water.Combo.IceBullet.DeathMessage", "{victim}'s heart was frozen by {attacker}'s {ability}");
 			refreshStockHelp(config, "Abilities.Water.Combo.IceBullet.Instructions", "WaterBubble (Tap Shift) > IceBlast (Hold Shift) > Wait for ice to Form > Then alternate between Left and Right click with IceBlast", "Wait for the ice chamber to form. Alternate left- and right-click with IceBlast to fire ice shards.");
+			refreshStockHelp(config, "Abilities.Water.Combo.IceBullet.Instructions", "Wait for the ice chamber to form. Alternate left- and right-click with IceBlast to fire ice shards.",
+					"Keep holding sneak until the ice chamber forms. Alternate left- and right-click with IceBlast to fire shards. Release sneak to stop.");
 			config.addDefault("Abilities.Water.Combo.IceWave.Description", "PhaseChange your WaterWave into an IceWave that freezes and damages enemies.");
 			config.addDefault("Abilities.Water.Combo.IceWave.DeathMessage", "{victim} was frozen solid by {attacker}'s {ability}");
 			refreshStockHelp(config, "Abilities.Water.Combo.IceWave.Instructions", "Create a WaterSpout Wave > PhaseChange (Left Click)", "Release sneak with a charged WaterSpout wave to begin riding, then switch to PhaseChange and left-click while the wave is active.");
-			config.addDefault("Abilities.Water.Passive.FastSwim.Description", "FastSwim is a passive ability for waterbenders allowing them to travel quickly through the water. Simple hold shift while underwater to propel yourself forward.");
+			refreshStockHelp(config, "Abilities.Water.Combo.IceWave.Instructions", "Release sneak with a charged WaterSpout wave to begin riding, then switch to PhaseChange and left-click while the wave is active.",
+					"Release sneak after charging a WaterSpout wave. Switch to PhaseChange and left-click as the wave shrinks or during the ride. Existing ice can remain after dismount.");
+			refreshStockHelp(config, "Abilities.Water.Passive.FastSwim.Description", "FastSwim is a passive ability for waterbenders allowing them to travel quickly through the water. Simple hold shift while underwater to propel yourself forward.",
+					"Hold sneak underwater to swim forward. If you press again during recovery and keep holding, swimming resumes when ready. Release sneak after a duration limit.");
 			refreshStockHelp(config, "Abilities.Water.Passive.HydroSink.Description", "Hydrosink is a passive ability for waterbenders enabling them to softly land on any waterbendable surface, cancelling all damage.", "Protects a waterbender from fall damage on water and eligible ice or snow. It does not apply to ordinary waterbendable plants.");
 
 			config.addDefault("Commands.Help.Elements.Earth", "Earth is the element of substance. Earthbenders share many of the same fundamental techniques as Waterbenders, but their domain is quite different and more readily accessible. Earthbenders dominate the ground and subterranean, having abilities to pull columns of rock straight up from the earth or drill their way through the mountain. They can also launch themselves through the air using pillars of rock, and will not hurt themselves assuming they land on something they can bend. The more skilled Earthbenders can even bend metal, sand, and lava.\nEnter /b display Earth for a list of the available earth abilities.");
@@ -613,11 +666,16 @@ public class ConfigManager {
 			refreshStockHelp(config, "Abilities.Earth.EarthSmash.Instructions", "\n" + "(Smash) Hold sneak until particles appear, then release sneak while looking at an earthbendable block which will raise an earth boulder. Then, hold sneak while looking at this boulder to control it. Left click to send the bounder in the direction you're facing, damaging entities and knocking them back." + "\n" + "(Ride) After you have created an earth boulder, hold sneak and right click on the boulder to ride it. You will now ride the boulder in whatever direction you look. Additionally, you can ride the boulder by going on top of it and holding sneak. If you come into contact with an entity while riding the boulder, it will drag them along with you. If you left go of sneak, the ability will cancel.", "Hold sneak to charge. Release while aiming at earth to raise a boulder. Sneak at the boulder to grab it. Punch to throw it or right-click while holding it to ride. Steer along the ground and release sneak to dismount.");
 			config.addDefault("Abilities.Earth.EarthSmash.DeathMessage", "{victim} was crushed by {attacker}'s {ability}");
 			config.addDefault("Abilities.Earth.MetalClips.Description", "MetalClips is an advanced metalbending ability that allows you to take control of a fight. It gives the metalbender the ability to control an entity, create space between them and a player and even added utility.");
-			config.addDefault("Abilities.Earth.MetalClips.Instructions", "\n" + "(Clips) This ability requires iron ingots in your inventory. Left click to throw an ingot at an entity, dealing damage to them. This ingot will form into armor, wrapping itself around the entity. Once enough armor pieces are around the entity, you can then control them. To control them, hold sneak while looking at them and then they will be moved in the direction you look. Additionally, you can release sneak to throw them in the direction you're looking." + "\n" + "(Magnet) Hold sneak with this ability to pull iron ingots towards you.");
+			refreshStockHelp(config, "Abilities.Earth.MetalClips.Instructions", "\n" + "(Clips) This ability requires iron ingots in your inventory. Left click to throw an ingot at an entity, dealing damage to them. This ingot will form into armor, wrapping itself around the entity. Once enough armor pieces are around the entity, you can then control them. To control them, hold sneak while looking at them and then they will be moved in the direction you look. Additionally, you can release sneak to throw them in the direction you're looking." + "\n" + "(Magnet) Hold sneak with this ability to pull iron ingots towards you.",
+					"Left-click to throw an iron ingot. Hold sneak to draw in loose ingots or aim at a wrapped target to move them. Release to throw the target. For Crush, left-click while controlling a fully wrapped target.");
 			config.addDefault("Abilities.Earth.MetalClips.DeathMessage", "{victim} was too slow for {attacker}'s {ability}");
 			config.addDefault("Abilities.Earth.MetalClips.ActionBarMessage", "* MetalClipped *");
 			config.addDefault("Abilities.Earth.RaiseEarth.Description", "RaiseEarth is a basic yet useful utility move. It has the potential to allow the earthbender to create great escape routes by raising earth underneath them to propel themselves upwards. It also offers synergy with other moves, such as shockwave. RaiseEarth is often used to block incoming abilities.");
-			config.addDefault("Abilities.Earth.RaiseEarth.Instructions", "\n" + "(Pillar) To raise a pillar of earth, left click on an earthbendable block." + "\n" + "(Wall) To raise a wall of earth, tap sneak on an earthbendable block.");
+			refreshStockHelp(config, "Abilities.Earth.RaiseEarth.Instructions", "\n" + "(Pillar) To raise a pillar of earth, left click on an earthbendable block." + "\n" + "(Wall) To raise a wall of earth, tap sneak on an earthbendable block.",
+					"Left-click bendable ground for a pillar or tap sneak for a wall. You can aim at the grass, ferns or flowers growing on it.");
+		refreshStockHelp(config, "Abilities.Earth.RaiseEarth.Instructions",
+				"Left-click bendable ground for a pillar or tap sneak for a wall. You can aim at the grass, ferns or flowers growing on it.",
+				"Left-click bendable ground for a pillar or tap sneak for a wall. You can aim at grass, ferns, flowers or snow layers on top.");
 			config.addDefault("Abilities.Earth.Shockwave.Description", "Shockwave is one of the most powerful earthbending abilities. It allows the earthbender to deal mass damage to everyone around them and knock them back. It's extremely useful when fighting more than one target or if you're surrounded by mobs.");
 			config.addDefault("Abilities.Earth.Shockwave.Instructions", "Hold sneak until you see particles and then release sneak to send a wave of earth outwards, damaging and knocking entities back that it collides with. Additionally, instead of releasing sneak you can send a cone of earth forwards by left clicking. If you are on the Shockwave slot and you fall from a great height, your Shockwave will automatically activate.");
 			config.addDefault("Abilities.Earth.Shockwave.DeathMessage", "{victim} was blown away by {attacker}'s {ability}");
@@ -632,10 +690,13 @@ public class ConfigManager {
 
 			config.addDefault("Commands.Help.Elements.Fire", "Fire is the element of power. Firebenders focus on destruction and incineration. Their abilities are pretty straight forward: set things on fire. They do have a bit of utility however, being able to make themselves un-ignitable, extinguish large areas, cook food in their hands, extinguish large areas, small bursts of flight, and then comes the abilities to shoot fire from your hands.\nEnter /b display Fire for a list of the available fire abilities.");
 			config.addDefault("Abilities.Fire.Blaze.Description", "Blaze is a basic firebending technique that can be extremely deadly if used right. It's useful to stop people from chasing you or to create space between you and other players..");
-			config.addDefault("Abilities.Fire.Blaze.Instructions", "Left click to send an arc of fire in the direction you're facing that will burn entities in its path. Additionally, you can tap sneak to send a blaze all around you.");
+			refreshStockHelp(config, "Abilities.Fire.Blaze.Instructions", "Left click to send an arc of fire in the direction you're facing that will burn entities in its path. Additionally, you can tap sneak to send a blaze all around you.",
+					"Left-click for a forward arc or tap sneak for a ring. The first advancing flame spends stamina for the whole cast.");
 			config.addDefault("Abilities.Fire.Blaze.DeathMessage", "{victim} was incinerated by {attacker}'s {ability}");
 			config.addDefault("Abilities.Fire.Combustion.Description", "Combustion is a special firebending technique that's extremely deadly. It allows you to create a powerful blast to deal immense damage to players at long range.");
 			refreshStockHelp(config, "Abilities.Fire.Combustion.Instructions", "Hold sneak to charge and release to launch. Longer charges allow tighter steering. Taking damage during preparation can cause a misfire.", "Hold sneak to charge and release to launch. Longer charges allow tighter steering, and taking damage during preparation can cause a misfire. The shot primes on contact. A mid-flight left-click primes it only when the server enables manual detonation.");
+			refreshStockHelp(config, "Abilities.Fire.Combustion.Instructions", "Hold sneak to charge and release to launch. Longer charges allow tighter steering, and taking damage during preparation can cause a misfire. The shot primes on contact. A mid-flight left-click primes it only when the server enables manual detonation.",
+					"Hold sneak to charge and release to launch. Switching slots while holding sneak keeps the charge. Longer charges allow tighter steering. Taking damage during preparation can cause a misfire. The shot primes on contact or by left-click if manual detonation is enabled. Recovery starts when the shot ends.");
 			config.addDefault("Abilities.Fire.Combustion.DeathMessage", "{victim} was shot down by {attacker}'s {ability}");
 			config.addDefault("Abilities.Fire.FireBlast.Description", "FireBlast is the most fundamental bending technique of a firebender. It allows the firebender to create mass amounts of fire blasts to constantly keep damaging an entity. It's great for rapid fire successions to deal immense damage.");
 			config.addDefault("Abilities.Fire.FireBlast.Instructions", "\n" + "(Ball) Left click to send out a ball of fire that will deal damage and knockback entities it hits. Additionally, this ability can refuel furnace power if the blast connects with a furnace." + "\n" + "(Blast) Hold sneak until you see particles and then release sneak to send out a powerful fire blast outwards. This deals damage and knocks back anyone it hits, while exploding on impact.");
@@ -656,7 +717,8 @@ public class ConfigManager {
 			refreshStockHelp(config, "Abilities.Fire.FireShield.Instructions", "Hold sneak to create a fire shield around you that will block projectiles and other bending abilities. Additionally, left click to create a temporary fire shield. If entities step inside this fire shield, they will be ignited.", "Hold sneak for a surrounding shield, or left-click for a temporary disc. Both block opposing firebending, not ordinary projectiles or other elements. Eligible nearby enemies can catch fire.");
 			config.addDefault("Abilities.Fire.FireShield.DeathMessage", "{victim} scorched themselves on {attacker}'s {ability}");
 			refreshStockHelp(config, "Abilities.Fire.FireManipulation.Description", "FireManipulation is an extremely advanced and unique Firebending technique that allows the bender to create fire and manipulate it to block incoming attacks. You can also manipulate the fire you create to be used as an offence ability.", "Draw a ribbon of fire, then focus it into a sustained offensive stream. Targets caught by the fire can take damage.");
-			config.addDefault("Abilities.Fire.FireManipulation.Instructions", "Stream: Hold sneak and move your cursor around to create a fire where you look, blocking incoming attacks. Once you've created enough fire, left click to send the fire stream outwards, damaging anything it comes into contact with.");
+			refreshStockHelp(config, "Abilities.Fire.FireManipulation.Instructions", "Stream: Hold sneak and move your cursor around to create a fire where you look, blocking incoming attacks. Once you've created enough fire, left click to send the fire stream outwards, damaging anything it comes into contact with.",
+					"Hold sneak and move your aim to draw a line of fire. Left-click to gather it and keep holding sneak until the stream forms. Look to steer. Release sneak to send the stream straight ahead.");
 			config.addDefault("Abilities.Fire.FireManipulation.DeathMessage", "{victim} scorched themselves on {attacker}'s {ability}");
 			config.addDefault("Abilities.Fire.HeatControl.Description", "HeatControl is a fundamental firebending technique that allows the firebender to control and manipulate heat. This ability is extremely useful for ensuring that you're protected from your own fire and fire from that of other firebenders. It's also offers utility by melting ice or cooking food.");
 			config.addDefault("Abilities.Fire.HeatControl.Instructions", "\n" + "(Melt) To melt ice, simply left click while looking at ice." + "\n" + "(Solidify) To solidify lava, hold sneak while looking at lava while standing still and it will start to solidify the lava pool you're looking at." + "\n" + "(Extinguish) To extinguish nearby fire or yourself, simply tap sneak." + "\n" + "(Cook) To cook food, place the raw food on your HeatControl slot and hold sneak. The food will then begin to cook.");
@@ -664,6 +726,8 @@ public class ConfigManager {
 			refreshStockHelp(config, "Abilities.Fire.Illumination.Instructions", "Left click to enable. Additionally, left click to disable.", "Left-click to toggle a moving light. Leave at least one hand empty; it lights nearby darkness rather than placing a permanent block.");
 			config.addDefault("Abilities.Fire.Lightning.Description", "Lightning is an advanced firebending technique. It allows you to create lightning and manipulate it towards a target to deal immense damage.");
 			refreshStockHelp(config, "Abilities.Fire.Lightning.Instructions", "\n" + "(Lightning) Hold sneak to create lightning until particles appear, then release sneak to send lightning in the direction you're looking. This deals damage to entities that it hits and has a chance to stun them for a short duration." + "\n" + "(Redirection) When someone has fired a lightning strike at you, you can hold sneak to absorb this lightning and then release sneak to fire it back.", "Hold sneak until charged, then release to fire. The bolt travels along its path, can chain through eligible targets or conductive materials, and can ground into a lightning rod. Hold sneak to receive and redirect an incoming bolt, then release to fire it back.");
+			refreshStockHelp(config, "Abilities.Fire.Lightning.Instructions", "Hold sneak until charged, then release to fire. The bolt travels along its path, can chain through eligible targets or conductive materials, and can ground into a lightning rod. Hold sneak to receive and redirect an incoming bolt, then release to fire it back.",
+					"Hold sneak until charged, then release to fire. Lightning can chain through targets and conductors. A rod next to your target can draw the strike. Hold sneak to receive an incoming bolt, then release to redirect it.");
 			config.addDefault("Abilities.Fire.Lightning.DeathMessage", "{victim} was electrocuted by {attacker}'s {ability}");
 			config.addDefault("Abilities.Fire.WallOfFire.Description", "WallOfFire is an advanced firebending technique that can be used aggressively or defensively. It's incredibly useful when trying to block off opponents from chasing you or to back them into corners.");
 			config.addDefault("Abilities.Fire.WallOfFire.Instructions", "Punch to place a vertical wall of flame. Hold sneak and punch to lay it horizontally. Enemies crossing the wall are stopped and burned.");
@@ -694,15 +758,20 @@ public class ConfigManager {
 			config.addDefault("Abilities.Chi.WarriorStance.Description", "WarriorStance is an advanced chiblocker technique that gives the chiblocker increased damage but makes them a tad more vulnerable. This ability is useful when finishing off weak targets.");
 			config.addDefault("Abilities.Chi.WarriorStance.Instructions", "Left click to activate the warrior stance mode. Additionally, left click to disable it.");
 			config.addDefault("Abilities.Chi.Paralyze.Description", "Paralyzes the target, making them unable to do anything for a short period of time as they will be paralyzed where they're stood. ");
-			config.addDefault("Abilities.Chi.Paralyze.Instructions", "Punch a player to paralyze them.");
-			config.addDefault("Abilities.Chi.RapidPunch.Description", "This ability allows the chiblocker to punch rapidly in a short period. To use, simply punch. This has a short cooldown.");
-			config.addDefault("Abilities.Chi.RapidPunch.Instructions", "Punch a player to deal massive damage.");
+			refreshStockHelp(config, "Abilities.Chi.Paralyze.Instructions", "Punch a player to paralyze them.",
+					"Land a melee hit on a nearby opponent to hold them in place.");
+			refreshStockHelp(config, "Abilities.Chi.RapidPunch.Description", "This ability allows the chiblocker to punch rapidly in a short period. To use, simply punch. This has a short cooldown.",
+					"One punch starts a burst of strikes against the same target.");
+			refreshStockHelp(config, "Abilities.Chi.RapidPunch.Instructions", "Punch a player to deal massive damage.",
+					"Punch a nearby target once. Stay close and keep a clear line of sight for the remaining hits. The hit counter shows how many landed.");
 			config.addDefault("Abilities.Chi.RapidPunch.DeathMessage", "{victim} took all the hits from {attacker}'s {ability}");
 			config.addDefault("Abilities.Chi.QuickStrike.Description", "QuickStrike enables a chiblocker to quickly strike an enemy, potentially blocking their chi.");
-			config.addDefault("Abilities.Chi.QuickStrike.Instructions", "Left click on a player to quick strike them.");
+			refreshStockHelp(config, "Abilities.Chi.QuickStrike.Instructions", "Left click on a player to quick strike them.",
+					"Left-click a nearby opponent or aim at one and punch to strike.");
 			config.addDefault("Abilities.Chi.QuickStrike.DeathMessage", "{victim} was struck down by {attacker}'s {ability}");
 			config.addDefault("Abilities.Chi.SwiftKick.Description", "SwiftKick allows a chiblocker to swiftly kick an enemy, potentially blocking their chi.");
-			config.addDefault("Abilities.Chi.SwiftKick.Instructions", "Jump and left click on a player to swift kick them.");
+			refreshStockHelp(config, "Abilities.Chi.SwiftKick.Instructions", "Jump and left click on a player to swift kick them.",
+					"Jump and left-click a nearby opponent while airborne. You can also aim at them and punch.");
 			config.addDefault("Abilities.Chi.SwiftKick.DeathMessage", "{victim} was kicked to the floor by {attacker}'s {ability}");
 			config.addDefault("Abilities.Chi.Combo.Immobilize.Description", "Immobilizes the opponent for several seconds.");
 			refreshStockHelp(config, "Abilities.Chi.Combo.Immobilize.Instructions", "QuickStrike > SwiftKick > QuickStrike > QuickStrike", "");
@@ -865,6 +934,16 @@ public class ConfigManager {
 			plantBlocks.add(Material.SMALL_DRIPLEAF.name());
 			plantBlocks.add(Material.SPORE_BLOSSOM.name());
 
+			// Only upgrade the exact prior stock list. A later owner edit back to that list must stick.
+			String plantKey = "Properties.Water.PlantBlocks";
+			String plantVersion = "ConfigVersion.PlantSources";
+			boolean upgradePlants = config.getInt(plantVersion, 0) < 1;
+			boolean previousPlants = upgradePlants && config.getStringList(plantKey).equals(plantBlocks);
+			plantBlocks.add(Material.GRASS_BLOCK.name());
+			plantBlocks.add("#logs");
+			if (previousPlants) config.set(plantKey, plantBlocks);
+			if (upgradePlants) config.set(plantVersion, 1);
+
 			final List<String> snowBlocks = new ArrayList<>();
 			snowBlocks.add("#snow");
 
@@ -932,7 +1011,7 @@ public class ConfigManager {
 			config.addDefault("Properties.Water.FreezePlayerFeet", true);
 			config.addDefault("Properties.Water.CanBendWithWeapons", true);
 			config.addDefault("Properties.Water.IceBlocks", iceBlocks);
-			config.addDefault("Properties.Water.PlantBlocks", plantBlocks);
+			config.addDefault(plantKey, plantBlocks);
 			config.addDefault("Properties.Water.SnowBlocks", snowBlocks);
 			// config.addDefault("Properties.Water.TransformableBlocks", waterTransformableBlocks);
 			config.addDefault("Properties.Water.NightFactor", 1.25);

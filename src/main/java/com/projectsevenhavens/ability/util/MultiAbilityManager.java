@@ -151,6 +151,12 @@ public class MultiAbilityManager {
 				&& player.getInventory().getHeldItemSlot() == held && saved.equals(next.profile().savedBinds())
 				&& getMultiAbility(next.name()) == registered && next.modes().equals(modeNames(registered));
 	}
+	
+	/** Opaque identity for the active overlay. Editing a saved bind does not change this token. */
+	public static Object getSessionToken(Player player) {
+		Session session = sessions.get(player.getUniqueId());
+		return session != null && session.owns(player) ? session : null;
+	}
 
 	/**
 	 * Returns the MultiAbility the player has bound. Returns null if no

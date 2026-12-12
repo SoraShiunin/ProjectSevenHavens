@@ -27,12 +27,12 @@ final class AbilityModeHelp {
             new Mode("Exit", "Punch to leave the form. Spent clusters still need to recover."));
 
     private static final List<Mode> SELF_SCALE = List.of(
-            new Mode("Huge", "Stay on this slot to grow. At full size, unarmed hits deal triple damage."),
+            new Mode("Huge", "Stay on this slot to grow to seven times your size. At full size, unarmed hits deal triple damage."),
             new Mode("Jump", "At full size, punch from the ground to leap and strike on landing."),
-            new Mode("Break", "At full size, punch to wind up a forward smash."),
-            new Mode("Synergize", "At full size, punch to toggle extra maximum health. Uses stamina."),
-            new Mode("EnergyRelease", "While enlarged, hold Sneak to charge and sustain a beam. Firing restores your size."),
-            new Mode("Tiny", "Stay on this slot to shrink. At minimum size you move twice as fast and deal no damage."),
+            new Mode("Break", "At full size, punch to wind up a forward smash that knocks targets back."),
+            new Mode("Synergize", "At full size, punch to toggle doubled maximum health. Uses stamina."),
+            new Mode("EnergyRelease", "While enlarged, hold Sneak to charge and sustain a beam. Firing restores your size and starts recovery for the whole form."),
+            new Mode("Tiny", "Stay on this slot to shrink to one seventh of your size. At minimum size you move twice as fast and deal no damage."),
             new Mode("Exit", "Punch to restore your size. Move into open space if needed."));
 
     static List<String> lines(CommandSender viewer, CoreAbility ability) {

@@ -154,7 +154,7 @@ public abstract class TetherAbility extends SpiritAbility {
         double radius = isAreaTether() ? SpiritModule.getConfig().getDouble(path + "SelectionRange", 12) : range;
         double reach = Math.max(1, Math.min(range, Double.isFinite(radius) ? radius : 12));
         var origin = player.getLocation();
-        var eye = player.getEyeLocation();
+        var eye = GeneralMethods.getBendingEye(player);
         var from = eye.toVector();
         var direction = eye.getDirection();
         var box = isAreaTether() ? BoundingBox.of(origin.toVector(), reach, reach, reach)
@@ -541,11 +541,8 @@ public abstract class TetherAbility extends SpiritAbility {
             var type = source.getType();
             if (type.getCategory() != PotionEffectTypeCategory.BENEFICIAL || type.isInstant()
                     || !SharedBenefits.TYPES.contains(type)) continue;
-            // Do not feed effects supplied by another tether back into a loop of recipients.
-            boolean borrowed = INCOMING.getOrDefault(player, Set.of()).stream()
-                    .flatMap(tether -> tether.links.stream()).anyMatch(other -> other.target == player
-                    && SpiritBuffs.suppliedBy(player, other, source));
-            if (borrowed || (!source.isInfinite() && source.getDuration() <= 0)) continue;
+            // A borrowed effect can outlive its incoming link. Never copy it back around a loop.
+            if (SpiritBuffs.suppliedByTether(player, source) || (!source.isInfinite() && source.getDuration() <= 0)) continue;
             effects.merge(type, Math.clamp(source.getAmplifier(), 0, 255), Math::max);
         }
         for (var type : Set.copyOf(link.granted)) if (!effects.containsKey(type)) link.release(type);

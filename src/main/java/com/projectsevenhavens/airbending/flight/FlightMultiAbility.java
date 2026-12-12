@@ -263,7 +263,7 @@ public class FlightMultiAbility extends FlightAbility implements MultiAbility {
 			if (!canContinue()) { remove(); return; }
 			player.setFlying(false);
 			player.setAllowFlight(false);
-			Vector motion = player.getEyeLocation().getDirection();
+			Vector motion = GeneralMethods.getBendingEye(player).getDirection();
 			if (mode == FlightMode.GLIDE) motion.setY(Math.min(-.04, motion.getY())).normalize();
 			motion.multiply(Math.max(0, Math.min(4, mode == FlightMode.GLIDE ? glideSpeed : baseSpeed + speedLevel * speedStep)));
 			if (!hasSteeringRoute(motion)) motion.zero();
@@ -384,7 +384,7 @@ public class FlightMultiAbility extends FlightAbility implements MultiAbility {
 	/** A use gesture can miss the native interaction box while still aiming at a nearby player. */
 	public void requestAimedCarry() {
 		if (!canContinue() || rider != null || !player.getPassengers().isEmpty()) return;
-		Location eye = player.getEyeLocation();
+		Location eye = GeneralMethods.getBendingEye(player);
 		Vector direction = eye.getDirection();
 		Player nearest = null;
 		double distance = 9;
@@ -423,7 +423,7 @@ public class FlightMultiAbility extends FlightAbility implements MultiAbility {
 			return;
 		}
 		if (offered.size() >= 128 || !readyPassenger(candidate)) return;
-		Location eye = player.getEyeLocation();
+		Location eye = GeneralMethods.getBendingEye(player);
 		Vector to = candidate.getBoundingBox().getCenter().subtract(eye.toVector());
 		Vector aim = eye.getDirection();
 		double along = Math.clamp(to.dot(aim), 0, 3);
@@ -439,12 +439,13 @@ public class FlightMultiAbility extends FlightAbility implements MultiAbility {
 		requestTime.put(player.getUniqueId(), System.currentTimeMillis()); // Legacy API timestamp only.
 		player.sendMessage(ChatColor.GREEN + ConfigManager.languageConfig.get().getString("Abilities.Air.Flight.PassengerRequest")
 				.replace("{target}", ChatColor.WHITE + rider.getName()));
-		showOffer();
+		rider.sendMessage(ChatColor.AQUA + invitation());
 	}
 
-	private void showOffer() {
-		ChatUtil.sendActionBar(ConfigManager.languageConfig.get().getString("Abilities.Air.Flight.PlayerRequest")
-				.replace("{target}", ChatColor.WHITE + player.getName() + ChatColor.GREEN), rider);
+	private String invitation() {
+		return ConfigManager.languageConfig.get().getString("Abilities.Air.Flight.PlayerRequest",
+				"{target} offered you a flight. Right-click them within 10 seconds to ride. Sneak to leave.")
+				.replace("{target}", player.getName());
 	}
 
 	private void tickPassenger() {
@@ -458,7 +459,6 @@ public class FlightMultiAbility extends FlightAbility implements MultiAbility {
 			return;
 		}
 		if (acceptAt < 0 || getCurrentTick() < acceptAt) {
-			if (getRunningTicks() % 5 == 0) showOffer();
 			return;
 		}
 		if (acceptance != null && acceptance.isCancelled()) {

@@ -73,7 +73,7 @@ public class WallOfFire extends FireAbility {
 			return;
 		}
 
-		this.origin = player.getEyeLocation();
+		this.origin = GeneralMethods.getBendingEye(player);
 		if (!allowedWallPoint(this.origin)) return;
 		Vector facing = origin.getDirection();
 		for (double distance = 0; distance < Math.clamp(range, .1, 32); distance += .2) {
@@ -189,7 +189,7 @@ public class WallOfFire extends FireAbility {
 	private void initializeBlocks() {
 		this.recalculateAttributes();
 
-		final Location facing = this.player.getEyeLocation();
+		final Location facing = GeneralMethods.getBendingEye(this.player);
 		facing.setPitch(0);
 		final Vector forward = facing.getDirection();
 		final Vector ortholr = new Vector(-forward.getZ(), 0, forward.getX());

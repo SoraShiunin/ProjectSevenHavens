@@ -10,19 +10,22 @@ import java.util.UUID;
 import java.util.function.BooleanSupplier;
 
 import org.bukkit.Bukkit;
+import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Particle;
 import org.bukkit.block.Block;
 import org.bukkit.block.data.Levelled;
 import org.bukkit.entity.Player;
 
+import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.Element;
+import com.projectsevenhavens.util.BlockSource;
 import com.projectsevenhavens.ability.WaterAbility;
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.region.RegionProtection;
+import com.projectsevenhavens.util.ChatUtil;
 import com.projectsevenhavens.util.TempBlock;
 import com.projectsevenhavens.waterbending.plant.PlantRegrowth;
-import com.projectsevenhavens.waterbending.ice.PhaseChange;
 
 /** Plans one physical draw and commits every required finite cell together. */
 public final class WaterSourceVolume {
@@ -34,7 +37,8 @@ public final class WaterSourceVolume {
     private record Portable(Player owner, UUID world, Recovered portion) {}
     private static final Map<WaterAbility, Portable> CLAIMS = new java.util.WeakHashMap<>();
     private static final Set<UUID> TRANSFERRING = new HashSet<>();
-    private static final Map<Player, Long> SHORT_DRAWS = new java.util.WeakHashMap<>();
+    private record Shortfall(String ability, int available, int required, long tick) {}
+    private static final Map<Player, Shortfall> SHORT_DRAWS = new java.util.WeakHashMap<>();
 
     /** Translate a catalog budget once. Actual draw and canDraw arguments are already physical cells. */
     public static int finiteUnits(int base) {
@@ -51,6 +55,11 @@ public final class WaterSourceVolume {
 	public record Selection(Block source, org.bukkit.block.data.BlockData data, TempBlock layer) {
 		public static Selection capture(Block source) {
 			return new Selection(source, source.getBlockData(), TempBlock.get(source));
+		}
+
+		/** Only the original, still-exposed ice cell may be crossed while lifting a paid draw. */
+		public boolean matchesIce(Block block) {
+			return reusableIce(data.getMaterial()) && matches(block);
 		}
 
 		public boolean matches(Block block) {
@@ -72,8 +81,26 @@ public final class WaterSourceVolume {
     }
 
     public static boolean canDraw(WaterAbility ability, Block source, int units, boolean preserveMatching) {
+        return checkDraw(ability, source, units, preserveMatching, false);
+    }
+
+    /** Give feedback only for the player's selection, never for a background validity check. */
+    public static boolean canSelect(WaterAbility ability, Block source, int units) {
+        return checkDraw(ability, source, units, true, true);
+    }
+
+    private static boolean checkDraw(WaterAbility ability, Block source, int units, boolean preserveMatching, boolean notify) {
         if (units < 1 || units > 128 || !usable(ability, source)) return false;
-        return !isFinite(ability, source, preserveMatching) || plan(ability, source, units).size() == units;
+        if (!isFinite(ability, source, preserveMatching)) return true;
+        int available = plan(ability, source, units).size();
+        if (notify && available < units) shortDraw(ability, source, available, units);
+        return available == units;
+    }
+
+    /** Material defines a reusable ice supply. Permission is checked separately by isSource. */
+    public static boolean reusableIce(Material type) {
+        return type == Material.ICE || type == Material.PACKED_ICE || type == Material.BLUE_ICE
+                || type == Material.FROSTED_ICE;
     }
 
     public static boolean isFinite(WaterAbility ability, Block source) {
@@ -83,7 +110,7 @@ public final class WaterSourceVolume {
     public static boolean isFinite(WaterAbility ability, Block source, boolean preserveMatching) {
         if (source == null || TempBlock.isTempBlock(source)) return false;
         Material type = source.getType();
-        if (type == Material.BUBBLE_COLUMN || type == Material.WATER
+        if (reusableIce(type) || type == Material.BUBBLE_COLUMN || type == Material.WATER
                 && source.getBlockData() instanceof Levelled water && water.getLevel() == 0) return false;
         return !preserveMatching || !(ability.getElement() == Element.ICE && ice(source)
                 || ability.getElement() == Element.PLANT && plant(source));
@@ -96,24 +123,48 @@ public final class WaterSourceVolume {
     public static boolean draw(WaterAbility ability, Block source, int units, boolean preserveMatching,
             BooleanSupplier commit) {
         if (!Bukkit.isPrimaryThread() || units < 1 || units > 128 || !usable(ability, source)) return false;
-        TempBlock layer = TempBlock.get(source);
-        if (layer != null && PhaseChange.getFrozenBlocksMap().containsKey(layer)
-                && !(preserveMatching && ability.getElement() == Element.ICE)) {
+        if (reusableIce(source.getType())) {
+            // A draw never thaws a PhaseChange or Torrent lease. Its owner still controls expiry.
             Selection selected = Selection.capture(source);
-            return allowed(ability, ability.getPlayer()) && selected.matches(source)
-                    && commit.getAsBoolean() && !ability.isRemoved() && usable(ability, source)
-                    && selected.matches(source) && PhaseChange.thaw(layer) && !ability.isRemoved();
+            return allowed(ability, ability.getPlayer()) && !ability.isRemoved() && selected.matches(source)
+                    && commit.getAsBoolean() && !ability.isRemoved() && selected.matches(source)
+                    && usable(ability, source);
         }
         if (!isFinite(ability, source, preserveMatching)) return commit.getAsBoolean();
         List<Block> cells = plan(ability, source, units);
         if (cells.size() != units) {
-            shortDraw(ability, source);
+            shortDraw(ability, source, cells.size(), units);
             return false;
         }
         return PlantRegrowth.drainAll(ability, cells, false, commit);
     }
 
+    /** Notify once on a failed player gesture, after all permitted source fallbacks have failed. */
+    public static void missingSource(WaterAbility ability, double range) {
+        explainPlantAccess(ability, range);
+        shortDraw(ability, null);
+    }
+
+    /** Explain a failed source gesture without granting a subelement or overriding a successful fallback. */
+    public static void explainPlantAccess(WaterAbility ability, double range) {
+        Player player = ability.getPlayer();
+        BendingPlayer profile = BendingPlayer.getBendingPlayer(player);
+        if (profile == null || profile.canPlantbend() || !allowed(ability, player)
+                || !ability.getName().equals(profile.getBoundAbilityName())
+                && !(ability instanceof com.projectsevenhavens.ability.ComboAbility && ability.isStarted() && !ability.isRemoved())) return;
+        Block hit = BlockSource.aimed(player, range);
+        if (hit != null && plant(hit) && BlockSource.permitted(player, hit)
+                && !TempBlock.isTempBlock(hit) && !TempBlock.hasRecoveryRecord(hit)
+                && !RegionProtection.isRegionProtected(ability, hit.getLocation()) && !WaterAbility.isSource(player, hit)) {
+            ChatUtil.sendActionBar(Element.WATER.getColor() + ability.getName() + " · Plantbending required for this source", player);
+        }
+    }
+
     public static void shortDraw(WaterAbility ability, Block source) {
+        shortDraw(ability, source, 0, 0);
+    }
+
+    private static void shortDraw(WaterAbility ability, Block source, int available, int required) {
         Player player = ability.getPlayer();
         if (player == null || !allowed(ability, player)) return;
         var rim = source == null ? player.getEyeLocation().add(player.getEyeLocation().getDirection().multiply(.8))
@@ -123,9 +174,14 @@ public final class WaterSourceVolume {
                 || !player.getWorld().isChunkLoaded(rim.getBlockX() >> 4, rim.getBlockZ() >> 4)
                 || RegionProtection.isRegionProtected(ability, rim)) return;
         long now = CoreAbility.getCurrentTick();
-        Long last = SHORT_DRAWS.get(player);
-        if (last != null && now >= last && now - last < 10) return;
-        SHORT_DRAWS.put(player, now);
+        Shortfall last = SHORT_DRAWS.get(player);
+        if (last != null && now >= last.tick() && now - last.tick() < 10 && last.available() == available
+                && last.required() == required && last.ability().equals(ability.getName())) return;
+        SHORT_DRAWS.put(player, new Shortfall(ability.getName(), available, required, now));
+        if (required > 0 && source != null && plant(source)) {
+            ChatUtil.sendActionBar(Element.WATER.getColor() + ability.getName() + " · " + available + "/" + required
+                    + " nearby plant blocks · Try a denser patch or water", player);
+        }
         for (int i = 0; i < 6; i++) {
             double a = i * Math.PI / 3;
             var at = rim.clone().add(.34 * Math.cos(a), 0, .34 * Math.sin(a));
@@ -176,7 +232,7 @@ public final class WaterSourceVolume {
     }
 
     private static boolean plant(Block block) {
-        return WaterAbility.isPlant(block.getType());
+        return WaterAbility.isPlantSource(block.getType());
     }
 
     private static boolean ice(Block block) {
@@ -249,13 +305,40 @@ public final class WaterSourceVolume {
 
     /** Redirected IceSpike still owes the surviving draw to its original owner. */
     public static boolean recover(WaterAbility ability, Player player, BooleanSupplier surviving) {
+        return recover(ability, player, surviving, true);
+    }
+
+    /**
+     * Surge finishes before its terrain is released. Only an actual water draw can fill a bottle
+     * from the exposed endpoint. It can never create a stored portion from terrain.
+     */
+    public static boolean recallSurge(WaterAbility ability, Selection source, boolean portable, Location point) {
+        if (!Bukkit.isPrimaryThread() || source == null || !ability.isStarted() || ability.isRemoved()
+                || !BlockSource.loaded(point) || point.getWorld() != ability.getPlayer().getWorld()
+                || point.getWorld() != source.source().getWorld()) return false;
+        Location end = point.clone();
+        Selection water = null;
+        if (!portable) {
+            if (source.data().getMaterial() != Material.WATER || source.layer() != null) return false;
+            water = Selection.capture(end.getBlock());
+            if (water.data().getMaterial() != Material.WATER
+                    || water.layer() != null && water.layer().getAbility().orElse(null) != ability) return false;
+        }
+        Selection endpoint = water;
+        return recover(ability, ability.getPlayer(), () -> !ability.isRemoved()
+                && !RegionProtection.isRegionProtected(ability, end) && !ability.isRemoved()
+                && end.getWorld() == ability.getPlayer().getWorld() && BlockSource.loaded(end)
+                && (portable || endpoint.matches(end.getBlock())), portable);
+    }
+
+    private static boolean recover(WaterAbility ability, Player player, BooleanSupplier surviving, boolean allowStored) {
         if (!Bukkit.isPrimaryThread() || player == null || !TRANSFERRING.add(player.getUniqueId())) return false;
         var world = player.getWorld();
         try {
             if (!allowed(ability, player)) return false;
             BooleanSupplier surrender = () -> player.getWorld() == world && allowed(ability, player)
                     && surviving.getAsBoolean() && player.getWorld() == world && player.isOnline() && !player.isDead();
-            if (WaterReturn.hasContainer(player)) return WaterReturn.refill(player, surrender);
+            if (!allowStored || WaterReturn.hasContainer(player)) return WaterReturn.refill(player, surrender);
             if (!hold(player, surrender)) return false;
             player.sendMessage("Water recovered for your next water ability (10 seconds).");
             return true;

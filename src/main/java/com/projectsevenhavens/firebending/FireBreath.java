@@ -1,8 +1,10 @@
 package com.projectsevenhavens.firebending;
 
+import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.FireAbility;
 import com.projectsevenhavens.airbending.AirShield;
+import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.firebending.util.FireDamageTimer;
 import com.projectsevenhavens.region.RegionProtection;
 import com.projectsevenhavens.util.DamageHandler;
@@ -31,23 +33,24 @@ import java.util.UUID;
 /** Wilds' selected swept breath, not the experimental flame cone or the earlier broad breath. */
 public final class FireBreath extends FireAbility {
     private static final String CONFIG = "Abilities.Fire.FireBreath.";
+    public static final String MOB_DAMAGE = "FireBreathMob" + Attribute.DAMAGE;
     private static final double STEP = 0.4;
     private static final long HIT_INTERVAL = 10;
     private static final int FIRE_TICKS = 20;
     private final Map<UUID, Long> hits = new HashMap<>();
 
-    private final double range;
-    private final double damage;
-    private final double mobDamage;
+    @Attribute(Attribute.RANGE) private double range;
+    @Attribute(Attribute.DAMAGE) private double damage;
+    @Attribute(MOB_DAMAGE) private double mobDamage;
     private final long durationTicks;
     private final long meltInterval;
-    private final long cooldown;
+    @Attribute(Attribute.COOLDOWN) private long cooldown;
     private final World castWorld;
     private Location location;
 
     public FireBreath(final Player player) {
         super(player);
-        this.range = Math.clamp(getConfig().getDouble(CONFIG + "Range", 9.0), 0.0, 20.0);
+        this.range = getConfig().getDouble(CONFIG + "Range", 9.0);
         this.damage = Math.max(0, getConfig().getDouble(CONFIG + "Damage", 1.0));
         this.mobDamage = Math.max(0, getConfig().getDouble(CONFIG + "MobDamage", 2.0));
         this.durationTicks = Math.clamp(getConfig().getLong(CONFIG + "DurationTicks", 40), 1, 1200);
@@ -81,7 +84,7 @@ public final class FireBreath extends FireAbility {
             return;
         }
 
-        final Location origin = this.player.getEyeLocation();
+        final Location origin = GeneralMethods.getBendingEye(this.player);
         this.location = origin;
         if (!this.loaded(origin) || RegionProtection.isRegionProtected(this, origin)) {
             this.remove();
@@ -97,7 +100,8 @@ public final class FireBreath extends FireAbility {
         final boolean canMelt = age % this.meltInterval == 0;
         this.hits.values().removeIf(previous -> tick - previous >= HIT_INTERVAL);
         Location previous = origin;
-        for (double distance = STEP; distance < this.range; distance += STEP) {
+        final double reachLimit = Math.clamp(range, 0, 20);
+        for (double distance = STEP; distance < reachLimit; distance += STEP) {
             final Location point = origin.clone().add(direction.clone().multiply(distance));
             if (!this.loadedAlong(previous, point) || RegionProtection.isRegionProtected(this, point)
                     || AirShield.blocksAttack(this, previous, point) || FireShield.isWithinShield(point, this.player)) {

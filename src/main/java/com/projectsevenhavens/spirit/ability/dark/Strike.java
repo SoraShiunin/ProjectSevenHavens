@@ -16,6 +16,7 @@ import com.projectsevenhavens.util.DamageHandler;
 
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.DarkAbility;
+import com.projectsevenhavens.spirit.ability.light.Shelter;
 
 public class Strike extends DarkAbility {
 
@@ -54,7 +55,7 @@ public class Strike extends DarkAbility {
         this.speed = SpiritModule.getConfig().getDouble("Abilities.Spirits.DarkSpirit.Strike.Speed", .9);
         this.range = SpiritModule.getConfig().getDouble("Abilities.Spirits.DarkSpirit.Strike.Range");
         this.radius = SpiritModule.getConfig().getDouble("Abilities.Spirits.DarkSpirit.Strike.Radius");
-        this.location = player.getEyeLocation();
+        this.location = GeneralMethods.getBendingEye(player);
     }
 
     private final java.util.List<org.bukkit.entity.BlockDisplay> tendril = new java.util.ArrayList<>();
@@ -123,8 +124,10 @@ public class Strike extends DarkAbility {
         if (!Double.isFinite(speed) || speed <= 0) { remove(); return; }
         Vector motion = delta.normalize().multiply(Math.min(1.5, speed));
         motion.setY(Math.clamp(motion.getY(), -.5, .5));
+        Location next = center.clone().add(motion);
         if (!com.projectsevenhavens.spirit.ability.spirit.Dash.clearRoute(this, player, motion)
-                || com.projectsevenhavens.airbending.AirShield.blocksAttack(this, center, center.clone().add(motion))) {
+                || com.projectsevenhavens.airbending.AirShield.blocksAttack(this, center, next)
+                || Shelter.blocksAttack(this, next)) {
             remove();
             return;
         }
@@ -132,8 +135,10 @@ public class Strike extends DarkAbility {
             if (affected != player || closing || !binding.valid(this) || !player.isOnline() || player.isDead()
                     || bPlayer.getCurrentSlot() + 1 != binding.slot() || !DarkInputs.opponent(this, target)) return false;
             Location from = player.getLocation().add(0, .9, 0);
+            Location destination = from.clone().add(actual);
             return com.projectsevenhavens.spirit.ability.spirit.Dash.clearRoute(this, player, actual)
-                    && !com.projectsevenhavens.airbending.AirShield.blocksAttack(this, from, from.clone().add(actual)) && !closing;
+                    && !com.projectsevenhavens.airbending.AirShield.blocksAttack(this, from, destination)
+                    && !Shelter.blocksAttack(this, destination) && !closing;
         })) { remove(); return; }
         if (!isRemoved()) drawTendril(location);
     }

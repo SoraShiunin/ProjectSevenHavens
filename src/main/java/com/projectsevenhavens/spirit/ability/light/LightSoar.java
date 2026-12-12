@@ -41,7 +41,7 @@ public class LightSoar extends LightAbility {
             return;
         }
         setFields();
-        if (!com.projectsevenhavens.spirit.ability.spirit.Dash.clearRoute(this, player, player.getLocation().getDirection().multiply(Math.clamp(speed, 0, 3)))) return;
+        if (!com.projectsevenhavens.spirit.ability.spirit.Dash.clearRoute(this, player, GeneralMethods.getBendingPosition(player).getDirection().multiply(Math.clamp(speed, 0, 3)))) return;
         Methods.startAgility(this);
     }
 
@@ -72,7 +72,7 @@ public class LightSoar extends LightAbility {
             if (getRunningTicks() * 50L > duration) {
                 remove();
             } else {
-                var velocity = player.getEyeLocation().getDirection().multiply(Math.clamp(speed, 0, 3));
+                var velocity = GeneralMethods.getBendingEye(player).getDirection().multiply(Math.clamp(speed, 0, 3));
                 if (!com.projectsevenhavens.spirit.ability.spirit.Dash.clearRoute(this, player, velocity)) {
                     remove();
                     return;

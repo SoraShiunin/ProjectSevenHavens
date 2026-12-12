@@ -231,7 +231,8 @@ public class IceBullet extends IceAbility implements ComboAbility {
 				if (!loaded(next) || !next.getWorld().getWorldBorder().isInside(next)
 						|| RegionProtection.isRegionProtected(IceBullet.this, next)
 						|| AirShield.blocksAttack(IceBullet.this, at, next)
-						|| !WaterSpout.clearTravelPath(at, step, .25) || cancelled || isRemoved()) {
+						|| !WaterSpout.clearProjectilePath(at, step, .25, IceBullet.this::canExitThrough)
+						|| cancelled || isRemoved()) {
 					cancel();
 					return;
 				}
@@ -281,11 +282,19 @@ public class IceBullet extends IceAbility implements ComboAbility {
                     || RegionProtection.isRegionProtected(this, location)
                     || AirShield.blocksAttack(this, location)) return false;
             Block block = location.getBlock();
-            TempBlock owned = affectedBlocks.get(block);
-            if (!block.isPassable() && !this.exposedIce(block, owned)) return false;
+            if (!block.isPassable() && !canExitThrough(block)) return false;
         }
         return true;
     }
+
+	// When the caster moves off center the pellet can still overlap the shell beyond the muzzle.
+	// A covered, replaced or retired layer must behave like ordinary terrain.
+	private boolean canExitThrough(Block block) {
+		TempBlock owned = affectedBlocks.get(block);
+		return owned != null && !RegionProtection.isRegionProtected(this, block.getLocation())
+				&& !fieldEnded && !isRemoved() && affectedBlocks.get(block) == owned
+				&& owned.getAbility().orElse(null) == this && exposedIce(block, owned);
+	}
     private boolean loaded(final Location at) {
         World world = at.getWorld();
         return world != null && world == this.castWorld && world == this.player.getWorld()
@@ -294,7 +303,7 @@ public class IceBullet extends IceAbility implements ComboAbility {
     }
 
     private boolean exposedIce(final Block cell, final TempBlock owned) {
-        return owned != null && !owned.isReverted() && this.loaded(cell.getLocation())
+        return owned != null && owned.isExposed() && this.loaded(cell.getLocation())
                 && TempBlock.get(cell) == owned && cell.getType() == Material.ICE
                 && cell.getBlockData().equals(owned.getBlockData());
     }
@@ -443,7 +452,7 @@ public class IceBullet extends IceAbility implements ComboAbility {
 			return;
 		}
 		Location at = waterGrabber.getCurrentLoc();
-		Location eye = player.getEyeLocation();
+		Location eye = GeneralMethods.getBendingEye(player);
 		Location target = eye.clone().add(eye.getDirection().multiply(.8));
 		if (at.getWorld() != castWorld || !loaded(at)) {
 			remove();
@@ -544,7 +553,7 @@ public class IceBullet extends IceAbility implements ComboAbility {
                 this.origin = player.getEyeLocation();
                 if (!loaded(origin) || RegionProtection.isRegionProtected(this, origin)
                         || !WaterSourceVolume.selectPortable(this)) {
-                    WaterSourceVolume.shortDraw(this, null);
+                    WaterSourceVolume.missingSource(this, selectRange);
                     remove();
                     return;
                 }
@@ -552,9 +561,8 @@ public class IceBullet extends IceAbility implements ComboAbility {
             } else {
                 if (!loaded(waterBlock.getLocation())) { remove(); return; }
                 selectedSource = WaterSourceVolume.Selection.capture(waterBlock);
-                if (!WaterSourceVolume.canDraw(this, waterBlock, SOURCE_UNITS)
+                if (!WaterSourceVolume.canSelect(this, waterBlock, SOURCE_UNITS)
                         || !selectedSource.matches(waterBlock) || !ownsField()) {
-                    WaterSourceVolume.shortDraw(this, waterBlock);
                     remove();
                     return;
                 }
@@ -628,7 +636,7 @@ public class IceBullet extends IceAbility implements ComboAbility {
 		try {
 			long now = getCurrentTick();
 			if (!canFire(use, now) || !held() || !intactCavern()) return;
-			Location eye = player.getEyeLocation();
+			Location eye = GeneralMethods.getBendingEye(player);
 			Vector aim = eye.getDirection();
 			Location muzzle = eye.clone().add(aim.clone().multiply(radius + 1));
 			if (!clearMuzzle(eye, muzzle) || !ownsField() || !canFire(use, now)) return;

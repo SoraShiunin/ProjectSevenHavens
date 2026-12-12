@@ -215,8 +215,14 @@ public class WhoCommand extends BendingCommand {
 					bPlayer.uncacheAfter(30_000);
 				}
 
-				sender.sendMessage(player.getName() + (offline ? ChatColor.RESET + " (Offline)"
-						: " (Online) · Bending " + (bPlayer.isToggled() ? "on" : "off")));
+				String heading = player.getName() + (offline ? ChatColor.RESET + " (Offline)" : " (Online)");
+				Boolean enabled = bPlayer.getSavedBendingEnabled();
+				if (enabled != null) {
+					heading += " · " + (enabled
+							? ConfigManager.languageConfig.get().getString("Commands.Who.BendingOn", "Bending on")
+							: ConfigManager.languageConfig.get().getString("Commands.Who.BendingOff", "Bending off"));
+				}
+				sender.sendMessage(heading);
 				if (bPlayer.hasElement(Element.AIR)) {
 					if (bPlayer.isElementToggled(Element.AIR)) {
 						sender.sendMessage(Element.AIR.getColor() + "- Airbender" + this.getTime(Element.AIR, bPlayer));
@@ -333,7 +339,7 @@ public class WhoCommand extends BendingCommand {
 
 						for (final SubElement subelement : Element.getSubElements(element)) {
 							if (bPlayer.canUseSubElement(subelement)) {
-								sender.sendMessage(subelement.getColor() + "    Can " + (!subelement.getType().equals(ElementType.NO_SUFFIX) ? "" : "use ") + subelement.getName() + subelement.getType().getBend() + this.getTime(element, bPlayer));
+								sender.sendMessage(subelement.getColor() + "    Can " + (!subelement.getType().equals(ElementType.NO_SUFFIX) ? "" : "use ") + subelement.getName() + subelement.getType().getBend() + this.getTime(subelement, bPlayer));
 							}
 						}
 					}

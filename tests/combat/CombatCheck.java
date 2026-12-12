@@ -7,15 +7,19 @@ import com.projectsevenhavens.ability.util.Stamina;
 import com.projectsevenhavens.attribute.AttributeCache;
 import com.projectsevenhavens.avatar.AvatarState;
 import com.projectsevenhavens.board.BendingBoardManager;
+import com.projectsevenhavens.chiblocking.Paralyze;
 import com.projectsevenhavens.chiblocking.RapidPunch;
+import com.projectsevenhavens.chiblocking.combo.Immobilize;
 import com.projectsevenhavens.configuration.ConfigManager;
 import com.projectsevenhavens.earthbending.EarthArmor;
 import com.projectsevenhavens.earthbending.EarthGrab;
 import com.projectsevenhavens.earthbending.metal.MetalClips;
 import com.projectsevenhavens.event.AbilityDamageEntityEvent;
+import com.projectsevenhavens.event.AbilityProgressEvent;
 import com.projectsevenhavens.event.AbilityStartEvent;
 import com.projectsevenhavens.event.AbilityVelocityAffectEntityEvent;
 import com.projectsevenhavens.event.EntityBendingDeathEvent;
+import com.projectsevenhavens.event.PlayerCooldownChangeEvent;
 import com.projectsevenhavens.event.PlayerSwingEvent;
 import com.projectsevenhavens.firebending.FireJet;
 import com.projectsevenhavens.util.DamageHandler;
@@ -35,6 +39,7 @@ import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
+import org.bukkit.attribute.Attribute;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockState;
 import org.bukkit.command.Command;
@@ -79,6 +84,17 @@ public final class CombatCheck extends JavaPlugin implements Listener {
     private Cow cow;
     private Cow sparring;
     private int rapidHits, rapidStarts;
+    private enum Burst { STILL, MOBILE, EXIT, VETO }
+    private Burst burst;
+    private record RapidSample(int serverTick, long abilityTick, long elapsedMs, int hits, int nativeHits,
+                               double health, double stamina, double lastDamage, int noDamageTicks, double distance) {}
+    private final List<RapidSample> rapidSamples = new ArrayList<>();
+    private RapidPunch scheduledPunch;
+    private Location rapidOrigin;
+    private long rapidStartNanos;
+    private double rapidStamina;
+    private int rapidNativeHits, rapidNativeVetoes;
+    private int paralyzeRecoveries;
     private boolean blockMelee, observedMelee;
     private Cow probe;
     private int probeEvents;
@@ -174,6 +190,46 @@ public final class CombatCheck extends JavaPlugin implements Listener {
                     RapidPunch cast = CoreAbility.getAbility(two, RapidPunch.class);
                     require(rapidStarts == 1 && cast != null && cast.getTarget() == sparring,
                             "Unclaimed native swing did not start exactly once on its original target");
+                });
+            }
+            if (tick == 176 || tick == 183 || tick == 190) {
+                burst = tick == 176 ? Burst.STILL : tick == 183 ? Burst.MOBILE : Burst.EXIT;
+                if (!check("chi-rapid-melee-admission-" + burst, this::startScheduledPunch)) { finish(); return; }
+            }
+            if (tick == 191) check("chi-rapid-leave-reach", () -> {
+                require(rapidNativeHits == 1 && sparring.teleport(at(-2, 0, 6)),
+                        "Could not move target out of reach immediately after strike one");
+            });
+            if (tick == 182 || tick == 189 || tick == 196)
+                check("chi-rapid-scheduled-hits-" + burst, this::finishScheduledPunch);
+            if (tick == 197 && !check("chi-rapid-native-veto-setup", () -> {
+                burst = Burst.VETO;
+                startScheduledPunch();
+                // Install a real prior damage threshold between admission and the scheduled strike.
+                sparring.damage(3);
+                require(sparring.getHealth() == 37 && sparring.getLastDamage() == 3, "Missing prior damage");
+            })) { finish(); return; }
+            if (tick == 199) check("chi-rapid-native-veto", this::checkVetoedPunch);
+            if (tick == 210) {
+                check("chi-rapid-normal-hit-after-recovery", () -> {
+                    require(rapidNativeVetoes == 1 && rapidHits == 1 && rapidNativeHits == 0
+                            && sparring.getHealth() == 37, "Vetoed strike retried or dealt delayed damage");
+                    sparring.damage(3);
+                    require(sparring.getHealth() == 34, "Ordinary damage remained blocked after recovery");
+                });
+                if (!check("chi-immobilize-acquire-before-cost", this::immobilizeBudget)
+                        || !check("chi-paralyze-melee", this::admitParalyze)) { finish(); return; }
+            }
+            if (tick == 212) {
+                check("chi-paralyze-recovery-during-hold", () -> {
+                    Paralyze cast = CoreAbility.getAbility(two, Paralyze.class);
+                    require(cast != null && !cast.isRemoved() && cast.getTarget() == sparring
+                            && paralyzeRecoveries == 1 && second.profile.isOnCooldown("Paralyze"),
+                            "Recovery did not start while the target was restrained");
+                    long until = second.profile.getCooldown("Paralyze");
+                    cast.remove();
+                    require(paralyzeRecoveries == 1 && second.profile.getCooldown("Paralyze") == until,
+                            "Release restarted Paralyze recovery");
                 });
                 finish();
             }
@@ -704,12 +760,17 @@ public final class CombatCheck extends JavaPlugin implements Listener {
     }
 
     private void placeSparringTarget() {
+        placeSparringTarget(false);
+    }
+
+    private void placeSparringTarget(boolean mobile) {
         if (sparring != null && sparring.isValid()) sparring.remove();
         sparring = two.getWorld().spawn(at(-2, 0, 2), Cow.class, c -> {
-            c.setAI(false);
+            if (!mobile) c.setAI(false);
             c.setPersistent(false);
         });
         Location stance = at(-2, 0, 0);
+        if (mobile) stance.add(0, 0, .75);
         stance.setDirection(sparring.getBoundingBox().getCenter().subtract(stance.toVector().add(new Vector(0, two.getEyeHeight(), 0))));
         require(sparring.isValid() && two.teleport(stance), "Sparring setup");
     }
@@ -739,6 +800,139 @@ public final class CombatCheck extends JavaPlugin implements Listener {
         double before = Stamina.remaining(two);
         nativeSwing();
         require(rapidStarts == 0 && before == Stamina.remaining(two), "Unclaimed swing fired synchronously");
+    }
+
+    private void startScheduledPunch() {
+        for (RapidPunch cast : List.copyOf(CoreAbility.getAbilities(two, RapidPunch.class))) cast.remove();
+        if (second.profile.isOnCooldown("RapidPunch")) second.profile.removeCooldown("RapidPunch");
+        scheduledPunch = null;
+        rapidSamples.clear();
+        placeSparringTarget(burst == Burst.MOBILE);
+        var maximum = sparring.getAttribute(Attribute.MAX_HEALTH);
+        var resistance = sparring.getAttribute(Attribute.KNOCKBACK_RESISTANCE);
+        require(maximum != null && resistance != null, "Missing sparring attributes");
+        maximum.setBaseValue(40);
+        sparring.setHealth(40);
+        if (burst != Burst.MOBILE) resistance.setBaseValue(1);
+        rapidOrigin = sparring.getLocation();
+        rapidStarts = rapidHits = rapidNativeHits = rapidNativeVetoes = 0;
+        rapidStamina = Stamina.remaining(two);
+        rapidStartNanos = System.nanoTime();
+        // One real Bukkit contact. PSH must consume the vanilla hit and schedule the entire burst.
+        sparring.damage(1, two);
+        scheduledPunch = CoreAbility.getAbility(two, RapidPunch.class);
+        getLogger().info("COMBATCHECK RAPID " + burst + " admission tick=" + tick + " abilityTick=" + CoreAbility.getCurrentTick()
+                + " health=" + sparring.getHealth() + " stamina=" + rapidStamina + "->" + Stamina.remaining(two)
+                + " expected=" + switch (burst) {
+                    case EXIT -> "1x2 then lost reach";
+                    case VETO -> "zero confirmed hits after native veto";
+                    default -> "4x2 over 4 ticks";
+                } + ", 80 stamina once");
+        require(rapidStarts == 1 && scheduledPunch != null && scheduledPunch.getTarget() == sparring
+                && scheduledPunch.getNumPunches() == 0 && rapidHits == 0 && sparring.getHealth() == 40
+                && Math.abs(Stamina.remaining(two) - (rapidStamina - 80)) < .001,
+                "Melee did not admit exactly one paid burst without vanilla damage");
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void rapidNativeDamage(EntityDamageEvent event) {
+        if (scheduledPunch != null && event.getEntity() == sparring && DamageHandler.isReceivingDamage(sparring)
+                && event.getFinalDamage() > 0) rapidNativeHits++;
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void rapidProgress(AbilityProgressEvent event) {
+        if (scheduledPunch == null || event.getAbility() != scheduledPunch) return;
+        // CoreAbility fires this after progress, including the final strike that removes the cast.
+        RapidSample sample = new RapidSample(tick, CoreAbility.getCurrentTick(), (System.nanoTime() - rapidStartNanos) / 1_000_000,
+                scheduledPunch.getNumPunches(), rapidNativeHits, sparring.getHealth(), Stamina.remaining(two),
+                sparring.getLastDamage(), sparring.getNoDamageTicks(), sparring.getLocation().distance(two.getLocation()));
+        rapidSamples.add(sample);
+        getLogger().info("COMBATCHECK RAPID " + burst + " " + sample);
+    }
+
+    private void finishScheduledPunch() {
+        long elapsed = CoreAbility.getCurrentTick() - scheduledPunch.getStartTick();
+        int expectedHits = burst == Burst.EXIT ? 1 : 4;
+        getLogger().info("COMBATCHECK RAPID " + burst + " elapsedTicks=" + elapsed + " starts=" + rapidStarts
+                + " attempts=" + rapidHits + " native=" + rapidNativeHits + " health=" + sparring.getHealth()
+                + " stamina=" + Stamina.remaining(two) + " frames=" + rapidSamples.size());
+        require(elapsed == 6 && rapidStarts == 1 && rapidHits == expectedHits && rapidNativeHits == expectedHits
+                && (burst == Burst.EXIT ? !rapidSamples.isEmpty() : rapidSamples.size() == 4),
+                "Expected " + expectedHits + " scheduled native hits during six ticks");
+        for (int i = 0; i < rapidSamples.size(); i++) {
+            RapidSample sample = rapidSamples.get(i);
+            int hits = Math.min(expectedHits, i + 1);
+            require(sample.serverTick() == rapidSamples.getFirst().serverTick() + i
+                    && sample.abilityTick() == scheduledPunch.getStartTick() + i
+                    && sample.hits() == hits && sample.nativeHits() == hits
+                    && Math.abs(sample.health() - (40 - 2 * hits)) < .001
+                    && Math.abs(sample.stamina() - (rapidStamina - 80)) < .001,
+                    "Wrong cadence, damage or stamina on scheduled strike " + (i + 1) + " " + sample);
+        }
+        require(scheduledPunch.isRemoved() && !CoreAbility.hasAbility(two, RapidPunch.class)
+                && !DamageHandler.isReceivingDamage(sparring)
+                && (burst != Burst.STILL || sparring.getLocation().distanceSquared(rapidOrigin) < .001)
+                && Math.abs(sparring.getHealth() - (40 - 2 * expectedHits)) < .001
+                && Math.abs(Stamina.remaining(two) - (rapidStamina - 80)) < .001,
+                "Expected " + (2 * expectedHits) + " total damage, one activation cost and a finished burst");
+    }
+
+    private void checkVetoedPunch() {
+        require(rapidStarts == 1 && rapidHits == 1 && rapidNativeVetoes == 1 && rapidNativeHits == 0
+                && rapidSamples.size() == 1 && rapidSamples.getFirst().abilityTick() == scheduledPunch.getStartTick()
+                && scheduledPunch.getNumPunches() == 0 && scheduledPunch.isRemoved()
+                && !CoreAbility.hasAbility(two, RapidPunch.class) && !DamageHandler.isReceivingDamage(sparring)
+                && Math.abs(Stamina.remaining(two) - (rapidStamina - 80)) < .001,
+                "Veto must end the paid burst without confirming a hit");
+        require(sparring.getHealth() == 37 && sparring.getLastDamage() == 3, "Veto lost prior damage threshold");
+        sparring.damage(3);
+        require(sparring.getHealth() == 37, "Ordinary hit bypassed the preserved damage window");
+    }
+
+    private void immobilizeBudget() {
+        scheduledPunch = null;
+        burst = null;
+        placeSparringTarget();
+        second.grant.setPermission("bending.ability.Immobilize", true);
+        double before = Stamina.remaining(two);
+        List<FootRestraint> holds = new ArrayList<>();
+        try {
+            for (int i = 0; i < 16; i++) {
+                FootRestraint hold = FootRestraint.apply(sparring, () -> {});
+                require(hold != null, "Could not fill restraint slots");
+                holds.add(hold);
+            }
+            Immobilize denied = new Immobilize(two, sparring);
+            require(denied.isStarted() && denied.isRemoved() && before == Stamina.remaining(two)
+                    && !second.profile.isOnCooldown("Immobilize"), "Refused hold charged stamina or recovery");
+        } finally {
+            for (FootRestraint hold : holds) hold.close();
+        }
+        Immobilize accepted = new Immobilize(two, sparring);
+        require(accepted.isStarted() && !accepted.isRemoved() && !second.profile.isOnCooldown("Immobilize")
+                && Math.abs(Stamina.remaining(two) - (before - 60)) < .001, "Successful hold did not pay exactly once");
+        accepted.remove();
+        require(second.profile.isOnCooldown("Immobilize"), "Missing Immobilize release recovery");
+    }
+
+    private void admitParalyze() {
+        placeSparringTarget();
+        second.grant.setPermission("bending.ability.Paralyze", true);
+        second.select("Paralyze");
+        double before = Stamina.remaining(two);
+        double health = sparring.getHealth();
+        sparring.damage(1, two);
+        require(CoreAbility.hasAbility(two, Paralyze.class) && sparring.getHealth() == health - 1
+                && paralyzeRecoveries == 0 && !second.profile.isOnCooldown("Paralyze")
+                && Math.abs(Stamina.remaining(two) - (before - 80)) < .001,
+                "Paralyze must retain ordinary contact and wait for the first scheduled hold before recovery");
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void paralyzeRecovery(PlayerCooldownChangeEvent event) {
+        if (event.getPlayer() == two && event.getAbility().equals("Paralyze")
+                && event.getResult() == PlayerCooldownChangeEvent.Result.ADDED) paralyzeRecoveries++;
     }
 
     private void aimedPunches() {
@@ -849,6 +1043,10 @@ public final class CombatCheck extends JavaPlugin implements Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void damageEvent(EntityDamageEvent event) {
+        if (burst == Burst.VETO && event.getEntity() == sparring && DamageHandler.isReceivingDamage(sparring)) {
+            rapidNativeVetoes++;
+            event.setCancelled(true);
+        }
         if (watchProbe && probe != null && probe.equals(event.getEntity())) {
             event.setCancelled(true);
             if (++probeEvents <= 2) {
@@ -893,6 +1091,10 @@ public final class CombatCheck extends JavaPlugin implements Listener {
         check("cleanup-casts", () -> {
             if (second != null) {
                 com.projectsevenhavens.chiblocking.ChiContact.discardAim(two);
+                for (Paralyze cast : List.copyOf(CoreAbility.getAbilities(two, Paralyze.class))) cast.remove();
+                for (Immobilize cast : List.copyOf(CoreAbility.getAbilities(two, Immobilize.class))) cast.remove();
+                if (second.profile.isOnCooldown("Paralyze")) second.profile.removeCooldown("Paralyze");
+                if (second.profile.isOnCooldown("Immobilize")) second.profile.removeCooldown("Immobilize");
                 for (RapidPunch cast : List.copyOf(CoreAbility.getAbilities(two, RapidPunch.class))) cast.remove();
                 if (second.profile.isOnCooldown("RapidPunch")) second.profile.removeCooldown("RapidPunch");
             }

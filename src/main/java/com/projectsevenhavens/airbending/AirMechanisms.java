@@ -22,14 +22,22 @@ final class AirMechanisms {
 
     /** Give protection plugins a veto, then recheck the original cell and live cast after callbacks. */
     static boolean mayBreak(CoreAbility ability, Block block) {
+        return mayBreak(ability, block, false);
+    }
+
+    static boolean mayHarvest(CoreAbility ability, Block block) {
+        return mayBreak(ability, block, true);
+    }
+
+    private static boolean mayBreak(CoreAbility ability, Block block, boolean harvest) {
         if (!canEdit(ability, block)) return false;
         var before = block.getBlockData();
         var caster = ability.getPlayer().getLocation();
         var event = new org.bukkit.event.block.BlockBreakEvent(block, ability.getPlayer());
-        event.setDropItems(false);
+        event.setDropItems(harvest);
         event.setExpToDrop(0);
         Bukkit.getPluginManager().callEvent(event);
-        return !event.isCancelled() && canEdit(ability, block)
+        return !event.isCancelled() && (!harvest || event.isDropItems()) && canEdit(ability, block)
                 && caster.getWorld() == ability.getPlayer().getWorld()
                 && caster.distanceSquared(ability.getPlayer().getLocation()) < .000001
                 && before.equals(block.getBlockData());

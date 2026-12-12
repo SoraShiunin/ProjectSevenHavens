@@ -18,10 +18,12 @@ import org.bukkit.potion.PotionEffectType;
 import org.bukkit.util.Vector;
 
 import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.ability.util.Collision;
 import com.projectsevenhavens.airbending.AirShield;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.DarkAbility;
+import com.projectsevenhavens.spirit.ability.light.Shelter;
 import com.projectsevenhavens.spirit.utilities.Methods;
 
 /** Wilds' selected Intoxicate handler (Intoxicate2Session): repeated free-aim pulses. */
@@ -69,7 +71,7 @@ public class Intoxicate extends DarkAbility {
         }
         if (location == null) {
             if (getRunningTicks() < nextPulse) return;
-            location = player.getEyeLocation();
+            location = GeneralMethods.getBendingEye(player);
             vector = location.getDirection().normalize();
             traveled = 0;
         }
@@ -85,7 +87,7 @@ public class Intoxicate extends DarkAbility {
             Location sample = location.clone().add(vector.clone().multiply(length));
             if (!world.isChunkLoaded(sample.getBlockX() >> 4, sample.getBlockZ() >> 4)
                     || GeneralMethods.isRegionProtectedFromBuild(this, sample)
-                    || AirShield.blocksAttack(this, location, sample)
+                    || AirShield.blocksAttack(this, location, sample) || Shelter.blocksAttack(this, sample)
                     || world.rayTraceBlocks(location, vector, length, FluidCollisionMode.NEVER, true) != null) {
                 finishPulse();
                 return;
@@ -170,11 +172,19 @@ public class Intoxicate extends DarkAbility {
         }
     }
 
+    @Override public void handleCollision(Collision collision) {
+        if (!collision.isRemovingFirst() || !isCollidable()) return;
+        Location contact = collision.getLocationFirst();
+        if (contact == null || contact.getWorld() == location.getWorld() && location.distanceSquared(contact) == 0)
+            finishPulse();
+    }
+
     private void finishPulse() {
-        shards.forEach(Entity::remove);
-        shards.clear();
         location = null;
         nextPulse = getRunningTicks() + interval;
+        var owned = List.copyOf(shards);
+        shards.clear();
+        owned.forEach(Entity::remove);
     }
 
     @Override public boolean consumesSustainedStamina() { return committed; }

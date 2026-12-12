@@ -69,7 +69,7 @@ public final class EnergyScreech extends SpiritAbility {
             remove();
             return;
         }
-        var eye = player.getEyeLocation();
+        var eye = GeneralMethods.getBendingEye(player);
         var direction = eye.getDirection().normalize();
         if (age % 3 == 0) {
             for (int n = 1; n <= 8; n++) {

@@ -72,9 +72,10 @@ public class EarthDome extends EarthAbility {
 			final int floorY = y + offset;
 			if (floorY < world.getMinHeight() || floorY + 1 >= world.getMaxHeight()) continue;
 			final Block floor = world.getBlockAt(x, floorY, z);
-			if (!floor.getType().isSolid()) continue;
+			if (floor.getType() == org.bukkit.Material.SNOW || !floor.getType().isSolid()) continue;
 			final Block above = floor.getRelative(BlockFace.UP);
-			if (!above.isPassable() || wet(above)) continue;
+			if (above.getType() == org.bukkit.Material.SNOW && !EarthLayers.openSurface(cast, above)) return null;
+			if (above.getType() != org.bukkit.Material.SNOW && !above.isPassable() || wet(above)) continue;
 			if (floor.getState() instanceof TileState || wet(floor) || com.projectsevenhavens.util.TempBlock.isTempBlock(above)
 					|| com.projectsevenhavens.util.TempBlock.isTempBlock(floor)
 					|| !cast.isEarthbendable(floor)

@@ -45,7 +45,7 @@ public final class Agility2 extends SpiritAbility {
     }
 
     private Vector velocity() {
-        return player.getEyeLocation().getDirection().multiply(Double.isFinite(power) ? Math.clamp(power, 0, 3) : 0);
+        return GeneralMethods.getBendingEye(player).getDirection().multiply(Double.isFinite(power) ? Math.clamp(power, 0, 3) : 0);
     }
 
     private boolean validRoute(Vector velocity) {

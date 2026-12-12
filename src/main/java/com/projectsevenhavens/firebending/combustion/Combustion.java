@@ -31,7 +31,7 @@ public class Combustion extends CombustionAbility {
 	private int preparedSlot;
 	private int minimumCharge;
 	private int maximumCharge;
-	private boolean unequipped;
+	private long pendingRecovery;
 	@Attribute(Attribute.COOLDOWN) @DayNightFactor(invert = true)
 	private long cooldown;
 	@Attribute("ExplosivePower") @DayNightFactor
@@ -87,7 +87,7 @@ public class Combustion extends CombustionAbility {
 
 	private double curveStep(double speed) {
 		if (curveStart == null) {
-			Vector aim = turnTowards(launchDirection, player.getEyeLocation().getDirection());
+			Vector aim = turnTowards(launchDirection, GeneralMethods.getBendingEye(player).getDirection());
 			Location cursor = player.getEyeLocation();
 			double limit = Math.clamp(range, 1, 128);
 			for (int i = 0; i < 256; i++) {
@@ -155,8 +155,8 @@ public class Combustion extends CombustionAbility {
 		this.radius = getConfig().getDouble("Abilities.Fire.Combustion.Radius");
 		this.speed = getConfig().getDouble("Abilities.Fire.Combustion.Speed");
 		this.range = getConfig().getDouble("Abilities.Fire.Combustion.Range");
-		this.origin = player.getEyeLocation();
-		this.direction = player.getEyeLocation().getDirection().normalize();
+		this.origin = GeneralMethods.getBendingEye(player);
+		this.direction = GeneralMethods.getBendingEye(player).getDirection().normalize();
 		this.location = this.origin.clone();
 		
 
@@ -178,32 +178,29 @@ public class Combustion extends CombustionAbility {
 	}
 
 	public boolean waitsAfterRelease() {
-		return isPreparing() && CastTiming.charge(chargeAge(), minimumCharge, maximumCharge,
-				false, unequipped, unstable) == CastTiming.ChargeDecision.WAIT;
+		return isPreparing() && (!getName().equalsIgnoreCase(bPlayer.getBoundAbilityName())
+				|| unstable && chargeAge() < maximumCharge);
 	}
 
+	/** Ordinary hotbar changes leave the charge active. Only an actual rebind cancels it. */
+	@Deprecated
 	public void slotChanged(int newSlot) {
-		if (newSlot != preparedSlot) unequip();
 	}
 
 	public void bindingChanged(int oneBasedSlot, String replacement) {
-		if (oneBasedSlot == preparedSlot + 1 && !getName().equalsIgnoreCase(replacement)) unequip();
-	}
-
-	private void unequip() {
-		if (!isPreparing()) return;
-		unequipped = true;
-		resolveCharge(player.isSneaking(), false);
+		if (isPreparing() && oneBasedSlot == preparedSlot + 1 && !getName().equalsIgnoreCase(replacement)) remove();
 	}
 
 	public void release() {
-		resolveCharge(false, false);
+		// Only the selected move receives the release edge. Otherwise progress observes sneak state.
+		if (isPreparing() && getName().equalsIgnoreCase(bPlayer.getBoundAbilityName())) resolveCharge(false, false);
 	}
 
 	private void resolveCharge(boolean sneaking, boolean showCharge) {
 		if (!isPreparing()) return;
-		final Location eye = player.getEyeLocation();
+		final Location eye = GeneralMethods.getBendingEye(player);
 		if (!player.isOnline() || player.isDead() || eye.getWorld() != origin.getWorld() || !loaded(eye)
+				|| !getName().equalsIgnoreCase(bPlayer.getAbilities().get(preparedSlot + 1))
 				|| !bPlayer.canBendIgnoreBindsCooldowns(this) || RegionProtection.isRegionProtected(this, eye)) {
 			remove();
 			return;
@@ -219,13 +216,19 @@ public class Combustion extends CombustionAbility {
 			player.spigot().sendMessage(net.md_5.bungee.api.ChatMessageType.ACTION_BAR,
 					new net.md_5.bungee.api.chat.TextComponent("Combustion: " + Math.min(100, age * 100 / maximumCharge) + "%" + (unstable ? " - unstable" : "")));
 		}
-		final var decision = CastTiming.charge(age, minimumCharge, maximumCharge, sneaking, unequipped, unstable);
+		final var decision = CastTiming.charge(age, minimumCharge, maximumCharge, sneaking, false, unstable);
 		if (decision == CastTiming.ChargeDecision.WAIT || !isPreparing()) return;
 		resolving = true;
 		if (decision == CastTiming.ChargeDecision.CANCEL
 				|| !com.projectsevenhavens.ability.util.Stamina.spend(this, false)) { remove(); return; }
 		final boolean forfeit = decision == CastTiming.ChargeDecision.FORFEIT;
-		bPlayer.addCooldown(getName(), cooldown + (forfeit ? getConfig().getLong(CONFIG + "ForfeitCooldown", 15000) : 0));
+		pendingRecovery = Math.max(0, cooldown);
+		if (forfeit && pendingRecovery > 0) {
+			// November caps total misfire recovery at ten times the adjusted base cooldown.
+			long limit = pendingRecovery > Long.MAX_VALUE / 10 ? Long.MAX_VALUE : pendingRecovery * 10;
+			long penalty = Math.max(0, getConfig().getLong(CONFIG + "ForfeitCooldown", 15000));
+			pendingRecovery += Math.min(penalty, limit - pendingRecovery);
+		}
 		if (isRemoved()) return;
 		if (forfeit) {
 			prime();
@@ -245,6 +248,22 @@ public class Combustion extends CombustionAbility {
 		if (combustion != null && combustion.isCollidable() && getConfig().getBoolean("Abilities.Fire.Combustion.ExplodeOnClick")) {
 			combustion.prime();
 			combustion.location.getWorld().spawnParticle(Particle.POOF, combustion.location, 3, Math.random(), Math.random(), Math.random(), 0, null, true);
+		}
+	}
+
+	@Override
+	public void remove() {
+		if (isRemoved()) return;
+		// A paid shot owns the cast through flight and the five-tick fuse, including a misfire.
+		// Consume the pending recovery before calling hooks, while the cast still prevents re-entry.
+		long duration = pendingRecovery;
+		pendingRecovery = 0;
+		try {
+			if (duration > 0 && bPlayer.getCooldown(getName()) - System.currentTimeMillis() < duration) {
+				bPlayer.addCooldown(getName(), duration);
+			}
+		} finally {
+			super.remove();
 		}
 	}
 
@@ -305,20 +324,9 @@ public class Combustion extends CombustionAbility {
     }
 
     private boolean clearBeamStep(Location next) {
-        var world = next.getWorld();
-        var box = org.bukkit.util.BoundingBox.of(next.toVector(), .12, .12, .12);
-        for (int x = (int) Math.floor(box.getMinX()); x <= Math.floor(box.getMaxX()); x++) {
-            for (int z = (int) Math.floor(box.getMinZ()); z <= Math.floor(box.getMaxZ()); z++) {
-                if (!world.isChunkLoaded(x >> 4, z >> 4)) return false;
-                for (int y = (int) Math.floor(box.getMinY()); y <= Math.floor(box.getMaxY()); y++) {
-                    if (y < world.getMinHeight() || y >= world.getMaxHeight()) return false;
-                    Block block = world.getBlockAt(x, y, z);
-                    if (!block.isPassable() && block.getBoundingBox().overlaps(box)) return false;
-                }
-            }
-        }
-        return true;
+        return GeneralMethods.projectileClear(next.getWorld(), next.toVector(), .12);
     }
+
 	private void dust(Location at, org.bukkit.Color color, float size, int count) {
 		at.getWorld().spawnParticle(Particle.DUST, at, count, 0, 0, 0, 0, new Particle.DustOptions(color, size));
 	}
@@ -413,8 +421,6 @@ public class Combustion extends CombustionAbility {
 		}
 		this.ticks++;
 		if (!launched) {
-			unequipped |= player.getInventory().getHeldItemSlot() != preparedSlot
-					|| !getName().equalsIgnoreCase(bPlayer.getBoundAbilityName());
 			resolveCharge(player.isSneaking(), true);
 			if (!launched || isRemoved()) return;
 		}
@@ -422,7 +428,7 @@ public class Combustion extends CombustionAbility {
 		int delay = getConfig().getInt("Abilities.Fire.Combustion.CurveDelay", 1);
 		boolean classic = getConfig().getBoolean(CONFIG + "ClassicTargeting", true);
 		if (classic && flightTicks >= delay && flightTicks < delay + getConfig().getInt("Abilities.Fire.Combustion.SteeringDuration", 18) && steering > 0) {
-			direction = turnTowards(direction, player.getEyeLocation().getDirection());
+			direction = turnTowards(direction, GeneralMethods.getBendingEye(player).getDirection());
 		}
 		// Native flight advances one extra sample before the next tick.
 		double configured = Math.clamp(this.speed / 20, .01, 8);

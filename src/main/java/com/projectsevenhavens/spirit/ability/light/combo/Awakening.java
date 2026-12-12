@@ -34,6 +34,7 @@ import com.projectsevenhavens.spirit.utilities.Methods;
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.LightAbility;
 import com.projectsevenhavens.spirit.ability.api.SpiritAbility;
+import com.projectsevenhavens.spirit.ability.light.Shelter;
 
 public class Awakening extends LightAbility implements ComboAbility {
 	
@@ -300,6 +301,15 @@ public class Awakening extends LightAbility implements ComboAbility {
         return profile != null && profile.hasElement(com.projectsevenhavens.spirit.SpiritElement.LIGHT);
     }
 
+    private boolean intercepted(Beam beam, double distance) {
+        int samples = Math.max(1, (int) Math.ceil(distance / .2));
+        for (int i = 1; i <= samples; i++) {
+            Location point = beam.tip().clone().add(beam.direction().clone().multiply(distance * i / samples));
+            if (Shelter.blocksAttack(this, point)) return true;
+        }
+        return false;
+    }
+
     private void tickBeams() {
         for (int i = beams.size() - 1; i >= 0; i--) {
             Beam beam = beams.get(i);
@@ -307,7 +317,7 @@ public class Awakening extends LightAbility implements ComboAbility {
             Location at = beam.tip();
             Location end = at.clone().add(beam.direction().clone().multiply(distance));
             if (!SpiritFieldTargets.allowed(this, end) || !AirMovementRoute.clear(this, at, end.toVector().subtract(at.toVector()), .18)
-                    || AirShield.blocksAttack(this, at, end)) {
+                    || AirShield.blocksAttack(this, at, end) || intercepted(beam, distance)) {
                 if (closing) return;
                 beams.remove(i);
                 continue;

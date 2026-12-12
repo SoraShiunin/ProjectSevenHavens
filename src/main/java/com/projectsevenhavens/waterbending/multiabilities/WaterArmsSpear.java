@@ -92,18 +92,18 @@ public class WaterArmsSpear extends WaterAbility {
 	private boolean reserved;
 
     private void createInstance() {
-        waterArms = getAbility(player, WaterArms.class);
+        waterArms = WaterArms.active(player);
         if (waterArms == null || !waterArms.hasFormedFreezeArms() || waterArms.exhausted()) return;
         Arm preferred = waterArms.getActiveArm() == Arm.LEFT ? Arm.RIGHT : Arm.LEFT;
         if (!available(preferred) && !available(preferred == Arm.LEFT ? Arm.RIGHT : Arm.LEFT)) return;
         if (!Double.isFinite(spearRange) || spearRange <= 0) return;
 		int slot = player.getInventory().getHeldItemSlot();
-		Vector direction = player.getEyeLocation().getDirection();
+		Vector direction = GeneralMethods.getBendingEye(player).getDirection();
 		reserved = true;
         if (arm == Arm.LEFT) waterArms.setLeftArmCooldown(true);
         else waterArms.setRightArmCooldown(true);
         start(false);
-        if (!isStarted() || isRemoved() || getAbility(player, WaterArms.class) != waterArms
+        if (!isStarted() || isRemoved() || WaterArms.active(player) != waterArms
                 || !waterArms.hasFormedFreezeArms() || waterArms.exhausted()
                 || !player.hasPermission("bending.ability.WaterArms.Spear") || player.getInventory().getHeldItemSlot() != slot
 				|| !bPlayer.canBendIgnoreBindsCooldowns(waterArms) || AirShield.blocksAttack(this, location)
@@ -117,6 +117,7 @@ public class WaterArmsSpear extends WaterAbility {
         if (arm == Arm.LEFT) waterArms.setLeftArmConsumed(true);
         else waterArms.setRightArmConsumed(true);
         waterArms.setMaxUses(waterArms.getMaxUses() - 1);
+        waterArms.detachSpentArms();
         if (usageCooldownEnabled) bPlayer.addCooldown(arm == Arm.LEFT ? "WaterArms_LEFT" : "WaterArms_RIGHT", usageCooldown);
     }
 
@@ -161,6 +162,8 @@ public class WaterArmsSpear extends WaterAbility {
 			return;
 		}
 		if (step.terrain()) {
+			// Include the clear part of the impact tick, even on a first-step hit.
+			if (!step.end().equals(location)) recordTravel(step.end());
 			if (canFreeze && bPlayer.canIcebend()) createSpear();
 			remove();
 			return;
@@ -186,15 +189,19 @@ public class WaterArmsSpear extends WaterAbility {
 			remove();
 			return;
 		}
-		Vector travel = step.end().toVector().subtract(location.toVector());
+		recordTravel(step.end());
+		shot.display(location, true, canFreeze && bPlayer.canIcebend());
+	}
+
+	private void recordTravel(Location end) {
+		Vector travel = end.toVector().subtract(location.toVector());
 		distanceTravelled += travel.length();
 		int samples = Math.max(1, (int) Math.ceil(travel.length() - .000001));
 		for (int i = 1; i <= samples; ++i) {
 			Location cell = location.clone().add(travel.clone().multiply(i / (double) samples));
 			spearLocations.add(cell);
 		}
-		location = step.end();
-		shot.display(location, true, canFreeze && bPlayer.canIcebend());
+		location = end;
 	}
 
 	private boolean validTrap() {

@@ -72,7 +72,7 @@ public class WaterSpout extends WaterAbility {
 			return;
 		}
 
-		this.canBendOnPackedIce = getConfig().getStringList("Properties.Water.IceBlocks").contains(Material.PACKED_ICE.toString());
+		this.canBendOnPackedIce = isIce(Material.PACKED_ICE);
 		this.useParticles = getConfig().getBoolean("Abilities.Water.WaterSpout.Particles");
 		this.useBlockSpiral = getConfig().getBoolean("Abilities.Water.WaterSpout.BlockSpiral");
 		this.cooldown = getConfig().getLong("Abilities.Water.WaterSpout.Cooldown");
@@ -92,7 +92,10 @@ public class WaterSpout extends WaterAbility {
 		if (wave.isStarted() && !wave.isRemoved()) return;
 		if (!wave.isStarted() && wave.isRemoved()) return; // A cancelled start cannot fall through to flight.
 		Block support = findColumnSupport(player.getLocation().getBlock());
-		if (support == null) return;
+		if (support == null) {
+			wave.explainWaveMiss(this);
+			return;
+		}
 		var selection = WaterSourceVolume.Selection.capture(support);
 		this.castWorld = player.getWorld();
 		this.preparedSlot = player.getInventory().getHeldItemSlot() + 1;
@@ -117,7 +120,7 @@ public class WaterSpout extends WaterAbility {
 
 	private void hop() {
 		if (player.isSneaking() && !bPlayer.isOnCooldown("SpoutHop") && canSpoutHop && Double.isFinite(spoutHopPower)) {
-			Location eye = player.getEyeLocation();
+			Location eye = GeneralMethods.getBendingEye(player);
 			Location feet = player.getLocation();
 			Vector push = eye.getDirection().multiply(Math.clamp(spoutHopPower, 0, 3));
 			if (push.lengthSquared() > 0
@@ -265,7 +268,7 @@ public class WaterSpout extends WaterAbility {
 	}
 
 	private boolean moveColumn() {
-		Location feet = player.getLocation();
+		Location feet = GeneralMethods.getBendingPosition(player);
 		double surface = base.getY() + 1;
 		var input = player.getCurrentInput();
 		targetY = Math.clamp(targetY + (input.isJump() ? .25 : 0) - (input.isSneak() ? .25 : 0),
@@ -298,7 +301,14 @@ public class WaterSpout extends WaterAbility {
 		return clearTravelPath(eye, movement, radius, null);
 	}
 
-	static boolean clearTravelPath(Location eye, Vector movement, double radius, WaterAbility gathering) {
+	static boolean clearTravelPath(Location eye, Vector movement, double radius, WaterManipulation gathering) {
+		return clearProjectilePath(eye, movement, radius, gathering == null ? null : block ->
+				gathering.canLiftThrough(block) && !GeneralMethods.isRegionProtectedFromBuild(gathering, block.getLocation()));
+	}
+
+	/** Use the same swept collision shapes for a cast that may cross its own formation. */
+	public static boolean clearProjectilePath(Location eye, Vector movement, double radius,
+			java.util.function.Predicate<Block> mayCross) {
 		if (eye == null || movement == null || !Double.isFinite(movement.lengthSquared())
 				|| movement.lengthSquared() > 128 * 128 || !Double.isFinite(radius) || radius < 0 || radius > 8) return false;
 		var world = eye.getWorld();
@@ -316,9 +326,8 @@ public class WaterSpout extends WaterAbility {
 					for (int y = Math.max(world.getMinHeight(), (int) Math.floor(box.getMinY()) - 1); y <= Math.floor(box.getMaxY()); y++) {
                         if (y < world.getMinHeight() || y >= world.getMaxHeight()) return false;
                         var block = world.getBlockAt(x, y, z);
-						if (gathering != null && com.projectsevenhavens.waterbending.plant.PlantRegrowth.extracted(gathering, block)
-								&& !GeneralMethods.isRegionProtectedFromBuild(gathering, block.getLocation())) continue;
-						if (block.getCollisionShape().overlaps(box.clone().shift(-x, -y, -z))) return false;
+						if (block.getCollisionShape().overlaps(box.clone().shift(-x, -y, -z))
+								&& (mayCross == null || !mayCross.test(block))) return false;
                     }
                 }
             }
@@ -388,7 +397,7 @@ public class WaterSpout extends WaterAbility {
         final TempBlock exposed = TempBlock.get(support);
         if (!isColumnSupport(support, exposed)) return -1;
 
-        if (exposed == null && !isWater(support)) {
+        if (exposed == null && !isWater(support) && !WaterSourceVolume.reusableIce(support.getType())) {
             final TempBlock baseWater = new TempBlock(support, Material.WATER.createBlockData(), this).setBendableSource(false);
 			if (!baseWater.isExposed() || isRemoved()) {
 				WaterSourceVolume.releaseLayer(baseWater);

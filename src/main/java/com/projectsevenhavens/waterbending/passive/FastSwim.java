@@ -12,6 +12,9 @@ import com.projectsevenhavens.ability.util.CastTiming;
 import com.projectsevenhavens.region.RegionProtection;
 import com.projectsevenhavens.configuration.ConfigManager;
 import com.projectsevenhavens.earthbending.EarthArmor;
+import com.projectsevenhavens.waterbending.OctopusForm;
+import com.projectsevenhavens.waterbending.Torrent;
+import com.projectsevenhavens.waterbending.WaterInputs;
 import com.projectsevenhavens.waterbending.WaterSpout;
 import com.projectsevenhavens.waterbending.multiabilities.WaterArms;
 
@@ -25,7 +28,7 @@ public class FastSwim extends WaterAbility implements PassiveAbility {
 
 	public FastSwim(final Player player) {
 		super(player);
-		if (this.bPlayer == null || this.bPlayer.isOnCooldown(this)) {
+		if (this.bPlayer == null) {
 			return;
 		}
 
@@ -43,12 +46,18 @@ public class FastSwim extends WaterAbility implements PassiveAbility {
 
 	@Override
 	public void progress() {
-		if (!this.bPlayer.canUsePassive(this) || !this.bPlayer.canBendPassive(this)) {
+		if (!this.bPlayer.canBendPassive(this)) {
 			remove();
 			return;
 		}
 		if (!player.isSneaking()) {
 			this.finishHold();
+			return;
+		}
+		// A new press can wait through recovery. Its duration starts on the first eligible tick.
+		if (this.holdBeganAt < 0 && this.bPlayer.isOnCooldown(this)) return;
+		if (!this.bPlayer.canUsePassive(this)) {
+			remove();
 			return;
 		}
 		final long now = CoreAbility.getCurrentTick();
@@ -60,11 +69,13 @@ public class FastSwim extends WaterAbility implements PassiveAbility {
 		}
 
 		CoreAbility bound = bPlayer.getBoundAbility();
-		if (bound != null && bound.isSneakAbility() || CoreAbility.hasAbility(player, EarthArmor.class)
-				|| !allowWaterArms && CoreAbility.hasAbility(player, WaterArms.class)
+		// Torrent and OctopusForm start on a punch. Only a live channel needs the sneak hold.
+		boolean sneakBind = bound != null && bound.isSneakAbility() && !(bound instanceof Torrent || bound instanceof OctopusForm);
+		if (sneakBind || WaterInputs.reserves(player, "") || CoreAbility.hasAbility(player, EarthArmor.class)
+				|| !allowWaterArms && WaterArms.active(player) != null
 				|| !isWater(player.getLocation().getBlock())) return;
 
-		final Location eye = player.getEyeLocation();
+		final Location eye = GeneralMethods.getBendingEye(player);
 		final double speed = Math.clamp(swimSpeed, 0, 3);
 		if (!(speed > 0)) return;
 		final var motion = eye.getDirection().multiply(speed);

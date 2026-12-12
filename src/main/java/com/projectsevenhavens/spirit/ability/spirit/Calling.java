@@ -13,7 +13,6 @@ import org.bukkit.entity.EntityType;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Mob;
 import org.bukkit.entity.Player;
-import org.bukkit.inventory.ItemStack;
 
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.attribute.Attribute;
@@ -41,7 +40,6 @@ public class Calling extends SpiritAbility {
 	private Entity target;
 	public Entity SpiritSummon;
 	private int openedAt;
-    private LivingEntity focus;
 	private final SpiritSummons.Portal portal = new SpiritSummons.Portal();
 	private int portalTicks;
     private int charge;
@@ -65,7 +63,8 @@ public class Calling extends SpiritAbility {
 			return;
 		}
 		this.target = player;
-		origin = player.getLocation().add(player.getEyeLocation().getDirection().multiply(2)).add(0, 1, 0);
+		origin = GeneralMethods.getBendingPosition(player);
+		origin.add(origin.getDirection().multiply(2)).add(0, 1, 0);
 		if (!(this.target instanceof LivingEntity)) {
 			return;
 		}
@@ -151,7 +150,7 @@ public class Calling extends SpiritAbility {
     private LivingEntity chooseFocus() {
         LivingEntity best = null;
         double score = Double.POSITIVE_INFINITY;
-        Location eye = player.getEyeLocation();
+        Location eye = GeneralMethods.getBendingEye(player);
         var facing = eye.getDirection();
         int range = Math.clamp(attackRadius, 1, 32);
         for (Entity candidate : eye.getWorld().getNearbyEntities(eye, range, range, range)) {
@@ -180,22 +179,13 @@ public class Calling extends SpiritAbility {
 			for (int i = 0; i < amount; i++) {
 				Location at = opening(i);
 				if (!summonSpace(at) || !clear(origin, at)) continue;
-				Mob spirit = SpiritSummons.spawn(this, at, org.bukkit.entity.Vex.class,
-                        Math.clamp(duration / 50, 1, 1200), this::eligible, vex -> {
-                            vex.setAI(false);
-                            vex.setGravity(false);
-                            vex.setCollidable(false);
-                        });
+				Mob spirit = SpiritSummons.spawnAttacker(this, at, org.bukkit.entity.Vex.class,
+                        Math.clamp(duration / 50, 1, 1200), spiritDamage, this::eligible);
                 if (isRemoved()) return;
                 if (spirit == null) continue;
 				SpiritSummon = spirit;
 				entities.add(spirit);
-				spirit.addPotionEffect(new org.bukkit.potion.PotionEffect(org.bukkit.potion.PotionEffectType.STRENGTH,
-						Math.clamp(duration / 50, 1, 1200), Math.clamp(spiritDamage, 0, 255)));
-				if (isRemoved()) return;
-				spirit.setPersistent(false);
 				spirit.setCustomName(ChatColor.AQUA + "" + ChatColor.BOLD + NeutralSpiritNames[rand.nextInt(NeutralSpiritNames.length)]);
-				spirit.getEquipment().setItemInMainHand(new ItemStack(Material.AIR));
 				at.getWorld().playSound(at, Sound.ENTITY_ENDERMAN_TELEPORT, 1F, .5F);
 				Methods.spawnParticle(Particle.NAUTILUS, at, 2, .2F, .2F, .2F, .2F);
 			}
@@ -203,29 +193,10 @@ public class Calling extends SpiritAbility {
 		}
 		entities.removeIf(entity -> !entity.isValid() || entity.isDead());
 		if (entities.isEmpty()) { remove(); return; }
-        focus = chooseFocus();
+        LivingEntity focus = chooseFocus();
         for (Entity entity : List.copyOf(entities)) {
             if (isRemoved()) return;
-            Mob spirit = (Mob) entity;
-            SpiritSummons.direct(spirit, focus);
-            if (isRemoved() || !spirit.isValid()) continue;
-            Location from = spirit.getLocation();
-            if (!allowed(from)) { SpiritSummons.release(spirit); continue; }
-            boolean hunting = focus != null && SpiritSummons.focused(this, spirit, focus);
-            Location to = hunting ? center(focus) : origin;
-            var delta = to.toVector().subtract(from.toVector());
-            double distance = delta.length();
-            if (distance > 1.4) {
-                var velocity = delta.multiply(Math.min(.27, distance - 1.4) / distance);
-                Location next = from.clone().add(velocity);
-                if (allowed(next) && clear(from, next) && next.getBlock().isPassable()) spirit.setVelocity(velocity);
-                else spirit.setVelocity(new org.bukkit.util.Vector());
-            } else {
-                spirit.setVelocity(new org.bukkit.util.Vector());
-                if (hunting && portalTicks % 20 == 0 && clear(from, to)
-                        && !com.projectsevenhavens.airbending.AirShield.blocksAttack(this, from, to))
-                    strike(focus, Math.clamp(3 + 3.0 * spiritDamage, 0, 20));
-            }
+            SpiritSummons.direct((Mob) entity, focus);
         }
     }
 
@@ -237,7 +208,6 @@ public class Calling extends SpiritAbility {
 		portal.close();
 		for (Entity entity : entities) SpiritSummons.dismiss(this, entity);
 		entities.clear();
-		focus = null;
 		SpiritSummon = null;
 	}
 	

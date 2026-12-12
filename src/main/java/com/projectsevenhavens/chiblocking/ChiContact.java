@@ -1,5 +1,6 @@
 package com.projectsevenhavens.chiblocking;
 
+import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.BendingListener;
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.ProjectSevenHavens;
@@ -110,7 +111,7 @@ public final class ChiContact {
 
 	public static LivingEntity aimed(Player player, double range, Predicate<LivingEntity> eligible) {
 		if (player == null || !player.isOnline() || player.isDead() || !(range > 0) || !Double.isFinite(range)) return null;
-		Location eye = player.getEyeLocation();
+		Location eye = GeneralMethods.getBendingEye(player);
 		Vector aim = eye.getDirection();
 		double best = range * range;
 		LivingEntity selected = null;

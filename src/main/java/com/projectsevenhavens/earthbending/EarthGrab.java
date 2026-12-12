@@ -1,6 +1,7 @@
 package com.projectsevenhavens.earthbending;
 
 import com.projectsevenhavens.board.BendingBoardManager;
+import com.projectsevenhavens.util.BlockSource;
 
 import java.util.List;
 
@@ -103,7 +104,7 @@ public class EarthGrab extends EarthAbility {
 		this.interval = getConfig().getLong("Abilities.Earth.EarthGrab.TrapHitInterval");
 		this.trapHP = getConfig().getDouble("Abilities.Earth.EarthGrab.TrapHP");
 		this.damageThreshold = getConfig().getDouble("Abilities.Earth.EarthGrab.DamageThreshold");
-		this.origin = this.player.getLocation().clone();
+		this.origin = GeneralMethods.getBendingPosition(this.player).clone();
 		// A ground pulse follows the cast yaw, including when the player looks straight up or down.
 		final double yaw = Math.toRadians(this.origin.getYaw());
 		this.direction = new Vector(-Math.sin(yaw), 0, Math.cos(yaw));
@@ -195,9 +196,9 @@ public class EarthGrab extends EarthAbility {
 			return;
 		}
 
-		Block top = surface(this.origin);
+		Block top = BlockSource.earthGround(player, surface(this.origin), Math.min(80, range));
 		final Block above = top == null ? null : loadedBlock(top.getLocation().add(0, 1, 0));
-		if (above == null || !above.isPassable()) {
+		if (above == null || !EarthLayers.openSurface(this, above)) {
 			this.remove();
 			return;
 		}

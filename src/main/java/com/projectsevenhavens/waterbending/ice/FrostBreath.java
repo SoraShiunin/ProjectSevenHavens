@@ -20,7 +20,6 @@ import org.bukkit.block.Block;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
-import org.bukkit.util.BoundingBox;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -145,18 +144,7 @@ public class FrostBreath extends IceAbility implements SubAbility {
         offset.multiply(1.0 / steps);
         for (int i = 0; i < steps; i++) {
             at.add(offset);
-            final BoundingBox sample = BoundingBox.of(at.toVector(), .03, .03, .03);
-            for (int x = Location.locToBlock(sample.getMinX()); x <= Location.locToBlock(sample.getMaxX()); x++) {
-                for (int z = Location.locToBlock(sample.getMinZ()); z <= Location.locToBlock(sample.getMaxZ()); z++) {
-                    if (!world.isChunkLoaded(x >> 4, z >> 4)) return false;
-                    for (int y = Location.locToBlock(sample.getMinY()); y <= Location.locToBlock(sample.getMaxY()); y++) {
-                        if (y < world.getMinHeight() || y >= world.getMaxHeight()) return false;
-                        final Block block = world.getBlockAt(x, y, z);
-                        if (!block.isPassable() && !liveIce(block, this.frozen.get(block))
-                                && block.getBoundingBox().overlaps(sample)) return false;
-                    }
-                }
-            }
+            if (!GeneralMethods.projectileClear(world, at.toVector(), .03, block -> liveIce(block, frozen.get(block)))) return false;
         }
         return true;
     }
@@ -236,8 +224,17 @@ public class FrostBreath extends IceAbility implements SubAbility {
                 && other.getGameMode() != GameMode.CREATIVE && other.getGameMode() != GameMode.SPECTATOR
                 && !com.projectsevenhavens.command.Commands.invincible.contains(other.getName());
     }
+    private void frostScreen(Player target) {
+        // The native vignette is a player cue. Never raise it to vanilla's damage threshold
+        // or interfere with an existing powder-snow freeze.
+        int next = Math.min(139, target.getMaxFreezeTicks() - 1);
+        if (next <= target.getFreezeTicks() || target.getLocation().getBlock().getType() == Material.POWDER_SNOW
+                || target.getEyeLocation().getBlock().getType() == Material.POWDER_SNOW) return;
+        target.setFreezeTicks(next);
+    }
+
     private void breathe() {
-        Location eye = player.getEyeLocation(), previous = eye;
+        Location eye = GeneralMethods.getBendingEye(player), previous = eye;
         var hit = new java.util.HashSet<Entity>();
         for (int distance = 1; distance <= Math.min(range, 16); distance++) {
             Location point = eye.clone().add(eye.getDirection().multiply(distance));
@@ -255,8 +252,9 @@ public class FrostBreath extends IceAbility implements SubAbility {
                     living.addPotionEffect(new org.bukkit.potion.PotionEffect(org.bukkit.potion.PotionEffectType.SLOWNESS,
                             Math.clamp(getConfig().getInt("Abilities.Water.FrostBreath.SlowTicks", 80), 1, 12000), 5));
                     if (isRemoved()) return;
+                    if (!hostile(living) || GeneralMethods.isRegionProtectedFromBuild(this, living.getLocation()) || isRemoved()) continue;
                     if (breathTime.size() < 128 && !breathTime.containsKey(living)) {
-                        living.setFreezeTicks(Math.max(139, living.getFreezeTicks()));
+                        if (living instanceof Player target) frostScreen(target);
                         breathTime.put(living, (long) age);
                         if (frostDamage > 0) DamageHandler.damageEntity(living, frostDamage, this);
                     }

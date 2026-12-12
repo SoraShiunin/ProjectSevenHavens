@@ -89,7 +89,7 @@ public final class MaliceStance extends DarkAbility implements StanceAbility {
                     || !player.getWorld().equals(fragment.origin.getWorld())
                     || player.getLocation().distanceSquared(fragment.origin) > 64) {
                 fragment.close();
-                Vector back = player.getLocation().getDirection().setY(0).multiply(-1);
+                Vector back = GeneralMethods.getBendingPosition(player).getDirection().setY(0).multiply(-1);
                 fragment.direction = back.lengthSquared() < .01 ? new Vector(0, 0, -1) : back.normalize();
                 fragment.origin = player.getLocation().add(0, 1, 0).add(fragment.direction.clone().multiply(.3));
             }

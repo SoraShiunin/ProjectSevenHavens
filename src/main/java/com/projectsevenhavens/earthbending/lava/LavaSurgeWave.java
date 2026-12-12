@@ -1,6 +1,6 @@
 package com.projectsevenhavens.earthbending.lava;
 
-import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.concurrent.ConcurrentHashMap;
 
 import org.bukkit.Effect;
@@ -102,7 +102,8 @@ public class LavaSurgeWave extends LavaAbility {
 	}
 
 	public void moveLava() {
-		if (this.bPlayer.isOnCooldown(this)) {
+		// A repeated launch must not re-acquire the source under the moving wave.
+		if (isRemoved() || progressing || this.bPlayer.isOnCooldown(this)) {
 			return;
 		}
 
@@ -165,19 +166,22 @@ public class LavaSurgeWave extends LavaAbility {
 
 			final Vector direction = this.targetDirection;
 			this.location = this.location.clone().add(direction);
+			if (!BlockSource.loaded(location)) { remove(); return; }
 			final Block blockl = this.location.getBlock();
-			final ArrayList<Block> blocks = new ArrayList<Block>();
+			final var blocks = new LinkedHashSet<Block>();
 
 			if (!GeneralMethods.isRegionProtectedFromBuild(this, this.location) && (ElementalAbility.isAir(blockl.getType()) || blockl.getType() == Material.FIRE || ElementalAbility.isPlant(blockl) || isLava(blockl))) {
 				for (double i = 0; i <= this.radius; i += 0.5) {
 					for (double angle = 0; angle < 360; angle += 10) {
 						final Vector vec = GeneralMethods.getOrthogonalVector(this.targetDirection, angle, i);
-						final Block block = this.location.clone().add(vec).getBlock();
-
-						if (!blocks.contains(block) && (ElementalAbility.isAir(block.getType()) || block.getType() == Material.FIRE) || this.isLavabendable(block)) {
-							blocks.add(block);
-							FireBlast.removeFireBlastsAroundPoint(block.getLocation(), 2);
-						}
+						Location sample = this.location.clone().add(vec);
+						if (!BlockSource.loaded(sample)) continue;
+						final Block block = sample.getBlock();
+						if (blocks.contains(block) || GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())) continue;
+						TempBlock layer = layers.get(block);
+						if (layer != null ? !layer.isExposed() : TempBlock.isTempBlock(block)
+								|| !(ElementalAbility.isAir(block.getType()) || block.getType() == Material.FIRE || isLavabendable(block))) continue;
+						blocks.add(block);
 					}
 				}
 			}
@@ -191,6 +195,9 @@ public class LavaSurgeWave extends LavaAbility {
 				if (!this.waveBlocks.containsKey(block)) {
 					this.addLava(block);
 				}
+				if (isRemoved()) return;
+				TempBlock layer = layers.get(block);
+				if (layer != null && layer.isExposed()) FireBlast.removeFireBlastsAroundPoint(block.getLocation(), 2);
 			}
 			if (this.waveBlocks.isEmpty()) {
 				this.breakBlock();

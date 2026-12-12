@@ -38,7 +38,7 @@ public class Soar extends SpiritAbility {
             return;
         }
         setFields();
-        if (!com.projectsevenhavens.spirit.ability.spirit.Dash.clearRoute(this, player, player.getLocation().getDirection().multiply(Math.clamp(speed, 0, 3)))) return;
+        if (!com.projectsevenhavens.spirit.ability.spirit.Dash.clearRoute(this, player, GeneralMethods.getBendingPosition(player).getDirection().multiply(Math.clamp(speed, 0, 3)))) return;
         Methods.startAgility(this);
     }
 
@@ -69,7 +69,7 @@ public class Soar extends SpiritAbility {
             if (getRunningTicks() * 50L > duration) {
                 remove();
             } else {
-                var velocity = player.getLocation().getDirection().multiply(Math.clamp(speed, 0, 3));
+                var velocity = GeneralMethods.getBendingPosition(player).getDirection().multiply(Math.clamp(speed, 0, 3));
                 if (!Dash.clearRoute(this, player, velocity)
                         || !GeneralMethods.trySetVelocity(this, player, velocity, (affected, actual) ->
                             affected == player && !isRemoved() && player.isOnline() && !player.isDead()

@@ -176,7 +176,7 @@ public final class SpiritBeam {
 
     public void advance(double range, double damage, double width) {
         var player = ability.getPlayer();
-        Location eye = player.getEyeLocation();
+        Location eye = GeneralMethods.getBendingEye(player);
         this.aim = eye.getDirection();
         start = eye.clone().add(aim.clone().multiply(.45));
         end = start.clone();
@@ -189,7 +189,7 @@ public final class SpiritBeam {
 
     /** Wait for moving barriers to progress before sampling this tick's beam. */
     private void trace() {
-        Location eye = ability.getPlayer().getEyeLocation();
+        Location eye = GeneralMethods.getBendingEye(ability.getPlayer());
         aim = eye.getDirection();
         start = eye.clone().add(aim.clone().multiply(.45));
         end = start.clone();
@@ -369,19 +369,7 @@ public final class SpiritBeam {
     }
 
     private boolean blocked(Location point, boolean impact) {
-        if (AirShield.blocksAttack(ability, point)) return true;
-        for (Shelter shelter : CoreAbility.getAbilities(Shelter.class)) {
-            Player defender = shelter.getPlayer();
-            if (defender == ability.getPlayer() || defender.getWorld() != point.getWorld() || shelter.isRemoved()) continue;
-            Location center = shelter.getLocation();
-            double radius = shelter.getCollisionRadius();
-            if (center == null || center.getWorld() != point.getWorld()
-                    || center.distanceSquared(point) > radius * radius
-                    || GeneralMethods.isRegionProtectedFromBuild(shelter, defender.getLocation())
-                    || !shelter.protects(point)) continue;
-            if (impact) point.getWorld().spawnParticle(Particle.FIREWORK, point, 8, .1, .1, .1, 0);
-            return true;
-        }
+        if (AirShield.blocksAttack(ability, point) || Shelter.blocksAttack(ability, point, impact)) return true;
         for (SurgeWall wall : CoreAbility.getAbilities(SurgeWall.class)) {
             Player defender = wall.getPlayer();
             if (defender == ability.getPlayer() || defender.getWorld() != point.getWorld()
@@ -390,7 +378,7 @@ public final class SpiritBeam {
             Location center = wall.getLocation();
             if (center == null || center.getWorld() != point.getWorld()) continue;
             Vector offset = point.toVector().subtract(center.toVector());
-            double depth = offset.dot(defender.getEyeLocation().getDirection());
+            double depth = offset.dot(GeneralMethods.getBendingEye(defender).getDirection());
             if (Math.abs(depth) >= 1 || offset.lengthSquared() - depth * depth > wall.getRadius() * wall.getRadius()
                     || GeneralMethods.isRegionProtectedFromBuild(wall, defender.getLocation())
                     || GeneralMethods.isRegionProtectedFromBuild(wall, point)) continue;

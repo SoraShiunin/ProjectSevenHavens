@@ -141,7 +141,7 @@ public final class Skyrocket extends SpiritAbility implements ComboAbility {
             return;
         }
         if (airborne && (diving || age > 12)) {
-            Vector dive = flatUnit(player.getEyeLocation().getDirection()).multiply(.3).setY(-speed);
+            Vector dive = flatUnit(GeneralMethods.getBendingEye(player).getDirection()).multiply(.3).setY(-speed);
             push(player, dive);
         }
         if (age % 2 == 0) Methods.spawnParticle(Particle.ENCHANTED_HIT, player.getLocation(), 3, .2, .2, .2, 0);

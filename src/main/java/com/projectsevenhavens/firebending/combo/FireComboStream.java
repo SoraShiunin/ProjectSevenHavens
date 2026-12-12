@@ -165,7 +165,8 @@ public class FireComboStream extends BukkitRunnable {
 			return;
 		}
 
-		if (!ElementalAbility.isAir(block.getRelative(BlockFace.UP).getType()) && !ElementalAbility.isPlant(block)) {
+		if (!(coreAbility instanceof com.projectsevenhavens.airbending.combo.AirSweep)
+				&& !ElementalAbility.isAir(block.getRelative(BlockFace.UP).getType()) && !ElementalAbility.isPlant(block)) {
 			this.remove();
 			return;
 		}
@@ -186,7 +187,10 @@ public class FireComboStream extends BukkitRunnable {
 			emitFirebendingLight(this.location);
 		}
 
-		if (GeneralMethods.checkDiagonalWall(this.location, this.direction)) {
+		// AirSweep already checked each crossed corner along the entire step in canAdvanceStream.
+		if (!(coreAbility instanceof com.projectsevenhavens.airbending.combo.AirSweep)
+				&& (this.direction.lengthSquared() < 1e-10
+				|| GeneralMethods.checkDiagonalWall(this.location, this.direction.clone().normalize().multiply(this.speed)))) {
 			this.remove();
 			return;
 		}

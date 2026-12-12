@@ -4,9 +4,11 @@ import java.util.ArrayList;
 
 import com.projectsevenhavens.ability.util.ComboUtil;
 import com.projectsevenhavens.ability.util.CastTiming;
+import com.projectsevenhavens.ability.util.Stamina;
 import com.projectsevenhavens.chiblocking.ChiContact;
 import com.projectsevenhavens.chiblocking.RapidPunch;
 import com.projectsevenhavens.configuration.ConfigManager;
+import com.projectsevenhavens.util.ChatUtil;
 import com.projectsevenhavens.util.FootRestraint;
 import com.projectsevenhavens.chiblocking.passive.ChiPassive;
 import org.bukkit.Location;
@@ -58,23 +60,37 @@ public class Immobilize extends ChiAbility implements ComboAbility {
 		if (hasAbility(player, Immobilize.class) || !this.bPlayer.canBendIgnoreBinds(this)
 				|| !canAffectTarget(target) || !ChiContact.reachable(player, target, getRange(), false) || !canRestrain()) return;
 		this.castWorld = player.getWorld();
-		start();
+		// A refused hold must not consume the combo's activation budget.
+		start(false);
 		if (!isStarted() || isRemoved()) return;
-		if (this.target != target || !canMaintain() || !ChiContact.reachable(player, target, getRange(), false)
+		if (this.target != target || !bPlayer.canBendIgnoreBinds(this) || !canMaintain()
+				|| !ChiContact.reachable(player, target, getRange(), false)
 				|| getAbilities(player, Immobilize.class).stream().anyMatch(other -> other != this && other.hold != null)) {
 			remove();
 			return;
 		}
 
+		if (!Stamina.canAffordActivation(player, this)) {
+			// Preserve normal exhaustion without touching the victim's velocity.
+			Stamina.spend(this, false);
+			remove();
+			return;
+		}
 		holdTicks = Math.clamp(CastTiming.ticksFromMillis(duration), 1, 600);
 		final FootRestraint acquired = FootRestraint.apply((LivingEntity) target, this, this::releaseHeldChi);
-		if (acquired == null || !canMaintain() || this.target != target) {
+		if (acquired == null || !canMaintain() || this.target != target
+				|| !ChiContact.reachable(player, target, getRange(), false) || !Stamina.spend(this, false)) {
 			if (acquired != null) acquired.close();
 			remove();
 			return;
 		}
 		this.hold = acquired;
 		this.heldTarget = target;
+		ChatUtil.castStarted(this);
+		if (!canMaintain()) {
+			remove();
+			return;
+		}
 
 		if (target instanceof Player victim) {
 			final Runnable cleanup = ChiPassive.blockChiFor(victim, holdTicks * 50);
@@ -96,7 +112,8 @@ public class Immobilize extends ChiAbility implements ComboAbility {
 	}
 
 	private boolean canRestrain() {
-		return !target.isInsideVehicle() && (!(target instanceof Player victim) || ChiPassive.canReceiveChiBlock(victim));
+		return !target.isInsideVehicle() && !target.hasMetadata("BendingMovementImmunity")
+				&& (!(target instanceof Player victim) || ChiPassive.canReceiveChiBlock(victim));
 	}
 
 	@Override

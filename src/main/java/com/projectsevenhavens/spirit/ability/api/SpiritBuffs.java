@@ -1,5 +1,6 @@
 package com.projectsevenhavens.spirit.ability.api;
 
+import com.google.common.collect.MapMaker;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.Map;
@@ -10,34 +11,35 @@ import org.bukkit.potion.PotionEffectType;
 
 /** Highest active Spirit grant wins. A foreign effect of any strength takes precedence. */
 public final class SpiritBuffs {
-    private static final Map<LivingEntity, Map<PotionEffectType, Slot>> ACTIVE = new IdentityHashMap<>();
+    // Keep the provenance of a fading tether effect until expiry, without retaining its former
+    // recipient across unloads. Weak identity keys also separate two logins with the same UUID.
+    private static final Map<LivingEntity, Map<PotionEffectType, Slot>> ACTIVE = new MapMaker().weakKeys().makeMap();
 
     private SpiritBuffs() {}
 
     public static void maintain(LivingEntity target, Object owner, PotionEffectType type, int amplifier) {
-        maintain(target, owner, type, amplifier, 20);
+        maintain(target, owner, type, amplifier, false);
     }
 
     // Tether effects last long enough for periodic effects such as Wither to tick between refreshes.
     static void maintainTether(LivingEntity target, Object owner, PotionEffectType type, int amplifier) {
-        maintain(target, owner, type, amplifier, 60);
+        maintain(target, owner, type, amplifier, true);
     }
 
-    private record Request(int amplifier, int duration) {}
+    private record Request(int amplifier, boolean tether) {}
 
-    private static void maintain(LivingEntity target, Object owner, PotionEffectType type, int amplifier, int duration) {
+    private static void maintain(LivingEntity target, Object owner, PotionEffectType type, int amplifier, boolean tether) {
         Slot slot = ACTIVE.computeIfAbsent(target, ignored -> new HashMap<>())
                 .computeIfAbsent(type, ignored -> new Slot());
-        Request request = new Request(amplifier, type.equals(PotionEffectType.REGENERATION) ? 100 : duration);
+        Request request = new Request(amplifier, tether);
         Request previous = slot.requests.put(owner, request);
         if (!slot.updating || !request.equals(previous)) slot.refresh(target, type);
     }
 
-    static boolean suppliedBy(LivingEntity target, Object owner, PotionEffect effect) {
+    static boolean suppliedByTether(LivingEntity target, PotionEffect effect) {
         var slots = ACTIVE.get(target);
         Slot slot = slots == null ? null : slots.get(effect.getType());
-        Request request = slot == null ? null : slot.requests.get(owner);
-        return request != null && request.amplifier() == effect.getAmplifier() && slot.matches(target, effect);
+        return slot != null && slot.tetherGrant && slot.matches(target, effect);
     }
 
     public static void release(LivingEntity target, Object owner, PotionEffectType type) {
@@ -61,13 +63,21 @@ public final class SpiritBuffs {
         }
         slot.owned = null;
         slot.interrupted = true;
+        if (!slot.updating && slot.requests.isEmpty()) {
+            slots.remove(event.getModifiedType(), slot);
+            if (slots.isEmpty()) ACTIVE.remove(event.getEntity());
+        }
     }
 
     private static final class Slot {
         final Map<Object, Request> requests = new IdentityHashMap<>();
         PotionEffect owned, pending;
         int appliedAt;
-        boolean updating, observed, interrupted, changed;
+        boolean updating, observed, interrupted, changed, tetherGrant;
+
+        boolean fadesNaturally() {
+            return tetherGrant && owned != null && !owned.getType().equals(PotionEffectType.REGENERATION);
+        }
 
         boolean matches(LivingEntity target, PotionEffect current) {
             return owned != null && current != null && !current.isInfinite()
@@ -88,7 +98,7 @@ public final class SpiritBuffs {
             } finally {
                 updating = false;
                 pending = null;
-                if (requests.isEmpty()) {
+                if (requests.isEmpty() && !fadesNaturally()) {
                     var slots = ACTIVE.get(target);
                     slots.remove(type, this);
                     if (slots.isEmpty()) ACTIVE.remove(target);
@@ -97,19 +107,24 @@ public final class SpiritBuffs {
         }
 
         void reconcile(LivingEntity target, PotionEffectType type) {
-            int desired = -1, duration = 0;
+            int desired = -1;
+            boolean tether = false;
             for (Request request : requests.values()) {
                 if (request.amplifier() > desired) {
                     desired = request.amplifier();
-                    duration = request.duration();
+                    tether = request.tether();
                 } else if (request.amplifier() == desired) {
-                    duration = Math.max(duration, request.duration());
+                    tether |= request.tether();
                 }
             }
             PotionEffect current = target.getPotionEffect(type);
             if (!matches(target, current)) {
                 owned = null;
                 if (current != null) return;
+            } else if (fadesNaturally() && current.getAmplifier() > desired) {
+                // Losing the link or a copied buff stops refreshes. A weaker remaining
+                // request can take over once the last stronger application has expired.
+                return;
             } else if (current.getAmplifier() != desired) {
                 pending = null;
                 target.removePotionEffect(type);
@@ -120,11 +135,13 @@ public final class SpiritBuffs {
             }
             if (desired < 0 || !target.isValid() || target.isDead()) return;
             // CraftBukkit snapshots use the five-argument constructor, including for the add event.
+            int duration = type.equals(PotionEffectType.REGENERATION) ? 100 : tether ? 60 : 20;
             pending = new PotionEffect(type, duration, desired, false, false);
             interrupted = false;
             observed = false;
             if (target.addPotionEffect(pending) && !interrupted && pending.equals(target.getPotionEffect(type))) {
                 owned = pending;
+                tetherGrant = tether;
                 appliedAt = target.getTicksLived();
             }
             pending = null;

@@ -115,7 +115,7 @@ public class Tornado extends AirAbility {
 
 	private Location ground() {
 		final double reach = Math.clamp(this.range, 1, 64);
-		final Location eye = player.getEyeLocation();
+		final Location eye = GeneralMethods.getBendingEye(player);
 		final Vector direction = eye.getDirection();
 		final double reached = loadedRayLength(eye, direction, reach);
 		if (reached == 0) return null;

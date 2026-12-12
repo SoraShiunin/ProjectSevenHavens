@@ -24,37 +24,25 @@ import com.projectsevenhavens.ProjectSevenHavens;
 import com.projectsevenhavens.ability.ComboAbility;
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.airbending.combo.AirStream;
-import com.projectsevenhavens.airbending.combo.AirSweep;
 import com.projectsevenhavens.airbending.combo.Twister;
 import com.projectsevenhavens.chiblocking.combo.Immobilize;
+import com.projectsevenhavens.command.Commands;
 import com.projectsevenhavens.earthbending.combo.EarthDomeOthers;
-import com.projectsevenhavens.firebending.combo.JetBlast;
-import com.projectsevenhavens.firebending.combo.JetBlaze;
-import com.projectsevenhavens.waterbending.combo.IceWave;
-import com.projectsevenhavens.waterbending.combo.IceBullet;
-import com.projectsevenhavens.spirit.ability.dark.combo.Nightmare;
-import com.projectsevenhavens.spirit.ability.dark.combo.Infest;
 import com.projectsevenhavens.spirit.ability.dark.combo.Overtake;
-import com.projectsevenhavens.spirit.ability.dark.combo.Pandemonium;
-import com.projectsevenhavens.spirit.ability.light.combo.Awakening;
-import com.projectsevenhavens.spirit.ability.light.combo.RadiantCorruption;
-import com.projectsevenhavens.spirit.ability.light.combo.Rejuvenate;
-import com.projectsevenhavens.spirit.ability.light.combo.Sanctuary;
 import com.projectsevenhavens.spirit.ability.primal.PrimalLink;
 import com.projectsevenhavens.spirit.ability.primal.PrimalLink2;
-import com.projectsevenhavens.spirit.ability.spirit.combo.Levitation;
-import com.projectsevenhavens.spirit.ability.spirit.combo.Phase;
-import com.projectsevenhavens.spirit.ability.spirit.combo.Skyrocket;
 import com.projectsevenhavens.spirit.ability.spirit.combo.TrueConnections;
 import com.projectsevenhavens.configuration.ConfigManager;
 import com.projectsevenhavens.earthbending.combo.EarthDomeSelf;
-import com.projectsevenhavens.firebending.FireBlastCharged;
-import com.projectsevenhavens.firebending.combo.FireKick;
+import com.projectsevenhavens.firebending.FireShield;
+import com.projectsevenhavens.region.RegionProtection;
+import com.projectsevenhavens.util.BlockSource;
 import com.projectsevenhavens.util.ClickType;
 import com.projectsevenhavens.util.ReflectionHandler;
 
 public class ComboManager {
 	private static final long CLEANUP_DELAY = 20 * 60;
+	private static boolean recipesReady;
 	private static final Map<String, ArrayList<AbilityInformation>> RECENTLY_USED = new ConcurrentHashMap<>();
 	private static final Map<String, Long> LAST_USE = new HashMap<>();
 	private static final HashMap<String, ComboAbilityInfo> COMBO_ABILITIES = new LinkedHashMap<>();
@@ -64,6 +52,7 @@ public class ComboManager {
 	private static final HashMap<String, String> INSTRUCTIONS = new HashMap<>();
 
 	public ComboManager() {
+		recipesReady = false;
 		COMBO_ABILITIES.clear();
 		DESCRIPTIONS.clear();
 		INSTRUCTIONS.clear();
@@ -77,26 +66,45 @@ public class ComboManager {
 		addComboAbility(player, type, null);
 	}
 
-	/** Real Chi contacts already supply a victim. Do not select another target on the next tick. */
-	public static boolean addChiContact(Player player, Entity victim) {
-		var profile = BendingPlayer.getBendingPlayer(player);
-		if (STARTING.contains(player.getUniqueId()) || profile == null || victim == null || !victim.isValid() || victim.isDead()
-				|| victim.getWorld() != player.getWorld() || !profile.canBendInWorld()) return false;
-		String name = profile.getBoundAbilityName();
-		if (!"QuickStrike".equalsIgnoreCase(name) && !"SwiftKick".equalsIgnoreCase(name)) return false;
-		addRecentAbility(player, new AbilityInformation(name, ClickType.LEFT_CLICK_ENTITY, System.currentTimeMillis()));
-		var match = checkForValidCombo(player);
-		if (match == null || !(match.getComboType() instanceof Immobilize)
-				|| !player.hasPermission("bending.ability." + match.getName())) return false;
-		if (!STARTING.add(player.getUniqueId())) return false;
+	// A recipe may use a cooling move or a temporary hotbar label. Check the owning
+	// element and caster location without attempting a cast or consuming its input.
+	private static boolean allowsGesture(Player player, BendingPlayer profile, CoreAbility owner) {
+		if (profile == null || profile.getPlayer() != player || !player.isOnline()) return false;
+		if (player.isDead() || player.getGameMode() == org.bukkit.GameMode.SPECTATOR || profile.isPermaRemoved()
+				|| !profile.canBendInWorld() || Commands.isToggledForAll || !profile.isToggled()
+				|| profile.isChiBlocked() || Stamina.exhausted(player)
+				|| owner != null && !profile.isElementToggled(owner.getElement())) {
+			forget(player);
+			return false;
+		}
+		if (owner == null || !STARTING.add(player.getUniqueId())) return false;
 		try {
-			var cast = new Immobilize(player, victim);
-			if (!cast.isStarted() || cast.isRemoved()) return false;
-			RECENTLY_USED.remove(player.getName());
-			return true;
+			boolean protectedHere = RegionProtection.isRegionProtected(player, player.getLocation(), owner);
+			if (BendingPlayer.getBendingPlayer(player) != profile) return false;
+			if (protectedHere) forget(player);
+			return !protectedHere;
 		} finally {
 			STARTING.remove(player.getUniqueId());
 		}
+	}
+
+	/** Use the victim from the actual melee event, even when a swing also arrived this tick. */
+	public static boolean addChiContact(Player player, Entity victim) {
+		BendingPlayer profile = BendingPlayer.getBendingPlayer(player);
+		if (profile == null || victim == null || !victim.isValid() || victim.isDead()
+				|| victim.getWorld() != player.getWorld()) return false;
+		String name = profile.getBoundAbilityName();
+		if (!"QuickStrike".equalsIgnoreCase(name) && !"SwiftKick".equalsIgnoreCase(name)) return false;
+		return punch(player, victim);
+	}
+
+	/** Keep the void API for add-ons. Native listeners need to know whether the combo took the gesture. */
+	public static boolean use(Player player, ClickType type, Block clicked) {
+		return record(player, type, clicked);
+	}
+
+	public static boolean punch(Player player, Entity victim) {
+		return record(player, victim == null ? ClickType.LEFT_CLICK : ClickType.LEFT_CLICK_ENTITY, null, null, victim);
 	}
 
 	public static void addComboAbility(final Player player, final ClickType type, final Block clicked) {
@@ -131,14 +139,22 @@ public class ComboManager {
 	}
 
 	private static boolean record(Player player, ClickType type, Block clicked, ComboAbilityInfo required) {
+		return record(player, type, clicked, required, null);
+	}
+
+	private static boolean record(Player player, ClickType type, Block clicked, ComboAbilityInfo required, Entity victim) {
 		if (STARTING.contains(player.getUniqueId())) return false;
 		final BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(player);
-		if (bPlayer == null || !bPlayer.canBendInWorld()) {
-			return false;
-		}
-
+		if (bPlayer == null) return false;
 		final String abilityName = bPlayer.getBoundAbilityName();
 		if (abilityName == null || abilityName.isBlank()) return false;
+		final String overlay = MultiAbilityManager.getBoundMultiAbility(player);
+		final CoreAbility owner = CoreAbility.getAbility(overlay == null ? abilityName : overlay);
+		if (!allowsGesture(player, bPlayer, owner)) return false;
+		if (overlay == null && owner instanceof ComboAbility) {
+			if (type != ClickType.LEFT_CLICK && type != ClickType.LEFT_CLICK_ENTITY) return false;
+			return debugPunch(player, bPlayer, owner, required, victim);
+		}
 		if (type == ClickType.RIGHT_CLICK || type == ClickType.RIGHT_CLICK_BLOCK || type == ClickType.RIGHT_CLICK_ENTITY) {
 			long tick = CoreAbility.getCurrentTick();
 			Long last = LAST_USE.put(player.getName(), tick);
@@ -146,7 +162,10 @@ public class ComboManager {
 		}
 
 		final AbilityInformation info = new AbilityInformation(abilityName, type, System.currentTimeMillis());
-		if (clicked != null && abilityName.equalsIgnoreCase("RaiseEarth")) info.use = new BlockUse(clicked, clicked.getBlockData());
+		if (clicked != null && type == ClickType.RIGHT_CLICK_BLOCK && player.getWorld() == clicked.getWorld()
+				&& clicked.getWorld().isChunkLoaded(clicked.getX() >> 4, clicked.getZ() >> 4)) {
+			info.use = new BlockUse(clicked, clicked.getBlockData());
+		}
 		if (required != null) {
 			var candidate = getRecentlyUsedAbilities(player, 31);
 			candidate.add(info);
@@ -160,96 +179,149 @@ public class ComboManager {
 			}
 		}
 		addRecentAbility(player, info);
-		final ComboAbilityInfo comboAbil = required != null ? required : checkForValidCombo(player);
-		if (comboAbil == null) {
-			return false;
-		} else if (!player.hasPermission("bending.ability." + comboAbil.getName())) {
-			return false;
-		}
-
-		final var inputs = RECENTLY_USED.get(player.getName());
-		final var kind = comboAbil.getComboType();
-		if (kind instanceof PrimalLink2 merge) {
-			STARTING.add(player.getUniqueId());
-			try {
-				if (!merge.offer(player)) return false;
-				consume(inputs, info);
-				return true;
-			} finally {
-				STARTING.remove(player.getUniqueId());
-			}
-		}
-		final BlockUse source = (kind instanceof EarthDomeSelf || kind instanceof EarthDomeOthers)
-				&& inputs.size() >= 2 ? inputs.get(inputs.size() - 2).use : null;
-		if (source != null && !source.valid(player)) return false;
-		if (kind instanceof Nightmare || kind instanceof Infest || kind instanceof Overtake || kind instanceof Pandemonium
-				|| kind instanceof Awakening || kind instanceof RadiantCorruption || kind instanceof Rejuvenate || kind instanceof Sanctuary
-				|| (type == ClickType.SHIFT_DOWN && kind instanceof IceBullet)
-				|| (type == ClickType.LEFT_CLICK || type == ClickType.LEFT_CLICK_ENTITY)
-				&& (kind instanceof JetBlast || kind instanceof JetBlaze || kind instanceof FireKick
-				|| kind instanceof AirSweep || kind instanceof Twister || kind instanceof AirStream
-				|| kind instanceof EarthDomeOthers || kind instanceof Skyrocket
-				|| kind instanceof Phase || kind instanceof Levitation || kind instanceof IceWave)) {
-			STARTING.add(player.getUniqueId());
-			try {
-				// A second Overtake gesture releases the existing group without starting a replacement.
-				var held = kind instanceof Overtake ? CoreAbility.getAbility(player, Overtake.class) : null;
-				Object instance = ((ComboAbility) kind).createNewComboInstance(player);
-				boolean released = held != null && held.isRemoved();
-				if (!released && (!(instance instanceof CoreAbility cast) || !cast.isStarted() || cast.isRemoved())) return false;
-				consume(inputs, info);
-				return true;
-			} finally {
-				STARTING.remove(player.getUniqueId());
-			}
-		}
-
-		final boolean selfDome = comboAbil.getComboType() instanceof EarthDomeSelf && type == ClickType.RIGHT_CLICK_BLOCK;
-		final Runnable dome = selfDome ? EarthDomeSelf.capture(player, clicked) : null;
-		if (selfDome && dome == null) return false;
-		final var world = player.getWorld();
-		final boolean immobilize = "Immobilize".equalsIgnoreCase(comboAbil.getName());
-		final Entity contact = immobilize ? Immobilize.findContact(player) : null;
-		final boolean nativeFireKick = comboAbil.getComboType() instanceof FireKick;
-		final FireBlastCharged kickReservation = nativeFireKick ? FireBlastCharged.reserveForKick(player) : null;
-		new BukkitRunnable() {
-			@Override
-			public void run() {
+		ArrayList<AbilityInformation> inputs = RECENTLY_USED.get(player.getName());
+		if (inputs == null || !STARTING.add(player.getUniqueId())) return false;
+		try {
+			// A refused or cooling recipe leaves the gesture available to the next matching
+			// recipe and, ultimately, to the ordinary ability on this same input.
+			var world = player.getWorld();
+			FireShield shield = CoreAbility.getAbility(player, FireShield.class);
+			var candidates = required == null ? new ArrayList<>(COMBO_ABILITIES.values()) : java.util.List.of(required);
+			for (ComboAbilityInfo candidate : candidates) {
+				if (automatic(candidate.getComboType())) continue;
+				var recipe = matches(inputs, candidate.abilities) ? candidate.abilities
+						: matches(inputs, candidate.alternate) ? candidate.alternate : null;
+				if (recipe == null || !player.hasPermission("bending.ability." + candidate.getName())) continue;
+				if (shield != null && !includesShield(inputs, recipe)) continue;
+				if (!validUses(player, candidate, inputs, recipe)) continue;
+				if (!eligibleSteps(player, bPlayer, candidate, recipe)) continue;
 				if (!player.isOnline() || player.isDead() || world != player.getWorld()
-						|| BendingPlayer.getBendingPlayer(player) != bPlayer || !bPlayer.canBendInWorld()
-						|| COMBO_ABILITIES.get(comboAbil.getName()) != comboAbil
-						|| !player.hasPermission("bending.ability." + comboAbil.getName())
-						|| RECENTLY_USED.get(player.getName()) != inputs || source != null && !source.valid(player)
-						|| !consume(inputs, info)) {
-					if (kickReservation != null) kickReservation.completeKickReservation(false);
-					return;
-				}
-				if (dome != null) {
-					dome.run();
-				} else if (immobilize) {
-					new Immobilize(player, contact);
-				} else if (nativeFireKick) {
-					FireKick.completeCombo(player, kickReservation);
-				} else if (comboAbil.getComboType() instanceof Class) {
-					final Class<?> clazz = (Class<?>) comboAbil.getComboType();
-					try {
-						ReflectionHandler.instantiateObject(clazz, player);
-					} catch (final Exception e) {
-						e.printStackTrace();
-					}
-				} else {
-					if (comboAbil.getComboType() instanceof ComboAbility) {
-						((ComboAbility) comboAbil.getComboType()).createNewComboInstance(player);
-						return;
-					}
+						|| BendingPlayer.getBendingPlayer(player) != bPlayer
+						|| !abilityName.equals(bPlayer.getBoundAbilityName())
+						|| RECENTLY_USED.get(player.getName()) != inputs || inputs.isEmpty() || inputs.getLast() != info
+						|| CoreAbility.getAbility(player, FireShield.class) != shield) return false;
+				if (COMBO_ABILITIES.get(candidate.getName()) != candidate) continue;
+				if (activate(player, candidate.getComboType(), shield, victim)) {
+					consume(inputs, info);
+					return true;
 				}
 			}
-
-		}.runTaskLater(ProjectSevenHavens.plugin, 1L);
-		return false;
+			return false;
+		} finally {
+			STARTING.remove(player.getUniqueId());
+		}
 	}
 
-	// A block placement, bind change or a second dispatch can invalidate a delayed combination.
+	private static boolean automatic(Object kind) {
+		return kind instanceof TrueConnections || kind instanceof PrimalLink && !(kind instanceof PrimalLink2);
+	}
+
+	/** Operator slots never turn passive/automatic links, hidden helpers or add-ons into shortcuts. */
+	public static boolean canDebugBind(Player player, CoreAbility ability) {
+		if (player == null || !player.isOp() || player.hasMetadata("NPC") || !(ability instanceof ComboAbility)
+				|| ability instanceof com.projectsevenhavens.ability.AddonAbility || automatic(ability)
+				|| ability.isHiddenAbility() || !ability.isEnabled()
+				|| !player.hasPermission("bending.command.bind") || !player.hasPermission("bending.ability." + ability.getName())) return false;
+		// Profile loading may run during the one tick before recipe registration. Activation
+		// always requires a live recipe, including for a previously saved operator slot.
+		ComboAbilityInfo combo = COMBO_ABILITIES.get(ability.getName());
+		return combo == null ? !recipesReady : combo.getComboType().getClass() == ability.getClass()
+				&& combo.abilities != null && !combo.abilities.isEmpty();
+	}
+
+	private static boolean eligibleSteps(Player player, BendingPlayer profile, ComboAbilityInfo combo,
+			java.util.List<AbilityInformation> recipe) {
+		// Legacy external recipes may contain mode labels with no standalone ability.
+		if (!(combo.getComboType() instanceof CoreAbility ability)
+				|| ability instanceof com.projectsevenhavens.ability.AddonAbility) return true;
+		if (!ability.isEnabled() || !profile.isElementToggled(ability.getElement()) || !profile.canBindPreview(ability)) return false;
+		var seen = new HashSet<String>();
+		for (AbilityInformation step : recipe) {
+			if (!seen.add(step.getAbilityName())) continue;
+			CoreAbility input = CoreAbility.getAbility(step.getAbilityName());
+			if (input == null || !input.isEnabled() || !player.hasPermission("bending.ability." + input.getName())
+					|| !profile.isElementToggled(input.getElement()) || !profile.canBindPreview(input)) return false;
+		}
+		return true;
+	}
+
+	private static boolean validUses(Player player, ComboAbilityInfo combo, ArrayList<AbilityInformation> inputs,
+			java.util.List<AbilityInformation> recipe) {
+		if (!(combo.getComboType() instanceof EarthDomeSelf || combo.getComboType() instanceof EarthDomeOthers)) return true;
+		int first = inputs.size() - recipe.size();
+		for (int i = 0; i < recipe.size(); i++) {
+			if (recipe.get(i).getClickType() != ClickType.RIGHT_CLICK_BLOCK) continue;
+			if (first + i >= inputs.size()) return false;
+			AbilityInformation step = inputs.get(first + i);
+			if (step.use == null || !step.use.valid(player, step.getAbilityName())
+					|| RegionProtection.isRegionProtected(player, step.use.block().getLocation(), combo.getName())) return false;
+		}
+		return true;
+	}
+
+	private static boolean debugPunch(Player player, BendingPlayer profile, CoreAbility owner, ComboAbilityInfo required, Entity victim) {
+		ComboAbilityInfo combo = COMBO_ABILITIES.get(owner.getName());
+		if (combo == null || required != null && required != combo || !canDebugBind(player, owner)
+				|| !STARTING.add(player.getUniqueId())) return false;
+		try {
+			var world = player.getWorld();
+			FireShield shield = CoreAbility.getAbility(player, FireShield.class);
+			var recipe = combo.abilities;
+			if (!eligibleSteps(player, profile, combo, recipe)) {
+				recipe = combo.alternate;
+				if (recipe == null || recipe.isEmpty() || !eligibleSteps(player, profile, combo, recipe)) return false;
+			}
+			if (shield != null && recipe.stream().noneMatch(step -> "FireShield".equalsIgnoreCase(step.getAbilityName()))) return false;
+			if (!profile.canBendIgnoreCooldowns(owner)) return false;
+			ClickType trigger = recipe.getLast().getClickType();
+			if (trigger == ClickType.SHIFT_UP || trigger == ClickType.SHIFT_DOWN) BlockSource.update(player, ClickType.SHIFT_DOWN);
+			if (trigger == ClickType.RIGHT_CLICK_BLOCK) {
+				Block target = BlockSource.aimed(player, 6);
+				if (target == null || !new BlockUse(target, target.getBlockData()).valid(player, owner.getName())) return false;
+			}
+			if (!player.isOnline() || player.isDead() || world != player.getWorld() || !canDebugBind(player, owner)
+					|| profile != BendingPlayer.getBendingPlayer(player) || !owner.getName().equals(profile.getBoundAbilityName())
+					|| COMBO_ABILITIES.get(owner.getName()) != combo || CoreAbility.getAbility(player, FireShield.class) != shield) return false;
+			RECENTLY_USED.remove(player.getName());
+			return activate(player, combo.getComboType(), shield, victim);
+		} finally {
+			STARTING.remove(player.getUniqueId());
+		}
+	}
+
+	private static boolean activate(Player player, Object kind, FireShield shield, Entity victim) {
+		if (kind instanceof PrimalLink2 merge) return merge.offer(player);
+		var held = kind instanceof Overtake ? CoreAbility.getAbility(player, Overtake.class) : null;
+		Object instance;
+		if (kind instanceof Immobilize && victim != null) {
+			instance = new Immobilize(player, victim);
+		} else if (kind instanceof ComboAbility combo) {
+			instance = combo.createNewComboInstance(player);
+		} else if (kind instanceof Class<?> clazz) {
+			try {
+				instance = ReflectionHandler.instantiateObject(clazz, player);
+			} catch (Exception failure) {
+				ProjectSevenHavens.log.log(java.util.logging.Level.WARNING, "Cannot start combo " + clazz.getName(), failure);
+				return false;
+			}
+		} else return false;
+		if (held != null && held.isRemoved()) return true;
+		if (instance instanceof EarthDomeSelf dome) return dome.startedDome();
+		if (instance == null || instance instanceof CoreAbility cast && (!cast.isStarted() || cast.isRemoved())) return false;
+		finishShield(shield, instance);
+		return true;
+	}
+
+	private static boolean includesShield(java.util.List<AbilityInformation> inputs, java.util.List<AbilityInformation> recipe) {
+		return matches(inputs, recipe) && recipe.stream().anyMatch(step -> "FireShield".equalsIgnoreCase(step.getAbilityName()));
+	}
+
+	private static void finishShield(FireShield shield, Object instance) {
+		if (shield != null && !shield.isRemoved() && instance instanceof CoreAbility next
+				&& next.isStarted() && !next.isRemoved()) shield.remove();
+	}
+
+	// A start hook can change bindings or append input. Consume only through the accepted gesture.
 	private static boolean consume(ArrayList<AbilityInformation> inputs, AbilityInformation last) {
 		int end = inputs.indexOf(last);
 		if (end < 0) return false;
@@ -258,11 +330,11 @@ public class ComboManager {
 	}
 
 	private record BlockUse(Block block, BlockData expected) {
-		boolean valid(Player player) {
+		boolean valid(Player player, String ability) {
 			return player.getWorld() == block.getWorld() && block.getWorld().isChunkLoaded(block.getX() >> 4, block.getZ() >> 4)
 					&& expected.equals(block.getBlockData()) && !block.getCollisionShape().getBoundingBoxes().isEmpty()
 					&& player.getEyeLocation().distanceSquared(block.getLocation().add(.5, .5, .5)) <= 36
-					&& !com.projectsevenhavens.region.RegionProtection.isRegionProtected(player, block.getLocation(), "RaiseEarth");
+					&& !RegionProtection.isRegionProtected(player, block.getLocation(), ability);
 		}
 	}
 
@@ -333,7 +405,7 @@ public class ComboManager {
 			final ComboAbilityInfo customAbility = COMBO_ABILITIES.get(ability);
 			// These recipes are shown in help, but completing the live tethers activates them.
 			Object type = customAbility.getComboType();
-			if (type instanceof TrueConnections || type instanceof PrimalLink && !(type instanceof PrimalLink2)) continue;
+			if (automatic(type)) continue;
 			if (matches(playerCombo, customAbility.getAbilities()) || matches(playerCombo, customAbility.alternate)) {
 				return customAbility;
 			}
@@ -471,6 +543,7 @@ public class ComboManager {
 	}
 
 	private static void registerCombos() {
+		recipesReady = true;
 		var abilities = CoreAbility.getAbilities();
 		abilities.sort(java.util.Comparator.comparing(CoreAbility::getName, String.CASE_INSENSITIVE_ORDER));
 		for (CoreAbility ability : abilities) {

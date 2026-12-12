@@ -195,7 +195,7 @@ public final class Scale extends SpiritAbility {
 
         // Pick the nearest eligible living contact before narrowing to mobs. Never aim through a player.
         private Mob aimed(Player player) {
-            Location eye = player.getEyeLocation();
+            Location eye = GeneralMethods.getBendingEye(player);
             Vector aim = eye.getDirection();
             double radius = range(), nearest = Double.POSITIVE_INFINITY;
             LivingEntity chosen = null;

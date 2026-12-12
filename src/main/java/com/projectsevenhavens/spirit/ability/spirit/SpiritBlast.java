@@ -1,5 +1,6 @@
 package com.projectsevenhavens.spirit.ability.spirit;
 
+import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.airbending.AirMovementRoute;
 import com.projectsevenhavens.airbending.AirShield;
 import org.bukkit.GameMode;
@@ -115,7 +116,7 @@ public class SpiritBlast extends SpiritAbility {
     }
 
     private void setTarget() {
-        Location cursor = player.getEyeLocation();
+        Location cursor = GeneralMethods.getBendingEye(player);
         Vector look = cursor.getDirection();
         Location target = cursor.clone().add(look.clone().multiply(range));
         for (double d = 0; d < Math.min(50, range); d += 1) {

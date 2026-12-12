@@ -4,15 +4,13 @@ import com.projectsevenhavens.board.BendingBoardManager;
 import com.projectsevenhavens.airbending.AirShield;
 import com.projectsevenhavens.waterbending.util.WaterSourceVolume;
 
-import java.util.ArrayList;
-import java.util.Random;
-
 import com.projectsevenhavens.attribute.markers.DayNightFactor;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
 import org.bukkit.block.Block;
+import org.bukkit.entity.BlockDisplay;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
@@ -31,14 +29,15 @@ import com.projectsevenhavens.util.ClickType;
 import com.projectsevenhavens.util.DamageHandler;
 import com.projectsevenhavens.util.TempBlock;
 import com.projectsevenhavens.util.TempPotionEffect;
-import com.projectsevenhavens.waterbending.util.WaterReturn;
 
 public class IceBlast extends IceAbility {
 
+	private static final int PREPARATION_TICKS = 200;
 	private boolean prepared;
 	private int preparedSlot;
 	private WaterSourceVolume.Selection selection;
 	private boolean launching;
+	private boolean committed;
 	private static final java.util.Set<java.util.UUID> STARTING = new java.util.HashSet<>();
 	private boolean settingUp;
 	private boolean progressing;
@@ -60,10 +59,11 @@ public class IceBlast extends IceAbility {
 	private Block sourceBlock;
 	private Location location;
 	private Location firstDestination;
+	private Location liftAim;
 	private Location destination;
 	private boolean allowSnow;
 	public TempBlock source;
-	private org.bukkit.entity.BlockDisplay display;
+	private BlockDisplay display;
 	private double traveled;
 
 	public IceBlast(final Player player) {
@@ -84,17 +84,9 @@ public class IceBlast extends IceAbility {
 		}
 
 		block(player);
+		// IceBlast stays with its caster even in flight. Another sneak cannot replace the selection or start a second shot.
+		if (hasAbility(player, IceBlast.class) || STARTING.contains(player.getUniqueId())) return;
 		final Block sourceBlock = BlockSource.getWaterSourceBlock(player, getConfig().getDouble("Abilities.Water.IceBlast.SelectRange", 16), ClickType.SHIFT_DOWN, false, true, false, this.allowSnow, false);
-		final IceBlast oldAbil = getAbility(player, IceBlast.class);
-		if (oldAbil != null) {
-			if (oldAbil.prepared && sourceBlock != null && !GeneralMethods.isRegionProtectedFromBuild(this, sourceBlock.getLocation())) {
-				oldAbil.sourceBlock = sourceBlock;
-				oldAbil.selection = WaterSourceVolume.Selection.capture(sourceBlock);
-				oldAbil.preparedSlot = player.getInventory().getHeldItemSlot();
-				oldAbil.location = sourceBlock.getLocation();
-			}
-			return;
-		}
 
 		if (sourceBlock == null) {
 			WaterSourceVolume.shortDraw(this, null);
@@ -107,24 +99,44 @@ public class IceBlast extends IceAbility {
 	}
 
 	private void prepare(final Block block) {
-		for (final IceBlast iceBlast : getAbilities(this.player, IceBlast.class)) {
-			if (iceBlast.prepared) {
-				iceBlast.remove();
-			}
-		}
-
 		this.sourceBlock = block;
 		this.selection = WaterSourceVolume.Selection.capture(block);
 		this.preparedSlot = player.getInventory().getHeldItemSlot();
-		this.location = this.sourceBlock.getLocation();
+		this.location = block.getLocation().add(.5, .5, .5);
 		this.prepared = true;
 
 		if (getAbilities(this.player, IceBlast.class).isEmpty() && STARTING.add(player.getUniqueId())) {
 			try {
 				this.start(false);
+				if (isStarted() && !isRemoved() && prepared) {
+					if (readySource()) showIce();
+					else remove();
+				}
 			} finally {
 				STARTING.remove(player.getUniqueId());
 			}
+		}
+	}
+
+	private void showIce() {
+		if (isRemoved() || !getConfig().getBoolean("Abilities.Water.IceBlast.BlockDisplays", true)) return;
+		final BlockDisplay preview = location.getWorld().spawn(location.clone().subtract(.325, .325, .325), BlockDisplay.class, entity -> {
+			entity.setPersistent(false);
+			entity.setBlock(Material.BLUE_ICE.createBlockData());
+			var transform = entity.getTransformation();
+			transform.getScale().set(.65F);
+			entity.setTransformation(transform);
+		});
+		// An entity spawn listener can end this cast before spawn returns.
+		if (isRemoved() || !preview.isValid()) preview.remove();
+		else display = preview;
+	}
+
+	private void moveIce() {
+		final BlockDisplay shard = display;
+		if (shard != null && (!shard.isValid() || !shard.teleport(location.clone().subtract(.325, .325, .325)))) {
+			display = null;
+			shard.remove();
 		}
 	}
 
@@ -142,7 +154,7 @@ public class IceBlast extends IceAbility {
 				continue;
 			}
 
-			final Location location = player.getEyeLocation();
+			final Location location = GeneralMethods.getBendingEye(player);
 			final Vector vector = location.getDirection();
 			final Location mloc = iceBlast.location;
 
@@ -160,22 +172,35 @@ public class IceBlast extends IceAbility {
 				|| !ice.bPlayer.canBendIgnoreCooldowns(ice)) return;
 		if (ice.progressing) {
 			final Location steerFrom = ice.lifting ? ice.firstDestination : ice.location;
-			ice.destination = steerFrom.clone().add(player.getEyeLocation().getDirection().multiply(ice.range));
+			final Location aim = ice.aimLocation();
+			if (aim == null || steerFrom == null || ice.isRemoved() || steerFrom.getWorld() != aim.getWorld()
+					|| steerFrom.distanceSquared(aim) < .001) return;
+			if (ice.lifting) ice.liftAim = aim;
+			ice.destination = GeneralMethods.getPointOnLine(steerFrom, aim, ice.range);
 			ice.settingUp = false;
 		} else if (ice.prepared && !ice.bPlayer.isOnCooldown("IceBlast")) ice.throwIce();
 	}
 
-	@Override
-	public void remove() {
-		super.remove();
-		if (display != null) { display.remove(); display = null; }
-		if (source != null) { WaterSourceVolume.releaseLayer(source); source = null; }
-		progressing = false;
-		lifting = false;
+	private Location aimLocation() {
+		return BlockSource.projectileAim(player, range, .9, this::hostile);
 	}
 
-	private void returnWater() {
-		new WaterReturn(this.player, this.sourceBlock);
+	@Override
+	public void remove() {
+		if (isRemoved()) return;
+		prepared = false;
+		progressing = false;
+		lifting = false;
+		// Hold the single-shot slot through cleanup and the cancellable cooldown event.
+		final boolean guard = committed && STARTING.add(player.getUniqueId());
+		try {
+			super.remove();
+			if (display != null) { display.remove(); display = null; }
+			if (source != null) { WaterSourceVolume.releaseLayer(source); source = null; }
+			if (committed) bPlayer.addCooldown(this);
+		} finally {
+			if (guard) STARTING.remove(player.getUniqueId());
+		}
 	}
 
 	private boolean hostile(LivingEntity target) {
@@ -220,7 +245,8 @@ public class IceBlast extends IceAbility {
 	}
 
 	private boolean readySource() {
-		return sourceBlock != null && sourceBlock.getWorld() == player.getWorld()
+		return !isRemoved() && getRunningTicks() <= PREPARATION_TICKS && bPlayer.canIcebend()
+				&& sourceBlock != null && sourceBlock.getWorld() == player.getWorld()
 				&& player.getInventory().getHeldItemSlot() == preparedSlot
 				&& getName().equalsIgnoreCase(bPlayer.getBoundAbilityName())
 				&& isLoaded(sourceBlock.getLocation()) && selection != null && selection.matches(sourceBlock)
@@ -245,48 +271,29 @@ public class IceBlast extends IceAbility {
 			return;
 		}
 
-		final Entity target = GeneralMethods.getTargetedEntity(this.player, this.range, new ArrayList<Entity>());
-		if (!(target instanceof LivingEntity living)) {
-			this.destination = GeneralMethods.getTargetedLocation(this.player, this.range, getTransparentMaterials());
-		} else {
-			this.destination = living.getEyeLocation();
-		}
-
-		this.location = this.sourceBlock.getLocation();
-		if (this.destination.distanceSquared(this.location) < 1) {
+		this.destination = aimLocation();
+		if (!readySource()) {
+			remove();
 			return;
 		}
+		if (this.destination == null || this.destination.getWorld() != this.sourceBlock.getWorld()) return;
 
-		final Location start = this.location.clone().add(.5, 1.05, .5);
-		final Location sourceCenter = this.location.clone().add(.5, .5, .5);
+		final Location sourceCenter = this.sourceBlock.getLocation().add(.5, .5, .5);
 		final double liftLimit = Math.clamp(getConfig().getDouble("Abilities.Water.IceBlast.SelectRange", 16), 2, 128);
 		final double rise = Math.clamp(this.destination.getY() - sourceCenter.getY() - 1, 2, liftLimit);
-		this.firstDestination = sourceCenter.add(0, rise, 0);
+		this.firstDestination = sourceCenter.clone().add(0, rise, 0);
 		if (this.destination.distanceSquared(this.firstDestination) < .001
-				|| GeneralMethods.isRegionProtectedFromBuild(this, this.location) || !this.canLiftThrough(start, this.firstDestination)
+				|| !this.canLiftThrough(sourceCenter.clone().add(0, .55, 0), this.firstDestination)
 				|| !WaterSourceVolume.draw(this, sourceBlock, 2, () -> !isRemoved() && prepared
 						&& com.projectsevenhavens.ability.util.Stamina.spend(this, false)) || isRemoved()) { remove(); return; }
+		this.committed = true;
+		this.liftAim = this.destination;
 		this.destination = GeneralMethods.getPointOnLine(this.firstDestination, this.destination, this.range);
 		this.progressing = true;
 		this.lifting = true;
 		this.settingUp = false;
 		this.prepared = false;
-		this.location = start;
-		bPlayer.addCooldown(this);
-		if (isRemoved() || player.getWorld() != start.getWorld() || !isLoaded(start)) return;
-		if (org.bukkit.entity.EntityType.fromName("block_display") != null && getConfig().getBoolean("Abilities.Water.IceBlast.BlockDisplays", true)) {
-			display = location.getWorld().spawn(location.clone().subtract(.325,.325,.325), org.bukkit.entity.BlockDisplay.class);
-			if (isRemoved() || !display.isValid()) {
-				display.remove();
-				display = null;
-				return;
-			}
-			display.setPersistent(false);
-			display.setBlock(Material.BLUE_ICE.createBlockData());
-			var transform = display.getTransformation();
-			transform.getScale().set(.65F);
-			display.setTransformation(transform);
-		}
+		this.location = sourceCenter;
 	}
 
 	private static boolean isLoaded(final Location at) {
@@ -312,38 +319,37 @@ public class IceBlast extends IceAbility {
 	private void progressLift() {
 		if (this.firstDestination == null) { remove(); return; }
 		final double remaining = this.firstDestination.getY() - this.location.getY();
-		final Location next = this.location.clone().add(0, Math.min(.8, remaining), 0);
-		if (!this.canLiftThrough(this.location, next)) { remove(); return; }
-		this.location = next;
-		if (this.display != null) this.display.teleport(next.clone().subtract(.325, .325, .325));
-		else next.getWorld().spawnParticle(Particle.SNOWFLAKE, next, 4, .1, .1, .1, 0);
-		if (remaining <= .8) {
+		if (remaining <= .3) {
+			if (location.distanceSquared(liftAim) < .001) { remove(); return; }
+			destination = GeneralMethods.getPointOnLine(location, liftAim, range);
 			this.lifting = false;
-			next.getWorld().playSound(next, Sound.BLOCK_GLASS_BREAK, .55f, 1.4f);
+			location.getWorld().playSound(location, Sound.BLOCK_GLASS_BREAK, .55f, 1.4f);
+			return;
 		}
+		final Location next = this.location.clone().add(0, Math.min(.8, remaining), 0);
+		// The still-intact reusable source is the only solid cell the first upward step may leave.
+		final Location from = selection.matchesIce(location.getBlock()) ? location.clone().add(0, .55, 0) : location;
+		if (!canLiftThrough(from, next) || isRemoved()) { remove(); return; }
+		this.location = next;
+		moveIce();
+		if (display == null && !isRemoved()) next.getWorld().spawnParticle(Particle.SNOWFLAKE, next, 4, .1, .1, .1, 0);
 	}
 
 	@Override
 	public void progress() {
-		if (!this.bPlayer.canBendIgnoreBindsCooldowns(this) || !player.getWorld().equals(location.getWorld())) {
+		if (isRemoved() || !this.bPlayer.canBendIgnoreBindsCooldowns(this) || !player.getWorld().equals(location.getWorld())
+				|| !isLoaded(location)) {
 			this.remove();
 			return;
 		}
 
-		if (this.player.getEyeLocation().distanceSquared(this.location) >= this.range * this.range) {
-			if (this.progressing) {
-				this.breakParticles(20);
-				this.remove();
-				
-			} else {
-				this.breakParticles(20);
-				this.remove();
+		if (prepared) {
+			if (!readySource()) {
+				remove();
+			} else if (getRunningTicks() % 4 == 0) {
+				location.getWorld().spawnParticle(Particle.BLOCK, location, 2, .08, .08, .08, 0,
+						Material.PACKED_ICE.createBlockData());
 			}
-			return;
-		}
-
-		if (this.prepared && (!readySource() || getRunningTicks() > 1200)) {
-			this.remove();
 			return;
 		}
 
@@ -389,10 +395,10 @@ public class IceBlast extends IceAbility {
 				}
 			}
 			traveled += step;
-			if (display != null) display.teleport(location.clone().subtract(.325,.325,.325));
+			moveIce();
+			if (isRemoved()) return;
 			location.getWorld().spawnParticle(Particle.SNOWFLAKE, location, 4, .1, .1, .1, 0);
-		} else if (this.prepared) {
-			playFocusWaterEffect(this.sourceBlock);
+			if (traveled >= range) remove();
 		}
 	}
 

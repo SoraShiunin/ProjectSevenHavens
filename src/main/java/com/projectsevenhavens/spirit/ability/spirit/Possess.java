@@ -23,6 +23,7 @@ import com.projectsevenhavens.util.DamageHandler;
 
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.SpiritAbility;
+import com.projectsevenhavens.spirit.ability.light.Shelter;
 import com.projectsevenhavens.spirit.utilities.Methods;
 import com.projectsevenhavens.spirit.utilities.PossessRecoil;
 import net.md_5.bungee.api.ChatColor;
@@ -193,7 +194,7 @@ public class Possess extends SpiritAbility {
 
     private void travelDisplay() {
         if (player.isSneaking() || !projection.getWorld().equals(player.getWorld())) { remove(); return; }
-        Vector aim = player.getEyeLocation().getDirection();
+        Vector aim = GeneralMethods.getBendingEye(player).getDirection();
         double step = Math.min(speed, 1.5);
         if (!Double.isFinite(step) || !(step > 0) || distanceTraveled + step > range
                 || projection.clone().add(aim.clone().multiply(step)).distanceSquared(player.getEyeLocation()) > Math.pow(Math.min(32, range), 2)
@@ -206,7 +207,8 @@ public class Possess extends SpiritAbility {
             Location next = projection.clone().add(aim.clone().multiply(length));
             if (next.distanceSquared(player.getEyeLocation()) > Math.pow(Math.min(32, range), 2)
                     || GeneralMethods.isRegionProtectedFromBuild(this, next)
-                    || AirShield.blocksAttack(this, projection, next) || projection.getWorld().rayTraceBlocks(projection, aim, length, org.bukkit.FluidCollisionMode.NEVER, true) != null) { remove(); return; }
+                    || AirShield.blocksAttack(this, projection, next) || Shelter.blocksAttack(this, next)
+                    || projection.getWorld().rayTraceBlocks(projection, aim, length, org.bukkit.FluidCollisionMode.NEVER, true) != null) { remove(); return; }
             var hit = projection.getWorld().rayTraceEntities(projection, aim, length, .35, e -> e instanceof LivingEntity living && eligible(living));
             if (hit != null && hit.getHitEntity() instanceof LivingEntity living) { possess(living); return; }
             projection = next;

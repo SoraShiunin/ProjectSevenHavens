@@ -104,7 +104,11 @@ public class BendingManager implements Runnable {
 		this.time = System.currentTimeMillis();
 		ProjectSevenHavens.time_step = this.interval;
 
-		CoreAbility.progressAll();
+		try {
+			CoreAbility.progressAll();
+		} finally {
+			BendingListener.clearTurns();
+		}
 		Stamina.tick();
 		com.projectsevenhavens.firebending.FireBlastCharged.cleanupExplosions();
 		com.projectsevenhavens.util.LightManager.get().tick();

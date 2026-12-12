@@ -11,9 +11,12 @@ import com.projectsevenhavens.event.PlayerCooldownChangeEvent;
 import com.projectsevenhavens.region.RegionProtection;
 import com.projectsevenhavens.spirit.SpiritElement;
 import com.projectsevenhavens.spirit.ability.api.TetherAbility;
+import com.projectsevenhavens.spirit.ability.dark.Intoxicate;
 import com.projectsevenhavens.spirit.ability.dark.Sap;
+import com.projectsevenhavens.spirit.ability.dark.Shackle;
 import com.projectsevenhavens.spirit.ability.light.EnergyTransfer;
 import com.projectsevenhavens.spirit.ability.light.LightForm;
+import com.projectsevenhavens.spirit.ability.light.Shelter;
 import com.projectsevenhavens.spirit.ability.primal.PrimalLink;
 import com.projectsevenhavens.spirit.ability.primal.PrimalLink2;
 import com.projectsevenhavens.spirit.ability.spirit.Calling;
@@ -37,6 +40,7 @@ import org.bukkit.event.entity.EntityRegainHealthEvent;
 import org.bukkit.event.player.PlayerAnimationEvent;
 import org.bukkit.event.player.PlayerAnimationType;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
+import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.event.player.PlayerToggleSneakEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
@@ -70,6 +74,7 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
     private org.bukkit.scoreboard.Team party;
     private double protectedHealth;
     private boolean trackingTether;
+    private Player vetoFollow;
     private double tetherBefore, tetherAfter, tetherHeld;
     private final List<Long> tetherCharges = new ArrayList<>();
 
@@ -138,7 +143,7 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
                     List.copyOf(bp.getElements()), new HashMap<>(bp.getAbilities()), p.isSneaking(), permissions));
             permissions.setPermission("bending.stamina.bypass", false);
             for (String name : List.of("Purify","Corrupt","SpiritTether","LightTether","DarkTether","PrimalLink","PrimalLink2",
-                    "Calling","EnergyTransfer","Sap","EnergyScreech"))
+                    "Calling","EnergyTransfer","Sap","EnergyScreech","Shelter","Shackle","Intoxicate"))
                 permissions.setPermission("bending.ability." + name, true);
             for (Element e : List.of(Element.WATER, SpiritElement.NEUTRAL, SpiritElement.LIGHT, SpiritElement.DARK, SpiritElement.PRIMAL))
                 bp.addElement(e);
@@ -209,6 +214,47 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
             vetoes++;
         }
         if (event.getAbility() == calling && event.getEntity() == original) hits++;
+    }
+
+    private void immediateShelter() {
+        Location outside = two.getLocation();
+        try {
+            bind(one, "Shelter", 5);
+            one.setSneaking(true);
+            var shield = new Shelter(one, Shelter.ShelterType.SHIFT);
+            check(shield.isStarted() && !shield.isRemoved() && !Shelter.blocksAttack(shield, one.getEyeLocation(), false),
+                    "Shelter blocked its own caster or failed to start");
+            check(two.teleport(home.clone().add(.8, 0, 0)), "nearby caster positioning");
+            aim(two, one);
+            var bp = bind(two, "Shackle", 4);
+            var shackle = new Shackle(two);
+            check(shackle.isStarted() && !shackle.isRemoved() && !Shelter.blocksAttack(shackle, outside, false),
+                    "Shackle refused or Shelter reached outside its radius");
+            // Progress synchronously, before the next generic collision pass can intervene.
+            shackle.progress();
+            check(shackle.isRemoved() && bp.isOnCooldown("Shackle"), "Shelter missed the first paid Shackle step");
+
+            bind(two, "Intoxicate", 5);
+            two.setSneaking(true);
+            aim(two, one);
+            double health = two.getHealth(), stamina = Stamina.remaining(two);
+            var pulse = new Intoxicate(two);
+            check(pulse.isStarted() && !pulse.isRemoved(), "Intoxicate refused");
+            pulse.progress();
+            check(!pulse.isRemoved() && !pulse.isCollidable() && two.getHealth() == health && Stamina.remaining(two) == stamina
+                    && !one.hasPotionEffect(PotionEffectType.WITHER), "blocked pulse charged, hit or closed the channel");
+            one.setSneaking(false);
+            check(!Shelter.blocksAttack(pulse, one.getEyeLocation(), false), "released Shelter still intercepted");
+            pulse.remove();
+            check(!bp.isOnCooldown("Intoxicate"), "blocked first pulse started recovery");
+        } finally {
+            for (var pulse : List.copyOf(CoreAbility.getAbilities(two, Intoxicate.class))) pulse.remove();
+            for (var shackle : List.copyOf(CoreAbility.getAbilities(two, Shackle.class))) shackle.remove();
+            for (var shield : List.copyOf(CoreAbility.getAbilities(one, Shelter.class))) shield.remove();
+            one.setSneaking(false);
+            two.setSneaking(false);
+            check(two.teleport(outside), "restore caster position");
+        }
     }
 
     private void conversion(boolean purify, int slot, boolean fallback) {
@@ -310,6 +356,14 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
         }
     }
 
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void rejectFirstFollow(PlayerTeleportEvent event) {
+        if (event.getPlayer() != vetoFollow || event.getCause() != PlayerTeleportEvent.TeleportCause.PLUGIN
+                || !PrimalConnectionLease.controlsCaster(vetoFollow)) return;
+        event.setCancelled(true);
+        vetoFollow = null;
+    }
+
     private void links(Player caster, Player host, boolean passenger) {
         String mode = passenger ? "PrimalLink2" : "PrimalLink";
         after(18, mode + " positioning", () -> {
@@ -387,13 +441,23 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
                 Bukkit.getPluginManager().callEvent(vetoed);
                 Bukkit.getPluginManager().callEvent(new PlayerInteractEntityEvent(host, caster, EquipmentSlot.OFF_HAND));
             } else {
-                // Leave the tether-selected consent window. The PSH five-tick pulse opens the automatic link.
+                // Refuse the first follow. The scheduled pulse can retry with the same three tethers.
                 caster.getInventory().setHeldItemSlot(6);
+                vetoFollow = caster;
+                try {
+                    PrimalLink.pulse();
+                    check(vetoFollow == null && !PrimalConnectionLease.occupied(caster)
+                            && !PrimalConnectionLease.occupied(host) && TetherAbility.tripleTargets(caster).contains(host),
+                            "refused follow lost its tethers or retained the connection");
+                } finally {
+                    vetoFollow = null;
+                }
             }
         });
         if (passenger) after(3, mode + " consent", () -> {
             check(PrimalLink2.awaiting(host) && !PrimalConnectionLease.occupied(caster)
                     && caster.getVehicle() == null, "cancelled consent mounted the caster");
+            check(TetherAbility.tripleTargets(caster).contains(host), "cancelled consent lost the tethers");
             var event = new PlayerInteractEntityEvent(host,caster,EquipmentSlot.HAND);
             Bukkit.getPluginManager().callEvent(event);
             check(event.isCancelled() && caster.getVehicle() == null && PrimalLink2.awaiting(host)
@@ -401,6 +465,9 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
         });
         after(8, mode + " active", () -> {
             check(PrimalConnectionLease.controlsCaster(caster) && PrimalConnectionLease.received(host), "missing connection");
+            for (String name : CORDS) check(!CoreAbility.hasAbility(caster, CoreAbility.getAbility(name).getClass()),
+                    mode + " kept an active " + name);
+            check(!host.hasPotionEffect(PotionEffectType.RESISTANCE), mode + " retained tether resistance");
             check(!TrueConnections.lendsElement(host, CoreAbility.getAbility("AirBlast")), "loan leaked into a Primal link");
             check(!TrueConnections.awakened(host), "ordinary glow remained during merge");
             if (passenger) {
@@ -558,6 +625,7 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
 
     private void plan() {
         after(20, "fixture", this::setup);
+        after(1, "immediate Shelter contact and release", this::immediateShelter);
         conversion(true,1,false);
         conversion(false,9,false);
         conversion(true,9,true);

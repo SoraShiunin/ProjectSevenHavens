@@ -58,7 +58,7 @@ public class Onslaught extends DarkAbility {
 		poisonDuration = config.getLong(path + "EffectDuration");
 		potionPower = Math.clamp(config.getInt(path + "EffectAmplifier"), 0, 10);
 		
-		direction = player.getLocation().getDirection();
+		direction = GeneralMethods.getBendingPosition(player).getDirection();
 		
 		potionDuration = Math.clamp(poisonDuration, 1, 60) * 20;
 		

@@ -28,6 +28,7 @@ import com.projectsevenhavens.util.DamageHandler;
 
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.LightAbility;
+import com.projectsevenhavens.spirit.utilities.SpiritDisplayParts;
 
 public class Orb extends LightAbility {
 
@@ -121,12 +122,12 @@ public class Orb extends LightAbility {
         if (targetLoc == null) {
             if (!ownsPreparation() || tick > Math.max(200, (chargeTime + 49) / 50)) { remove(); return; }
             double charge = chargeTime <= 0 ? 1 : Math.clamp(tick * 50.0 / Math.max(1, chargeTime), 0, 1);
-            Location eye = player.getEyeLocation();
+            Location eye = GeneralMethods.getBendingEye(player);
             if (!loaded(eye) || GeneralMethods.isRegionProtectedFromBuild(this, eye)) { remove(); return; }
             if (!releasing && player.isSneaking()) {
                 Location preview = eye.clone().add(eye.getDirection().multiply(.7));
                 if (loaded(preview) && !GeneralMethods.isRegionProtectedFromBuild(this, preview) && clear(eye, preview)) render(preview, charge);
-                else clearDisplays();
+                else pieces.clear();
                 return;
             }
             if (charge < 1) { remove(); return; }
@@ -182,7 +183,7 @@ public class Orb extends LightAbility {
                 return;
             }
             // The first planted tick may trigger if configured with a zero warmup.
-            if (!pieces.isEmpty()) pieces.remove(0).remove();
+            pieces.hide(0);
             if (closing) return;
             burstAge = 0;
             targetLoc.getWorld().playSound(targetLoc, Sound.BLOCK_AMETHYST_BLOCK_CHIME, 1, 1.4f);
@@ -194,7 +195,9 @@ public class Orb extends LightAbility {
         if (burstAge < expansion) {
             for (LivingEntity living : targets(targetLoc, radius)) {
                 if (closing) return;
-                if (hit.size() >= 128 || AirShield.blocksAttack(this, living.getEyeLocation()) || !hit.add(living.getUniqueId())) continue;
+                if (hit.size() >= 128 || hit.contains(living.getUniqueId()) || AirShield.blocksAttack(this, living.getEyeLocation())
+                        || Shelter.blocksAttack(this, living.getBoundingBox().getCenter().toLocation(living.getWorld()))
+                        || !hit.add(living.getUniqueId())) continue;
                 if (damage > 0 && !DamageHandler.damageEntityConfirmed(living, damage, this)) continue;
                 if (!validHit(living, radius)) continue;
                 if (blindDuration > 0) living.addPotionEffect(new PotionEffect(PotionEffectType.BLINDNESS, blindDuration, potionAmp));
@@ -232,7 +235,7 @@ public class Orb extends LightAbility {
 
     private int burstAge = -1;
     private final java.util.Set<java.util.UUID> hit = new java.util.HashSet<>();
-    private final List<org.bukkit.entity.BlockDisplay> pieces = new ArrayList<>();
+    private final SpiritDisplayParts pieces = new SpiritDisplayParts(7);
 
     private List<LivingEntity> targets(Location point, double radius) {
         List<LivingEntity> eligible = new ArrayList<>();
@@ -259,7 +262,7 @@ public class Orb extends LightAbility {
 
     private void render(Location center, double charge) {
         int first = burstAge < 0 ? 0 : 1;
-        for (int i = first; i < 7; i++) {
+        for (int i = first; !closing && i < 7; i++) {
             double angle = (getRunningTicks() - Math.max(0, burstAge)) * .065 + (i - 1) * Math.PI / 3;
             double radius = burstAge < 0 ? .9 - .48 * charge : .42 + burstAge * .12;
             Location at = center.clone();
@@ -267,17 +270,13 @@ public class Orb extends LightAbility {
             if (burstAge >= 0) direction.normalize();
             if (i != 0) at.add(direction.clone().multiply(radius));
             at.setYaw(0); at.setPitch(0);
-            if (closing || !loaded(at) || GeneralMethods.isRegionProtectedFromBuild(this, at)) { clearDisplays(); return; }
-            if (pieces.size() <= i - first) {
-                var piece = at.getWorld().spawn(at, org.bukkit.entity.BlockDisplay.class);
-                if (closing || !piece.isValid()) { piece.remove(); clearDisplays(); return; }
-                piece.setPersistent(false);
-                piece.setBlock((i == 0 ? org.bukkit.Material.SEA_LANTERN : org.bukkit.Material.PEARLESCENT_FROGLIGHT).createBlockData());
-                pieces.add(piece);
+            if (!loaded(at) || GeneralMethods.isRegionProtectedFromBuild(this, at)) {
+                pieces.hide(i);
+                continue;
             }
+            var piece = pieces.place(i, at, i == 0 ? org.bukkit.Material.SEA_LANTERN : org.bukkit.Material.PEARLESCENT_FROGLIGHT);
+            if (piece == null) continue;
             float size = (float)(i == 0 ? .18 + charge*.16 : .14*Math.max(0,1-Math.max(0,burstAge+1)/16.0));
-            var piece = pieces.get(i - first);
-            if (!piece.teleport(at) || closing) { clearDisplays(); return; }
             var rotation = burstAge < 0
                     ? new org.joml.Quaternionf().rotateZ((float)(getRunningTicks()*.035 + (i == 0 ? 0 : .35)))
                     : new org.joml.Quaternionf().rotationYXZ((float) Math.atan2(direction.getX(), direction.getZ()),
@@ -285,13 +284,8 @@ public class Orb extends LightAbility {
             piece.setTransformation(new org.bukkit.util.Transformation(rotation.transform(new org.joml.Vector3f(-size/2)),
                     rotation, new org.joml.Vector3f(size), new org.joml.Quaternionf()));
         }
-        if (burstAge < 0 && getRunningTicks() % 6 == 0) LightMotes.glow(center, getRunningTicks(), 2, .16);
-    }
-
-    private void clearDisplays() {
-        var owned = List.copyOf(pieces);
-        pieces.clear();
-        owned.forEach(Entity::remove);
+        if (!closing && burstAge < 0 && getRunningTicks() % 6 == 0 && loaded(center)
+                && !GeneralMethods.isRegionProtectedFromBuild(this, center)) LightMotes.glow(center, getRunningTicks(), 2, .16);
     }
 
     @Override
@@ -299,7 +293,7 @@ public class Orb extends LightAbility {
         if (closing) return;
         closing = true;
         try {
-            clearDisplays();
+            pieces.close();
             if (targetLoc != null) bPlayer.addCooldown(this);
         } finally {
             super.remove();

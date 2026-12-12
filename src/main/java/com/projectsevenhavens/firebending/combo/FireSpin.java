@@ -64,9 +64,10 @@ public class FireSpin extends FireAbility implements ComboAbility {
 		this.speed = getConfig().getDouble("Abilities.Fire.FireSpin.Speed");
 
 		destination = player.getLocation().add(0, 1.0, 0);
-		aim = player.getEyeLocation().getDirection();
+		aim = GeneralMethods.getBendingEye(player).getDirection();
 		if (!validOrigin()) return;
 		this.start();
+		if (isStarted() && !isRemoved()) bPlayer.addCooldown(this);
 		if (isStarted() && !isRemoved()) player.getWorld().playSound(destination, Sound.ITEM_FIRECHARGE_USE, .55F, .85F);
 	}
 
@@ -103,7 +104,6 @@ public class FireSpin extends FireAbility implements ComboAbility {
 	public void remove() {
 		if (isRemoved()) return;
 		super.remove();
-		if (isStarted()) bPlayer.addCooldown(this);
 		for (final BukkitRunnable task : this.tasks) {
 			task.cancel();
 		}

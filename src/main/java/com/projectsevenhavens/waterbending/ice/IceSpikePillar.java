@@ -23,6 +23,7 @@ import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 import org.bukkit.util.Vector;
 
+import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.AirAbility;
 import com.projectsevenhavens.ability.IceAbility;
@@ -84,7 +85,7 @@ public class IceSpikePillar extends IceAbility {
 		this.recalculateAttributes();
 		if (this.height <= 0 || !Double.isFinite(this.range) || this.range <= 0) return;
 
-		final Location eye = player.getEyeLocation();
+		final Location eye = GeneralMethods.getBendingEye(player);
 		final Vector look = eye.getDirection().normalize();
 		final double reach = Math.min(this.range, 64);
 		LivingEntity closest = this.aimedVictim(eye, look, reach);
@@ -329,11 +330,12 @@ public class IceSpikePillar extends IceAbility {
 		GeneralMethods.setVelocity(this, entity, new Vector(0, this.thrownForce, 0));
 		if (isRemoved() || !canAimAt(entity)) return;
 
-		if (entity instanceof Player) {
-			if (this.bPlayer.canBeSlowed()) {
+		if (entity instanceof Player recipient) {
+			BendingPlayer victim = BendingPlayer.getBendingPlayer(recipient);
+			if (victim != null && victim.canBeSlowed()) {
 				final PotionEffect effect = new PotionEffect(PotionEffectType.SLOWNESS, this.slowDuration, this.slowPower);
 				new TempPotionEffect(entity, effect);
-				this.bPlayer.slow(this.slowCooldown);
+				victim.slow(this.slowCooldown);
 			}
 		} else {
 			final PotionEffect effect = new PotionEffect(PotionEffectType.SLOWNESS, this.slowDuration, this.slowPower);

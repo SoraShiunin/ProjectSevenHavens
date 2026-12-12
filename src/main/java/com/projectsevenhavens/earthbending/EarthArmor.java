@@ -82,6 +82,8 @@ public class EarthArmor extends EarthAbility {
 		if (this.headBlock != null && !GeneralMethods.isRegionProtectedFromBuild(this, this.headBlock.getLocation()) && this.getEarthbendableBlocksLength(this.headBlock, new Vector(0, -1, 0), 2) >= 2) {
 			this.legsBlock = this.headBlock.getRelative(BlockFace.DOWN);
 			if (!sourceReady(headBlock) || !sourceReady(legsBlock)) return;
+			EarthLayers.SnowCover cover = EarthLayers.snowOver(this, headBlock);
+			if (cover == null) return;
 			wallData = headBlock.getBlockData();
 			final var lowerData = legsBlock.getBlockData();
 			this.headMaterial = this.headBlock.getType();
@@ -97,6 +99,7 @@ public class EarthArmor extends EarthAbility {
 				return;
 			}
 			if (isEarthRevertOn()) {
+				if (!cover.borrow(this, sources)) { remove(); return; }
 				for (Block source : List.of(headBlock, legsBlock)) {
 					if (isRemoved() || !sourceReady(source) || !source.getBlockData().equals(source == headBlock ? wallData : lowerData)) {
 						remove();
@@ -112,6 +115,7 @@ public class EarthArmor extends EarthAbility {
 					sources.add(lease);
 				}
 			} else {
+				if (!cover.clearPermanently(this)) { remove(); return; }
 				GeneralMethods.removeBlock(headBlock);
 				GeneralMethods.removeBlock(legsBlock);
 			}
@@ -196,6 +200,8 @@ public class EarthArmor extends EarthAbility {
 		return this.headBlock.equals(this.player.getEyeLocation().getBlock()) && this.legsBlock.equals(this.player.getLocation().getBlock());
 	}
 
+	private boolean lowerCellWasPassable;
+
 	private boolean moveBlocks() {
 		final Location eye = player.getEyeLocation();
 		final Location feet = player.getLocation();
@@ -222,7 +228,11 @@ public class EarthArmor extends EarthAbility {
 			final int y = Integer.signum(eye.getBlockY() - nextHead.getBlockY());
 			final Block vertical = y == 0 ? null : loadedFormationBlock(nextHead.clone().add(0, y, 0));
 			final Vector offset = eye.toVector().subtract(nextHead.toVector());
-			if (vertical != null && vertical.isPassable() && !vertical.isLiquid()) {
+			// While descending, the next head cell can still display our own lower
+			// piece. Use the original clearance only while that exact layer is live.
+			boolean ownLower = y < 0 && movingLegs != null && movingLegs.getBlock().equals(vertical)
+					&& movingLegs.isExposed();
+			if (vertical != null && (ownLower ? lowerCellWasPassable : vertical.isPassable() && !vertical.isLiquid())) {
 				nextHead.add(0, y * step, 0);
 			} else {
 				if (offset.lengthSquared() > step * step) offset.normalize().multiply(step);
@@ -290,6 +300,7 @@ public class EarthArmor extends EarthAbility {
 		if (overlapsCaster(cell) || sources.contains(TempBlock.get(cell))) return true;
 		final var data = material.createBlockData();
 		if (cell.getBlockData().equals(data)) return true;
+		if (!upper) lowerCellWasPassable = cell.isPassable() && !cell.isLiquid();
 		final TempBlock lease = new TempBlock(cell, data, this);
 		if (isRemoved() || TempBlock.get(cell) != lease || !cell.getBlockData().equals(data)) {
 			final var installed = TempBlock.getAll(cell);

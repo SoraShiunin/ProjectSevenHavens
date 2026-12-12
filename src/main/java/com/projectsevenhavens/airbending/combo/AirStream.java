@@ -151,7 +151,7 @@ public class AirStream extends AirAbility implements ComboAbility {
 	}
 
 	private Location aimedDestination(double reach) {
-		Location eye = player.getEyeLocation();
+		Location eye = GeneralMethods.getBendingEye(player);
 		Vector aim = eye.getDirection();
 		Location target = null;
 		double nearest = reach * reach;

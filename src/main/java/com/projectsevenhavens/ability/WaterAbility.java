@@ -175,16 +175,18 @@ public abstract class WaterAbility extends ElementalAbility {
 	public static Block getWaterSourceBlock(final Player player, final double range, final boolean plantbending) {
 		Block block = BlockSource.aimed(player, range);
 		return BlockSource.permitted(player, block) && isSource(player, block)
-				&& (plantbending || !isPlant(block)) ? block : null;
+				&& (plantbending || !isPlantSource(block.getType())) ? block : null;
 	}
 
 	/** Eligibility for a source is separate from permission to replace a cell during a cast. */
 	public static boolean isSource(Player player, Block block) {
 		if (block == null || block.getWorld() != player.getWorld() || !BlockSource.loaded(block.getLocation())) return false;
-		if (!isWaterbendable(block.getType()) && !(block.getBlockData() instanceof org.bukkit.block.data.Waterlogged wet && wet.isWaterlogged())) return false;
+		boolean plant = isPlantSource(block.getType());
+		if (!plant && !isWaterbendable(block.getType()) && !(block.getBlockData() instanceof org.bukkit.block.data.Waterlogged wet && wet.isWaterlogged())) return false;
 		var profile = BendingPlayer.getBendingPlayer(player);
 		if (profile == null || block.getState() instanceof org.bukkit.block.TileState) return false;
 		if (block.getBlockData() instanceof org.bukkit.block.data.Waterlogged data && data.isWaterlogged()) return availableLayer(block);
+		if (plant) return profile.canPlantbend() && availableLayer(block);
 		if (isIce(block) || isSnow(block) || block.getType() == Material.POWDER_SNOW_CAULDRON)
 			return profile.canIcebend() && availableLayer(block);
 		return isWaterbendable(player, null, block);
@@ -216,7 +218,7 @@ public abstract class WaterAbility extends ElementalAbility {
 		if (onlyLeaves) {
 			return bPlayer != null && isPlant(material) && bPlayer.canPlantbend() && isLeaves(material);
 		} else {
-			return bPlayer != null && isPlant(material) && bPlayer.canPlantbend();
+			return bPlayer != null && isPlantSource(material) && bPlayer.canPlantbend();
 		}
 	}
 

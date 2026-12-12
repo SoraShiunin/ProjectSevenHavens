@@ -10,6 +10,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 
+import com.projectsevenhavens.ability.ComboAbility;
 import com.projectsevenhavens.ability.PassiveAbility;
 import com.projectsevenhavens.ability.StanceAbility;
 import com.projectsevenhavens.command.CooldownCommand;
@@ -37,6 +38,7 @@ import com.projectsevenhavens.Element.MultiSubElement;
 import com.projectsevenhavens.ability.AvatarAbility;
 import com.projectsevenhavens.ability.ChiAbility;
 import com.projectsevenhavens.ability.CoreAbility;
+import com.projectsevenhavens.ability.util.ComboManager;
 import com.projectsevenhavens.ability.util.MultiAbilityManager;
 import com.projectsevenhavens.ability.util.PassiveManager;
 import com.projectsevenhavens.avatar.AvatarState;
@@ -174,7 +176,9 @@ public class BendingPlayer extends OfflineBendingPlayer {
 			}
 		}
 
-		if (this.player.isDead() || this.player.getGameMode() == GameMode.SPECTATOR) {
+		if (this.player.isDead() || this.player.getGameMode() == GameMode.SPECTATOR
+				&& !(ignoreBinds && ignoreCooldowns
+					&& com.projectsevenhavens.spirit.utilities.PrimalConnectionLease.mayFollow(this.player, ability))) {
 			return false;
 		} else if (Commands.isToggledForAll || !this.isToggled() || !this.isElementToggled(ability.getElement())) {
 			return false;
@@ -222,7 +226,7 @@ public class BendingPlayer extends OfflineBendingPlayer {
 		return this.canBend(ability, false, true);
 	}
 
-	private boolean passivesDisabledByToggle() {
+	public boolean passivesDisabledByToggle() {
 		return (Commands.isToggledForAll || !isToggled())
 				&& ConfigManager.defaultConfig.get().getBoolean("Properties.TogglePassivesWithAllBending");
 	}
@@ -244,10 +248,15 @@ public class BendingPlayer extends OfflineBendingPlayer {
 	}
 
 	public boolean canBendPassive(final CoreAbility ability) {
+		return canBendPassiveIgnoringPreference(ability) && individualPassiveEnabled(ability);
+	}
+
+	/** Check whether a passive could be enabled without altering its saved individual preference. */
+	public boolean canBendPassiveIgnoringPreference(final CoreAbility ability) {
         if (isPermaRemoved()) return false;
         if (com.projectsevenhavens.spirit.utilities.PrimalConnectionLease.controlsCaster(player)) return false;
 		if (ability instanceof com.projectsevenhavens.ability.PassiveAbility && com.projectsevenhavens.ability.util.Stamina.enabled() && com.projectsevenhavens.ability.util.Stamina.exhausted(player)) return false;
-		if (ability == null || !individualPassiveEnabled(ability) || !this.isPassiveToggled(ability.getElement()) || !this.isToggledPassives()) {
+		if (ability == null || !this.isPassiveToggled(ability.getElement()) || !this.isToggledPassives()) {
 			return false; // If the passive is disabled.
 		}
 		final Element element = ability.getElement();
@@ -255,7 +264,7 @@ public class BendingPlayer extends OfflineBendingPlayer {
 			return false;
 		}
 
-		if (element == null || this.player == null) {
+		if (this.player == null) {
 			return false;
 		} else if (!this.player.hasPermission("bending." + element.getName() + ".passive")) {
 			return false;
@@ -344,6 +353,11 @@ public class BendingPlayer extends OfflineBendingPlayer {
 	/** Inspect a menu or completion without admitting the player to a new shared link. */
 	public boolean canBindPreview(final CoreAbility ability) {
 		return canBind(ability, false);
+	}
+
+	// Normal recipe casts use canBind too. Restrict only direct hotbar slots, after the bind hooks.
+	boolean canBindSlot(CoreAbility ability) {
+		return canBind(ability) && (!(ability instanceof ComboAbility) || ComboManager.canDebugBind(player, ability));
 	}
 
 	private boolean canBind(CoreAbility ability, boolean allowAdmission) {
@@ -623,6 +637,7 @@ public class BendingPlayer extends OfflineBendingPlayer {
 		if (this.isAvatarState() && !ConfigManager.avatarStateConfig.get().getBoolean("AvatarState.CanBeChiblocked")) return;
 
 		this.chiBlocked = true;
+		ComboManager.forget(player);
 	}
 
 	/**
@@ -764,6 +779,7 @@ public class BendingPlayer extends OfflineBendingPlayer {
 	@Override
 	public void toggleBending() {
 		super.toggleBending();
+		if (!isToggled() && ownsProfile()) ComboManager.forget(player);
 		refreshToggles();
 	}
 
@@ -776,6 +792,7 @@ public class BendingPlayer extends OfflineBendingPlayer {
 	@Override
 	public void toggleElement(@NotNull final Element element) {
 		super.toggleElement(element);
+		if (!isElementToggled(element) && ownsProfile()) ComboManager.forget(player);
 		refreshToggles();
 	}
 
@@ -866,7 +883,7 @@ public class BendingPlayer extends OfflineBendingPlayer {
 		final HashMap<Integer, String> slots = savedBinds();
 		final HashMap<Integer, String> finalAbilities = new HashMap<>();
 		for (final int i : slots.keySet()) {
-			if (this.canBind(CoreAbility.getAbility(slots.get(i)))) {
+			if (this.canBindSlot(CoreAbility.getAbility(slots.get(i)))) {
 				// The player will still be able to use this given Ability, do not remove it from their binds.
 				finalAbilities.put(i, slots.get(i));
 			}

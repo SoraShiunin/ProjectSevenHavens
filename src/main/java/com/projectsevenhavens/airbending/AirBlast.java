@@ -83,7 +83,7 @@ public class AirBlast extends AirAbility {
 		this.setFields();
 
 		Selection selection = ORIGINS.remove(player);
-        Location eye = player.getEyeLocation();
+        Location eye = GeneralMethods.getBendingEye(player);
 		if (selection != null && !isSelectionValid(player, selection)) return;
 		if (selection != null) {
             this.isFromOtherOrigin = true;
@@ -242,7 +242,8 @@ public class AirBlast extends AirAbility {
 		int samples = Math.max(1, (int) Math.ceil(speedFactor / .2));
         for (int i = 0; i < samples; i++) {
             Location next = this.location.clone().add(this.direction.clone().multiply(speedFactor / samples));
-            if (!loaded(next) || AirShield.blocksAttack(this, this.location, next) || next.distanceSquared(this.origin) > this.range * this.range) {
+            if (!loaded(next) || !AirMovementRoute.clearGustCorner(this.location, next)
+                    || AirShield.blocksAttack(this, this.location, next) || next.distanceSquared(this.origin) > this.range * this.range) {
                 this.remove();
                 return;
             }
@@ -254,7 +255,7 @@ public class AirBlast extends AirAbility {
     }
 
     public boolean checkLocation(Block block) {
-		if (GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation()) || GeneralMethods.checkDiagonalWall(block.getLocation(), this.direction)) {
+		if (GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())) {
 			this.remove();
 			return false;
 		}

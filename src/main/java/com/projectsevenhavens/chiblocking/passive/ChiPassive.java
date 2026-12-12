@@ -140,8 +140,10 @@ public class ChiPassive {
 		}
 		final BendingPlayer bending = BendingPlayer.getBendingPlayer(player);
 		if (bending == null || !canReceiveChiBlock(player)) return;
+		boolean firstBlock = !bending.isChiBlocked();
 		bending.blockChi();
-		player.getWorld().playSound(player.getLocation(), Sound.ENTITY_ENDER_DRAGON_HURT, 2, 0);
+		// Refresh the expiry for every accepted hit without drowning the individual impacts.
+		if (firstBlock && bending.isChiBlocked()) player.getWorld().playSound(player.getLocation(), Sound.ENTITY_ENDER_DRAGON_HURT, 2, 0);
 
 		long expires = CoreAbility.getCurrentTick() + Math.clamp(CastTiming.ticksFromMillis(duration), 1, 1200);
 		UUID id = player.getUniqueId();

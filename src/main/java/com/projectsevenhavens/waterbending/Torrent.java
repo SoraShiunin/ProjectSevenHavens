@@ -17,9 +17,7 @@ import org.apache.commons.lang3.tuple.Pair;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Particle;
-import org.bukkit.Sound;
 import org.bukkit.block.Block;
-import org.bukkit.block.data.Levelled;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
@@ -106,6 +104,9 @@ public class Torrent extends WaterAbility {
 	private Location location;
 	private ArrayList<TempBlock> blocks;
 	private ArrayList<TempBlock> launchedBlocks;
+	// Physical samples and displayed cells are different quantities. Several samples can occupy
+	// the same cell in a bend, and a clipped arc still carries its entire path into the throw.
+	private final ArrayList<Location> stream = new ArrayList<>(11);
 	private ArrayList<Entity> hurtEntities;
     private record TorrentHit(long time, int count) {}
     private final Map<java.util.UUID, TorrentHit> trainHits = new HashMap<>();
@@ -157,17 +158,15 @@ public class Torrent extends WaterAbility {
 		this.recalculateAttributes(); // Recalculate attributes to account for night factor
 		this.sourceBlock = BlockSource.getWaterSourceBlock(player, selectRange, ClickType.LEFT_CLICK, true, true, bPlayer.canPlantbend());
         if (sourceBlock != null && !WaterSourceVolume.hasRecovered(this)) {
-            if (!WaterSourceVolume.canDraw(this, sourceBlock, WaterSourceVolume.RING_UNITS)) {
-                WaterSourceVolume.shortDraw(this, sourceBlock);
-                return;
-            }
+            if (!WaterSourceVolume.canSelect(this, sourceBlock, WaterSourceVolume.RING_UNITS)) return;
 			selected = WaterSourceVolume.Selection.capture(sourceBlock);
 			gatheringPoint = sourceBlock.getLocation().add(.5, 1.1, .5);
         } else if (WaterSourceVolume.selectPortable(this)) {
             sourceBlock = null;
             portable = true;
-            gatheringPoint = player.getEyeLocation().add(player.getEyeLocation().getDirection());
+            gatheringPoint = GeneralMethods.pointAhead(player, 1);
         } else {
+            WaterSourceVolume.explainPlantAccess(this, selectRange);
             return;
         }
         sourceSelected = true;
@@ -188,10 +187,7 @@ public class Torrent extends WaterAbility {
 		if (supplied) return true;
         if (!sourceAvailable()) return false;
         if (!portable) {
-            TempBlock selected = TempBlock.get(sourceBlock);
-            if (!WaterSourceVolume.draw(this, sourceBlock, WaterSourceVolume.RING_UNITS, () -> Stamina.spend(this, false))) return false;
-            if (selected != null && FROZEN_BLOCKS.containsKey(selected)) massThaw(selected);
-            return true;
+            return WaterSourceVolume.draw(this, sourceBlock, WaterSourceVolume.RING_UNITS, () -> Stamina.spend(this, false));
         }
         returnableWater = WaterSourceVolume.usePortable(this, () -> Stamina.spend(this, false));
         return returnableWater;
@@ -311,7 +307,7 @@ public class Torrent extends WaterAbility {
                     remove();
                     return;
                 }
-                Location eye = player.getEyeLocation();
+                Location eye = GeneralMethods.getBendingEye(player);
                 double angle = eye.getDirection().angle(new Vector(1, 0, 0));
                 Location setup = eye.clone().add(radius * Math.cos(angle), 0, radius * Math.sin(angle));
                 if (gatheringPoint.distanceSquared(setup) > range * range) { remove(); return; }
@@ -349,7 +345,7 @@ public class Torrent extends WaterAbility {
 				return;
 			}
 
-			if (this.forming || this.formed) {
+			if (this.forming || (this.formed && !this.launch)) {
 				if ((new Random()).nextInt(4) == 0) {
 					playWaterbendingSound(this.location);
 				}
@@ -388,116 +384,136 @@ public class Torrent extends WaterAbility {
 			}
 
 			if (this.launch && this.formed) {
-				this.launching = true;
-				this.launch = false;
-				this.formed = false;
-				if (!this.launch()) {
-					this.remove();
-					return;
-				}
+				if (!beginThrow()) { remove(); return; }
 			}
-
-			if (this.launching) {
-				if (!this.player.isSneaking()) {
-					this.remove();
-					return;
-				}
-				if (!this.launch()) {
-					this.remove();
-					return;
-				}
-			}
+			if (this.launching && (!player.isSneaking() || !advanceThrow())) remove();
 		}
 	}
 
-	private boolean launch() {
-		if (this.launchedBlocks.isEmpty() && this.blocks.isEmpty()) {
+	private boolean beginThrow() {
+		// Transfer the last visible frame. Rebuilding the ring here used to truncate everything
+		// after the first solid cell, even when the rest of the ring had already formed.
+		if (stream.isEmpty() || blocks.isEmpty()) return false;
+		for (Location point : stream) {
+			if (!loaded(point)) continue;
+			TempBlock layer = TempBlock.get(point.getBlock());
+			if (layer == null || !blocks.contains(layer) || !layer.isExposed()) continue;
+			boolean blocked = GeneralMethods.isRegionProtectedFromBuild(this, point);
+			if (isRemoved()) return false;
+			if (blocked || !loaded(point) || !layer.isExposed()) continue;
+			location = point.clone();
+			launchedBlocks.addAll(blocks);
+			blocks.clear();
+			launching = true;
+			launch = formed = false;
+			return true;
+		}
+		return false;
+	}
+
+	private Location throwAim() {
+		Location eye = GeneralMethods.getBendingEye(player);
+		if (!BlockSource.loaded(eye)) return null;
+		Vector look = eye.getDirection();
+		double reach = Math.min(range, 128);
+		double closest = reach * reach;
+		LivingEntity target = null;
+		for (Entity candidate : GeneralMethods.getEntitiesAroundPoint(eye, reach)) {
+			if (!(candidate instanceof LivingEntity living) || living == player || hurtEntities.contains(living)) continue;
+			Vector delta = living.getBoundingBox().getCenter().subtract(eye.toVector());
+			double distance = delta.lengthSquared();
+			if (distance > closest || delta.dot(look) <= 0 || delta.crossProduct(look).lengthSquared() >= 2.25
+					|| !opponent(living) || !player.hasLineOfSight(living)) continue;
+			target = living;
+			closest = distance;
+		}
+		if (target != null) return target.getLocation();
+		return BlockSource.projectileBlockAim(player, range,
+				layer -> layer.getBlock().getType() == Material.WATER && launchedBlocks.contains(layer));
+	}
+
+	private boolean advanceThrow() {
+		if (stream.isEmpty() || !loaded(location) || !Double.isFinite(range) || range <= 0) return false;
+		Location aim = throwAim();
+		if (isRemoved() || aim == null || aim.getWorld() != location.getWorld()) return false;
+		Vector step = aim.toVector().subtract(location.toVector());
+		if (step.lengthSquared() > 0) step.normalize();
+		Location next = location.clone().add(step);
+		if (!loaded(next) || GeneralMethods.isRegionProtectedFromBuild(this, next)
+				|| AirShield.blocksAttack(this, location, next) || isRemoved()) return false;
+		boolean impact = location.distanceSquared(player.getLocation()) >= range * range
+				|| location.distanceSquared(aim) <= 1 || !WaterSpout.clearTravelPath(location, step, .1);
+		if (impact && freeze && detachFreeze(location)) return true;
+		if (isRemoved()) return false;
+		if (!impact) {
+			// Move exactly once. Crossing a previous sample needs no second lease or extra step.
+			location = next;
+			stream.addFirst(next.clone());
+		}
+		stream.removeLast();
+		if (stream.isEmpty()) {
+			recoverOnEnd = supplied;
 			return false;
 		}
-
-		if (this.launchedBlocks.isEmpty()) {
-			this.clearRing();
-			final Location loc = this.player.getEyeLocation();
-			final ArrayList<Block> doneBlocks = new ArrayList<Block>();
-			for (double theta = this.startAngle; theta < this.angle + this.startAngle; theta += 20) {
-				final double phi = Math.toRadians(theta);
-				final double dx = Math.cos(phi) * this.radius;
-				final double dy = 0;
-				final double dz = Math.sin(phi) * this.radius;
-				final Location blockloc = loc.clone().add(dx, dy, dz);
-
-				if (!loaded(blockloc)) break;
-				if (Math.abs(theta - this.startAngle) < 10) {
-					this.location = blockloc.clone();
-				}
-
-				final Block block = blockloc.getBlock();
-				if (!doneBlocks.contains(block) && !GeneralMethods.isRegionProtectedFromBuild(this, blockloc)) {
-					if (isTransparent(this.player, block) && !TempBlock.isTempBlock(block)) {
-						this.launchedBlocks.add(new TempBlock(block, Material.WATER.createBlockData(), this).setBendableSource(false));
-						doneBlocks.add(block);
-					} else if (!isTransparent(this.player, block)) {
-						break;
-					}
-				}
-			}
-			if (this.launchedBlocks.isEmpty()) {
-				return false;
-			} else {
-				return true;
-			}
-		}
-
-		Entity target = GeneralMethods.getTargetedEntity(player, range, hurtEntities);
-        Location aim = target instanceof LivingEntity living && opponent(living) && player.hasLineOfSight(living)
-                ? living.getLocation() : GeneralMethods.getTargetedLocation(player, range);
-        Vector step = aim.toVector().subtract(location.toVector());
-        if (step.lengthSquared() > 0) step.normalize();
-        Location next = location.clone().add(step);
-		if (!loaded(next) || GeneralMethods.isRegionProtectedFromBuild(this, next) || AirShield.blocksAttack(this, location, next)) return false;
-        boolean impact = location.distanceSquared(player.getLocation()) >= range * range
-                || location.distanceSquared(aim) <= 1 || !WaterSpout.clearTravelPath(location, step, .1);
-        if (impact && freeze && detachFreeze(location)) return true;
-
-        var updated = new ArrayList<TempBlock>();
-        if (!impact) {
-            Block head = next.getBlock();
-            Block previous = launchedBlocks.getFirst().getBlock();
-            if (head.equals(previous)) {
-				next.add(step);
-				if (!loaded(next)) return false;
-                head = next.getBlock();
-                if (GeneralMethods.isRegionProtectedFromBuild(this, next) || AirShield.blocksAttack(this, location, next)
-                        || !WaterSpout.clearTravelPath(location, next.toVector().subtract(location.toVector()), .1)) return false;
-            }
-            if (!TempBlock.isTempBlock(head) && head.isPassable()) {
-                updated.add(new TempBlock(head, Material.WATER.createBlockData(), this).setBendableSource(false));
-                location = next;
-            }
-        }
-		WaterSourceVolume.releaseLayer(launchedBlocks.removeLast());
-        updated.addAll(launchedBlocks);
-        launchedBlocks.clear();
-        launchedBlocks.addAll(updated);
-        if (updated.isEmpty()) {
-            recoverOnEnd = supplied;
-            return false;
-        }
-        var touched = new java.util.HashSet<java.util.UUID>();
-        for (int i = 0; i < updated.size(); i++) {
-            Location center = updated.get(i).getLocation().add(.5, .5, .5);
-            Vector direction = i == 0 ? step : updated.get(i - 1).getLocation().toVector().subtract(updated.get(i).getLocation().toVector());
-            if (direction.lengthSquared() > 0) direction.normalize();
-            for (Entity entity : GeneralMethods.getEntitiesAroundPoint(center, 1.5)) {
-                if (!(entity instanceof LivingEntity living) || !opponent(living) || touched.contains(entity.getUniqueId())) continue;
-                if (!WaterSpout.clearTravelPath(center, living.getBoundingBox().getCenter().subtract(center.toVector()), .1)) continue;
-                touched.add(entity.getUniqueId());
+		if (!displayStream(launchedBlocks)) return false;
+		if (getRunningTicks() % 12 == 0) playWaterbendingSound(location);
+		var touched = new java.util.HashSet<java.util.UUID>();
+		for (int i = 0; i < stream.size(); i++) {
+			Location point = stream.get(i);
+			if (!loaded(point)) continue;
+			TempBlock segment = TempBlock.get(point.getBlock());
+			if (segment == null || !launchedBlocks.contains(segment) || !segment.isExposed()) continue;
+			Vector direction = i == 0 ? step : stream.get(i - 1).toVector().subtract(point.toVector());
+			if (direction.lengthSquared() > 0) direction.normalize();
+			for (Entity entity : GeneralMethods.getEntitiesAroundPoint(point, 1.5)) {
+				if (!(entity instanceof LivingEntity living) || touched.contains(entity.getUniqueId())
+						|| living.getWorld() != point.getWorld() || living.getLocation().distanceSquared(point) > 2.25
+						|| !opponent(living) || !WaterSpout.clearTravelPath(point, living.getBoundingBox().getCenter().subtract(point.toVector()), .1)) continue;
+				touched.add(entity.getUniqueId());
 				affect(entity, direction.clone());
 				if (isRemoved()) return false;
-            }
-        }
-        return true;
-    }
+			}
+		}
+		return true;
+	}
+
+	/** Reuse the exact visible leases and skip blocked samples individually. Never borrow another cast's trail. */
+	private boolean displayStream(ArrayList<TempBlock> visible) {
+		Map<Block, TempBlock> previous = new HashMap<>();
+		for (TempBlock layer : visible) previous.put(layer.getBlock(), layer);
+		var frame = new java.util.LinkedHashMap<Block, TempBlock>();
+		for (Location point : stream) {
+			if (!loaded(point)) continue;
+			Block cell = point.getBlock();
+			if (frame.containsKey(cell)) continue;
+			boolean protectedCell = GeneralMethods.isRegionProtectedFromBuild(this, point);
+			if (isRemoved()) return false;
+			if (protectedCell || !loaded(point)) continue;
+			TempBlock installed = previous.get(cell);
+			if (installed != null) {
+				if (installed.isExposed() && cell.getType() == Material.WATER) {
+					previous.remove(cell);
+					frame.put(cell, installed);
+				}
+				continue;
+			}
+			if (TempBlock.isTempBlock(cell) || TempBlock.hasRecoveryRecord(cell) || !cell.isPassable()
+					|| cell.getType() == Material.LAVA || cell.getState() instanceof org.bukkit.block.TileState) continue;
+			TempBlock water = new TempBlock(cell, Material.WATER.createBlockData(), this).setBendableSource(false);
+			if (isRemoved() || !water.isExposed()) {
+				WaterSourceVolume.releaseLayer(water);
+				if (isRemoved()) return false;
+				continue;
+			}
+			// Register immediately so removal during the next protection callback also cleans up this cell.
+			visible.add(water);
+			frame.put(cell, water);
+		}
+		visible.clear();
+		visible.addAll(frame.values());
+		previous.values().forEach(WaterSourceVolume::releaseLayer);
+		return !isRemoved() && !visible.isEmpty();
+	}
 
 	private boolean loaded(Location point) {
 		var world = point.getWorld();
@@ -516,44 +532,33 @@ public class Torrent extends WaterAbility {
     }
 
     private void formRing() {
-		this.clearRing();
-		this.startAngle += 30;
-
-		final Location loc = this.player.getEyeLocation();
-		final ArrayList<Block> doneBlocks = new ArrayList<Block>();
-		final ArrayList<Entity> affectedEntities = new ArrayList<Entity>();
-		final List<Entity> entities = GeneralMethods.getEntitiesAroundPoint(loc, this.radius + 2);
-
-		for (double theta = this.startAngle; theta < this.angle + this.startAngle; theta += 20) {
-			final double phi = Math.toRadians(theta);
-			final double dx = Math.cos(phi) * this.radius;
-			final double dy = 0;
-			final double dz = Math.sin(phi) * this.radius;
-			final Location blockLoc = loc.clone().add(dx, dy, dz);
-			if (!loaded(blockLoc)) continue;
-			final Block block = blockLoc.getBlock();
-			if (!doneBlocks.contains(block)) {
-				if (isTransparent(this.player, block) && !TempBlock.isTempBlock(block) && !GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())) {
-					this.blocks.add(new TempBlock(block, Material.WATER.createBlockData(), this).setBendableSource(false));
-					doneBlocks.add(block);
-					for (final Entity entity : entities) {
-						if (entity.getWorld() != blockLoc.getWorld()) {
-							continue;
-						}
-						if (entity instanceof LivingEntity living && !affectedEntities.contains(entity)
-								&& entity.getLocation().distanceSquared(blockLoc) <= 1.5 * 1.5
-								&& WaterSpout.clearTravelPath(blockLoc, living.getBoundingBox().getCenter().subtract(blockLoc.toVector()), .1)) {
-							affectedEntities.add(entity);
-							this.deflect(entity);
-							if (isRemoved()) return;
-						}
-					}
-				}
+		this.startAngle = (this.startAngle + 30) % 360;
+		Location eye = player.getEyeLocation();
+		stream.clear();
+		for (double offset = 0; offset < Math.min(220, angle); offset += 20) {
+			double phi = Math.toRadians(startAngle + offset);
+			stream.add(eye.clone().add(Math.cos(phi) * radius, 0, Math.sin(phi) * radius));
+		}
+		if (!displayStream(blocks)) return;
+		var affected = new java.util.HashSet<java.util.UUID>();
+		var entities = GeneralMethods.getEntitiesAroundPoint(eye, radius + 2);
+		for (Location point : stream) {
+			if (!loaded(point)) continue;
+			TempBlock layer = TempBlock.get(point.getBlock());
+			if (layer == null || !blocks.contains(layer) || !layer.isExposed()) continue;
+			for (Entity entity : entities) {
+				if (!(entity instanceof LivingEntity living) || entity.getWorld() != point.getWorld()
+						|| affected.contains(entity.getUniqueId()) || entity.getLocation().distanceSquared(point) > 2.25
+						|| !WaterSpout.clearTravelPath(point, living.getBoundingBox().getCenter().subtract(point.toVector()), .1)) continue;
+				affected.add(entity.getUniqueId());
+				deflect(entity);
+				if (isRemoved()) return;
 			}
 		}
 	}
 
 	private void clearRing() {
+		stream.clear();
 		for (final TempBlock block : this.blocks) {
 			WaterSourceVolume.releaseLayer(block);
 		}
@@ -783,10 +788,10 @@ public class Torrent extends WaterAbility {
 	public List<Location> getLocations() {
 		final ArrayList<Location> locations = new ArrayList<>();
 		for (final TempBlock tblock : this.blocks) {
-			locations.add(tblock.getLocation());
+			if (tblock.isExposed()) locations.add(tblock.getLocation());
 		}
 		for (final TempBlock tblock : this.launchedBlocks) {
-			locations.add(tblock.getLocation());
+			if (tblock.isExposed()) locations.add(tblock.getLocation());
 		}
 		return locations;
 	}
