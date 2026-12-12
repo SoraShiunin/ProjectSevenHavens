@@ -22,6 +22,17 @@ The first release is targeting Spigot. These are the gameplay goals; release not
 | **Contribute or build from source** | [Contributor guide](CONTRIBUTING.md). See the [maintainer guide](docs/maintainer-guide.md) for tests and configuration. |
 | **Report a bug** | [GitHub Issues](https://github.com/SoraShiunin/ProjectSevenHavens/issues/new) or [Discord #issues](https://discord.com/channels/1580510587480309822/1580511661293572217). Include your Minecraft, server, Java, and plugin versions, plus steps to reproduce and what you expected to happen. Remove secrets from logs before posting. |
 
+## Ability gallery
+
+[![A player uses FireJet to fly above a badlands canyon at dusk.](docs/artwork/firejet.png)](docs/artwork/firejet.png)
+
+<p align="center">
+  <a href="docs/artwork/torrent.png"><img src="docs/artwork/torrent.png" width="49%" alt="Torrent forms a ring of water blocks around a player on a frozen lake."></a>
+  <a href="docs/artwork/spirit-beams.png"><img src="docs/artwork/spirit-beams.png" width="49%" alt="LightBeam and DarkBeam meet above a pool in a lush cave."></a>
+</p>
+
+*AI-generated artwork of FireJet, Torrent, and a clash between LightBeam and DarkBeam. In-game effects may look different.*
+
 ## Roadmap
 
 ### In progress
