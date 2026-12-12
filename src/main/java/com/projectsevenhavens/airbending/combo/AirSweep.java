@@ -63,8 +63,8 @@ public class AirSweep extends AirAbility implements ComboAbility {
 		}
 
 		this.damage = getConfig().getDouble("Abilities.Air.AirSweep.Damage");
-		this.range = getConfig().getDouble("Abilities.Air.AirSweep.Range");
-		this.speed = getConfig().getDouble("Abilities.Air.AirSweep.Speed");
+		this.range = Math.clamp(getConfig().getDouble("Abilities.Air.AirSweep.Range"), 0, 128);
+		this.speed = Math.clamp(getConfig().getDouble("Abilities.Air.AirSweep.Speed"), 0, 8);
 		this.knockback = getConfig().getDouble("Abilities.Air.AirSweep.Knockback");
 		this.cooldown = getConfig().getLong("Abilities.Air.AirSweep.Cooldown");
 		this.radius = getConfig().getDouble("Abilities.Air.AirSweep.Radius");
@@ -126,7 +126,7 @@ public class AirSweep extends AirAbility implements ComboAbility {
 	@Override
 	public void progress() {
 		this.progressCounter++;
-		if (this.player.isDead() || !this.player.isOnline() || !this.bPlayer.canBendIgnoreBindsCooldowns(this)
+		if (this.progressCounter > 800 || this.player.isDead() || !this.player.isOnline() || !this.bPlayer.canBendIgnoreBindsCooldowns(this)
 				|| this.origin != null && this.origin.getWorld() != player.getWorld()) {
 			this.remove();
 			return;
@@ -175,7 +175,7 @@ public class AirSweep extends AirAbility implements ComboAbility {
 
     private boolean loaded(final Location at) {
         World world = at.getWorld();
-        return world != null && world == this.player.getWorld()
+        return world != null && world == this.player.getWorld() && world.getWorldBorder().isInside(at)
                 && at.getBlockY() >= world.getMinHeight() && at.getBlockY() < world.getMaxHeight()
                 && world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4);
     }
@@ -210,7 +210,9 @@ public class AirSweep extends AirAbility implements ComboAbility {
     /** The compatibility stream delegates AirSweep-only contact before touching the world. */
     public boolean canAdvanceStream(final Location from, final Vector motion) {
         return !this.isRemoved() && loaded(from.clone().add(0, 1, 0))
-                && allowedPath(from, motion, true, true);
+                && com.projectsevenhavens.airbending.AirMovementRoute.clear(this, from, motion, .05)
+                && !com.projectsevenhavens.airbending.AirShield.blocksAttack(this, from, from.clone().add(motion))
+                && !com.projectsevenhavens.firebending.FireShield.isWithinShield(from.clone().add(motion), player);
     }
 
     public void manageAirVectors() {
@@ -250,15 +252,19 @@ public class AirSweep extends AirAbility implements ComboAbility {
                         if (GeneralMethods.trySetVelocity(this, living, force, (affected, actual) ->
                                 affected == living && !isRemoved() && living.isValid() && !living.hasMetadata("BendingImmunity")
                                         && AirWallImpact.allowed(this, living) && actual.lengthSquared() > .000001
-                                        && allowedPath(living.getLocation(), actual, false, false))) {
+                                        && living.getBoundingBox().getCenter().distanceSquared(center.toVector()) < .000001
+                                        && com.projectsevenhavens.airbending.AirMovementRoute.permitsImpulse(this, living, actual))) {
                             AirWallImpact.track(this, living, living.getVelocity(), 0);
                             living.setFallDistance(0);
                         }
                     }
                 }
+                if (isRemoved()) return;
+                if (!AirWallImpact.allowed(this, living) || living.getBoundingBox().getCenter().distanceSquared(center.toVector()) > .000001) continue;
                 if (affectedEntities.size() < 128 && !affectedEntities.contains(living)) {
                     affectedEntities.add(living);
                     if (damage > 0) DamageHandler.damageEntity(living, damage, this);
+                    if (isRemoved()) return;
                 }
             }
         }

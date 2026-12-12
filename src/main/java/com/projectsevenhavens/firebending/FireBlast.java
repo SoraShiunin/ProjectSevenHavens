@@ -8,7 +8,6 @@ import java.util.Map;
 
 import com.projectsevenhavens.attribute.markers.DayNightFactor;
 import com.projectsevenhavens.region.RegionProtection;
-import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import com.projectsevenhavens.util.TempBlock;
@@ -27,7 +26,7 @@ import com.projectsevenhavens.ability.AirAbility;
 import com.projectsevenhavens.ability.FireAbility;
 import com.projectsevenhavens.ability.util.Collision;
 import com.projectsevenhavens.attribute.Attribute;
-import com.projectsevenhavens.avatar.AvatarState;
+import com.projectsevenhavens.board.BendingBoardManager;
 import com.projectsevenhavens.command.Commands;
 import com.projectsevenhavens.firebending.util.FireDamageTimer;
 import com.projectsevenhavens.util.DamageHandler;
@@ -35,7 +34,7 @@ import com.projectsevenhavens.waterbending.plant.PlantRegrowth;
 
 public class FireBlast extends FireAbility {
 
-	private static final int MAX_TICKS = 10000;
+	private static final int MAX_TICKS = 1200;
 
 	@Attribute("PowerFurnace")
 	private boolean powerFurnace;
@@ -69,6 +68,7 @@ public class FireBlast extends FireAbility {
 	private BurstGroup group;
 	private long visibleAfter = Long.MAX_VALUE;
 	private boolean retiring;
+	private long lastObjectPush = Long.MIN_VALUE;
 
 	/** The last live ray retires terrain borrowed by this burst, including earlier rays. */
 	static final class BurstGroup {
@@ -214,12 +214,7 @@ public class FireBlast extends FireAbility {
 		}
 		if (!block.isPassable()) {
 			if (this.powerFurnace && block.getState() instanceof Furnace furnace) {
-				String ability = this.isFireBurst ? "FireBurst" : "FireBlast";
-				int heat = getConfig().getInt("Abilities.Fire." + ability + ".FurnaceHeatTicks", 800);
-				if (heat > 0) {
-					furnace.setBurnTime((short)Math.min(1200, heat));
-					furnace.update();
-				}
+				heatFurnace(block, furnace);
 			} else if (block.getBlockData() instanceof Campfire campfire) {
 				if(!campfire.isLit()) {
 					if(block.getType() != Material.SOUL_CAMPFIRE || bPlayer.canUseSubElement(SubElement.BLUE_FIRE)) {
@@ -239,6 +234,28 @@ public class FireBlast extends FireAbility {
 		}
 		return true;
 	}
+	/** Check the live furnace and its inventory again after protection hooks, including smokers and blast furnaces. */
+	private void heatFurnace(Block block, Furnace furnace) {
+		String ability = isFireBurst ? "FireBurst" : "FireBlast";
+		int desired = Math.clamp(getConfig().getInt("Abilities.Fire." + ability + ".FurnaceHeatTicks", 800), 0, 1200);
+		int burn = furnace.getBurnTime();
+		if (burn < 0 || burn >= desired || TempBlock.isTempBlock(block)) return;
+		var before = furnace.getSnapshotInventory().getContents();
+		if (RegionProtection.isRegionProtected(this, block.getLocation()) || isRemoved() || !player.isOnline()
+				|| player.isDead() || block.getWorld() != player.getWorld() || !loaded(block.getLocation())
+				|| TempBlock.isTempBlock(block) || !(block.getState() instanceof Furnace current)
+				|| !current.getBlockData().equals(furnace.getBlockData()) || current.getBurnTime() != burn
+				|| !java.util.Arrays.equals(current.getSnapshotInventory().getContents(), before)) return;
+		current.setBurnTime((short) desired);
+		if (current.update(false, false)) return;
+		// Only undo our own partial write. Never install an old inventory over a later edit.
+		if (loaded(block.getLocation()) && block.getType() == furnace.getType()
+				&& block.getState() instanceof Furnace partial && partial.getBurnTime() == desired) {
+			partial.setBurnTime((short) burn);
+			partial.update(false, false);
+		}
+	}
+
 	@Override
 	public void remove() {
 		if (retiring || isRemoved()) return;
@@ -249,53 +266,76 @@ public class FireBlast extends FireAbility {
 			super.remove();
 		}
 	}
+	private boolean movableContact(Entity entity) {
+		if (!entity.isValid() || entity.isDead() || entity.getWorld() != location.getWorld()
+				|| entity.isInsideVehicle() || BendingBoardManager.blocksFriendlyFire(player, entity)
+				|| entity.hasMetadata("BendingImmunity") || entity.isInvulnerable()
+				|| !loaded(entity.getLocation()) || RegionProtection.isRegionProtected(this, entity.getLocation())) return false;
+		// Avoid moving displays, markers, passengers and occupied vehicles.
+		if (entity instanceof org.bukkit.entity.Projectile projectile) {
+			if (projectile.getShooter() instanceof Entity owner && (owner.equals(player)
+					|| BendingBoardManager.blocksFriendlyFire(player, owner)
+					|| owner instanceof LivingEntity living && !canAffectTarget(this, living))) return false;
+			return !projectile.isOnGround();
+		}
+		return entity instanceof org.bukkit.entity.Item || entity instanceof org.bukkit.entity.ExperienceOrb
+				|| entity instanceof org.bukkit.entity.Vehicle && entity.getPassengers().isEmpty();
+	}
+
 	private void checkTargets(java.util.Collection<Entity> candidates) {
         if (com.projectsevenhavens.airbending.AirShield.blocksAttack(this, location) || FireShield.isWithinShield(location, player)) {
             remove();
             return;
         }
-		LivingEntity nearest = null;
+		Entity closest = null;
 		double nearestDistance = Double.POSITIVE_INFINITY;
 		var contact = org.bukkit.util.BoundingBox.of(location.toVector(), collisionRadius, collisionRadius, collisionRadius);
         for (Entity entity : candidates) {
-			if (!(entity instanceof LivingEntity living) || !contact.overlaps(living.getBoundingBox())) continue;
-			if (!loaded(living.getLocation()) || living instanceof Player target
-					&& (target.getGameMode() == GameMode.CREATIVE || target.getGameMode() == GameMode.SPECTATOR)) continue;
-			if (!canAffectTarget(this, living)) continue;
-			Vector center = living.getBoundingBox().getCenter();
+			if (!contact.overlaps(entity.getBoundingBox())) continue;
+			if (entity instanceof LivingEntity living ? !loaded(living.getLocation()) || !canAffectTarget(this, living)
+					: !movableContact(entity)) continue;
+			Vector center = entity.getBoundingBox().getCenter();
 			Vector delta = center.subtract(location.toVector());
 			double distance = delta.lengthSquared();
 			if (!hasLoadedPath(location, location.clone().add(delta))) continue;
 			if (distance >= nearestDistance || distance > .0001 && location.getWorld().rayTraceBlocks(location,
 					delta.clone().normalize(), Math.sqrt(distance), FluidCollisionMode.NEVER, true) != null) continue;
-			nearest = living;
+			closest = entity;
 			nearestDistance = distance;
 		}
-		if (nearest == null) return;
+		if (closest == null || isRemoved()) return;
+		if (!(closest instanceof LivingEntity nearest)) {
+			Entity object = closest;
+			if (knockback <= 0 || lastObjectPush == getCurrentTick()) return;
+			lastObjectPush = getCurrentTick();
+			GeneralMethods.trySetVelocity(this, object, direction.clone().multiply(Math.min(5, knockback)),
+					(affected, velocity) -> affected == object && !isRemoved() && movableContact(object)
+							&& contact.overlaps(object.getBoundingBox())
+							&& com.projectsevenhavens.airbending.AirMovementRoute.permitsImpulse(this, object, velocity));
+			return;
+		}
 		double before = nearest.getHealth() + nearest.getAbsorptionAmount();
 		DamageHandler.damageEntity(nearest, damage, this);
 		if (before > nearest.getHealth() + nearest.getAbsorptionAmount()) {
 			if (isRemoved()) return;
-			if (!loaded(nearest.getLocation()) || nearest.getWorld() != location.getWorld() || !canAffectTarget(this, nearest)) {
+			if (!loaded(nearest.getLocation()) || nearest.getWorld() != location.getWorld()
+					|| !contact.overlaps(nearest.getBoundingBox()) || !canAffectTarget(this, nearest)) {
 				remove();
 				return;
 			}
-			double push = bPlayer.isAvatarState() ? AvatarState.getValue(knockback) : knockback;
-			final Vector impulse = direction.clone().multiply(Math.min(5, push));
+			final Vector impulse = direction.clone().multiply(Math.min(5, knockback));
 			final LivingEntity target = nearest;
 			GeneralMethods.trySetVelocity(this, target, impulse, (affected, applied) -> {
-				Location feet = target.getLocation();
-				Location destination = feet.clone().add(applied);
-				return affected == target && !isRemoved() && feet.getWorld() == location.getWorld()
-						&& canAffectTarget(this, target) && hasLoadedPath(feet, destination)
-						&& !RegionProtection.isRegionProtected(this, destination);
+				return affected == target && !isRemoved() && target.getWorld() == location.getWorld()
+						&& canAffectTarget(this, target) && contact.overlaps(target.getBoundingBox())
+						&& com.projectsevenhavens.airbending.AirMovementRoute.permitsImpulse(this, target, applied);
 			});
 			if (isRemoved()) return;
-			if (target.getWorld() != location.getWorld() || !canAffectTarget(this, target)) { remove(); return; }
+			if (target.getWorld() != location.getWorld() || !contact.overlaps(target.getBoundingBox())
+					|| !canAffectTarget(this, target)) { remove(); return; }
 			AirAbility.breakBreathbendingHold(nearest);
 			if (fireTicks > 0) {
-				nearest.setFireTicks(Math.max(nearest.getFireTicks(), Math.clamp((int) (fireTicks * 20), 1, 1200)));
-				new FireDamageTimer(nearest, player, this);
+				FireDamageTimer.ignite(this, nearest, Math.clamp((int) (fireTicks * 20), 1, 1200));
 			}
 		}
 		remove();
@@ -306,22 +346,21 @@ public class FireBlast extends FireAbility {
 
 	private void ignite(final Location location) {
 		for (final Block block : GeneralMethods.getBlocksAroundPoint(location, this.collisionRadius)) {
-			if (group != null && group.ignitions >= 1024) return;
-			if (safeToInspectFire(block.getLocation())
-					&& (!isFireBurst || player.getWorld() == location.getWorld()
-							&& player.getLocation().distanceSquared(block.getLocation()) > 4)
-					&& isIgnitable(block) && !this.safeBlocks.contains(block) && !TempBlock.isTempBlock(block)
-                    && !RegionProtection.isRegionProtected(this, block.getLocation())) {
-				if (canFireGrief()) { //Regrow the plant or snow LATER since the fire destroys the block
-					if (isPlant(block) || isSnow(block)) {
-						block.setType(Material.AIR);
-						new PlantRegrowth(this.player, block);
-					}
-				}
-				createTempFire(block.getLocation());
-				if (group != null && TempBlock.isTempBlock(block)) group.ignitions++;	
-			}
+			if (isRemoved() || group != null && group.ignitions >= 1024) return;
+			if (!canBurnCell(block) || !isIgnitable(block) || RegionProtection.isRegionProtected(this, block.getLocation())
+					|| !canBurnCell(block) || !isIgnitable(block)) continue;
+			if (canFireGrief() && (isPlant(block) || isSnow(block))) {
+				if (!PlantRegrowth.burn(this, block, cell -> canBurnCell(cell) && (!cell.equals(block) || isIgnitable(cell)),
+						() -> createTempFire(block.getLocation()))) continue;
+			} else createTempFire(block.getLocation());
+			if (group != null && getFlameSource(block) == this) group.ignitions++;
 		}
+	}
+
+	private boolean canBurnCell(Block block) {
+		return !isRemoved() && player.isOnline() && !player.isDead() && player.getWorld() == block.getWorld()
+				&& safeToInspectFire(block.getLocation()) && !safeBlocks.contains(block) && !TempBlock.isTempBlock(block)
+				&& (!isFireBurst || player.getLocation().distanceSquared(block.getLocation()) > 4);
 	}
 
 	private static boolean immersed(Block block) {

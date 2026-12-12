@@ -9,14 +9,11 @@ import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.LightAbility;
 import org.bukkit.Bukkit;
 import org.bukkit.Color;
-import org.bukkit.FluidCollisionMode;
-import org.bukkit.GameMode;
 import org.bukkit.World;
 import org.bukkit.Location;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
 import org.bukkit.attribute.Attribute;
-import org.bukkit.entity.ArmorStand;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.event.entity.EntityRegainHealthEvent;
@@ -126,10 +123,8 @@ public final class Alleviate extends LightAbility {
     }
 
     private boolean canReach(LivingEntity target) {
-        if (target == null || target instanceof ArmorStand || !target.isValid() || target.isDead()
-                || target.getWorld() != player.getWorld()) return false;
-        if (target instanceof Player recipient && (!recipient.isOnline() || recipient.getGameMode() == GameMode.SPECTATOR
-                || !player.canSee(recipient))) return false;
+        if (!LightRecipients.eligible(player, target) || !loaded(target.getLocation())
+                || GeneralMethods.isRegionProtectedFromBuild(this, target.getLocation())) return false;
         Location point = target.getBoundingBox().getCenter().toLocation(target.getWorld());
         if (!loaded(point) || GeneralMethods.isRegionProtectedFromBuild(this, point)) return false;
         if (target == player) return true;
@@ -137,9 +132,7 @@ public final class Alleviate extends LightAbility {
         if (!loaded(eye)) return false;
         var offset = point.toVector().subtract(eye.toVector());
         double distance = offset.length();
-        return distance <= range && com.projectsevenhavens.airbending.AirMovementRoute.permitted(this, eye, offset)
-                && (distance < .05 || eye.getWorld().rayTraceBlocks(eye, offset.normalize(),
-                distance - .05, FluidCollisionMode.NEVER, true) == null);
+        return distance <= range && com.projectsevenhavens.airbending.AirMovementRoute.clear(this, eye, offset, .05);
     }
 
     private boolean needsHelp(LivingEntity target, boolean self) {

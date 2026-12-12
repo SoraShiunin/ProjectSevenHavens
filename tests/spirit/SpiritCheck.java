@@ -4,14 +4,21 @@ import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.Element;
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.util.Stamina;
+import com.projectsevenhavens.board.BendingBoardManager;
 import com.projectsevenhavens.event.AbilityDamageEntityEvent;
+import com.projectsevenhavens.event.AbilityStartEvent;
 import com.projectsevenhavens.event.PlayerCooldownChangeEvent;
 import com.projectsevenhavens.region.RegionProtection;
 import com.projectsevenhavens.spirit.SpiritElement;
 import com.projectsevenhavens.spirit.ability.api.TetherAbility;
+import com.projectsevenhavens.spirit.ability.dark.Sap;
+import com.projectsevenhavens.spirit.ability.light.EnergyTransfer;
+import com.projectsevenhavens.spirit.ability.light.LightForm;
 import com.projectsevenhavens.spirit.ability.primal.PrimalLink;
 import com.projectsevenhavens.spirit.ability.primal.PrimalLink2;
 import com.projectsevenhavens.spirit.ability.spirit.Calling;
+import com.projectsevenhavens.spirit.ability.spirit.EnergyScreech;
+import com.projectsevenhavens.spirit.ability.spirit.SelfScale;
 import com.projectsevenhavens.spirit.ability.spirit.SpiritTether;
 import com.projectsevenhavens.spirit.ability.spirit.combo.TrueConnections;
 import com.projectsevenhavens.spirit.ability.water.SpiritConversion;
@@ -27,6 +34,8 @@ import org.bukkit.entity.*;
 import org.bukkit.event.*;
 import org.bukkit.event.entity.CreatureSpawnEvent;
 import org.bukkit.event.entity.EntityRegainHealthEvent;
+import org.bukkit.event.player.PlayerAnimationEvent;
+import org.bukkit.event.player.PlayerAnimationType;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.player.PlayerToggleSneakEvent;
 import org.bukkit.inventory.EquipmentSlot;
@@ -52,13 +61,16 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
     private Location home, site;
     private LivingEntity original, converted, veto;
     private EntityType expecting;
-    private Calling calling;
+    private Calling calling, secondCalling;
+    private boolean interruptCalling, interruptChannels;
+    private double donorBefore, recipientBefore;
     private int clock, end, denials, vetoes, hits;
     private String phase = "setup";
     private boolean started, restorePvp;
     private org.bukkit.scoreboard.Team party;
     private double protectedHealth;
     private boolean trackingTether;
+    private double tetherBefore, tetherAfter, tetherHeld;
     private final List<Long> tetherCharges = new ArrayList<>();
 
     @Override public void onEnable() {
@@ -125,7 +137,8 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
             saved.add(new Saved(p, bp, p.getLocation(), p.getInventory().getHeldItemSlot(), p.getHealth(),
                     List.copyOf(bp.getElements()), new HashMap<>(bp.getAbilities()), p.isSneaking(), permissions));
             permissions.setPermission("bending.stamina.bypass", false);
-            for (String name : List.of("Purify","Corrupt","SpiritTether","LightTether","DarkTether","PrimalLink","PrimalLink2","Calling"))
+            for (String name : List.of("Purify","Corrupt","SpiritTether","LightTether","DarkTether","PrimalLink","PrimalLink2",
+                    "Calling","EnergyTransfer","Sap","EnergyScreech"))
                 permissions.setPermission("bending.ability." + name, true);
             for (Element e : List.of(Element.WATER, SpiritElement.NEUTRAL, SpiritElement.LIGHT, SpiritElement.DARK, SpiritElement.PRIMAL))
                 bp.addElement(e);
@@ -345,28 +358,59 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
                 getLogger().info("SPIRIT_CHECK health " + caster.getHealth() + " " + host.getHealth());
             });
         }
-        after(1, mode + " triple", () -> {
+        after(3, mode + " triple", () -> {
             check(TetherAbility.tripleTargets(caster).contains(host), "triple missing");
             verifyLoan(host);
+            check(TrueConnections.awakened(host), "missing awakened presentation");
+            var resistance = host.getPotionEffect(PotionEffectType.RESISTANCE);
+            check(resistance != null && resistance.getAmplifier() == 0 && resistance.getDuration() > 20
+                    && resistance.getDuration() <= 60, "missing tether resistance lease");
+            check(displays(Material.ORANGE_CONCRETE) > 0 && displays(Material.CRYING_OBSIDIAN) > 0,
+                    "missing joined LightTether or dark cord palette");
             if (passenger) {
+                var ceiling = site.clone().add(0, 3, 0).getBlock();
+                check(ceiling.getType().isAir(), "expected clear passenger space");
+                double before = Stamina.remaining(caster);
+                ceiling.setType(Material.STONE, false);
+                try {
+                    check(!new PrimalLink2(caster).offer(caster) && !PrimalLink2.awaiting(host)
+                            && !PrimalLink2.awaiting(caster) && !PrimalConnectionLease.occupied(caster)
+                            && Stamina.remaining(caster) == before, "blocked passenger route reserved or charged a link");
+                } finally {
+                    if (ceiling.getType() == Material.STONE) ceiling.setType(Material.AIR, false);
+                }
                 check(new PrimalLink2(caster).offer(caster) && PrimalLink2.awaiting(host), "offer rejected");
                 check(!PrimalConnectionLease.occupied(caster) && caster.getVehicle() == null, "opened without consent");
                 check(!PrimalLink2.reservesAcceptance(host,caster,EquipmentSlot.OFF_HAND), "offhand accepted");
-                var event = new PlayerInteractEntityEvent(host,caster,EquipmentSlot.HAND);
-                Bukkit.getPluginManager().callEvent(event);
-                check(event.isCancelled(), "consent interaction not consumed");
+                var vetoed = new PlayerInteractEntityEvent(host,caster,EquipmentSlot.HAND);
+                vetoed.setCancelled(true);
+                Bukkit.getPluginManager().callEvent(vetoed);
+                Bukkit.getPluginManager().callEvent(new PlayerInteractEntityEvent(host, caster, EquipmentSlot.OFF_HAND));
             } else {
                 // Leave the tether-selected consent window. The PSH five-tick pulse opens the automatic link.
                 caster.getInventory().setHeldItemSlot(6);
             }
         });
+        if (passenger) after(3, mode + " consent", () -> {
+            check(PrimalLink2.awaiting(host) && !PrimalConnectionLease.occupied(caster)
+                    && caster.getVehicle() == null, "cancelled consent mounted the caster");
+            var event = new PlayerInteractEntityEvent(host,caster,EquipmentSlot.HAND);
+            Bukkit.getPluginManager().callEvent(event);
+            check(event.isCancelled() && caster.getVehicle() == null && PrimalLink2.awaiting(host)
+                    && !PrimalConnectionLease.occupied(caster), "consent must be consumed and deferred");
+        });
         after(8, mode + " active", () -> {
             check(PrimalConnectionLease.controlsCaster(caster) && PrimalConnectionLease.received(host), "missing connection");
             check(!TrueConnections.lendsElement(host, CoreAbility.getAbility("AirBlast")), "loan leaked into a Primal link");
+            check(!TrueConnections.awakened(host), "ordinary glow remained during merge");
             if (passenger) {
                 check(CoreAbility.hasAbility(caster,PrimalLink2.class) && caster.getVehicle() == host
                         && host.getPassengers().contains(caster) && !PrimalLink2.awaiting(host), "missing accepted ride");
                 check(BendingPlayer.getBendingPlayer(caster).isOnCooldown(mode), "link cooldown");
+                var swap = new org.bukkit.event.player.PlayerSwapHandItemsEvent(caster,
+                        caster.getInventory().getItemInOffHand(), caster.getInventory().getItemInMainHand());
+                Bukkit.getPluginManager().callEvent(swap);
+                check(swap.isCancelled() && PrimalConnectionLease.received(host), "concealed caster swapped equipment or presets");
             } else {
                 check(CoreAbility.hasAbility(caster,PrimalLink.class) && caster.getVehicle() == null, "unexpected link mode");
             }
@@ -377,6 +421,9 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
                     && caster.getVehicle() == null && !host.getPassengers().contains(caster), "stuck lease");
             check(!PrimalLink2.awaiting(host) && !PrimalLink2.awaiting(caster), "stale offer");
             for (String name : CORDS) check(TetherAbility.sourceOf(name,host) == null, "leftover " + name);
+            check(!host.hasPotionEffect(PotionEffectType.RESISTANCE), "resistance survived the last link");
+            check(displays(Material.ORANGE_CONCRETE) == 0 && displays(Material.CRYING_OBSIDIAN) == 0,
+                    "tether displays survived detach");
             check(!BendingPlayer.getBendingPlayer(host).canBind(CoreAbility.getAbility("AirBlast")), "borrowed air survived detach");
         });
     }
@@ -387,6 +434,7 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
                 || event.getResult() != PlayerCooldownChangeEvent.Result.ADDED) return;
         var cord = CoreAbility.getAbility(one, SpiritTether.class);
         tetherCharges.add(cord == null ? -1L : cord.getRunningTicks());
+        tetherAfter = Stamina.remaining(one);
     }
 
     private void downAt(LivingEntity target) {
@@ -405,27 +453,34 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
             one.setSneaking(false);
             bind(one, "SpiritTether", 3);
             trackingTether = true;
+            tetherBefore = Stamina.remaining(one);
             downAt(two);
             check(TetherAbility.reserves(one, "AirBlast"), "windup did not reserve foreign input");
         });
         after(8, "tether early release", () -> {
             up(one);
+            check(Stamina.remaining(one) >= tetherBefore, "interrupted tether debited stamina");
             check(!CoreAbility.hasAbility(one, SpiritTether.class) && !TetherAbility.reserves(one, "AirBlast")
                     && tetherCharges.isEmpty() && TetherAbility.healthPartners(one).isEmpty(), "free selection leaked");
         });
         after(4, "tether retry", () -> downAt(two));
         after(28, "initial charge pending", () -> {
             check(TetherAbility.sourceOf("SpiritTether", two) == null && tetherCharges.isEmpty(), "early first charge");
+            tetherBefore = Stamina.remaining(one);
+            check(tetherBefore == Stamina.maximum(), "expected fully regenerated tether fixture");
         });
         after(5, "initial charge and retarget lock", () -> {
             up(one);
             var formed = TetherAbility.sourceOf("SpiritTether", two);
             check(formed != null && tetherCharges.equals(List.of(30L)), "initial charge tick " + tetherCharges);
+            check(Math.abs(tetherBefore - tetherAfter - 60) < 1e-6, "first activation did not debit 60");
+            tetherHeld = Stamina.remaining(one);
             downAt(original);
             up(one);
             check(TetherAbility.sourceOf("SpiritTether", two) == formed, "retarget lock lost the existing cord");
         });
         after(11, "same target", () -> {
+            check(Math.abs(tetherHeld - Stamina.remaining(one) - 11 * 3.0 / 20) < 1e-6, "held tether upkeep");
             var formed = TetherAbility.sourceOf("SpiritTether", two);
             downAt(two);
             up(one);
@@ -433,6 +488,7 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
                     && tetherCharges.size() == 1, "same target replaced or recharged");
         });
         after(11, "retarget windup", () -> {
+            tetherBefore = Stamina.remaining(one);
             downAt(original);
             check(TetherAbility.sourceOf("SpiritTether", two) == null && TetherAbility.healthPartners(one).isEmpty()
                     && TetherAbility.healthPartners(two).isEmpty() && TetherAbility.reserves(one, "AirBlast"),
@@ -440,11 +496,24 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
         });
         after(28, "second charge pending", () -> {
             check(tetherCharges.size() == 1 && TetherAbility.healthPartners(original).isEmpty(), "retarget charged early");
+            var pending = CoreAbility.getAbility(one, SpiritTether.class);
+            check(pending != null && pending.getRunningTicks() == 28
+                    && Math.abs(tetherBefore - Stamina.remaining(one) - 28 * 3.0 / 20) < 1e-6, "retarget windup upkeep");
         });
         after(5, "charged retarget and bind removal", () -> {
             up(one);
+            // The manager spends upkeep before progress and advances the tick counter afterward.
+            // Inside progress at age 30 the charge has seen ages 0..30. This step is outside
+            // progress at age 33 and must account for exactly 33 debits including that one.
+            double atCharge = tetherBefore - tetherAfter;
+            double afterRelease = tetherBefore - Stamina.remaining(one);
+            getLogger().info("SPIRIT_CHECK retarget debit at charge=" + atCharge + " after release=" + afterRelease
+                    + " charge ticks=" + tetherCharges);
             check(tetherCharges.equals(List.of(30L, 30L)) && TetherAbility.healthPartners(one).equals(Set.of(original))
                     && TetherAbility.healthPartners(original).equals(Set.of(one)), "retarget tick or recipient " + tetherCharges);
+            check(Math.abs(atCharge - 60 - 31 * 3.0 / 20) < 1e-6
+                    && Math.abs(afterRelease - 60 - 33 * 3.0 / 20) < 1e-6,
+                    "retarget payment and upkeep: " + atCharge + " then " + afterRelease);
             check(BendingPlayer.getBendingPlayer(one).clearBinding(3) && !CoreAbility.hasAbility(one, SpiritTether.class)
                     && TetherAbility.healthPartners(one).isEmpty() && TetherAbility.healthPartners(original).isEmpty(),
                     "removed bind left a health cord");
@@ -453,35 +522,122 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
         });
     }
 
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void interruptStart(AbilityStartEvent event) {
+        if (interruptCalling && event.getAbility() instanceof Calling cast && cast.getPlayer() == one) one.setHealth(3);
+        if (!interruptChannels) return;
+        if (event.getAbility() instanceof Sap sap && sap.getPlayer() == two) two.setFoodLevel(12);
+        if (event.getAbility() instanceof EnergyScreech cry && cry.getPlayer() == two) two.getInventory().setHeldItemSlot(2);
+    }
+
+    private void interruptedChannels() {
+        int food = two.getFoodLevel();
+        float saturation = two.getSaturation();
+        double stamina = Stamina.remaining(two);
+        interruptChannels = true;
+        two.setSneaking(true);
+        try {
+            two.setFoodLevel(18);
+            var bp = bind(two, "Sap", 4);
+            new Sap(two);
+            check(two.getFoodLevel() == 12 && !CoreAbility.hasAbility(two, Sap.class)
+                    && !bp.isOnCooldown("Sap") && stamina == Stamina.remaining(two), "invalidated Sap charged");
+            bind(two, "EnergyScreech", 5);
+            new EnergyScreech(two);
+            check(two.getInventory().getHeldItemSlot() == 2 && !CoreAbility.hasAbility(two, EnergyScreech.class)
+                    && !bp.isOnCooldown("EnergyScreech") && stamina == Stamina.remaining(two), "switched screech charged");
+        } finally {
+            interruptChannels = false;
+            two.setFoodLevel(food);
+            two.setSaturation(saturation);
+            two.setSneaking(false);
+            for (var sap : List.copyOf(CoreAbility.getAbilities(two, Sap.class))) sap.remove();
+            for (var cry : List.copyOf(CoreAbility.getAbilities(two, EnergyScreech.class))) cry.remove();
+        }
+    }
+
     private void plan() {
         after(20, "fixture", this::setup);
         conversion(true,1,false);
         conversion(false,9,false);
         conversion(true,9,true);
         conversion(false,1,true);
-        after(12,"Calling accepted swing", () -> {
+        after(1, "interrupted Sap and EnergyScreech", this::interruptedChannels);
+        after(1, "EnergyTransfer selection", () -> {
+            var bp = bind(two, "EnergyTransfer", 6);
+            two.setSneaking(true);
+            aim(two, one);
+            donorBefore = Stamina.remaining(two);
+            recipientBefore = Stamina.remaining(one);
+            Abilities.sneak(two, bp);
+            check(CoreAbility.hasAbility(two, EnergyTransfer.class) && Stamina.remaining(two) == donorBefore
+                    && !bp.isOnCooldown("EnergyTransfer"), "premature transfer payment");
+        });
+        after(6, "EnergyTransfer payment and release", () -> {
+            var bp = BendingPlayer.getBendingPlayer(two);
+            check(CoreAbility.hasAbility(two, EnergyTransfer.class) && Stamina.remaining(two) < donorBefore
+                    && Stamina.remaining(one) > recipientBefore && !bp.isOnCooldown("EnergyTransfer"), "transfer tick");
+            up(two);
+            check(!CoreAbility.hasAbility(two, EnergyTransfer.class) && bp.isOnCooldown("EnergyTransfer"), "transfer recovery");
+        });
+        after(4,"Calling accepted swing", () -> {
             original = mob(Cow.class);
             var bp = bind(one,"Calling",2);
             one.setSneaking(true);
             aim(one, original);
             double health = one.getHealth(), stamina = Stamina.remaining(one);
+            interruptCalling = true;
+            try {
+                new Calling(one);
+                check(one.getHealth() == 3 && !CoreAbility.hasAbility(one, Calling.class)
+                        && !bp.isOnCooldown("Calling") && Stamina.remaining(one) == stamina, "invalidated rift charged");
+            } finally {
+                interruptCalling = false;
+                one.setHealth(health);
+            }
             Bukkit.getPluginManager().callEvent(new com.projectsevenhavens.event.PlayerSwingEvent(one));
             calling = CoreAbility.getAbility(one, Calling.class);
             check(calling != null && bp.isOnCooldown("Calling"), "Calling did not open");
             check(one.getHealth() == health - 4 && Math.abs(stamina - Stamina.remaining(one) - 32) < 1e-6, "Calling payment");
             up(one);
         });
-        after(8,"Calling windup", () -> check(vexes().isEmpty(), "opened early"));
-        after(9,"Calling bodies", () -> {
+        after(8,"Calling windup", () -> {
+            check(vexes().isEmpty(), "opened early");
+            check(displays(Material.WARPED_STEM) == 16, "portal did not charge after release");
+            var bp = BendingPlayer.getBendingPlayer(one);
+            bp.removeCooldown("Calling");
+            one.setSneaking(true);
+            double health = one.getHealth(), stamina = Stamina.remaining(one);
+            secondCalling = new Calling(one);
+            check(!calling.isRemoved() && secondCalling.isStarted() && !secondCalling.isRemoved()
+                    && bp.isOnCooldown("Calling"), "overlapping portal refused after recovery");
+            bp.removeCooldown("Calling");
+            new Calling(one);
+            check(CoreAbility.getAbilities(one, Calling.class).size() == 2 && one.getHealth() == health - 4
+                    && Math.abs(stamina - Stamina.remaining(one) - 32) < 1e-6, "duplicate portal in one tick");
+            up(one);
+        });
+        after(6,"Calling last preparation tick", () -> {
+            check(calling.getRunningTicks() == 14 && vexes().isEmpty(), "opened before tick 15");
+        });
+        after(3,"Calling bodies", () -> {
             summons.addAll(vexes());
             check(summons.size() == 3 && summons.stream().allMatch(e -> e.isGlowing() && e.isSilent()
                     && SpiritSummons.marked(e) && Calling.forSummon(e) == calling), "wrong summon lease");
         });
         after(8,"Calling hit", () -> {
             check(hits > 0 && original.getHealth() < 10, "missing attributed hit");
+            check(vexes().size() == 6 && displays(Material.WARPED_STEM) == 32, "overlap lost a portal");
             calling.remove();
+            var remaining = vexes();
+            check(remaining.size() == 3 && displays(Material.WARPED_STEM) == 16
+                    && remaining.stream().allMatch(e -> SpiritSummons.marked(e) && Calling.forSummon(e) == secondCalling),
+                    "closing one portal removed another's summons");
+            summons.addAll(remaining);
+            secondCalling.remove();
         });
         after(2,"Calling cleanup", () -> {
+            check(displays(Material.WARPED_STEM) == 0, "portal survived removal");
             check(!CoreAbility.hasAbility(one, Calling.class) && vexes().isEmpty()
                     && summons.stream().noneMatch(e -> e.isValid() || SpiritSummons.marked(e)), "summon leaked");
             original.remove();
@@ -489,6 +645,92 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
         links(one,two,false);
         links(two,one,true);
         retarget();
+        after(3, "form board labels, toggles, timers and restoration", this::boardForms);
+    }
+
+    private String boardSlot(int slot) {
+        return two.getScoreboard().getTeam("slot" + slot).getSuffix();
+    }
+
+    private void formRows(String... names) {
+        for (int slot = 1; slot <= names.length; slot++) {
+            String text = ChatColor.stripColor(boardSlot(slot));
+            check(names[slot - 1].equals(text.split(" \\[", 2)[0]), "wrong form label " + slot + ": " + text);
+        }
+        check(boardSlot(8).contains("Slot 8") && boardSlot(9).contains("Slot 9"),
+                "ordinary binds leaked into inactive form slots");
+    }
+
+    private void toggled(int slot, boolean expected) {
+        String label = boardSlot(slot);
+        check(label.contains(ChatColor.BOLD.toString()) == expected && label.contains(ChatColor.UNDERLINE.toString()) == expected,
+                "form toggle slot " + slot + " expected " + expected + ": " + label);
+    }
+
+    private void boardForms() {
+        var permissions = saved.stream().filter(s -> s.player() == two).findFirst().orElseThrow().permissions();
+        permissions.setPermission("bending.command.board", true);
+        permissions.setPermission("bending.ability.LightForm", true);
+        permissions.setPermission("bending.ability.SelfScale", true);
+        BendingBoardManager.changeWorld(two);
+        check(BendingBoardManager.getBoard(two).orElseThrow().isVisible(), "missing form board");
+        two.setSneaking(false);
+        bind(two, "LightForm", 8);
+        var bp = bind(two, "SelfScale", 9);
+        var ordinary = Map.copyOf(bp.getAbilities());
+        var scale = new SelfScale(two);
+        try {
+            check(SelfScale.ownsModeInput(two) && ordinary.equals(bp.getAbilities()), "SelfScale changed binds or failed");
+            check(com.projectsevenhavens.BendingListener.spiritInputReserved(two, "RaiseEarth"),
+                    "SelfScale allowed an underlying recipe or selection");
+            formRows("Huge", "Jump", "Break", "Synergize", "EnergyRelease", "Tiny", "Exit");
+            toggled(4, false);
+            bp.addCooldown("SelfScaleJump", 5_000L);
+            bp.addCooldown("SelfScaleRelease", 7_000L);
+            check(boardSlot(2).contains("[Jump ") && boardSlot(5).contains("[Energy Release ")
+                    && !boardSlot(3).contains("[") && !boardSlot(2).contains(ChatColor.STRIKETHROUGH.toString()),
+                    "child timer struck through or spilled onto another mode");
+            bp.removeCooldown("SelfScaleJump");
+            check(!boardSlot(2).contains("[") && boardSlot(5).contains("[Energy Release "), "lost independent form timer");
+        } finally {
+            bp.removeCooldown("SelfScaleJump");
+            bp.removeCooldown("SelfScaleRelease");
+            scale.remove();
+        }
+        check(two.getInventory().getHeldItemSlot() == 8 && ordinary.equals(bp.getAbilities())
+                && boardSlot(9).contains("SelfScale"), "SelfScale did not restore the board");
+        two.getInventory().setHeldItemSlot(7);
+        var light = new LightForm(two);
+        try {
+            check(LightForm.ownsModeInput(two) && ordinary.equals(bp.getAbilities()) && !bp.isOnCooldown("LightForm"),
+                    "LightForm changed binds, failed, or started recovery before exit");
+            check(com.projectsevenhavens.BendingListener.spiritInputReserved(two, "WaterSpout"),
+                    "LightForm allowed an underlying recipe or selection");
+            formRows("Shower", "Armor", "Attack", "Hover", "Float", "Shoot", "Exit");
+            toggled(1, false);
+            Bukkit.getPluginManager().callEvent(new PlayerAnimationEvent(two, PlayerAnimationType.ARM_SWING));
+            toggled(1, true);
+            two.getInventory().setHeldItemSlot(1);
+            BendingBoardManager.updateModeSlots(two);
+            toggled(1, true);
+            toggled(2, false);
+            two.getInventory().setHeldItemSlot(0);
+            Bukkit.getPluginManager().callEvent(new PlayerAnimationEvent(two, PlayerAnimationType.ARM_SWING));
+            toggled(1, false);
+            check(bp.isOnCooldown("LightFormFragment0") && !boardSlot(1).contains("Fragment"),
+                    "fragment recovery confused with a mode cooldown");
+        } finally {
+            light.remove();
+        }
+        check(two.getInventory().getHeldItemSlot() == 7 && ordinary.equals(bp.getAbilities()) && bp.isOnCooldown("LightForm")
+                && boardSlot(8).contains("LightForm") && boardSlot(8).contains("Fragment 1")
+                && boardSlot(9).contains("SelfScale"), "LightForm did not restore the board and fragment timer");
+    }
+
+    private long displays(Material material) {
+        return home.getWorld().getNearbyEntities(home,10,8,10).stream()
+                .filter(entity -> entity instanceof BlockDisplay display && display.isValid()
+                        && display.getBlock().getMaterial() == material).count();
     }
 
     private List<Entity> vexes() {
@@ -501,6 +743,9 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
         if (party != null) { party.unregister(); party = null; }
         RegionProtection.unloadPlugin(this);
         if (calling != null && !calling.isRemoved()) calling.remove();
+        if (secondCalling != null && !secondCalling.isRemoved()) secondCalling.remove();
+        var transfer = CoreAbility.getAbility(two, EnergyTransfer.class);
+        if (transfer != null) transfer.remove();
         for (Entity e : fixtures) if (e.isValid()) e.remove();
         boolean returned = true;
         for (Saved state : saved) {

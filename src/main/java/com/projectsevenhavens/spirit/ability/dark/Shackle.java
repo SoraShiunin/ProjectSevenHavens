@@ -70,8 +70,7 @@ public class Shackle extends DarkAbility {
         origin = player.getLocation().add(0, 1, 0);
         location = origin.clone();
         direction = player.getLocation().getDirection().normalize();
-        start();
-        if (isStarted() && !isRemoved()) {
+        if (DarkInputs.begin(this, 256)) {
             player.getWorld().playSound(origin, Sound.ENTITY_ENDER_EYE_DEATH, 1, .5f);
         }
     }
@@ -84,7 +83,8 @@ public class Shackle extends DarkAbility {
 
     private boolean eligible(LivingEntity victim, Location at) {
         return at != null && at.getWorld() == player.getWorld() && !victim.isInsideVehicle()
-                && !victim.hasMetadata("BendingImmunity") && !MovementHandler.isStopped(victim)
+                && !victim.hasMetadata("BendingImmunity") && !victim.hasMetadata("BendingMovementImmunity")
+                && !MovementHandler.isStopped(victim)
                 && (!(victim instanceof Player p) || p.isOnline() && p.getGameMode() != GameMode.CREATIVE
                         && p.getGameMode() != GameMode.SPECTATOR)
                 && DarkInputs.opponent(this, victim)
@@ -103,8 +103,12 @@ public class Shackle extends DarkAbility {
         }
         Vector velocity = target.getVelocity();
         if (velocity.getX() != 0 || velocity.getZ() != 0 || velocity.getY() > 0) {
-            GeneralMethods.setVelocity(this, target, new Vector(0, Math.min(0, velocity.getY()), 0));
+            GeneralMethods.trySetVelocity(this, target, new Vector(0, Math.min(0, velocity.getY()), 0),
+                    (affected, actual) -> affected == target && actual.getX() == 0 && actual.getZ() == 0
+                            && actual.getY() <= 0 && actual.getY() >= Math.min(0, velocity.getY())
+                            && !closing && activeAt(target.getLocation()) && !closing);
         }
+        if (closing) return;
         holdSpiral(at);
         drawTether(at, true);
     }
@@ -121,7 +125,7 @@ public class Shackle extends DarkAbility {
         Location previous = location.clone();
         location.add(direction);
         if (origin.distanceSquared(location) > Math.pow(Math.min(48, range), 2)
-                || GeneralMethods.isRegionProtectedFromBuild(this, location)
+                || !com.projectsevenhavens.spirit.utilities.SpiritRelocation.allowed(this, location)
                 || AirShield.blocksAttack(this, previous, location)) { remove(); return; }
         drawTether(location, false);
         if (closing) return;
@@ -134,8 +138,11 @@ public class Shackle extends DarkAbility {
                 .stream().map(LivingEntity.class::cast)
                 .min(Comparator.comparingDouble(e -> e.getBoundingBox().getCenter().distanceSquared(location.toVector())))
                 .orElse(null);
-        if (target == null) return;
-        RESTRAINTS.put(target.getUniqueId(), this);
+        if (target == null || closing) return;
+        if (RESTRAINTS.size() >= 1024 || RESTRAINTS.putIfAbsent(target.getUniqueId(), this) != null) {
+            target = null;
+            return;
+        }
         captured = getRunningTicks();
         Vector incoming = origin.toVector().subtract(target.getBoundingBox().getCenter());
         entryAngle = Math.atan2(incoming.getZ(), incoming.getX());
@@ -212,7 +219,8 @@ public class Shackle extends DarkAbility {
                         .add(0, (Math.cos(phase) * .03 - Math.min(.8, visibleLength * .085)) * envelope, 0)
                         .add(lag.clone().multiply(envelope));
             }
-                        segment(strand, i, previous, next, .12f);
+            segment(strand, i, previous, next, .12f);
+            if (closing) return;
             previous = next;
         }
         while (strand.size() > pieces) strand.remove(strand.size() - 1).remove();
@@ -231,6 +239,11 @@ public class Shackle extends DarkAbility {
     private void segment(java.util.List<org.bukkit.entity.BlockDisplay> pool, int i, Location from, Location to, float width) {
         Vector span = to.toVector().subtract(from.toVector());
         if (closing || span.lengthSquared() < .000001) return;
+        if (!com.projectsevenhavens.spirit.utilities.SpiritRelocation.allowed(this, from)
+                || !com.projectsevenhavens.spirit.utilities.SpiritRelocation.allowed(this, to)) {
+            while (pool.size() > i) pool.removeLast().remove();
+            return;
+        }
         Location anchor = from.clone().setDirection(span);
         if (pool.size() < i) return;
         if (pool.size() == i) {
@@ -242,6 +255,7 @@ public class Shackle extends DarkAbility {
         }
         var link = pool.get(i);
         link.teleport(anchor);
+        if (closing) return;
         link.setTransformation(new org.bukkit.util.Transformation(new org.joml.Vector3f(-width / 2, -width / 2, 0),
                 new org.joml.Quaternionf(), new org.joml.Vector3f(width, width, (float) span.length() + .025f),
                 new org.joml.Quaternionf()));

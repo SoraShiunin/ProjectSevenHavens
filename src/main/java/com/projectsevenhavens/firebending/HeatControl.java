@@ -109,6 +109,10 @@ public class HeatControl extends FireAbility {
 			}
 
 			this.start(false);
+			if (isStarted() && !isRemoved() && player.getWorld() == castWorld && bPlayer.canBend(this)) {
+				// A tap can be released before the next progress tick.
+				extinguishNearby();
+			}
 
 		} else if (this.heatControlType == HeatControlType.MELT) {
 			if (!bPlayer.canBend(this)) return;
@@ -152,7 +156,8 @@ public class HeatControl extends FireAbility {
 	@Override
 	public void progress() {
 
-		if (player.getWorld() != castWorld || !this.bPlayer.canBend(this)) {
+		if (!player.isOnline() || player.isDead() || player.getWorld() != castWorld || !this.bPlayer.canBend(this)
+				|| !committed && getRunningTicks() > 2400) {
 			this.remove();
 			return;
 		}
@@ -204,7 +209,7 @@ public class HeatControl extends FireAbility {
 				this.solidifying = true;
 			}
 
-			final Location targetLocation = aimedThawCenter(player, Math.clamp(this.solidifyRange, 1, 32));
+			final Location targetLocation = aimedThawCenter(player, Math.clamp(this.solidifyRange, 0, 32), false);
 			if (targetLocation == null) return;
 
 			this.resetLocation(targetLocation.getBlock().getLocation());
@@ -224,7 +229,7 @@ public class HeatControl extends FireAbility {
 
 	private void extinguishNearby() {
 		if (player.getFireTicks() > 0) {
-			if (!commit()) { remove(); return; }
+			if (!commit() || isRemoved() || player.getWorld() != castWorld) { remove(); return; }
 			player.setFireTicks(0);
 		}
 		if (!Double.isFinite(this.extinguishRadius)) return;
@@ -252,15 +257,21 @@ public class HeatControl extends FireAbility {
 					final TempBlock temporary = TempBlock.get(block);
 					if (fire) {
 						// Only retire the exposed fire lease, not an unrelated layer at this coordinate.
-						if (temporary != null && (temporary.isReverted()
-								|| !temporary.getBlockData().equals(block.getBlockData()))) continue;
-						if (!commit()) { remove(); return; }
-						if (temporary != null) temporary.revertBlock();
-						else block.setType(Material.AIR);
-						world.playEffect(block.getLocation(), Effect.EXTINGUISH, 0);
+						if (temporary != null && !sameFlame(block, temporary)) continue;
+						if (!commit() || isRemoved() || player.getWorld() != world) { remove(); return; }
+						if (TempBlock.get(block) != temporary || block.getType() != material
+								|| temporary != null && !sameFlame(block, temporary)
+								|| GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())) continue;
+						if (temporary == null) block.setType(Material.AIR);
+						else if (!TempBlock.extinguishFire(block) && sameFlame(block, temporary)) {
+							// A temporary flame over vegetation restores the plant, never bare air.
+							temporary.revertBlock();
+						}
+						world.spawnParticle(Particle.SMOKE, block.getLocation().add(.5, .5, .5), 3, .1, .1, .1, 0);
 					} else {
 						if (temporary != null || !canDrySponge(block)) continue;
-						if (!commit()) { remove(); return; }
+						if (!commit() || isRemoved() || player.getWorld() != world) { remove(); return; }
+						if (TempBlock.isTempBlock(block) || block.getType() != Material.WET_SPONGE || !canDrySponge(block)) continue;
 						dryWetBlocks(block, this, ThreadLocalRandom.current().nextInt(5) == 0);
 					}
 					if (++changed >= 128) return;
@@ -271,7 +282,7 @@ public class HeatControl extends FireAbility {
 
 	private void meltAimed() {
 		if (!Double.isFinite(meltRange) || !Double.isFinite(meltRadius)) return;
-		final Location center = aimedThawCenter(player, Math.clamp(meltRange, 0, 32));
+		final Location center = aimedThawCenter(player, Math.clamp(meltRange, 0, 32), true);
 		if (center == null) return;
 		final World world = center.getWorld();
 		final double radius = Math.clamp(meltRadius, 0, 6);
@@ -297,12 +308,13 @@ public class HeatControl extends FireAbility {
 		}
 	}
 
-	private static Location aimedThawCenter(final Player player, final double range) {
+	/** Melting can center on empty space. Cooling always requires a real block under the crosshair. */
+	private static Location aimedThawCenter(final Player player, final double range, final boolean allowMiss) {
 		if (!Double.isFinite(range)) return null;
 		final Location eye = player.getEyeLocation();
 		final World world = eye.getWorld();
 		if (!canReadThaw(world, eye.getBlockX(), eye.getBlockY(), eye.getBlockZ())) return null;
-		if (range == 0) return eye;
+		if (range == 0) return allowMiss ? eye : null;
 		final Vector direction = eye.getDirection();
 		double reached = 0;
 		int lastX = eye.getBlockX() >> 4, lastZ = eye.getBlockZ() >> 4;
@@ -320,7 +332,7 @@ public class HeatControl extends FireAbility {
 		if (reached <= 0) return null;
 		final var hit = world.rayTraceBlocks(eye, direction, reached, FluidCollisionMode.ALWAYS, false);
 		if (hit != null && hit.getHitBlock() != null) return hit.getHitBlock().getLocation();
-		return reached == range ? eye.clone().add(direction.multiply(range)) : null;
+		return allowMiss && reached == range ? eye.clone().add(direction.multiply(range)) : null;
 	}
 
 	private static boolean canReadThaw(final World world, final int x, final int y, final int z) {
@@ -470,10 +482,16 @@ public class HeatControl extends FireAbility {
 		final BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(player);
 		if (bPlayer == null) {
 			return true;
-		} else if (bPlayer.getBoundAbilityName().equals("HeatControl") || hasAbility(player, FireJet.class)) {
+		}
+		var passive = getAbility(HeatControl.class);
+		if (passive == null || !passive.isEnabled() || !bPlayer.canBendPassive(passive) || !bPlayer.canUsePassive(passive)) {
+			return true;
+		}
+		FireJet jet = getAbility(player, FireJet.class);
+		if ("HeatControl".equalsIgnoreCase(bPlayer.getBoundAbilityName()) || jet != null && jet.isFlying()) {
 			player.setFireTicks(-1);
 			return false;
-		} else if (player.getFireTicks() > 80 && bPlayer.canBendPassive(getAbility(HeatControl.class))) {
+		} else if (player.getFireTicks() > 80) {
 			player.setFireTicks(80);
 		}
 		return true;
@@ -560,7 +578,7 @@ public class HeatControl extends FireAbility {
 			tempBlock = TempBlock.get(b);
 			tempBlock.setType(tempRevertMaterial);
 		} else {
-			tempBlock = new TempBlock(b, tempRevertMaterial);
+			tempBlock = new TempBlock(b, tempRevertMaterial.createBlockData(), this);
 		}
 
 		if (LavaFlow.isLavaFlowBlock(tempBlock.getBlock())) {
@@ -662,9 +680,10 @@ public class HeatControl extends FireAbility {
 
 	public static Block getLavaBlock(final Player player, final double range) {
 		if (range <= 0) return null;
-		Location aim = aimedThawCenter(player, Math.clamp(range, 1, 32));
+		Location aim = aimedThawCenter(player, Math.clamp(range, 0, 32), false);
 		Block block = aim == null ? null : aim.getBlock();
-		return block != null && isLava(block) && !GeneralMethods.isRegionProtectedFromBuild(player, block.getLocation()) ? block : null;
+		return block != null && isLava(block) && (!TempBlock.isTempBlock(block) || LavaFlow.isLavaFlowBlock(block))
+				&& !GeneralMethods.isRegionProtectedFromBuild(player, block.getLocation()) ? block : null;
 	}
 	public static Collection<TempBlock> getMeltedBlocks() {
 		return MELTED_BLOCKS.values();

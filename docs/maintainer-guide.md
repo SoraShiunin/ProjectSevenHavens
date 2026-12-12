@@ -35,7 +35,7 @@ To run just these two checks without Node, compile each harness against the pack
 - **Stamina** needs a separate directory. Before its first boot, copy [the migration fixture](../tests/stamina/migration.yml) to `plugins/ProjectSevenHavens/config.yml`. It sets the old version marker and a custom AirBlast range of 17.75. The check verifies that migration preserves this value before it exercises stamina. An empty config would generate the normal 10.0 range and fail the fixture check.
 - Both harnesses shut down the server. Check the log markers and read any exceptions. The stamina harness uses synthetic players. It cannot verify packet handling, the rendered HUD or MySQL.
 
-See the [Spigot verification record](avatarwilds-parity.md#verification-record) for the observed results and scope of separate gameplay checks.
+See the [current Spigot verification record](november18-parity.md#verification) for the tested artifact and the [Wave 173 baseline](avatarwilds-parity.md#verification-record) for earlier results.
 
 ## Issues and pull requests
 
@@ -68,9 +68,13 @@ ServerOverrides:
 
 Old `avatarstate.yml`, `stamina.yml`, `spirits.yml`, and `server-owner.yml` files are not imported, overwritten, or deleted. New sections start with defaults unless already present. The plugin does not clear an existing `config.yml`, `language.yml`, or `presets.yml`. The configuration layout does not delete player data or worlds.
 
+See [November 18 settings and costs](november18-parity.md#server-settings) before upgrading. The first run refreshes matching old stock stamina costs, selected Spirit defaults and the stock duplicate Twister recipe. Existing custom values that differ from those defaults stay in place. To retain an exact old stock value, set it again after the first migration. Keep the migration versions in `config.yml`.
+
 ## Fresh player storage
 
 ProjectSevenHavens uses `projectsevenhavens.db` for SQLite, `psh_` tables for SQL storage and the `projectsevenhavens` namespace for saved preferences. It leaves older projects’ databases and tables untouched. On an existing PSH database it can add a missing nullable `subelement` column to `psh_players`. It keeps existing rows. Schema checks compare actual table and column names within the selected database.
+
+The plugin also uses player and chunk persistent data for [temporary equipment and terrain recovery](november18-parity.md#recovery-after-an-interruption). Keep the corresponding world and player saves together when restoring a backup.
 
 ## Presets
 

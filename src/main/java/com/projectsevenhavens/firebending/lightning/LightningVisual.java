@@ -23,6 +23,7 @@ final class LightningVisual implements AutoCloseable {
 	private final List<BlockDisplay> displays = new ArrayList<>();
 	private int used;
 	private boolean supportsDisplays = true;
+	private boolean closed;
 
 	LightningVisual(Lightning lightning) {
 		this.lightning = lightning;
@@ -33,6 +34,7 @@ final class LightningVisual implements AutoCloseable {
 	}
 
 	void end() {
+		if (closed) return;
 		for (int index = used; index < displays.size(); index++) {
 			displays.get(index).setTransformation(new Transformation(new Vector3f(), new Quaternionf(),
 					new Vector3f(), new Quaternionf()));
@@ -81,10 +83,12 @@ final class LightningVisual implements AutoCloseable {
 	}
 
 	private void segment(Location from, Location to, float width) {
-		if (used >= CAST_LIMIT || !lightning.allowed(from) || !lightning.allowed(to)) return;
+		if (closed || used >= CAST_LIMIT) return;
+		if (!lightning.allowed(from) || !lightning.allowed(to) || closed) return;
 		Vector delta = to.toVector().subtract(from.toVector());
 		float length = (float) delta.length();
-		if (length < .015f) return;
+		if (length < .015f || length > 16) return;
+		Location middle = from.clone().add(delta.clone().multiply(.5)).setDirection(delta);
 		if (supportsDisplays) {
 			try {
 				if (used < displays.size() && !displays.get(used).isValid()) {
@@ -93,23 +97,36 @@ final class LightningVisual implements AutoCloseable {
 				}
 				if (used == displays.size()) {
 					if (allocated >= GLOBAL_LIMIT) return;
-					BlockDisplay display = from.getWorld().spawn(from, BlockDisplay.class, piece -> {
+					BlockDisplay display = from.getWorld().spawn(middle, BlockDisplay.class, piece -> {
 						piece.setPersistent(false);
 						piece.setBlock(Material.LIGHT_BLUE_CONCRETE_POWDER.createBlockData());
 						piece.setBrightness(new Display.Brightness(15, 15));
 						piece.setInterpolationDuration(0);
 					});
+					// Spawn hooks can cancel this display or retire its entire owning cast.
+					if (closed || allocated >= GLOBAL_LIMIT || !display.isValid()) {
+						display.remove();
+						return;
+					}
 					displays.add(display);
 					allocated++;
 				}
 				BlockDisplay display = displays.get(used++);
-				display.teleport(from.clone().setDirection(delta));
-				display.setTransformation(new Transformation(new Vector3f(-width / 2, -width / 2, 0),
-						new Quaternionf(), new Vector3f(width, width, length + width + .02f), new Quaternionf()));
+				if (!display.teleport(middle) || closed || !display.isValid()) {
+					if (!closed && displays.remove(display)) {
+						allocated--;
+						used--;
+						display.remove();
+					}
+					return;
+				}
+				float span = length + width + .02f;
+				display.setTransformation(new Transformation(new Vector3f(-width / 2, -width / 2, -span / 2),
+						new Quaternionf(), new Vector3f(width, width, span), new Quaternionf()));
 				return;
 			} catch (LinkageError unavailable) {
 				supportsDisplays = false;
-				close();
+				retireDisplays();
 			}
 		}
 		used++;
@@ -147,9 +164,15 @@ final class LightningVisual implements AutoCloseable {
 
 	@Override
 	public void close() {
-		for (BlockDisplay display : displays) display.remove();
+		closed = true;
+		retireDisplays();
+	}
+
+	private void retireDisplays() {
+		List<BlockDisplay> retired = List.copyOf(displays);
 		allocated -= displays.size();
 		displays.clear();
 		used = 0;
+		for (BlockDisplay display : retired) display.remove();
 	}
 }

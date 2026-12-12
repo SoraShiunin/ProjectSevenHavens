@@ -22,9 +22,8 @@ import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.EarthAbility;
 import com.projectsevenhavens.ability.LavaAbility;
 import com.projectsevenhavens.attribute.Attribute;
+import com.projectsevenhavens.earthbending.passive.DensityShift;
 import com.projectsevenhavens.util.BlockSource;
-import com.projectsevenhavens.util.ClickType;
-import com.projectsevenhavens.util.Information;
 import com.projectsevenhavens.util.TempBlock;
 
 public class LavaFlow extends LavaAbility {
@@ -96,7 +95,7 @@ public class LavaFlow extends LavaAbility {
 	 */
 	public LavaFlow(final Player player, final AbilityType type) {
 		super(player);
-		if (!this.bPlayer.canLavabend()) {
+		if (this.bPlayer == null || !this.bPlayer.canLavabend()) {
 			return;
 		}
 
@@ -136,263 +135,117 @@ public class LavaFlow extends LavaAbility {
 		this.downwardFlow = getConfig().getInt("Abilities.Earth.LavaFlow.DownwardFlow");
 		this.allowNaturalFlow = getConfig().getBoolean("Abilities.Earth.LavaFlow.AllowNaturalFlow");
 
-		if (type == AbilityType.SHIFT) {
-			// Update the shift counter for all the player's LavaFlows.
-			final ArrayList<LavaFlow> shiftFlows = LavaFlow.getLavaFlow(player, LavaFlow.AbilityType.SHIFT);
-			if (shiftFlows.size() > 0 && !player.isSneaking()) {
-				for (final LavaFlow lavaFlow : shiftFlows) {
-					lavaFlow.shiftCounter++;
-				}
-			}
-
-			if (this.bPlayer.isOnCooldown("LavaFlow")) {
-				this.removeSlowly();
-				return;
-			}
-			this.start(false);
-		} else if (type == AbilityType.CLICK) {
-			this.recalculateAttributes(); // Recalculate attributes for the click range
-			final Block sourceBlock = BlockSource.getEarthOrLavaSourceBlock(player, this.clickRange, ClickType.LEFT_CLICK);
-			if (sourceBlock == null) {
-				this.removeSlowly();
-				return;
-			}
-
-			
-			this.origin = sourceBlock.getLocation();
-			this.makeLava = !isLava(sourceBlock);
-			if (this.bPlayer.isOnCooldown("LavaFlow")) {
-				this.removeSlowly();
-				return;
-			}
-			this.start(false);
-		}
-	}
-
-	/**
-	 * Progresses LavaFlow by 1 tick. This is the heart of the ability, it
-	 * determines whether or not the LavaFlow type is Click/Sneaking, and it
-	 * will remove the ability if any issues arise.
-	 */
-	@Override
-	public void progress() {
-		if (this.shiftCounter > 0 && this.type == AbilityType.SHIFT) {
-			this.removeSlowly();
-			return;
-		} else if (this.removing) {
-			return;
-		} else if (this.player.isDead() || !this.player.isOnline() || this.player.getWorld() != this.world) {
-			this.removeSlowly();
-			return;
-		}
-
-		final var random = java.util.concurrent.ThreadLocalRandom.current();
-		final long age = ++this.ageTicks;
-
-		if (this.type == AbilityType.SHIFT) {
-			if (age > ticks(this.shiftRemoveDelay)) {
-				this.removeSlowly();
-				return;
-			}
-			if (!this.player.isSneaking()) {
-				releaseRadial();
-				return;
-			}
-
-			if (!this.bPlayer.canBendIgnoreBindsCooldowns(this)) {
-				this.removeSlowly();
-				return;
-			} else if (this.origin == null) {
-				this.origin = this.player.getLocation().clone().add(0, -1, 0);
-				final Block foundation = loadedBlock(this.origin);
-				if (foundation == null || !this.isEarthbendable(foundation) || TempBlock.isTempBlock(foundation)
-						|| foundation.getState() instanceof org.bukkit.block.TileState
-						|| GeneralMethods.isRegionProtectedFromBuild(this, foundation.getLocation())) {
-					this.removeSlowly();
+		// A second Sneak press retires the held/released pool, even during recovery.
+		for (LavaFlow flow : getAbilities(player, LavaFlow.class)) {
+			if (flow.isRemoved()) continue;
+			if (flow.type == AbilityType.SHIFT) {
+				if (type == AbilityType.SHIFT) {
+					if (flow.ageTicks > 1 || flow.removing) flow.removeSlowly();
 					return;
 				}
-			}
+				if (!flow.removing) return;
+			} else if (!flow.paid) return; // Do not queue unpaid clicks during the melt delay.
+		}
+		if (this.bPlayer.isOnCooldown("LavaFlow")) return;
 
-			final double maxRadius = Math.clamp(this.shiftMaxRadius, 0, 20);
-			this.currentRadius = Math.clamp(this.currentRadius + this.shiftFlowSpeed, 0, maxRadius);
-			this.shiftIsFinished = this.currentRadius >= maxRadius;
-			final int extent = (int) Math.ceil(this.currentRadius + Math.clamp(this.particleOffset, 0, 3));
-			for (int x = -extent; x <= extent; x++) {
-				for (int z = -extent; z <= extent; z++) {
-					final Location loc = this.origin.clone().add(x, 0, z);
-					final Block block = loadedSurface(loc);
-					if (block == null) {
-						continue;
-					}
-
-					final double dSquared = distanceSquaredXZ(block.getLocation(), this.origin);
-					if (dSquared > Math.pow(this.shiftPlatformRadius, 2)) {
-						if (dSquared < Math.pow(this.currentRadius, 2) && !GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())) {
-							if (dSquared < this.shiftPlatformRadius * 4 || this.getAdjacentLavaBlocks(block.getLocation()).size() > 0) {
-								if (!isLava(block)) {
-									if (isPlant(block) || isSnow(block)) {
-										final Block lower = block.getRelative(BlockFace.DOWN);
-										if (isPlant(lower) || isSnow(lower)) {
-											final Block lower2 = lower.getRelative(BlockFace.DOWN);
-											if (!isEarth(lower2) && !isSand(lower2) && !isMetal(lower2)) {
-												continue;
-											}
-											this.createLava(lower2);
-										} else {
-											if (!isEarth(lower) && !isSand(lower) && !isMetal(lower)) {
-												continue;
-											}
-											this.createLava(lower);
-										}
-									} else {
-										if (!isEarth(block) && !isSand(block) && !isMetal(block)) {
-											continue;
-										}
-										this.createLava(block);
-									}
-								}
-
-							}
-						} else if (Math.random() < this.particleDensity && dSquared < Math.pow(this.currentRadius + this.particleDensity, 2) && this.currentRadius + this.particleDensity < this.shiftMaxRadius && random.nextInt(3) == 0) {
-							loc.getWorld().spawnParticle(Particle.LAVA, loc, 1, Math.random(), Math.random(), Math.random(), 0, null, true);
-						}
-					}
-				}
-
-			}
-			if (!this.shiftIsFinished && random.nextInt(10) == 0) {
-				this.player.getWorld().spawnParticle(Particle.LAVA, this.player.getLocation(), 1, Math.random(), Math.random(), Math.random(), 0, null, true);
-			}
-		} else if (this.type == AbilityType.CLICK) {
-			/*
-			 * The variable makeLava refers to whether or not the ability is
-			 * trying to remove land in place of lava or if makeLava = false
-			 * then lava is being replaced with land.
-			 *
-			 * Notice we have separate variables between both versions, because
-			 * most of the time making lava will have longer delays and longer
-			 * cooldowns.
-			 */
-			final long curTime = age;
-			final long delay = ticks(this.makeLava ? this.clickLavaDelay : this.clickLandDelay);
-
-			if (this.makeLava && curTime > ticks(this.clickLavaCleanupDelay)) {
-				this.makeLava = false;
-				this.removeSlowly();
-				return;
-			} else if (!this.makeLava && curTime > ticks(this.clickLandCleanupDelay)) {
-				this.removeSlowly();
-				return;
-			} else if (!this.makeLava && curTime < delay) {
-				return;
-			} else if (this.makeLava && curTime < delay) {
-				final int extent = (int) Math.ceil(Math.clamp(this.clickLavaRadius, 0, 20));
-				for (int x = -extent; x <= extent; x++) {
-					for (int z = -extent; z <= extent; z++) {
-						final Location loc = this.origin.clone().add(x, 0, z);
-						final Block tempBlock = loadedSurface(loc);
-						if (tempBlock != null && !isWater(tempBlock)) {
-							if (tempBlock != null && !isLava(tempBlock) && Math.random() < this.particleDensity && tempBlock.getLocation().distanceSquared(this.origin) <= Math.pow(this.clickLavaRadius, 2)) {
-								if (random.nextInt(5) == 0) {
-									loc.getWorld().spawnParticle(Particle.LAVA, loc, 1, Math.random(), Math.random(), Math.random(), 0, null, true);
-								}
-							}
-						}
-					}
-				}
+		final Block source;
+		TempBlock passive = null;
+		if (type == AbilityType.SHIFT) {
+			source = loadedBlock(player.getLocation().subtract(0, 1, 0));
+			if (source == null || TempBlock.isTempBlock(source)) return;
+		} else {
+			this.recalculateAttributes();
+			source = BlockSource.aimed(player, this.clickRange);
+			if (source == null || !BlockSource.permitted(player, source)) return;
+			if (DensityShift.isPassiveSand(source)) passive = TempBlock.get(source);
+			this.makeLava = !isLava(source);
+			if (passive == null && TempBlock.isTempBlock(source)
+					&& (this.makeLava || !isLavaFlowBlock(TEMP_LAVA_BLOCKS, source))) return;
+		}
+		if ((passive == null && !this.isEarthbendable(source)) || source.getState() instanceof org.bukkit.block.TileState
+				|| GeneralMethods.isRegionProtectedFromBuild(this, source.getLocation())) return;
+		this.origin = source.getLocation();
+		this.start(false);
+		if (passive != null && isStarted() && !isRemoved()) {
+			// Start listeners can veto the cast or replace the selected layer.
+			var original = passive.getState().getBlockData();
+			if (!BlockSource.permitted(player, source) || isRemoved() || TempBlock.get(source) != passive
+					|| !DensityShift.isPassiveSand(source)) {
+				remove();
 				return;
 			}
-
-			/*
-			 * Start to create all of the lava, if all of the lava has been
-			 * created then we are finished with this instance of LavaFlow, but
-			 * we need to keep it running so that we can revert the blocks.
-			 */
-			if (!this.clickIsFinished) {
-				this.clickIsFinished = true;
-				final double radius = Math.clamp(this.makeLava ? this.clickLavaRadius : this.clickLandRadius, 0, 20);
-				final int extent = (int) Math.ceil(radius);
-				final double meltFront = .5 + Math.max(0, curTime - delay) * .5;
-				for (int x = -extent; x <= extent; x++) {
-					for (int z = -extent; z <= extent; z++) {
-						final Location loc = this.origin.clone().add(x, 0, z);
-						final Block tempBlock = loadedSurface(loc);
-
-						if (tempBlock == null) continue;
-						final double dSquared = x*x + z*z;
-						if (this.makeLava && dSquared < radius * radius && dSquared > meltFront * meltFront) {
-							this.clickIsFinished = false;
-							continue;
-						}
-						if (dSquared < Math.pow(radius, 2) && !GeneralMethods.isRegionProtectedFromBuild(this, loc)) {
-							if (this.makeLava && !isLava(tempBlock)) {
-								this.clickIsFinished = false;
-								if (Math.random() < this.lavaCreateSpeed) {
-									if (!isLava(tempBlock) || isSnow(tempBlock)) {
-										if (isPlant(tempBlock) || isSnow(tempBlock)) {
-											final Block lower = tempBlock.getRelative(BlockFace.DOWN);
-											if (isPlant(lower) || isSnow(lower)) {
-												final Block lower2 = lower.getRelative(BlockFace.DOWN);
-												if (!isEarth(lower2) && !isSand(lower2) && !isMetal(lower2)) {
-													continue;
-												}
-												this.createLava(lower2);
-											} else {
-												if (!isEarth(lower) && !isSand(lower) && !isMetal(lower)) {
-													continue;
-												}
-												this.createLava(lower);
-											}
-										} else {
-											if (!isEarth(tempBlock) && !isSand(tempBlock) && !isMetal(tempBlock)) {
-												continue;
-											}
-											this.createLava(tempBlock);
-										}
-									}
-								} else {
-									if (random.nextInt(4) == 0) {
-										final Block block = loc.getBlock();
-										final Block above = block.getRelative(BlockFace.UP);
-
-										if ((isEarth(block) || isSand(block) || isMetal(block)) && !isWater(above)) {
-											loc.getWorld().spawnParticle(Particle.LAVA, loc, 1, Math.random(), Math.random(), Math.random(), 0, null, true);
-										}
-									}
-								}
-							} else if (!this.makeLava && isLava(tempBlock)) {
-								this.clickIsFinished = false;
-								if (Math.random() < this.landCreateSpeed) {
-									this.removeLava(tempBlock);
-								}
-							}
-						}
-					}
-				}
-				return;
-			}
+			DensityShift.revertSand(source);
+			if (!BlockSource.loaded(source.getLocation()) || TempBlock.isTempBlock(source)
+					|| !source.getBlockData().equals(original) || !isEarthbendable(source)) remove();
 		}
 	}
 
-	/**
-	 * Creates a LavaBlock and appends the TempBlock to our arraylist called
-	 * TEMP_LAVA_BLOCKS.
-	 *
-	 * If ALLOW_NATURAL_FLOW is turned on then this method will remove the block
-	 * from TempBlock.instances, which will allow the lava to flow naturally.
-	 *
-	 * @param block the block that will be turned to lava
-	 */
+	@Override
+	public void progress() {
+		if (isRemoved() || removing) return;
+		final boolean radial = type == AbilityType.SHIFT;
+		final long age = ++ageTicks;
+		final long lifetime = ticks(radial ? shiftRemoveDelay : makeLava ? clickLavaCleanupDelay : clickLandCleanupDelay);
+		if (age > lifetime || radial && shiftCounter > 0 || !player.isOnline() || player.isDead()
+				|| player.getWorld() != world || !bPlayer.canBendIgnoreBindsCooldowns(this)) {
+			removeSlowly();
+			return;
+		}
+		if (radial && !player.isSneaking()) {
+			releaseRadial();
+			return;
+		}
+		if (radial) {
+			double limit = Math.clamp(shiftMaxRadius, 0, 20);
+			currentRadius = Math.clamp(currentRadius + shiftFlowSpeed, 0, limit);
+			shiftIsFinished = currentRadius >= limit;
+		} else if (clickIsFinished) return;
+
+		final double radius = radial ? currentRadius : Math.clamp(makeLava ? clickLavaRadius : clickLandRadius, 0, 20);
+		final int extent = (int) Math.ceil(radius);
+		final long delay = radial ? 0 : ticks(makeLava ? clickLavaDelay : clickLandDelay);
+		final double front = .5 + Math.max(0, age - delay) * .5;
+		final var random = java.util.concurrent.ThreadLocalRandom.current();
+		boolean pending = false;
+		for (int x = -extent; x <= extent; x++) {
+			for (int z = -extent; z <= extent; z++) {
+				if (isRemoved() || removing) return;
+				// The platform is centred on the foundation cell, independently of sub-block player position.
+				double distance = x * x + z * z;
+				if (distance >= radius * radius || radial && distance <= shiftPlatformRadius * shiftPlatformRadius) continue;
+				Block cell = loadedSurface(origin.clone().add(x, 0, z));
+				if (cell == null || GeneralMethods.isRegionProtectedFromBuild(this, cell.getLocation())) continue;
+				if (age < delay || !radial && makeLava && distance > front * front) {
+					pending = true;
+					if (random.nextDouble() < particleDensity / 5)
+						world.spawnParticle(Particle.LAVA, cell.getLocation().add(.5, 1, .5), 1, .3, .3, .3, 0);
+				} else if (radial) {
+					if (!isLava(cell) && (distance < shiftPlatformRadius * 4 || connected(cell))) createLava(cell);
+				} else if (makeLava && !isLava(cell)) {
+					pending = true;
+					if (random.nextDouble() < lavaCreateSpeed) createLava(cell);
+				} else if (!makeLava && isLava(cell)) {
+					pending = true;
+					if (random.nextDouble() < landCreateSpeed) removeLava(cell);
+				}
+			}
+		}
+		if (!radial) clickIsFinished = !pending;
+	}
+
+	private boolean connected(Block cell) {
+		for (BlockFace face : List.of(BlockFace.NORTH, BlockFace.EAST, BlockFace.SOUTH, BlockFace.WEST)) {
+			Block neighbor = loadedBlock(cell.getLocation().add(face.getModX(), 0, face.getModZ()));
+			if (neighbor != null && isLava(neighbor)) return true;
+		}
+		return false;
+	}
 	private static long ticks(double milliseconds) {
 		return Math.max(0, (long) Math.ceil(milliseconds / 50.0));
 	}
 
 	private static Block loadedBlock(Location point) {
-		final World world = point.getWorld();
-		final int y = point.getBlockY();
-		if (world == null || y < world.getMinHeight() || y >= world.getMaxHeight()
-				|| !world.isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4)) return null;
-		return point.getBlock();
+		return BlockSource.loaded(point) ? point.getBlock() : null;
 	}
 
 	private Block loadedSurface(Location point) {
@@ -407,8 +260,11 @@ public class LavaFlow extends LavaAbility {
 			top = next;
 			if (searchDown && !next.getType().isAir()) break;
 		}
-		return top.getType().isAir() || top.getY() < top.getWorld().getMinHeight() + 2
-				|| top.getY() >= top.getWorld().getMaxHeight() - 3 ? null : top;
+		for (int n = 0; n < 2 && (isPlant(top) || top.getType() == Material.SNOW); n++) {
+			top = loadedBlock(top.getLocation().subtract(0, 1, 0));
+			if (top == null) return null;
+		}
+		return top.getType().isSolid() || top.isLiquid() ? top : null;
 	}
 
 	private boolean commitChange() {
@@ -416,59 +272,78 @@ public class LavaFlow extends LavaAbility {
 		paid = com.projectsevenhavens.ability.util.Stamina.spend(this, false);
 		if (paid && type == AbilityType.CLICK) bPlayer.addCooldown("LavaFlow", makeLava ? clickLavaCooldown : clickLandCooldown);
 		if (!paid) removeSlowly();
-		return paid;
+		return paid && !isRemoved() && !removing;
+	}
+
+	private boolean editable(Block cell) {
+		return cell != null && cell.getWorld() == world && loadedBlock(cell.getLocation()) != null
+				&& !TempBlock.isTempBlock(cell) && !EarthAbility.getMovedEarth().containsKey(cell)
+				&& !(cell.getState() instanceof org.bukkit.block.TileState)
+				&& !GeneralMethods.isRegionProtectedFromBuild(this, cell.getLocation())
+				&& !isRemoved() && !removing && player.isOnline() && !player.isDead() && player.getWorld() == world;
+	}
+
+	private void track(TempBlock layer, Map<Block, TempBlock> index) {
+		Block cell = layer.getBlock();
+		index.put(cell, layer);
+		affectedBlocks.add(layer);
+		layer.setRevertTask((Runnable) () -> {
+			index.remove(cell, layer);
+			affectedBlocks.remove(layer);
+		});
 	}
 
 	public void createLava(final Block block) {
-		if (isRemoved() || affectedBlocks.size() >= 1022 || naturalCells >= 1024 || TempBlock.isTempBlock(block)
-				|| block.getState() instanceof org.bukkit.block.TileState || GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())) return;
-		if (isEarth(block) || isSand(block) || isMetal(block)) {
-			if (EarthAbility.getMovedEarth().containsKey(block)) {
-				final Information info = EarthAbility.getMovedEarth().get(block);
-				if (!info.getBlock().equals(block)) {
-					return;
+		if (naturalCells >= 1024 || !editable(block) || !block.getType().isSolid()
+				|| !(isEarth(block) || isSand(block) || isMetal(block))) return;
+
+		// Payment and protection hooks may replace the floor or its cover before the first write.
+		List<org.bukkit.block.BlockState> before = new ArrayList<>(3);
+		before.add(block.getState());
+		Block above = loadedBlock(block.getLocation().add(0, 1, 0));
+		if (above == null) return;
+		if (isPlant(above) || above.getType() == Material.SNOW) {
+			if (!editable(above)) return;
+			before.add(above.getState());
+			Block upper = loadedBlock(above.getLocation().add(0, 1, 0));
+			if (upper != null && isPlant(upper)) {
+				if (!editable(upper)) return;
+				before.add(upper.getState());
+			}
+		}
+		if (affectedBlocks.size() + before.size() > 1024 || !commitChange()) return;
+		for (var state : before) {
+			if (!editable(state.getBlock()) || !state.getBlock().getBlockData().equals(state.getBlockData())) return;
+		}
+
+		List<TempBlock> changes = new ArrayList<>(before.size());
+		boolean installed = false;
+		try {
+			for (int index = before.size() - 1; index >= 0; index--) {
+				var state = before.get(index);
+				Block cell = state.getBlock();
+				if (!editable(cell)) return;
+				var expected = state.getBlockData();
+				// Clearing snow updates the snowy property of the supporting block.
+				if (index == 0 && before.size() > 1 && before.get(1).getType() == Material.SNOW
+						&& expected instanceof org.bukkit.block.data.Snowable snowable) snowable.setSnowy(false);
+				if (!cell.getBlockData().equals(expected)) return;
+				if (index == 0 && allowNaturalFlow) {
+					block.setBlockData(GeneralMethods.getLavaData(0), true);
+					if (block.getType() != Material.LAVA) return;
+					naturalCells++;
+				} else {
+					TempBlock change = new TempBlock(cell, index == 0 ? GeneralMethods.getLavaData(0) : Material.AIR.createBlockData(), this);
+					changes.add(change);
+					if (isRemoved() || removing || !change.isExposed()) return;
 				}
 			}
-            List<Block> cover = new ArrayList<>(2);
-            Block above = block.getRelative(BlockFace.UP);
-            if (isPlant(above) || isSnow(above)) {
-                cover.add(above);
-                Block upper = above.getRelative(BlockFace.UP);
-                if (isPlant(upper)) cover.add(upper);
-            }
-            if (cover.stream().anyMatch(cell -> TempBlock.isTempBlock(cell)
-                    || cell.getState() instanceof org.bukkit.block.TileState
-                    || GeneralMethods.isRegionProtectedFromBuild(this, cell.getLocation())) || !commitChange()) return;
-            org.bukkit.block.BlockState before = block.getState();
-            List<TempBlock> changes = new ArrayList<>(cover.size() + 1);
-            boolean installed = false;
-            try {
-                for (Block cell : cover.reversed()) {
-                    TempBlock cleared = new TempBlock(cell, Material.AIR.createBlockData(), this);
-                    if (TempBlock.get(cell) != cleared) return;
-                    changes.add(cleared);
-                }
-                if (allowNaturalFlow) {
-                    block.setBlockData(GeneralMethods.getLavaData(0), true);
-                    if (block.getType() != Material.LAVA) return;
-                    naturalCells++;
-                } else {
-                    TempBlock lava = new TempBlock(block, GeneralMethods.getLavaData(0), this);
-                    if (TempBlock.get(block) != lava) return;
-                    changes.add(lava);
-                    TEMP_LAVA_BLOCKS.put(block, lava);
-                }
-                for (TempBlock cell : changes) {
-                    if (!cell.getBlock().equals(block)) TEMP_AIR_BLOCKS.put(cell.getBlock(), cell);
-                }
-                affectedBlocks.addAll(changes);
-                installed = true;
-            } finally {
-                if (!installed) {
-                    for (TempBlock change : changes.reversed()) change.revertBlock();
-                    if (allowNaturalFlow) before.update(true, false);
-                }
-            }
+			// Oldest cells retire first. Within a column restore the floor before its cover.
+			for (TempBlock change : changes.reversed())
+				track(change, change.getBlock().equals(block) ? TEMP_LAVA_BLOCKS : TEMP_AIR_BLOCKS);
+			installed = true;
+		} finally {
+			if (!installed) for (TempBlock change : changes.reversed()) change.revertBlock();
 		}
 	}
 
@@ -487,7 +362,7 @@ public class LavaFlow extends LavaAbility {
 			if (isLavaFlowBlock(testBlock)) return;
 			original = null;
 		} else {
-			if (TEMP_LAVA_BLOCKS.get(testBlock) != exposed || !observed.equals(exposed.getBlockData())
+			if (TEMP_LAVA_BLOCKS.get(testBlock) != exposed || !exposed.isExposed() || !observed.equals(exposed.getBlockData())
 					|| !(exposed.getAbility().orElse(null) instanceof LavaFlow flow)
 					|| !flow.affectedBlocks.contains(exposed)) return;
 			original = flow;
@@ -497,23 +372,26 @@ public class LavaFlow extends LavaAbility {
 		if (!commitChange() || !canSolidify(testBlock) || TempBlock.get(testBlock) != exposed
 				|| !testBlock.getBlockData().equals(observed)) return;
 		if (original != null) {
-			if (TEMP_LAVA_BLOCKS.get(testBlock) == exposed && original.affectedBlocks.contains(exposed)) {
+			if (TEMP_LAVA_BLOCKS.get(testBlock) == exposed && exposed.isExposed() && original.affectedBlocks.contains(exposed)) {
 				original.restore(exposed);
 			}
 			return;
 		}
 		if (isLavaFlowBlock(testBlock)) return;
 		final TempBlock cooled = new TempBlock(testBlock, this.revertMaterial.createBlockData(), this);
-		if (TempBlock.get(testBlock) != cooled) return;
-		this.affectedBlocks.add(cooled);
-		TEMP_LAND_BLOCKS.put(testBlock, cooled);
+		if (isRemoved() || removing || !cooled.isExposed()) {
+			cooled.revertBlock();
+			return;
+		}
+		track(cooled, TEMP_LAND_BLOCKS);
 	}
 
 	private boolean canSolidify(final Block block) {
 		return !isRemoved() && !this.removing && block != null && block.getWorld() == this.world
 				&& player.isOnline() && !player.isDead() && player.getWorld() == this.world
 				&& bPlayer.canBendIgnoreBindsCooldowns(this) && loadedBlock(block.getLocation()) != null
-				&& !GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation()) && isLava(block);
+				&& !GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())
+				&& !isRemoved() && !removing && !EarthAbility.getMovedEarth().containsKey(block) && isLava(block);
 	}
 
 	public static boolean isLavaFlowBlock(final Block block) {
@@ -528,10 +406,11 @@ public class LavaFlow extends LavaAbility {
         for (int x = org.bukkit.util.NumberConversions.floor(box.getMinX()); x < box.getMaxX() && owner == null; x++) {
             for (int z = org.bukkit.util.NumberConversions.floor(box.getMinZ()); z < box.getMaxZ() && owner == null; z++) {
                 for (int y = org.bukkit.util.NumberConversions.floor(box.getMinY()); y < box.getMaxY(); y++) {
-                    if (y < victim.getWorld().getMinHeight() || y >= victim.getWorld().getMaxHeight()) continue;
+                    if (y < victim.getWorld().getMinHeight() || y >= victim.getWorld().getMaxHeight()
+                            || !victim.getWorld().isChunkLoaded(x >> 4, z >> 4)) continue;
                     Block cell = victim.getWorld().getBlockAt(x, y, z);
                     TempBlock lease = TEMP_LAVA_BLOCKS.get(cell);
-                    if (lease != null && cell.getType() == Material.LAVA && TempBlock.get(cell) == lease
+                    if (lease != null && lease.isExposed() && cell.getType() == Material.LAVA
                             && lease.getAbility().orElse(null) instanceof LavaFlow flow) {
                         owner = flow;
                         break;
@@ -545,8 +424,10 @@ public class LavaFlow extends LavaAbility {
     }
 
     private void applyOwnedContact(org.bukkit.event.entity.EntityDamageEvent event, org.bukkit.entity.LivingEntity victim) {
-        if (victim.equals(player) || GeneralMethods.isRegionProtectedFromBuild(this, victim.getLocation())
-                || victim instanceof Player target && (!target.getWorld().getPVP()
+        if (victim.equals(player) || victim.isInvulnerable() || victim.hasMetadata("BendingImmunity")
+                || GeneralMethods.isRegionProtectedFromBuild(this, victim.getLocation())
+                || victim instanceof Player target && (!target.getWorld().getPVP() || !target.isOnline() || !player.canSee(target)
+                || target.getGameMode() == org.bukkit.GameMode.CREATIVE || target.getGameMode() == org.bukkit.GameMode.SPECTATOR
                 || com.projectsevenhavens.command.Commands.invincible.contains(target.getName()))) {
             event.setCancelled(true);
             return;
@@ -555,8 +436,8 @@ public class LavaFlow extends LavaAbility {
             event.setCancelled(true);
             return;
         }
-        long now = System.currentTimeMillis();
-        lastContact.values().removeIf(tick -> now - tick >= 1000);
+        long now = getCurrentTick();
+        lastContact.values().removeIf(tick -> now - tick >= 20);
         if (lastContact.putIfAbsent(victim.getUniqueId(), now) != null) {
             event.setCancelled(true);
             return;
@@ -565,28 +446,16 @@ public class LavaFlow extends LavaAbility {
         new com.projectsevenhavens.firebending.util.FireDamageTimer(victim, player, this, true);
     }
 	private static boolean isLavaFlowBlock(final Map<Block, TempBlock> map, final Block block) {
-		return map.containsKey(block);
+		TempBlock layer = map.get(block);
+		return layer != null && layer.isExposed();
 	}
 
 	public static boolean removeBlock(final Block block) {
-		return removeBlock(TEMP_AIR_BLOCKS, block) || removeBlock(TEMP_LAND_BLOCKS, block) || removeBlock(TEMP_LAVA_BLOCKS, block);
-	}
-
-	private static boolean removeBlock(final Map<Block, TempBlock> map, final Block block) {
-		if (map.containsKey(block)) {
-			final TempBlock tb = map.get(block);
-			map.remove(block);
-
-			for (final LavaFlow lavaflow : CoreAbility.getAbilities(LavaFlow.class)) {
-				lavaflow.getAffectedBlocks().remove(tb);
-			}
-
-			tb.revertBlock();
-
-			return true;
-		}
-
-		return false;
+		TempBlock exposed = TempBlock.get(block);
+		if (exposed == null || !exposed.isExposed() || !(exposed.getAbility().orElse(null) instanceof LavaFlow owner)
+				|| !owner.affectedBlocks.contains(exposed)) return false;
+		owner.restore(exposed);
+		return true;
 	}
 
 	/**
@@ -640,7 +509,7 @@ public class LavaFlow extends LavaAbility {
                 int count = Math.min(2, (int) cleanupCredit);
                 cleanupCredit -= count;
                 while (count-- > 0 && !affectedBlocks.isEmpty()) {
-                    TempBlock cell = affectedBlocks.getLast();
+                    TempBlock cell = affectedBlocks.getFirst();
                     restore(cell);
                     cell.getBlock().getWorld().spawnParticle(Particle.SMOKE, cell.getLocation().add(.5, 1, .5), 1, .15, .15, .15, 0);
                 }
@@ -765,7 +634,7 @@ public class LavaFlow extends LavaAbility {
 
 	@Override
 	public long getCooldown() {
-		return this.type == AbilityType.CLICK ? this.clickLandCooldown : this.shiftCooldown;
+		return this.type == AbilityType.CLICK ? (this.makeLava ? this.clickLavaCooldown : this.clickLandCooldown) : this.shiftCooldown;
 	}
 
 	@Override

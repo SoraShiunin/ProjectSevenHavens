@@ -21,7 +21,9 @@ import com.projectsevenhavens.region.RegionProtection;
 
 public class AirSpout extends AirAbility {
 
-	private static final Integer[] DIRECTIONS = { 0, 1, 2, 3, 5, 6, 7, 8 };
+	private Location previousFeet;
+	private final Vector sway = new Vector();
+	private long lastDraw;
 
 	private int angle;
 	private long animTime;
@@ -70,7 +72,7 @@ public class AirSpout extends AirAbility {
 		this.castWorld = player.getWorld();
 		this.preparedSlots = AirInput.slots(this);
 		this.start();
-        if (isStarted() && !controlledHover) this.flightHandler.createInstance(player, this.getName());
+        if (isStarted() && !isRemoved() && !controlledHover) this.flightHandler.createInstance(player, this.getName());
 	}
 
 	/**
@@ -121,7 +123,7 @@ public class AirSpout extends AirAbility {
 		return ground != null && this.player.getLocation().getY() - ground.getY() <= this.height + threshold;
 	}
 
-	private static boolean waterLike(Block block) {
+	static boolean waterLike(Block block) {
 		if (ElementalAbility.isWater(block) || block.getBlockData() instanceof Waterlogged wet && wet.isWaterlogged()) return true;
 		return switch (block.getType()) {
 			case WET_SPONGE, MUD, MUDDY_MANGROVE_ROOTS, WATER_CAULDRON -> true;
@@ -169,7 +171,7 @@ public class AirSpout extends AirAbility {
 
 		final Location eye = this.player.getEyeLocation();
 		final World world = eye.getWorld();
-		if (RegionProtection.isRegionProtected(this, this.player.getLocation())
+		if (!world.getWorldBorder().isInside(eye) || RegionProtection.isRegionProtected(this, this.player.getLocation())
 				|| eye.getBlockY() < world.getMinHeight() || eye.getBlockY() >= world.getMaxHeight()
 				|| !world.isChunkLoaded(eye.getBlockX() >> 4, eye.getBlockZ() >> 4)) {
 			this.remove();
@@ -204,9 +206,9 @@ public class AirSpout extends AirAbility {
 
 	@Override
 	public void remove() {
-        if (!isStarted()) { super.remove(); return; }
+		if (isRemoved()) return;
+		if (isStarted() && !controlledHover) this.flightHandler.removeInstance(this.player, this.getName());
 		super.remove();
-		if (!controlledHover) this.flightHandler.removeInstance(this.player, this.getName());
 	}
 
 	private boolean moveColumn(Block floor) {
@@ -253,30 +255,39 @@ public class AirSpout extends AirAbility {
 
 	private boolean motionPointAllowed(final Location at) {
 		final World world = at.getWorld();
-		return world != null && world == castWorld
+		return world != null && world == castWorld && world.getWorldBorder().isInside(at)
 				&& at.getBlockY() >= world.getMinHeight() && at.getBlockY() < world.getMaxHeight()
 				&& world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4)
 				&& !RegionProtection.isRegionProtected(this, at);
 	}
 
-	private void rotateAirColumn(final Block block) {
-		if (!this.player.getWorld().equals(block.getWorld())) {
-			return;
+	/** The column bends visually with travel. Movement and collisions stay on the true shaft. */
+	private void rotateAirColumn(final Block support) {
+		Location feet = player.getLocation();
+		if (previousFeet == null || previousFeet.getWorld() != feet.getWorld() || previousFeet.distanceSquared(feet) > 16) {
+			sway.zero();
+		} else {
+			Vector trail = previousFeet.toVector().subtract(feet.toVector()).setY(0).multiply(2);
+			if (trail.lengthSquared() > .36) trail.normalize().multiply(.6);
+			sway.multiply(.72).add(trail.multiply(.28));
+			if (sway.lengthSquared() < 1e-8) sway.zero();
 		}
-		if (System.currentTimeMillis() >= this.animTime + this.interval) {
-			this.animTime = System.currentTimeMillis();
-			Location location = block.getLocation();
-			final Location playerloc = this.player.getLocation();
-			location = new Location(location.getWorld(), playerloc.getX(), location.getY(), playerloc.getZ());
-
-			int index = this.angle;
-			final double dy = Math.min(playerloc.getY() - block.getY(), this.height);
-			this.angle = this.angle >= DIRECTIONS.length ? 0 : this.angle + 1;
-
-			for (int i = 1; i <= dy; i++) {
-				index = index >= DIRECTIONS.length ? 0 : index + 1;
-				final Location effectloc2 = new Location(location.getWorld(), location.getX(), block.getY() + i, location.getZ());
-				if (!GeneralMethods.isRegionProtectedFromBuild(this, effectloc2)) playAirbendingParticles(effectloc2, 3, .4F, .4F, .4F);
+		previousFeet = feet;
+		double ground = support.getY() + 1;
+		double lift = feet.getY() - ground;
+		long age = getRunningTicks();
+		if (lift < .1 || age - lastDraw < Math.max(1L, CastTiming.ticksFromMillis(interval))) return;
+		lastDraw = age;
+		animTime = System.currentTimeMillis(); // Compatibility timestamp. Draw cadence uses game ticks.
+		for (int layer = 0; layer < 10; layer++) {
+			double fraction = (layer + .5) / 10;
+			double radius = .75 + 1.25 * Math.pow(1 - fraction, 1.15);
+			Location center = new Location(castWorld, feet.getX(), ground + (lift + .9) * fraction, feet.getZ())
+					.add(sway.clone().multiply(Math.sin(Math.PI * fraction)));
+			for (int arm = 0; arm < 4; arm++) {
+				double theta = age * .11 + Math.toRadians(angle) + fraction * 1.1 + arm * Math.PI / 2;
+				Location point = center.clone().add(radius * Math.cos(theta), 0, radius * Math.sin(theta));
+				if (motionPointAllowed(point)) playAirbendingParticles(point, 1, .09, .09, .09);
 			}
 		}
 	}
@@ -336,6 +347,8 @@ public class AirSpout extends AirAbility {
 
 	public void setAnimTime(final long animTime) {
 		this.animTime = animTime;
+		long elapsed = Math.max(0, System.currentTimeMillis() - animTime);
+		this.lastDraw = getRunningTicks() - elapsed / 50;
 	}
 
 	public long getInterval() {

@@ -71,7 +71,21 @@ public final class StaminaCheck extends JavaPlugin {
             equal(17.75, ConfigManager.getConfig().getDouble("Abilities.Air.AirBlast.Range"), "v2 migration preserves custom AirBlast range");
             equal(2, ConfigManager.getConfig().getInt("ConfigVersion.AbilityDefaults"), "main v2 migration marker");
             equal(2, ConfigManager.avatarStateConfig.get().getInt("ConfigVersion.AbilityDefaults"), "AvatarState v2 migration marker");
+            require(ConfigManager.getConfig().getStringList("Abilities.Air.Twister.Combination").equals(java.util.List.of("AirShield:SNEAK_DOWN", "AirShield:SNEAK_UP", "Tornado:SNEAK_DOWN", "Tornado:LEFT_CLICK"))
+                    && ConfigManager.getConfig().getStringList("Abilities.Air.Twister.AlternateCombination").equals(java.util.List.of("AirShield:SNEAK_DOWN", "AirShield:SNEAK_UP", "Tornado:SNEAK_DOWN", "AirBlast:LEFT_CLICK")),
+                    "restore a duplicate stock Twister finish");
             var config = ConfigManager.staminaConfig.get();
+            equal(1, ConfigManager.getConfig().getInt("ConfigVersion.StaminaDefaults"), "stamina migration marker");
+            equal(32, config.getDouble("Abilities.LightForm.Activation"), "update previous stock stamina");
+            equal(7.5, config.getDouble("Abilities.LightForm.PerSecond"), "preserve customized upkeep");
+            equal(0, config.getDouble("Abilities.SelfScale.Break"), "preserve a free action");
+            equal(0.08, config.getDouble("Abilities.MetalClips.ControlTick"), "migrate fractional action costs");
+            equal(20, config.getDouble("Abilities.EarthSmash.Throw"), "migrate throw cost");
+            equal(44, config.getDouble("Abilities.CustomAction.Activation"), "preserve addon cost");
+            equal(0, config.getDouble("Abilities.DarkTether.Activation"), "custom no-cost tether");
+            equal(1.25, config.getDouble("Abilities.DarkTether.PerSecond"), "custom tether upkeep");
+            equal(60, config.getDouble("Abilities.SpiritTether.Activation"), "populate missing tether costs");
+            equal(4, config.getDouble("Abilities.PrimalDarkTether.PerSecond"), "populate primal upkeep");
             Permission permission = Bukkit.getPluginManager().getPermission(BYPASS);
             require(permission != null && !permission.getDefault().getValue(true), "registered bypass defaults false for OP");
             require(!operator.player.hasPermission(BYPASS), "ordinary OP does not inherit stamina bypass");
@@ -132,6 +146,16 @@ public final class StaminaCheck extends JavaPlugin {
             equal(5, Stamina.remaining(operator.player), "regeneration resumes at exhaustion deadline");
             for (int i = 0; i < 8; i++) Stamina.tick();
             equal(40, Stamina.remaining(operator.player), "regeneration caps at maximum");
+
+            config.set("Abilities.FireBlast.Group", 2.5);
+            require(Stamina.spendForAction(cast, "Group", 0), "empty group is free");
+            require(Stamina.spendForAction(cast, "Group", 16), "exact payment accepted");
+            equal(0, Stamina.remaining(operator.player), "group debit is exact");
+            require(!Stamina.exhausted(operator.player), "exact payment completes");
+            Stamina.tick();
+            require(Stamina.exhausted(operator.player), "zero stamina exhausts next tick");
+            for (int i = 0; i < 5; i++) Stamina.tick();
+            equal(5, Stamina.remaining(operator.player), "exact payment exhaustion expires once");
 
             config.set("Enabled", false);
             Stamina.tick();

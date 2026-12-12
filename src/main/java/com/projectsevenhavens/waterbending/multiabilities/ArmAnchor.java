@@ -62,6 +62,19 @@ final class ArmAnchor {
 		return null;
 	}
 
+	static ArmAnchor contact(WaterArms arms, Location previous, Location next, double range) {
+		if (!loaded(arms, previous, next)) return null;
+		Vector delta = next.toVector().subtract(previous.toVector());
+		double distance = delta.length();
+		if (distance < .00001) return null;
+		var hit = previous.getWorld().rayTraceBlocks(previous, delta.normalize(), distance + .00001, FluidCollisionMode.NEVER, true);
+		if (hit == null || hit.getHitBlock() == null || hit.getHitBlockFace() == null || !suitable(arms, hit.getHitBlock(), false))
+			return null;
+		Vector normal = hit.getHitBlockFace().getDirection();
+		Location point = hit.getHitPosition().add(normal.clone().multiply(.08)).toLocation(previous.getWorld());
+		return new ArmAnchor(hit.getHitBlock(), point, normal, range, null);
+	}
+
 	private static boolean suitable(WaterArms arms, Block block, boolean cling) {
 		return arms.loaded(block.getLocation()) && block.getType() != Material.BARRIER
 				&& block.getType().isSolid() && !block.getCollisionShape().getBoundingBoxes().isEmpty()
@@ -79,7 +92,7 @@ final class ArmAnchor {
 		return true;
 	}
 
-	private static boolean clear(WaterArms arms, Location from, Location to) {
+	static boolean clear(WaterArms arms, Location from, Location to) {
 		if (!arms.loaded(to) || !loaded(arms, from, to)) return false;
 		Vector delta = to.toVector().subtract(from.toVector());
 		double distance = delta.length();
@@ -101,21 +114,8 @@ final class ArmAnchor {
 		return shoulder.distanceSquared(point) <= range * range && clear(arms, shoulder, point);
 	}
 
-	boolean render(WaterArms arms, Arm hand, double extension) {
-		Location root = arms.shoulder(hand);
-		Vector delta = point.toVector().subtract(root.toVector());
-		double length = delta.length();
-		int links = Math.max(1, (int) Math.ceil(length * 2));
-		Block previous = null;
-		for (int i = 1; i < links && i * length <= extension * links; i++) {
-			Block cell = root.clone().add(delta.clone().multiply(i / (double) links)).getBlock();
-			if (!cell.equals(previous) && cell.isEmpty()) {
-				arms.addBlock(cell, Material.WATER.createBlockData(), 100);
-				arms.addToArm(cell, hand);
-			}
-			previous = cell;
-		}
-		return extension >= length;
+	Location point() {
+		return point.clone();
 	}
 
 	boolean tick(WaterArms arms, Arm hand) {
@@ -123,11 +123,13 @@ final class ArmAnchor {
 		var player = arms.getPlayer();
 		Vector velocity;
 		if (hold == null) {
-			if (arms.shoulder(hand).distanceSquared(point) < 1.8 * 1.8) return false;
+			// Even a close anchor gives one last pull before detaching.
 			velocity = point.toVector().subtract(player.getLocation().toVector());
 			if (velocity.lengthSquared() > .75 * .75) velocity.normalize().multiply(.75);
 		} else {
+			if (arms.moving) return true;
 			var movement = new Vector();
+			boolean jump = false;
 			try {
 				var input = player.getCurrentInput();
 				var look = player.getEyeLocation();
@@ -136,23 +138,23 @@ final class ArmAnchor {
 				Vector right = new Vector(-facing.getZ(), 0, facing.getX());
 				movement.add(facing.multiply((input.isForward() ? 1 : 0) - (input.isBackward() ? 1 : 0)));
 				movement.add(right.multiply((input.isRight() ? 1 : 0) - (input.isLeft() ? 1 : 0)));
-				if (input.isJump()) movement.setY(1);
+				jump = input.isJump();
 			} catch (LinkageError unavailable) {
 				// Servers without directional input still allow holding and detaching.
 			}
 			if (movement.lengthSquared() > 1) movement.normalize();
+			if (jump) movement.setY(1);
 			movement.subtract(normal.clone().multiply(movement.dot(normal)));
 			double speed = WaterArms.getConfig().getDouble("Abilities.Water.WaterArms.Whip.Cling.Speed", .2);
 			Location next = hold.clone().add(movement.multiply(Double.isFinite(speed) ? Math.clamp(speed, 0, .5) : .2));
-			if (next.clone().add(0, 1.2, 0).distanceSquared(point) <= range * range
-					&& arms.allowedMovement(player, next.toVector().subtract(player.getLocation().toVector()))) hold = next;
+			if (next.clone().add(0, 1.2, 0).distanceSquared(point) <= range * range) hold = next;
 			velocity = hold.toVector().subtract(player.getLocation().toVector());
 			if (velocity.lengthSquared() > .16) velocity.normalize().multiply(.4);
 		}
 		if (!GeneralMethods.trySetVelocity(arms, player, velocity, (target, actual) ->
 				target == player && valid(arms, hand) && arms.allowedMovement(player, actual))) return false;
+		arms.moving = true;
 		player.setFallDistance(0);
-		render(arms, hand, range);
-		return true;
+		return hold != null || arms.shoulder(hand).distanceSquared(point) >= 1.8 * 1.8;
 	}
 }

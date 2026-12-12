@@ -19,8 +19,11 @@ public class EnergyVeil extends SpiritAbility implements PassiveAbility {
 	}
 
 	public static double veilApply(Player player) {
+		if (!player.isOnline() || !player.isValid() || player.isDead()) return 1;
 		var config = SpiritModule.getConfig();
-		double maximum = player.getAttribute(Attribute.MAX_HEALTH).getValue();
+		var health = player.getAttribute(Attribute.MAX_HEALTH);
+		if (health == null || !(health.getValue() > 0)) return 1;
+		double maximum = health.getValue();
 		double fraction = Math.clamp(player.getHealth() / Math.max(1, maximum), 0, 1);
 		double multiplier = config.getDouble(PATH + "experienceMultiplier", 1)
 				+ fraction * config.getDouble(PATH + "healthDivider", 1);

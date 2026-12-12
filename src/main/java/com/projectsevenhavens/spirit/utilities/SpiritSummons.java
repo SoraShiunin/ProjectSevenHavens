@@ -2,6 +2,8 @@ package com.projectsevenhavens.spirit.utilities;
 
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.ability.CoreAbility;
+import com.projectsevenhavens.ability.util.Stamina;
+import com.projectsevenhavens.util.ChatUtil;
 import com.projectsevenhavens.airbending.AirShield;
 import com.projectsevenhavens.spirit.ability.dark.Corruption;
 import com.projectsevenhavens.spirit.ability.primal.CallingRift;
@@ -11,12 +13,24 @@ import com.projectsevenhavens.spirit.SpiritElement;
 import com.projectsevenhavens.spirit.ability.spirit.Calling;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.Particle;
+import org.bukkit.entity.BlockDisplay;
+import org.bukkit.util.Transformation;
+import org.joml.Quaternionf;
+import org.joml.Vector3f;
+import org.bukkit.NamespacedKey;
+import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Mob;
@@ -28,20 +42,161 @@ import org.bukkit.entity.WitherSkull;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
+import org.bukkit.event.block.BlockIgniteEvent;
+import org.bukkit.event.world.ChunkUnloadEvent;
+import org.bukkit.event.player.PlayerInteractAtEntityEvent;
 import org.bukkit.event.entity.*;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
 
 /** Owns disposable combat summons and every projectile they create. Main thread only. */
 public final class SpiritSummons implements Listener {
+    private static final NamespacedKey SUMMONED = NamespacedKey.fromString("projectsevenhavens:summoned");
     private static final Map<UUID, Lease> MOBS = new HashMap<>();
     private static final Map<UUID, Shot> SHOTS = new HashMap<>();
     private static final Map<UUID, Integer> OPENING = new HashMap<>();
+    private static final Map<CoreAbility, Integer> RESERVED = new IdentityHashMap<>();
+    private static final Set<UUID> STARTING = new HashSet<>();
     private static final List<Hit> HITS = new ArrayList<>();
     private static int pending;
     private static long generation;
 
     private record Shot(Projectile projectile, Lease lease) {}
     private record Hit(Lease lease, LivingEntity victim, double damage) {}
+
+    /** A nested start event must not open another rift before this cast is in CoreAbility's registry. */
+    public static boolean begin(CoreAbility cast) {
+        return begin(cast, 0, () -> {
+            cast.start();
+            return cast.isStarted() && !cast.isRemoved();
+        });
+    }
+
+    /** A detached portal reserves its entire group before any cancellable start or spawn callback. */
+    public static boolean begin(CoreAbility cast, int amount, BooleanSupplier admission) {
+        UUID owner = cast.getPlayer().getUniqueId();
+        if (amount < 0 || amount > 16 || cast.isStarted() || cast.isRemoved() || !STARTING.add(owner)) return false;
+        long epoch = generation;
+        boolean accepted = false;
+        try {
+            if (amount > 0) {
+                // Multiple server events for one gesture must not open another portal.
+                for (var active : CoreAbility.getAbilities(cast.getPlayer(), cast.getClass()))
+                    if (!active.isRemoved() && active.getRunningTicks() == 0) return false;
+                if (!reserve(owner, amount)) return false;
+                RESERVED.put(cast, amount);
+            }
+            if (!admission.getAsBoolean() || generation != epoch || !cast.isStarted() || cast.isRemoved()) return false;
+            if (amount > 0) {
+                if (!Stamina.spend(cast, false)) return false;
+                ChatUtil.castStarted(cast);
+            }
+            accepted = generation == epoch && !cast.isRemoved();
+            return accepted;
+        } finally {
+            try {
+                if (!accepted) {
+                    releaseReservation(cast);
+                    if (cast.isStarted() && !cast.isRemoved()) cast.remove();
+                }
+            } finally {
+                STARTING.remove(owner);
+            }
+        }
+    }
+
+    // Both counters include pending spawns and all promised bodies of portals still charging.
+    private static boolean reserve(UUID owner, int amount) {
+        if (MOBS.size() + pending + amount > 64 || OPENING.getOrDefault(owner, 0) + amount
+                + MOBS.values().stream().filter(lease -> owner.equals(lease.cast.getPlayer().getUniqueId())).count() > 16)
+            return false;
+        pending += amount;
+        OPENING.merge(owner, amount, Integer::sum);
+        return true;
+    }
+
+    private static void unreserve(UUID owner, int amount) {
+        pending -= amount;
+        OPENING.computeIfPresent(owner, (key, n) -> n <= amount ? null : n - amount);
+    }
+
+    /** Release skipped positions, or the whole group if interrupted during charge. */
+    public static void releaseReservation(CoreAbility cast) {
+        Integer amount = RESERVED.remove(cast);
+        if (amount != null) unreserve(cast.getPlayer().getUniqueId(), amount);
+    }
+
+    /** One pool per portal. The summon's lifetime starts when the rim finishes charging. */
+    public static final class Portal implements AutoCloseable {
+        private final BlockDisplay[] rim = new BlockDisplay[16];
+        private boolean closed;
+
+        public boolean draw(CoreAbility cast, Location origin, Material material, int charge) {
+            long age = cast.getRunningTicks();
+            double growth = Math.min(1, age / (double) Math.max(1, charge));
+            Location anchor = origin.clone();
+            anchor.setYaw(0);
+            anchor.setPitch(0);
+            for (int i = 0; i < rim.length; i++) {
+                if (closed || cast.isRemoved()) return false;
+                double angle = i * Math.PI / 8 + age * .06;
+                float x = (float) (growth * Math.cos(angle)), y = (float) (growth * Math.sin(angle));
+                if (!SpiritRelocation.allowed(cast, anchor.clone().add(x, y, 0))) {
+                    if (rim[i] != null) rim[i].remove();
+                    rim[i] = null;
+                    continue;
+                }
+                if (closed || cast.isRemoved()) return false;
+                if (rim[i] == null) {
+                    BlockDisplay piece = anchor.getWorld().spawn(anchor, BlockDisplay.class, display -> {
+                        display.setPersistent(false);
+                        display.setInvulnerable(true);
+                        display.setGravity(false);
+                        display.setBlock(material.createBlockData());
+                        display.setInterpolationDuration(1);
+                    });
+                    if (closed || cast.isRemoved() || !piece.isValid()) {
+                        piece.remove();
+                        return false;
+                    }
+                    rim[i] = piece;
+                }
+                BlockDisplay piece = rim[i];
+                if (!piece.isValid() || piece.getWorld() != anchor.getWorld()
+                        || piece.getLocation().distanceSquared(anchor) > .01) return false;
+                Quaternionf rotation = new Quaternionf().rotateZ((float) (angle + Math.PI / 2)).rotateY((float) (Math.PI / 2));
+                Vector3f offset = rotation.transform(new Vector3f(-.06f, -.06f, -.15f)).add(x, y, 0);
+                piece.setTransformation(new Transformation(offset, rotation, new Vector3f(.12f, .12f, .3f), new Quaternionf()));
+                piece.setInterpolationDelay(0);
+            }
+            if (age >= charge && age % 4 == 0)
+                anchor.getWorld().spawnParticle(Particle.REVERSE_PORTAL, anchor, 5, .5, .5, .5, 0);
+            return !closed && !cast.isRemoved();
+        }
+
+        @Override public void close() {
+            if (closed) return;
+            closed = true;
+            for (int i = 0; i < rim.length; i++) {
+                if (rim[i] != null) rim[i].remove();
+                rim[i] = null;
+            }
+        }
+    }
+
+    public static void dismiss(CoreAbility cast, Entity mob) {
+        Lease lease = MOBS.get(mob.getUniqueId());
+        if (lease == null || lease.mob != mob || lease.cast != cast) return;
+        try {
+            Location at = mob.getLocation();
+            if (mob.isValid() && !mob.isDead() && SpiritRelocation.allowed(cast, at)) {
+                at.getWorld().spawnParticle(Particle.ASH, at.clone().add(0, 1, 0), 4, .2, .2, .2, .2);
+                at.getWorld().spawnParticle(Particle.PORTAL, at, 3, .2, .2, .2, .2);
+                at.getWorld().playSound(at, org.bukkit.Sound.ENTITY_ENDERMAN_TELEPORT, .5f, .2f);
+            }
+        } finally {
+            lease.close();
+        }
+    }
 
     private static final class Lease {
         final CoreAbility cast;
@@ -91,12 +246,15 @@ public final class SpiritSummons implements Listener {
         if (cast.isRemoved() || owner == null || owner.getWorld() != at.getWorld()
                 || owner.getLocation().distanceSquared(at) > 24 * 24 || !SpiritRelocation.allowed(cast, at)) return null;
         UUID id = owner.getUniqueId();
-        if (MOBS.size() + pending >= 64 || OPENING.getOrDefault(id, 0)
-                + MOBS.values().stream().filter(lease -> lease.cast.getPlayer() == owner).count() >= 16) return null;
-        pending++;
-        OPENING.merge(id, 1, Integer::sum);
+        if (cast.isRemoved() || epoch != generation) return null;
+        Integer held = RESERVED.get(cast);
+        if (held == null) {
+            if (!reserve(id, 1)) return null;
+        } else if (held == 1) RESERVED.remove(cast);
+        else RESERVED.put(cast, held - 1);
         try {
             T mob = at.getWorld().spawn(at, type, entity -> {
+                entity.getPersistentDataContainer().set(SUMMONED, PersistentDataType.BYTE, (byte) 1);
                 entity.setSilent(true);
                 entity.setCanPickupItems(false);
                 entity.setPersistent(false);
@@ -107,7 +265,8 @@ public final class SpiritSummons implements Listener {
             });
             boolean keep = false;
             try {
-                if (!mob.isValid() || mob.isDead() || owner.getWorld() != at.getWorld() || mob.getWorld() != at.getWorld()
+                if (!mob.isValid() || mob.isDead() || !owner.isOnline() || !owner.isValid() || owner.isDead()
+                        || owner.getWorld() != at.getWorld() || mob.getWorld() != at.getWorld()
                         || mob.getLocation().distanceSquared(at) > .01 || !SpiritRelocation.canOccupy(cast, mob, at)
                         || cast.isRemoved() || epoch != generation) return null;
                 MOBS.put(mob.getUniqueId(), new Lease(cast, mob, duration, permitted));
@@ -117,13 +276,21 @@ public final class SpiritSummons implements Listener {
                 if (!keep) mob.remove();
             }
         } finally {
-            pending--;
-            OPENING.computeIfPresent(id, (key, n) -> n <= 1 ? null : n - 1);
+            unreserve(id, 1);
         }
     }
 
     public static boolean marked(Entity entity) {
         return entity != null && (MOBS.containsKey(entity.getUniqueId()) || SHOTS.containsKey(entity.getUniqueId()));
+    }
+
+    // Spawn callbacks run before the lease can be indexed. Death and impact may outlive that index.
+    private static boolean tagged(Entity entity) {
+        return entity != null && (marked(entity) || entity.getPersistentDataContainer().has(SUMMONED, PersistentDataType.BYTE));
+    }
+
+    private static boolean owned(Entity entity) {
+        return tagged(entity) || entity instanceof Projectile shot && shot.getShooter() instanceof Mob mob && tagged(mob);
     }
 
     /** Match the DarkAlliance target veto even for manually steered mobs. */
@@ -154,6 +321,7 @@ public final class SpiritSummons implements Listener {
         Lease lease = MOBS.get(mob.getUniqueId());
         if (lease == null || lease.mob != mob || !lease.active()) return;
         LivingEntity target = lease.permits(desired) ? desired : null;
+        if (MOBS.get(mob.getUniqueId()) != lease || lease.cast.isRemoved()) return;
         lease.focus = target;
         if (mob.getTarget() != target) {
             if (mob instanceof Warden warden && warden.hasAI()) {
@@ -180,6 +348,10 @@ public final class SpiritSummons implements Listener {
 
     public static void closeAll() {
         generation++;
+        for (CoreAbility cast : List.copyOf(RESERVED.keySet())) {
+            releaseReservation(cast);
+            if (cast.isStarted() && !cast.isRemoved()) cast.remove();
+        }
         HITS.clear();
         for (Lease lease : List.copyOf(MOBS.values())) lease.close();
         for (Shot shot : List.copyOf(SHOTS.values())) discard(shot);
@@ -216,13 +388,15 @@ public final class SpiritSummons implements Listener {
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void attack(EntityDamageByEntityEvent event) {
         Entity source = event.getDamager();
-        if (SHOTS.containsKey(source.getUniqueId())
-                || source instanceof Projectile shot && shot.getShooter() instanceof Mob shooter && marked(shooter)) {
+        if (source instanceof Projectile && owned(source)) {
             event.setCancelled(true); // Skull damage is handled once at impact.
             return;
         }
         var lease = MOBS.get(source.getUniqueId());
-        if (lease == null) return;
+        if (lease == null) {
+            if (tagged(source)) event.setCancelled(true);
+            return;
+        }
         event.setCancelled(true);
         // The canceled event never consumes absorption. Preserve that portion for the attributed hit,
         // but do not convert a shield block or a zeroed hit into raw attack damage.
@@ -237,13 +411,17 @@ public final class SpiritSummons implements Listener {
         Projectile projectile = event.getEntity();
         if (!(projectile.getShooter() instanceof Mob mob)) return;
         Lease lease = MOBS.get(mob.getUniqueId());
-        if (lease == null) return;
+        if (lease == null) {
+            if (tagged(mob)) event.setCancelled(true);
+            return;
+        }
         if (!(projectile instanceof WitherSkull) || !mob.hasAI() || !lease.permits(lease.focus) || SHOTS.size() >= 512
                 || SHOTS.values().stream().filter(shot -> shot.lease == lease).count() >= 32) {
             event.setCancelled(true);
             return;
         }
         projectile.setPersistent(false);
+        projectile.getPersistentDataContainer().set(SUMMONED, PersistentDataType.BYTE, (byte) 1);
         SHOTS.put(projectile.getUniqueId(), new Shot(projectile, lease));
     }
 
@@ -262,34 +440,67 @@ public final class SpiritSummons implements Listener {
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void target(EntityTargetLivingEntityEvent event) {
         var lease = MOBS.get(event.getEntity().getUniqueId());
+        if (lease == null && event.getTarget() != null && tagged(event.getEntity())) event.setCancelled(true);
         if (lease != null && event.getTarget() != null
                 && (event.getTarget() != lease.focus || !lease.permits(event.getTarget()))) event.setCancelled(true);
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void interact(PlayerInteractEntityEvent event) {
-        if (marked(event.getRightClicked())) event.setCancelled(true);
+        if (tagged(event.getRightClicked())) event.setCancelled(true);
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void interactAt(PlayerInteractAtEntityEvent event) {
+        interact(event);
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void ignite(BlockIgniteEvent event) {
+        if (owned(event.getIgnitingEntity())) event.setCancelled(true);
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void combust(EntityCombustByEntityEvent event) {
+        if (owned(event.getCombuster())) event.setCancelled(true);
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void changeBlock(EntityChangeBlockEvent event) {
-        if (marked(event.getEntity())) event.setCancelled(true);
+        if (owned(event.getEntity())) event.setCancelled(true);
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void prime(ExplosionPrimeEvent event) {
-        if (marked(event.getEntity())) event.setCancelled(true);
+        if (owned(event.getEntity())) event.setCancelled(true);
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void explode(EntityExplodeEvent event) {
-        if (marked(event.getEntity())) event.setCancelled(true);
+        if (owned(event.getEntity())) event.setCancelled(true);
     }
 
     @EventHandler(priority = EventPriority.HIGHEST)
     public void death(EntityDeathEvent event) {
-        if (!marked(event.getEntity())) return;
+        if (!tagged(event.getEntity())) return;
         event.getDrops().clear();
         event.setDroppedExp(0);
+        release(event.getEntity());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void unload(ChunkUnloadEvent event) {
+        if (MOBS.isEmpty() && SHOTS.isEmpty()) return;
+        int x = event.getChunk().getX(), z = event.getChunk().getZ();
+        for (Lease lease : List.copyOf(MOBS.values())) {
+            Location at = lease.mob.getLocation();
+            if (at.getWorld() == event.getWorld() && (at.getBlockX() >> 4) == x && (at.getBlockZ() >> 4) == z)
+                lease.close();
+        }
+        for (Shot shot : List.copyOf(SHOTS.values())) {
+            Location at = shot.projectile.getLocation();
+            if (at.getWorld() == event.getWorld() && (at.getBlockX() >> 4) == x && (at.getBlockZ() >> 4) == z)
+                discard(shot);
+        }
     }
 }

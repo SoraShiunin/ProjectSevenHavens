@@ -7,7 +7,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.UUID;
 import java.util.stream.Collectors;
 
 import com.projectsevenhavens.OfflineBendingPlayer;
@@ -86,22 +85,27 @@ public class WhoCommand extends BendingCommand {
 	public void execute(final CommandSender sender, final List<String> args) {
 		if (!this.hasPermission(sender) || !this.correctLength(sender, args.size(), 0, 1)) {
 			return;
-		} else if (args.size() == 1 && args.get(0).length() > 2) {
-			this.getPlayer(args.get(0)).thenAccept(player -> this.whoPlayer(sender, player));
+		} else if (args.size() == 1 && isName(sender, args.getFirst())) {
+			String name = args.getFirst();
+			this.getPlayer(name).whenComplete((player, failure) -> {
+				if (!canReply(sender)) return;
+				if (failure != null || player == null || player.getName() == null) {
+					ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.playerUnknown.replace("{target}", name));
+					return;
+				}
+				this.whoPlayer(sender, player);
+			});
 		} else if (args.size() == 0 || args.size() == 1) {
 			int page = 1;
 			if (args.size() == 1 && args.get(0).matches("[0-9]+")) {
                 try { page = Integer.parseInt(args.get(0)); } catch (NumberFormatException badPage) { help(sender, false); return; }
 			}
 			final List<String> players = new ArrayList<String>();
-			for (final Player player : Bukkit.getOnlinePlayers()) {
-				if (player.hasMetadata("NPC") || sender instanceof Player viewer && !viewer.canSee(player)) {
-					continue;
-				}
+			for (final Player player : visiblePlayers(sender)) {
 
 				final String playerName = player.getName();
 				String result = "";
-				BendingPlayer bp = BendingPlayer.getBendingPlayer(playerName);
+				BendingPlayer bp = BendingPlayer.getBendingPlayer(player);
                 if (bp == null) continue;
 
 				for (final Element element : bp.getElements()) {
@@ -138,18 +142,41 @@ public class WhoCommand extends BendingCommand {
                     sender.sendMessage("Choose a page between 1 and " + pages + ".");
                     return;
                 }
-                var rows = this.getPage(players, ChatColor.GOLD + "Benders online · " + players.size(), page, true);
+                var rows = this.getPage(players, ChatColor.GOLD + "Benders online · " + players.size(), page, false);
                 ChatUtil.sendBrandingMessage(sender, rows.getFirst());
                 sender.sendMessage(rows.get(1));
                 for (String row : rows.subList(2, rows.size())) {
                     String target = ChatColor.stripColor(row).split(" ", 2)[0];
-                    var builder = new net.md_5.bungee.api.chat.ComponentBuilder().appendLegacy(row);
-                    builder.event(new net.md_5.bungee.api.chat.ClickEvent(
-                            net.md_5.bungee.api.chat.ClickEvent.Action.RUN_COMMAND, "/b who " + target));
-                    sender.spigot().sendMessage(builder.create());
+                    var components = new net.md_5.bungee.api.chat.ComponentBuilder().appendLegacy(row).create();
+                    var click = new net.md_5.bungee.api.chat.ClickEvent(
+                            net.md_5.bungee.api.chat.ClickEvent.Action.RUN_COMMAND, "/b who " + target);
+                    for (var component : components) component.setClickEvent(click);
+                    sender.spigot().sendMessage(components);
                 }
 			}
 		}
+	}
+
+	private static boolean isName(CommandSender sender, String input) {
+		if (!input.matches("[0-9]+")) return true;
+		// Keep numeric player names clickable while allowing page numbers of any length.
+		Player player = input.length() > 2 ? Bukkit.getPlayerExact(input) : null;
+		return player != null && visible(sender, player);
+	}
+
+	private boolean canReply(CommandSender sender) {
+		return instances.get("who") == this && (!(sender instanceof Player p) || p.isOnline())
+				&& sender.hasPermission("bending.command.who");
+	}
+
+	private static boolean visible(CommandSender sender, Player online) {
+		return online == null || !online.hasMetadata("NPC") && (!(sender instanceof Player viewer) || viewer.canSee(online));
+	}
+
+	private static List<Player> visiblePlayers(CommandSender sender) {
+		return Bukkit.getOnlinePlayers().stream().filter(p -> visible(sender, p))
+				.sorted(java.util.Comparator.comparing(Player::getName, String.CASE_INSENSITIVE_ORDER))
+				.collect(Collectors.toList());
 	}
 
 	/**
@@ -163,23 +190,33 @@ public class WhoCommand extends BendingCommand {
 			ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.playerUnknown.replace("{target}", player.getName()));
 			return;
 		}
-        Player online = player.getPlayer();
-        if (online != null && (online.hasMetadata("NPC") || sender instanceof Player viewer && !viewer.canSee(online))) {
+        if (!visible(sender, player.getPlayer())) {
             ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.playerUnknown.replace("{target}", player.getName()));
             return;
         }
-        boolean offline = online == null;
-		if (offline) {
-			ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.playerOffline.replace("{target}", player.getName()));
-		}
-
-		BendingPlayer.getOrLoadOfflineAsync(player).thenAccept(bPlayer -> {
+		BendingPlayer.getOrLoadOfflineAsync(player).whenComplete((bPlayer, error) -> {
+			if (!canReply(sender)) return;
+			if (error != null || bPlayer == null) {
+				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.databaseOverload);
+				return;
+			}
 			Bukkit.getScheduler().runTaskLater(ProjectSevenHavens.plugin, () -> {
+				if (!canReply(sender) || !currentProfile(sender, bPlayer)) return;
+				Player online = Bukkit.getPlayer(player.getUniqueId());
+				if (!visible(sender, online)) {
+					ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.playerUnknown.replace("{target}", player.getName()));
+					return;
+				}
+				boolean offline = online == null;
+				if (offline) {
+					ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.playerOffline.replace("{target}", player.getName()));
+				}
 				if (!(bPlayer instanceof BendingPlayer)) { //Uncache after 30s
 					bPlayer.uncacheAfter(30_000);
 				}
 
-				sender.sendMessage(player.getName() + (offline ? ChatColor.RESET + " (Offline)" : ""));
+				sender.sendMessage(player.getName() + (offline ? ChatColor.RESET + " (Offline)"
+						: " (Online) · Bending " + (bPlayer.isToggled() ? "on" : "off")));
 				if (bPlayer.hasElement(Element.AIR)) {
 					if (bPlayer.isElementToggled(Element.AIR)) {
 						sender.sendMessage(Element.AIR.getColor() + "- Airbender" + this.getTime(Element.AIR, bPlayer));
@@ -315,11 +352,10 @@ public class WhoCommand extends BendingCommand {
 					}
 				}
 
-				final UUID uuid = player.getUniqueId();
-
 				sender.sendMessage("Abilities: ");
+				var binds = bPlayer.savedBinds();
 				for (int i = 1; i <= 9; i++) {
-					final String ability = bPlayer.getAbilities().get(i);
+					final String ability = binds.get(i);
 					final CoreAbility coreAbil = CoreAbility.getAbility(ability);
 					if (coreAbil == null) continue;
 
@@ -327,9 +363,6 @@ public class WhoCommand extends BendingCommand {
 				}
 
 			}, 1L);
-		}).exceptionally(e -> {
-			e.printStackTrace();
-			return null;
 		});
 	}
 
@@ -370,6 +403,6 @@ public class WhoCommand extends BendingCommand {
 			return new ArrayList<String>();
 		}
 
-		return getOnlinePlayerNames(sender);
+		return visiblePlayers(sender).stream().map(Player::getName).toList();
 	}
 }

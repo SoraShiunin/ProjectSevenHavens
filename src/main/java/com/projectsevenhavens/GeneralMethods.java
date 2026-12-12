@@ -1089,7 +1089,10 @@ public class GeneralMethods {
 		ProjectSevenHavens.collisionManager = new CollisionManager();
 		ProjectSevenHavens.collisionInitializer = new CollisionInitializer(ProjectSevenHavens.collisionManager);
 		HandlerList.unregisterAll(plugin); //Unregister all listeners registered by addons and ProjectSevenHavens
+		Bukkit.getPluginManager().registerEvents(new com.projectsevenhavens.util.TempEquipmentListener(), plugin);
 		Bukkit.getPluginManager().registerEvents(new BendingListener(), plugin); //Re-register our listener
+		Bukkit.getPluginManager().registerEvents(new com.projectsevenhavens.earthbending.TremorEvents(), plugin);
+		com.projectsevenhavens.command.ElementMenu.start(plugin);
 		CoreAbility.registerAbilities(); //Register all abilities again
 		reloadAddonPlugins();  //Register all addons and addon listeners again
         com.projectsevenhavens.spirit.SpiritModule.registerListeners();
@@ -1108,6 +1111,7 @@ public class GeneralMethods {
 		}
 		OfflineBendingPlayer.resumeLoads();
 		Manager.resume();
+		TempBlock.recoverLoadedChunks();
 
 		BendingPlayer.getOfflinePlayers().clear();
 		BendingPlayer.getPlayers().clear();
@@ -1116,6 +1120,7 @@ public class GeneralMethods {
 		BendingBoardManager.reload();
 		for (final Player player : Bukkit.getOnlinePlayers()) {
 			Preset.unloadPreset(player);
+			TempArmor.recover(player);
 			OfflineBendingPlayer.loadAsync(player.getUniqueId(), false);
 			if (ProjectSevenHavens.isStatisticsEnabled()) Manager.getManager(com.projectsevenhavens.util.StatisticsManager.class).load(player.getUniqueId());
 		}
@@ -1473,6 +1478,7 @@ public class GeneralMethods {
 	public static void stopBending() {
 		CoreAbility.removeAll();
 		com.projectsevenhavens.chiblocking.Smokescreen.clearAll();
+		com.projectsevenhavens.airbending.AirWallImpact.clear();
 		com.projectsevenhavens.firebending.FireBlastCharged.clearExplosions();
 		com.projectsevenhavens.spirit.listeners.SpiritBendingListener.clear();
 		com.projectsevenhavens.chiblocking.passive.ChiPassive.clearAll();
@@ -1487,6 +1493,7 @@ public class GeneralMethods {
 		TempArmor.revertAll();
 		TempArmorStand.removeAll();
 		MovementHandler.resetAll();
+		com.projectsevenhavens.util.FootRestraint.resetAll();
 		MultiAbilityManager.removeAll();
 		TempFallingBlock.removeAllFallingBlocks();
 	}
@@ -1560,6 +1567,7 @@ public class GeneralMethods {
 		final Entity affected = event.getAffected();
 		if (affected == null || !Double.isFinite(velocity.lengthSquared()) || allowed != null && !allowed.test(affected, velocity)) return false;
 		affected.setVelocity(velocity);
+		com.projectsevenhavens.airbending.AirWallImpact.overwritten(affected);
 		return true;
 	}
 

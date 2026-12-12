@@ -39,7 +39,7 @@ public final class SpiritRelocation {
         Player player = ability.getPlayer();
         if (!unmounted(target) || target == player || target.getWorld() != player.getWorld()
                 || target instanceof ArmorStand || target.isInvulnerable() || target.isInvisible()
-                || !player.canSee(target) || target.hasMetadata("BendingImmunity")
+                || !player.canSee(target) || target.hasMetadata("BendingImmunity") || target.hasMetadata("BendingMovementImmunity")
                 || target instanceof Player other && PrimalConnectionLease.controlsCaster(other)
                 || target instanceof Tameable tame && tame.getOwner() != null
                     && player.getUniqueId().equals(tame.getOwner().getUniqueId())) return false;

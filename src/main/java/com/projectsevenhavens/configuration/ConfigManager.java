@@ -87,7 +87,21 @@ public class ConfigManager {
 
 	private static void setupStaminaConfig() {
 		staminaConfig = new Config(defaultConfig, "Stamina");
-		staminaConfig.get().setDefaults(BundledDefaults.load("stamina"));
+		var settings = staminaConfig.get();
+		var current = BundledDefaults.load("stamina");
+		String version = "ConfigVersion.StaminaDefaults";
+		if (defaultConfig.get().getInt(version, 0) < 1) {
+			var previous = BundledDefaults.load("historical-stamina-defaults");
+			for (String key : previous.getKeys(true)) {
+				if (previous.isConfigurationSection(key) || !settings.contains(key, true)) continue;
+				if (settings.get(key) instanceof Number saved && current.isSet(key)
+						&& Double.compare(saved.doubleValue(), previous.getDouble(key)) == 0) {
+					settings.set(key, current.get(key));
+				}
+			}
+			defaultConfig.get().set(version, 1);
+		}
+		settings.setDefaults(current);
 		staminaConfig.save();
 	}
 
@@ -362,6 +376,9 @@ public class ConfigManager {
 			config.addDefault("Commands.Board.Disabled", "Bending board is disabled.");
 			config.addDefault("Commands.Board.ToggledOn", "You have made your bending board visible again.");
 			config.addDefault("Commands.Board.ToggledOff", "You have hidden your bending board.");
+			config.addDefault("Commands.Board.Pending", "Bending board enabled. It will appear when the sidebar is available.");
+			config.addDefault("Commands.Board.StaminaOn", "Stamina bar preference enabled.");
+			config.addDefault("Commands.Board.StaminaOff", "Stamina bar hidden.");
 
 			config.addDefault("Commands.Copy.Description", "This command will allow the user to copy the binds of another player either for himself or assign them to <Player> if specified.");
 			config.addDefault("Commands.Copy.PlayerNotFound", "Couldn't find player.");
@@ -380,6 +397,16 @@ public class ConfigManager {
 
 			config.addDefault("Commands.Choose.Description", "This command will allow the user to choose a single element for themselves or <Player> if specified. This command can only be used once per player unless they have permission to rechoose their element.");
 			config.addDefault("Commands.Choose.InvalidElement", "That is not a valid element.");
+			config.addDefault("Commands.Choose.Menu.Title", "Choose your element");
+			config.addDefault("Commands.Choose.Menu.ConfirmTitle", "Confirm element change");
+			config.addDefault("Commands.Choose.Menu.Review", "Click to review this choice.");
+			config.addDefault("Commands.Choose.Menu.Warning", "This replaces your permanent elements and removes unusable binds.");
+			config.addDefault("Commands.Choose.Menu.Confirm", "Choose {element}");
+			config.addDefault("Commands.Choose.Menu.Cancel", "Cancel");
+			config.addDefault("Commands.Choose.Menu.Close", "Close");
+			config.addDefault("Commands.Choose.Menu.Busy", "Finish your current activity before choosing an element.");
+			config.addDefault("Commands.Choose.Menu.Changed", "Your profile changed. Open /elements again.");
+			config.addDefault("Commands.Choose.Menu.Reminder", "Choose your element with /elements");
 			config.addDefault("Commands.Choose.PlayerNotFound", "Could not find player.");
 			config.addDefault("Commands.Choose.OnCooldown", "You must wait %cooldown% before changing your element.");
 			config.addDefault("Commands.Choose.SuccessfullyChosenCFW", "You are now a {element}.");
@@ -482,7 +509,7 @@ public class ConfigManager {
 			config.addDefault("Abilities.Air.AirSwipe.Description", "AirSwipe is the most commonly used damage ability in an airbender's arsenal. An arc of air will flow from you towards the direction you're facing, cutting and pushing back anything in its path. This ability will extinguish fires, cool lava, and cut things like grass, mushrooms, and flowers.");
 			config.addDefault("Abilities.Air.AirSwipe.Instructions", "\n" + "(Uncharged) Simply left click to send an air swipe out that will damage targets that it comes into contact with." + "\n" + "(Charged) Hold sneak until particles appear, then punch to release a stronger arc. Release sneak to cancel the charge.");
 			config.addDefault("Abilities.Air.AirSwipe.DeathMessage", "{victim} was struck by {attacker}'s {ability}");
-			config.addDefault("Abilities.Air.Flight.Description", "Fly through the air as Zaheer and Guru Laghima did! This multiability allows for three modes of flight: soaring, gliding, and levitating. You can also right-click another player while flying to have them become your passenger! When flying at fast speeds, flying past nearby enemies will damage them for half your speed and knock them in the direction you're heading!");
+			refreshStockHelp(config, "Abilities.Air.Flight.Description", "Fly through the air as Zaheer and Guru Laghima did! This multiability allows for three modes of flight: soaring, gliding, and levitating. You can also right-click another player while flying to have them become your passenger! When flying at fast speeds, flying past nearby enemies will damage them for half your speed and knock them in the direction you're heading!", "Switch between Soar, Glide and Levitate. A fast pass in Soar can damage nearby enemies. Offer another player a ride and wait for them to accept.");
 			refreshStockHelp(config, "Abilities.Air.Flight.Instructions", "\n- (To start flying, jump and left-click)\n- (Soar) Left-Click to change flying speeds.\n- (Glide) Normal minecraft gliding. Slowing down or speeding up in this mode will affect the Soar speed.\n- (Levitate) Basically minecraft flying, allowing players to fly around for building purposes or a more controlled 'hovering'.\n- (Ending) Being in this mode sets any gliding and flight back the the state they were before using the ability.", "Jump and left-click to fly. In Soar, left-click to change speed. Glide descends steadily. Levitate lets you hover and build. A flying pass can deal contact damage. Right-click a companion to offer a ride. They have 10 seconds to right-click you to accept. Sneak to leave the ride. Select Ending to stop flying.");
 			config.addDefault("Abilities.Air.Flight.OnlyRequestLevitating", "Can only request to carry when levitating!");
 			config.addDefault("Abilities.Air.Flight.AlreadyHavePassenger", "You already have a passenger!");
@@ -509,7 +536,10 @@ public class ConfigManager {
 
 			config.addDefault("Commands.Help.Elements.Water", "Water is the element of change. Waterbending focuses on using your opponents own force against them. Using redirection and various dodging tactics, you can be made practically untouchable by an opponent. Waterbending provides agility, along with strong offensive skills while in or near water.\nEnter /b display Water for a list of the available water abilities.");
 			refreshStockHelp(config, "Abilities.Water.Bloodbending.Description", "Bloodbending is one of the most unique bending abilities that existed and it has immense power, which is why it was made illegal in the Avatar universe. People who are capable of bloodbending are immune to your technique, and you are immune to theirs.", "Control eligible living targets as a group and throw them. The default configuration requires nighttime and a full moon and protects other bloodbenders; special permissions and server settings can change these restrictions.");
+			refreshStockHelp(config, "Abilities.Water.Bloodbending.Description", "Control eligible living targets as a group and throw them. The default configuration requires nighttime and a full moon and protects other bloodbenders; special permissions and server settings can change these restrictions.", "Control eligible living targets as a group. By default, you need a full moon at night and cannot take control of other bloodbenders. Server settings and permissions can change these restrictions.");
 			refreshStockHelp(config, "Abilities.Water.Bloodbending.Instructions", "\n" + "(Control) Hold sneak while looking at an entity to bloodbend them. You will then be controlling the entity, making them move wherever you look." + "\n" + "(Throw) While bloodbending an entity, left click to throw that entity in the direction you're looking.", "Hold sneak to prepare, then left-click each target while aiming at it to take control. Keep holding sneak and look where you want the group to move. Left-click without aiming at a new eligible target to throw the group. Release sneak to end the hold. Avatar State can seize nearby targets automatically.");
+			refreshStockHelp(config, "Abilities.Water.Bloodbending.Instructions", "Hold sneak to prepare, then left-click each target while aiming at it to take control. Keep holding sneak and look where you want the group to move. Left-click without aiming at a new eligible target to throw the group. Release sneak to end the hold. Avatar State can seize nearby targets automatically.", "Hold sneak and punch each new target to add it. Look to move the group. Punch a held target to throw the group. An empty punch keeps control. Release sneak to let go. Avatar State can grab nearby targets automatically.");
+			refreshStockHelp(config, "Abilities.Water.Bloodbending.Instructions", "Hold sneak and punch each new target to add it. Look to move the group. Punch a held target to throw the group. An empty punch keeps control. Release sneak to let go. Avatar State can grab nearby targets automatically.", "Hold sneak and punch each new target to add it. Look to move the group. If throws are enabled, punch a held target to throw the group. An empty punch keeps control. Release sneak to let go. Avatar State can grab nearby targets automatically.");
 			config.addDefault("Abilities.Water.Bloodbending.DeathMessage", "{victim} was destroyed by {attacker}'s {ability}");
 			config.addDefault("Abilities.Water.Bloodbending.HorizontalVelocityDeath", "{victim} experienced a fatal collision from {attacker}'s {ability}");
 			config.addDefault("Abilities.Water.Bloodbending.ActionBarMessage", "* Bloodbent *");
@@ -577,10 +607,10 @@ public class ConfigManager {
 			config.addDefault("Abilities.Earth.Extraction.Description", "This ability allows metalbenders to extract the minerals from ore blocks. This ability is extremely useful for gathering materials as it has a chance to extract double or triple the ores.");
 			config.addDefault("Abilities.Earth.Extraction.Instructions", "Aim at iron, gold, copper, quartz ore, gilded blackstone, or an iron golem and tap sneak. Keep inventory space for the yield.");
 			config.addDefault("Abilities.Earth.LavaFlow.Description", "LavaFlow is an extremely advanced, and dangerous ability. It allows the earthbender to create pools of lava around them, or to solidify existing lava. This ability can be deadly when comboed with EarthGrab.");
-			config.addDefault("Abilities.Earth.LavaFlow.Instructions", "\n" + "(Flow) Hold sneak and lava will begin expanding outwards. Once the lava has stopped expanding, you can release sneak. Additionally, if you tap sneak the lava you created will revert back to the earthbendable block." + "\n" + "(Lava Pool) Left click to slowly transform earthbendable blocks into a pool of lava." + "\n" + "(Solidify) Left click on lava to solidify it, turning it to stone.");
+			refreshStockHelp(config, "Abilities.Earth.LavaFlow.Instructions", "\n" + "(Flow) Hold sneak and lava will begin expanding outwards. Once the lava has stopped expanding, you can release sneak. Additionally, if you tap sneak the lava you created will revert back to the earthbendable block." + "\n" + "(Lava Pool) Left click to slowly transform earthbendable blocks into a pool of lava." + "\n" + "(Solidify) Left click on lava to solidify it, turning it to stone.", "Hold sneak to spread lava around you, then release. Tap sneak to restore your flow. Punch earth to make a pool or punch lava to cool it temporarily. The default cooling material is coal ore.");
 			config.addDefault("Abilities.Earth.LavaFlow.DeathMessage", "{victim} was caught by {attacker}'s {ability}");
 			config.addDefault("Abilities.Earth.EarthSmash.Description", "EarthSmash is an advanced earthbending technique that has lots of utility. It can be comboed with abilities such as Shockwave, but also be used for mobility and to produce high damage. EarthSmash is great for escaping when at low health.");
-			config.addDefault("Abilities.Earth.EarthSmash.Instructions", "\n" + "(Smash) Hold sneak until particles appear, then release sneak while looking at an earthbendable block which will raise an earth boulder. Then, hold sneak while looking at this boulder to control it. Left click to send the bounder in the direction you're facing, damaging entities and knocking them back." + "\n" + "(Ride) After you have created an earth boulder, hold sneak and right click on the boulder to ride it. You will now ride the boulder in whatever direction you look. Additionally, you can ride the boulder by going on top of it and holding sneak. If you come into contact with an entity while riding the boulder, it will drag them along with you. If you left go of sneak, the ability will cancel.");
+			refreshStockHelp(config, "Abilities.Earth.EarthSmash.Instructions", "\n" + "(Smash) Hold sneak until particles appear, then release sneak while looking at an earthbendable block which will raise an earth boulder. Then, hold sneak while looking at this boulder to control it. Left click to send the bounder in the direction you're facing, damaging entities and knocking them back." + "\n" + "(Ride) After you have created an earth boulder, hold sneak and right click on the boulder to ride it. You will now ride the boulder in whatever direction you look. Additionally, you can ride the boulder by going on top of it and holding sneak. If you come into contact with an entity while riding the boulder, it will drag them along with you. If you left go of sneak, the ability will cancel.", "Hold sneak to charge. Release while aiming at earth to raise a boulder. Sneak at the boulder to grab it. Punch to throw it or right-click while holding it to ride. Steer along the ground and release sneak to dismount.");
 			config.addDefault("Abilities.Earth.EarthSmash.DeathMessage", "{victim} was crushed by {attacker}'s {ability}");
 			config.addDefault("Abilities.Earth.MetalClips.Description", "MetalClips is an advanced metalbending ability that allows you to take control of a fight. It gives the metalbender the ability to control an entity, create space between them and a player and even added utility.");
 			config.addDefault("Abilities.Earth.MetalClips.Instructions", "\n" + "(Clips) This ability requires iron ingots in your inventory. Left click to throw an ingot at an entity, dealing damage to them. This ingot will form into armor, wrapping itself around the entity. Once enough armor pieces are around the entity, you can then control them. To control them, hold sneak while looking at them and then they will be moved in the direction you look. Additionally, you can release sneak to throw them in the direction you're looking." + "\n" + "(Magnet) Hold sneak with this ability to pull iron ingots towards you.");
@@ -862,6 +892,9 @@ public class ConfigManager {
 			config.addDefault("Properties.TogglePassivesWithAllBending", true);
 			config.addDefault("Properties.SeaLevel", 62);
 			config.addDefault("Properties.ChooseCooldown", 0L);
+			config.addDefault("Properties.Elements.ReminderDelaySeconds", 30);
+			config.addDefault("Properties.Elements.ReminderIntervalSeconds", 300);
+			config.addDefault("Properties.Elements.RemindersPerSession", 3);
 			config.addDefault("Properties.MaxPresets", 10);
 			config.addDefault("Properties.IgnoreArmorPercentage.Default", 0.5);
 
@@ -1155,8 +1188,10 @@ public class ConfigManager {
 			config.addDefault("Abilities.Air.Twister.Cooldown", 4000);
 			config.addDefault("Abilities.Air.Twister.DegreesPerParticle", 7);
 			config.addDefault("Abilities.Air.Twister.HeightPerParticle", 1.25);
-			config.addDefault("Abilities.Air.Twister.AlternateCombination", Arrays.asList("AirShield:SNEAK_DOWN", "AirShield:SNEAK_UP", "Tornado:SNEAK_DOWN", "Tornado:LEFT_CLICK"));
-			config.addDefault("Abilities.Air.Twister.Combination", Arrays.asList("AirShield:SNEAK_DOWN", "AirShield:SNEAK_UP", "Tornado:SNEAK_DOWN", "AirBlast:LEFT_CLICK"));
+			List<String> twister = List.of("AirShield:SNEAK_DOWN", "AirShield:SNEAK_UP", "Tornado:SNEAK_DOWN", "Tornado:LEFT_CLICK");
+			List<String> twisterLegacy = List.of("AirShield:SNEAK_DOWN", "AirShield:SNEAK_UP", "Tornado:SNEAK_DOWN", "AirBlast:LEFT_CLICK");
+			config.addDefault("Abilities.Air.Twister.AlternateCombination", twisterLegacy);
+			config.addDefault("Abilities.Air.Twister.Combination", twister);
 
 			config.addDefault("Abilities.Air.AirStream.Enabled", true);
 			config.addDefault("Abilities.Air.AirStream.Speed", 0.9);
@@ -1191,6 +1226,7 @@ public class ConfigManager {
 
 			config.addDefault("Abilities.Water.Bloodbending.MaxTargets", 8);
 			config.addDefault("Abilities.Water.Bloodbending.Enabled", true);
+			config.addDefault("Abilities.Water.Bloodbending.LaunchHeldTargets", true);
 			config.addDefault("Abilities.Water.Bloodbending.CanOnlyBeUsedAtNight", true);
 			config.addDefault("Abilities.Water.Bloodbending.CanBeUsedOnUndeadMobs", true);
 			config.addDefault("Abilities.Water.Bloodbending.Knockback", 2);
@@ -1387,6 +1423,8 @@ public class ConfigManager {
 			config.addDefault("Abilities.Water.WaterArms.Whip.NightAugments.MaxLength.FullMoon", 20);
 
 			config.addDefault("Abilities.Water.WaterArms.Whip.Pull.Multiplier", 0.15);
+			config.addDefault("Abilities.Water.WaterArms.Whip.Speed", 1);
+			config.addDefault("Abilities.Water.WaterArms.Whip.Punch.Push", 0.15);
 
 			config.addDefault("Abilities.Water.WaterArms.Whip.Punch.Damage", 0.5);
 			config.addDefault("Abilities.Water.WaterArms.Whip.Punch.MaxLength", 8);
@@ -1471,6 +1509,8 @@ public class ConfigManager {
 			config.addDefault("Abilities.Water.IceWave.Combination", Arrays.asList("WaterSpout:SHIFT_UP", "PhaseChange:LEFT_CLICK"));
 
 			config.addDefault("Abilities.Water.IceBullet.Enabled", true);
+			config.addDefault("Abilities.Water.IceBullet.SelectRange", 16.0);
+			config.addDefault("Abilities.Water.IceBullet.BlockDisplays", true);
 			config.addDefault("Abilities.Water.IceBullet.Damage", 2);
 			config.addDefault("Abilities.Water.IceBullet.Radius", 2.5);
 			config.addDefault("Abilities.Water.IceBullet.Range", 12);
@@ -1504,6 +1544,7 @@ public class ConfigManager {
 			config.addDefault("Abilities.Earth.Collapse.SelectRange", 20);
 			config.addDefault("Abilities.Earth.Collapse.Radius", 7);
 			config.addDefault("Abilities.Earth.Collapse.Speed", 8);
+			config.addDefault("Abilities.Earth.Collapse.Duration", 6000);
 			config.addDefault("Abilities.Earth.Collapse.Column.Height", 6);
 			config.addDefault("Abilities.Earth.Collapse.Column.Cooldown", 500);
 			config.addDefault("Abilities.Earth.Collapse.Wall.Height", 2);
@@ -1543,6 +1584,7 @@ public class ConfigManager {
 			config.addDefault("Abilities.Earth.EarthDome.Range", 14);
 			config.addDefault("Abilities.Earth.EarthDome.Height", 5);
 			config.addDefault("Abilities.Earth.EarthDome.Speed", 10);
+			config.addDefault("Abilities.Earth.EarthDome.Duration", 6000);
 			config.addDefault("Abilities.Earth.EarthDome.Combination.Self", Arrays.asList("RaiseEarth:RIGHT_CLICK_BLOCK", "Shockwave:RIGHT_CLICK_BLOCK"));
 			config.addDefault("Abilities.Earth.EarthDome.Combination.Others", Arrays.asList("RaiseEarth:RIGHT_CLICK_BLOCK", "Shockwave:LEFT_CLICK"));
 
@@ -1662,6 +1704,7 @@ public class ConfigManager {
 
 			config.addDefault("Abilities.Earth.RaiseEarth.Enabled", true);
 			config.addDefault("Abilities.Earth.RaiseEarth.Speed", 10);
+			config.addDefault("Abilities.Earth.RaiseEarth.Duration", 6000);
 			config.addDefault("Abilities.Earth.RaiseEarth.Column.SelectRange", 20);
 			config.addDefault("Abilities.Earth.RaiseEarth.Column.Height", 8);
 			config.addDefault("Abilities.Earth.RaiseEarth.Column.Cooldown", 1000);
@@ -1672,7 +1715,7 @@ public class ConfigManager {
 
 			config.addDefault("Abilities.Earth.Shockwave.Enabled", true);
 			config.addDefault("Abilities.Earth.Shockwave.BlockDisplays", true);
-			config.addDefault("Abilities.Earth.Shockwave.MoveTerrain", true);
+			config.addDefault("Abilities.Earth.Shockwave.MoveTerrain", false);
 			config.addDefault("Abilities.Earth.Shockwave.FallThreshold", 6);
 			config.addDefault("Abilities.Earth.Shockwave.ChargeTime", 800);
 			config.addDefault("Abilities.Earth.Shockwave.Cooldown", 800);
@@ -1682,6 +1725,15 @@ public class ConfigManager {
 			config.addDefault("Abilities.Earth.Shockwave.Angle", 15);
 
 			config.addDefault("Abilities.Earth.Tremorsense.Enabled", true);
+			config.addDefault("Abilities.Earth.Tremorsense.SenseRange", 23);
+			config.addDefault("Abilities.Earth.Tremorsense.SenseDurationTicks", 15);
+			config.addDefault("Abilities.Earth.Tremorsense.SenseDelayTicks", 0);
+			config.addDefault("Abilities.Earth.Tremorsense.BlindMultiplier", 5.0);
+			config.addDefault("Abilities.Earth.Tremorsense.SandMultiplier", 0.4);
+			config.addDefault("Abilities.Earth.Tremorsense.EarthOnly", false);
+			config.addDefault("Abilities.Earth.Tremorsense.SenseWaves", true);
+			config.addDefault("Abilities.Earth.Tremorsense.ImprovedWaves", true);
+			config.addDefault("Abilities.Earth.Tremorsense.ShockwaveRange", 8.0);
 			config.addDefault("Abilities.Earth.Tremorsense.MaxDepth", 10);
 			config.addDefault("Abilities.Earth.Tremorsense.Radius", 5);
 			config.addDefault("Abilities.Earth.Tremorsense.LightThreshold", 7);
@@ -1691,6 +1743,7 @@ public class ConfigManager {
 			config.addDefault("Abilities.Earth.EarthPillars.Duration", 300000L);
             config.addDefault("Abilities.Earth.EarthPillars.Enabled", true);
 			config.addDefault("Abilities.Earth.EarthPillars.BlockDisplays", true);
+			config.addDefault("Abilities.Earth.EarthPillars.MoveTerrain", false);
 			config.addDefault("Abilities.Earth.EarthPillars.Cooldown", 1500);
 			config.addDefault("Abilities.Earth.EarthPillars.Radius", 9);
 			config.addDefault("Abilities.Earth.EarthPillars.Knockup", 1);
@@ -2033,6 +2086,14 @@ public class ConfigManager {
 			config.addDefault("Properties.Combo.WindowTicks", 100);
 			applyAbilityDefaults(config, List.of("air-avatar-defaults.yml", "earth-chi-defaults.yml", "fire-defaults.yml", "water-defaults.yml"),
 					"historical-ability-defaults.yml");
+			// A stock primary migration used to leave two Tornado finishes. Repair only that pair once.
+			if (config.getInt("ConfigVersion.TwisterDefaults", 0) < 1) {
+				if (twister.equals(config.getStringList("Abilities.Air.Twister.Combination"))
+						&& twister.equals(config.getStringList("Abilities.Air.Twister.AlternateCombination"))) {
+					config.set("Abilities.Air.Twister.AlternateCombination", twisterLegacy);
+				}
+				config.set("ConfigVersion.TwisterDefaults", 1);
+			}
 
 			defaultConfig.save();
 		} else if (type == ConfigType.AVATAR_STATE) {

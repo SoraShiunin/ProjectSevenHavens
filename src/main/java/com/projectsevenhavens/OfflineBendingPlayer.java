@@ -9,6 +9,7 @@ import com.projectsevenhavens.event.BendingPlayerLoadEvent;
 import com.projectsevenhavens.event.PlayerBindChangeEvent;
 import com.projectsevenhavens.event.PlayerChangeElementEvent;
 import com.projectsevenhavens.event.PlayerChangeSubElementEvent;
+import com.projectsevenhavens.object.Preset;
 import com.projectsevenhavens.storage.DBConnection;
 import com.projectsevenhavens.util.ChatUtil;
 import com.projectsevenhavens.util.Cooldown;
@@ -17,7 +18,9 @@ import org.apache.commons.lang3.builder.ToStringStyle;
 import org.apache.commons.lang3.tuple.Pair;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
+import org.bukkit.NamespacedKey;
 import org.bukkit.OfflinePlayer;
+import org.bukkit.persistence.PersistentDataType;
 
 import com.projectsevenhavens.storage.PlayerProfile;
 import com.projectsevenhavens.storage.Database;
@@ -114,7 +117,7 @@ public class OfflineBendingPlayer {
         this.subelements.addAll(player.subelements);
         this.tempElements.putAll(player.tempElements);
         this.tempSubElements.putAll(player.tempSubElements);
-        this.abilities.putAll(player.abilities);
+        this.abilities.putAll(player.savedBinds());
         this.cooldowns.putAll(player.cooldowns);
         this.toggledElements.addAll(player.toggledElements);
         this.toggledPassives.addAll(player.toggledPassives);
@@ -416,6 +419,34 @@ public class OfflineBendingPlayer {
         return slot >= 1 && slot <= 9 && editSlot(slot, null);
     }
 
+    /** Preflight every occupied slot before committing one complete hotbar change. */
+    public boolean clearBindings() {
+        if (!ownsProfile() || !currentForEdit() || !editingSlots.isEmpty()) return false;
+        var original = abilities;
+        var before = new HashMap<>(original);
+        if (before.isEmpty()) return true;
+        for (int slot = 1; slot <= 9; slot++) editingSlots.add(slot);
+        try {
+            for (int slot = 1; slot <= 9; slot++) {
+                String previous = before.get(slot);
+                if (previous == null) continue;
+                var event = new PlayerBindChangeEvent(getPlayer(), previous, slot, false, false);
+                Bukkit.getPluginManager().callEvent(event);
+                if (event.isCancelled() || !ownsProfile() || !currentForEdit()
+                        || original != abilities || !before.equals(abilities)) return false;
+            }
+        } finally {
+            editingSlots.clear();
+        }
+        // Release the preflight lock before dispatching end handlers. Their subsequent edits win.
+        setAbilities(new HashMap<>());
+        if (!ownsProfile()) return false;
+        if (this instanceof BendingPlayer active) {
+            com.projectsevenhavens.board.BendingBoardManager.updateAllSlots(active.getPlayer());
+        }
+        return savedBinds().isEmpty();
+    }
+
     boolean editingSlot(int slot) {
         return editingSlots.contains(slot);
     }
@@ -424,7 +455,7 @@ public class OfflineBendingPlayer {
         if (retiring || PLAYERS.get(uuid) != this) return false;
         if (this instanceof BendingPlayer active) {
             return active.getPlayer().isOnline() && ONLINE_PLAYERS.get(uuid) == this
-                    && !MultiAbilityManager.hasMultiAbilityBound(active.getPlayer());
+                    && !Preset.editingMode(active.getPlayer());
         }
         return Bukkit.getPlayer(uuid) == null;
     }
@@ -886,7 +917,7 @@ public class OfflineBendingPlayer {
      * @return true if the element is toggled on
      */
     public boolean isElementToggled(final Element element) {
-        return !this.toggledElements.contains(element);
+        return enabledByParents(element, toggledElements);
     }
 
     /**
@@ -896,7 +927,20 @@ public class OfflineBendingPlayer {
      * @return true if the element's passives are toggled on
      */
     public boolean isPassiveToggled(final Element element) {
-        return !this.toggledPassives.contains(element);
+        return enabledByParents(element, toggledPassives);
+    }
+
+    // Parent switches mask a child's own setting without changing it.
+    private static boolean enabledByParents(Element element, Set<Element> disabled) {
+        if (disabled.contains(element)) return false;
+        if (element instanceof Element.MultiSubElement multi) {
+            for (Element parent : multi.getParentElements()) {
+                if (!enabledByParents(parent, disabled)) return false;
+            }
+        } else if (element instanceof SubElement child) {
+            return enabledByParents(child.getParentElement(), disabled);
+        }
+        return true;
     }
 
     /**
@@ -1014,12 +1058,45 @@ public class OfflineBendingPlayer {
         DBConnection.sql.modifyQuery("UPDATE psh_players SET permaremoved = ? WHERE uuid = ?", Boolean.toString(permaRemoved), uuid.toString());
     }
 
+    private static NamespacedKey toggleKey(String group, Element element) {
+        String suffix = element == null ? "" : "/" + java.util.HexFormat.of().formatHex(
+                element.getName().toLowerCase(java.util.Locale.ROOT).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        return new NamespacedKey("projectsevenhavens", "disabled_" + group + suffix);
+    }
+
+    /** Restore before registering any passives, including after a cached profile reconnects. */
+    protected final void restoreTogglePreferences() {
+        if (!(this instanceof BendingPlayer active) || !ownsProfile()) return;
+        var data = active.getPlayer().getPersistentDataContainer();
+        toggled = !data.has(toggleKey("bending", null), PersistentDataType.BYTE);
+        allPassivesToggled = !data.has(toggleKey("passives", null), PersistentDataType.BYTE);
+        toggledElements.clear();
+        toggledPassives.clear();
+        List<Element> registered = new ArrayList<>(Arrays.asList(Element.getAllElements()));
+        registered.addAll(Arrays.asList(Element.getAllSubElements()));
+        registered.add(Element.GLOBAL);
+        for (Element element : registered) {
+            if (data.has(toggleKey("element", element), PersistentDataType.BYTE)) toggledElements.add(element);
+            if (data.has(toggleKey("passives", element), PersistentDataType.BYTE)) toggledPassives.add(element);
+        }
+    }
+
+    private void saveToggle(String group, Element element, boolean disabled) {
+        if (!(this instanceof BendingPlayer active) || !ownsProfile()) return;
+        var data = active.getPlayer().getPersistentDataContainer();
+        var key = toggleKey(group, element);
+        if (disabled) data.set(key, PersistentDataType.BYTE, (byte) 1);
+        else data.remove(key);
+    }
+
     public void toggleBending() {
         this.toggled = !this.toggled;
+        saveToggle("bending", null, !toggled);
     }
 
     public void toggleAllPassives() {
         this.allPassivesToggled = !this.allPassivesToggled;
+        saveToggle("passives", null, !allPassivesToggled);
     }
 
     public void toggleElement(@NotNull final Element element) {
@@ -1028,6 +1105,7 @@ public class OfflineBendingPlayer {
         } else {
             this.toggledElements.add(element);
         }
+        saveToggle("element", element, toggledElements.contains(element));
     }
 
     public void togglePassive(@NotNull final Element element) {
@@ -1036,6 +1114,7 @@ public class OfflineBendingPlayer {
         } else {
             this.toggledPassives.add(element);
         }
+        saveToggle("passives", element, toggledPassives.contains(element));
     }
 
     /**

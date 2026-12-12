@@ -16,6 +16,7 @@ import org.bukkit.entity.Entity;
 import org.bukkit.entity.EntityType;
 import org.bukkit.entity.LivingEntity;
 import com.projectsevenhavens.spirit.utilities.SpiritFieldTargets;
+import com.projectsevenhavens.airbending.AirMovementRoute;
 import org.bukkit.entity.Player;
 import org.bukkit.util.Vector;
 
@@ -80,6 +81,8 @@ public class Awakening extends LightAbility implements ComboAbility {
 		origin = player.getLocation();
 		
         if (!SpiritFieldTargets.begin(this)) return;
+        bPlayer.addCooldown(this);
+        if (closing || isRemoved()) return;
         player.getWorld().playSound(origin, Sound.BLOCK_BEACON_AMBIENT, 1.5F, 1F);
     }
 	@Override
@@ -219,8 +222,7 @@ public class Awakening extends LightAbility implements ComboAbility {
                 || !foot.isPassable() || foot.isLiquid() || !head.isPassable() || head.isLiquid()
                 || GeneralMethods.isRegionProtectedFromBuild(this, at)
                 || GeneralMethods.isRegionProtectedFromBuild(this, at.clone().add(0, .6, 0))
-                || (delta.lengthSquared() > 1e-8 && at.getWorld().rayTraceBlocks(start, delta, delta.length(),
-                        org.bukkit.FluidCollisionMode.NEVER, true) != null)) return;
+                || !AirMovementRoute.clear(this, start, delta, .2)) return;
         var type = SPIRIT_FORMS[attempt % SPIRIT_FORMS.length].getEntityClass().asSubclass(org.bukkit.entity.Mob.class);
         var spirit = at.getWorld().spawn(at, type, mob -> {
             mob.setAI(false);
@@ -274,8 +276,7 @@ public class Awakening extends LightAbility implements ComboAbility {
             double distance = delta.lengthSquared();
             if (distance <= .000001 || distance > best || !SpiritFieldTargets.allowed(this, position)) continue;
             Vector sight = position.toVector().subtract(eye.toVector());
-            if (sight.lengthSquared() > 1e-8 && at.getWorld().rayTraceBlocks(eye, sight, sight.length(),
-                    org.bukkit.FluidCollisionMode.NEVER, true) != null) continue;
+            if (!AirMovementRoute.clear(this, eye, sight, .05)) continue;
             best = distance;
             aim = delta.normalize();
         }
@@ -305,7 +306,8 @@ public class Awakening extends LightAbility implements ComboAbility {
             double distance = Math.min(.6, beam.remaining());
             Location at = beam.tip();
             Location end = at.clone().add(beam.direction().clone().multiply(distance));
-            if (!SpiritFieldTargets.allowed(this, end) || AirShield.blocksAttack(this, at, end)) {
+            if (!SpiritFieldTargets.allowed(this, end) || !AirMovementRoute.clear(this, at, end.toVector().subtract(at.toVector()), .18)
+                    || AirShield.blocksAttack(this, at, end)) {
                 if (closing) return;
                 beams.remove(i);
                 continue;
@@ -322,7 +324,12 @@ public class Awakening extends LightAbility implements ComboAbility {
                 if (isRemoved() || closing) return;
             } else if (beam.remaining() <= distance) beams.remove(i);
             else {
-                if (enableParticles) Methods.spawnParticle(Particle.ENCHANTED_HIT, end, 3);
+                if (enableParticles) {
+                    for (int step = 1; step <= 3; step++) {
+                        Location point = at.clone().add(beam.direction().clone().multiply(distance * step / 3));
+                        Methods.spawnParticle(Particle.ENCHANTED_HIT, point, 1, .05, .05, .05, 0);
+                    }
+                }
                 beams.set(i, new Beam(end, beam.direction(), beam.remaining() - distance));
             }
         }
@@ -355,14 +362,21 @@ public class Awakening extends LightAbility implements ComboAbility {
     private void releaseSpirits() {
         if (closed) return;
         closed = true;
-        for (Entity entity : java.util.List.copyOf(entities)) entity.remove();
+        for (Entity entity : java.util.List.copyOf(entities)) {
+            if (enableParticles && entity.isValid() && entity.getWorld() == origin.getWorld()
+                    && SpiritFieldTargets.allowed(this, entity.getLocation())) {
+                Location at = entity.getLocation();
+                Methods.displaySpellInstantParticle(at.clone().add(0, 1, 0), 6, .2F, .2F, .2F, 0);
+                Methods.spawnParticle(Particle.ENCHANT, at, 10, .2, .2, .2, 0);
+            }
+            entity.remove();
+        }
         entities.clear();
     }
 
     @Override public void remove() {
         if (closing || isRemoved()) return;
         closing = true;
-        if (isStarted()) bPlayer.addCooldown(this);
         releaseSpirits();
         for (int i = tempBlocks.size() - 1; i >= 0; i--) {
             TempBlock temp = tempBlocks.get(i);

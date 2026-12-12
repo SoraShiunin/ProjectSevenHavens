@@ -25,7 +25,6 @@ import org.bukkit.potion.PotionEffectType;
 
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.GeneralMethods;
-import com.projectsevenhavens.command.Commands;
 
 import com.projectsevenhavens.spirit.utilities.Methods;
 import com.projectsevenhavens.spirit.utilities.SpiritSummons;
@@ -37,6 +36,7 @@ import com.projectsevenhavens.spirit.ability.api.SpiritAbility;
 import net.md_5.bungee.api.ChatColor;
 
 public class Corruption extends DarkAbility {
+    final DarkInputs.Binding binding = DarkInputs.Binding.take(player);
 	
 	private static String path = "Abilities.Spirits.DarkSpirit.Corruption.";
 	FileConfiguration config = SpiritModule.getConfig();
@@ -85,7 +85,8 @@ public class Corruption extends DarkAbility {
 	public Corruption(Player player) {
 		super(player);
 				
-		if (bPlayer == null || !bPlayer.canBend(this) || bPlayer.isOnCooldown(this) || hasAbility(player, Corruption.class) || getAbilities(Corruption.class).size() >= 128) {
+		if (bPlayer == null || !bPlayer.canBend(this) || bPlayer.isOnCooldown(this)
+				|| !DarkInputs.canHoldField(player)) {
 			return;
 		}
 		cooldown = config.getLong(path + "Cooldown");
@@ -104,7 +105,6 @@ public class Corruption extends DarkAbility {
 		fadeTicks = Math.clamp(config.getInt(path + "FadeTicks", 80), 1, 1200);
 		origin = player.getLocation();
 		
-		player.getWorld().playSound(player.getLocation(), Sound.ENTITY_ELDER_GUARDIAN_AMBIENT, 0.8F, 0.3F);
 		
 		if (GeneralMethods.isRegionProtectedFromBuild(player, "Corruption", origin)) {
 			return;
@@ -115,7 +115,7 @@ public class Corruption extends DarkAbility {
 		radius = Math.clamp(radius, 1, 12);
         duration = Double.isFinite(duration) ? Math.clamp(duration, 0, 120) : 0;
         prepareSites();
-		start();
+		if (DarkInputs.begin(this, 128)) origin.getWorld().playSound(origin, Sound.ENTITY_ELDER_GUARDIAN_AMBIENT, 0.8F, 0.3F);
 	}
 
 	@Override
@@ -153,7 +153,8 @@ public class Corruption extends DarkAbility {
 	@Override
 	public void progress() {
 		if (!player.isOnline() || player.isDead() || !player.getWorld().equals(origin.getWorld())
-				|| !bPlayer.canBendIgnoreBindsCooldowns(this) || !origin.getWorld().isChunkLoaded(origin.getBlockX() >> 4, origin.getBlockZ() >> 4)
+				|| (holding() && !binding.valid(this)) || !bPlayer.canBendIgnoreBindsCooldowns(this)
+				|| !origin.getWorld().isChunkLoaded(origin.getBlockX() >> 4, origin.getBlockZ() >> 4)
                 || GeneralMethods.isRegionProtectedFromBuild(this, origin)) {
 			remove();
 			return;
@@ -184,7 +185,8 @@ public class Corruption extends DarkAbility {
                 .filter(LivingEntity.class::isInstance).map(LivingEntity.class::cast)
                 .filter(living -> living != player && !living.isDead() && living.isValid() && !entities.contains(living)
                         && !(living instanceof org.bukkit.entity.ArmorStand)
-                        && !(living instanceof Player p && p.getGameMode() == org.bukkit.GameMode.SPECTATOR))
+                        && !(living instanceof Player p && (!p.isOnline() || !player.canSee(p)
+                                || p.getGameMode() == org.bukkit.GameMode.SPECTATOR || p.getGameMode() == org.bukkit.GameMode.CREATIVE)))
                 .sorted(java.util.Comparator.comparingDouble(e -> e.getLocation().distanceSquared(origin))).limit(128).toList();
         for (LivingEntity living : nearby) {
             if (isRemoved()) return;
@@ -192,7 +194,7 @@ public class Corruption extends DarkAbility {
                     || GeneralMethods.isRegionProtectedFromBuild(this, living.getBoundingBox().getCenter().toLocation(living.getWorld()))) continue;
             BendingPlayer profile = living instanceof Player p ? BendingPlayer.getBendingPlayer(p) : null;
             boolean dark = profile != null && profile.hasElement(SpiritElement.DARK);
-            if (!dark && (!Methods.canHarm(this, living) || !DarkInputs.opponent(this, living))) continue;
+            if (!dark && !DarkInputs.opponent(this, living)) continue;
             PotionEffectType effect = dark ? PotionEffectType.RESISTANCE : PotionEffectType.POISON;
             living.addPotionEffect(new PotionEffect(effect, effectDuration, effectPower));
         }
@@ -300,10 +302,8 @@ public class Corruption extends DarkAbility {
                 || Math.abs(at.getX() - origin.getX()) > horizontal || Math.abs(at.getZ() - origin.getZ()) > horizontal
                 || Math.abs(at.getY() - origin.getY()) > Math.clamp(attackYRadius, 0, 32)
                 || !SpiritSummons.canHunt(this, victim) || !DarkInputs.opponent(this, victim)) return false;
-		if (victim instanceof Player p) {
-			BendingPlayer profile = BendingPlayer.getBendingPlayer(p);
-			return !Commands.invincible.contains(p.getName()) && (profile == null || !profile.hasElement(SpiritElement.DARK));
-		}
+		// Dark allegiance alone grants field resistance. The live DarkAlliance
+		// passive, PvP and team gates in canHunt/opponent decide spider immunity.
 		return true;
 	}
 
@@ -318,7 +318,8 @@ public class Corruption extends DarkAbility {
 			Mob spider = (Mob) entity;
 			Location at = spider.getLocation();
 			if (!at.getWorld().equals(origin.getWorld())) { spider.setTarget(null); continue; }
-			LivingEntity nearest = targets.stream().min(java.util.Comparator.comparingDouble(t -> t.getLocation().distanceSquared(at))).orElse(null);
+			LivingEntity nearest = targets.stream().filter(t -> t.getWorld() == at.getWorld() && t.isValid() && !t.isDead())
+					.min(java.util.Comparator.comparingDouble(t -> t.getLocation().distanceSquared(at))).orElse(null);
 			SpiritSummons.direct(spider, nearest);
 		}
 	}

@@ -9,7 +9,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 
-import org.bukkit.FluidCollisionMode;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.entity.ArmorStand;
@@ -27,7 +26,8 @@ import org.joml.Vector3f;
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.ComboAbility;
 import com.projectsevenhavens.ability.CoreAbility;
-import com.projectsevenhavens.ability.FireAbility;
+import com.projectsevenhavens.spirit.ability.dark.DarkInputs;
+import com.projectsevenhavens.spirit.utilities.SpiritSummons;
 import com.projectsevenhavens.ability.util.ComboManager.AbilityInformation;
 import com.projectsevenhavens.ability.util.Stamina;
 import com.projectsevenhavens.spirit.SpiritModule;
@@ -63,19 +63,22 @@ public final class Overtake extends DarkAbility implements ComboAbility {
                     && !(victim instanceof Player other && (other.getGameMode() == org.bukkit.GameMode.CREATIVE
                             || other.getGameMode() == org.bukkit.GameMode.SPECTATOR))
                     && !CONTROLLED.containsKey(victim.getUniqueId())
-                    && FireAbility.canAffectTarget(Overtake.this, victim) && com.projectsevenhavens.spirit.ability.dark.DarkInputs.opponent(Overtake.this, victim)
+                    && DarkInputs.opponent(Overtake.this, victim)
                     && victim.getLocation().distanceSquared(mob.getLocation()) <= targetRange * targetRange;
         }
 
         void close() {
-            if (CONTROLLED.remove(mob.getUniqueId(), this) && mob.isValid() && !mob.isDead()) {
+            if (!CONTROLLED.remove(mob.getUniqueId(), this)) return;
+            try {
+                if (!mob.isValid() || mob.isDead()) return;
                 LivingEntity current = mob.getTarget();
                 if (current == null || Objects.equals(current.getUniqueId(), last))
                     mob.setTarget(previous != null && previous.isValid() && !previous.isDead()
                             && previous.getWorld().equals(mob.getWorld()) ? previous : null);
+            } finally {
+                displays.forEach(BlockDisplay::remove);
+                displays.clear();
             }
-            displays.forEach(BlockDisplay::remove);
-            displays.clear();
         }
 
         void draw() {
@@ -157,17 +160,17 @@ public final class Overtake extends DarkAbility implements ComboAbility {
         durationMillis = Math.max(0, cfg.getLong(PATH + "Duration", 0));
         castWorld = player.getWorld();
         Location origin = player.getLocation();
+        Vector eye = player.getEyeLocation().toVector();
         List<Mob> candidates = player.getWorld().getNearbyEntities(origin, selection, selection, selection).stream()
                 .filter(Mob.class::isInstance).map(Mob.class::cast)
                 .filter(mob -> validMob(mob, selection) && !CONTROLLED.containsKey(mob.getUniqueId()))
-                .sorted(Comparator.comparingDouble(mob -> mob.getLocation().distanceSquared(origin)))
+                .sorted(Comparator.comparingDouble(mob -> mob.getBoundingBox().getCenter().distanceSquared(eye)))
                 .limit(Math.min(12, MAX_LEASES - CONTROLLED.size())).toList();
         if (candidates.isEmpty()) return;
-        start();
-        if (!isStarted() || isRemoved()) return;
+        if (!DarkInputs.begin(this, MAX_LEASES)) return;
         for (Mob mob : candidates) {
             if (isRemoved()) return;
-            if (!validMob(mob, selection) || CONTROLLED.size() >= MAX_LEASES) continue;
+            if (!validMob(mob, selection) || closing || CONTROLLED.size() >= MAX_LEASES) continue;
             Link link = new Link(mob);
             if (CONTROLLED.putIfAbsent(mob.getUniqueId(), link) != null) continue;
             links.put(mob.getUniqueId(), link);
@@ -181,9 +184,10 @@ public final class Overtake extends DarkAbility implements ComboAbility {
     }
 
     private boolean validMob(Mob mob, double radius) {
-        return player != null && player.isOnline() && !player.isDead() && mob.isValid() && !mob.isDead() && !mob.isInvulnerable()
+        return !closing && player != null && player.getWorld() == castWorld && player.isOnline() && !player.isDead()
+                && mob.isValid() && !mob.isDead() && !mob.isInvulnerable() && !SpiritSummons.marked(mob)
                 && !(mob instanceof Boss) && !(mob instanceof Tameable pet && pet.isTamed())
-                && !mob.hasMetadata("NPC") && !mob.hasMetadata("BendingImmunity")
+                && !mob.hasMetadata("NPC") && !mob.hasMetadata("BendingImmunity") && !mob.hasMetadata("BendingMovementImmunity")
                 && !mob.getScoreboardTags().contains("wilds:uncontrollable")
                 && !mob.getScoreboardTags().contains("wilds:boss")
                 && mob.getPersistentDataContainer().getKeys().stream().noneMatch(k -> switch (k.toString()) {
@@ -193,7 +197,9 @@ public final class Overtake extends DarkAbility implements ComboAbility {
                 && player.getWorld().equals(mob.getWorld())
                 && player.getLocation().distanceSquared(mob.getLocation()) <= radius * radius
                 && !GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())
-                && !GeneralMethods.isRegionProtectedFromBuild(this, mob.getLocation());
+                && !GeneralMethods.isRegionProtectedFromBuild(this, mob.getLocation())
+                && !GeneralMethods.isRegionProtectedFromBuild(this, mob.getBoundingBox().getCenter().toLocation(mob.getWorld()))
+                && !closing;
     }
 
     public static boolean permits(Mob mob, LivingEntity target) {
@@ -204,8 +210,7 @@ public final class Overtake extends DarkAbility implements ComboAbility {
     private boolean clear(Mob mob, LivingEntity target) {
         Location from = mob.getBoundingBox().getCenter().toLocation(mob.getWorld());
         Vector direction = target.getBoundingBox().getCenter().subtract(from.toVector());
-        double length = direction.length();
-        return length < 1e-6 || from.getWorld().rayTraceBlocks(from, direction, length, FluidCollisionMode.NEVER, true) == null;
+        return com.projectsevenhavens.airbending.AirMovementRoute.clear(this, from, direction, .08);
     }
 
     @Override public void progress() {
@@ -214,25 +219,30 @@ public final class Overtake extends DarkAbility implements ComboAbility {
             remove();
             return;
         }
+        // Debit every held lease before any mob can act or retarget this tick.
+        if (links.isEmpty() || !Stamina.spendForAction(this, "PerMobPerTick", links.size())) { remove(); return; }
         for (Link link : new ArrayList<>(links.values())) {
+            if (closing) return;
             if (CONTROLLED.get(link.mob.getUniqueId()) != link || !validMob(link.mob, range)) {
                 link.close();
                 links.remove(link.mob.getUniqueId());
                 continue;
             }
-            if (!Stamina.spendForAction(this, "PerMobPerTick")) { remove(); return; }
             var current = link.mob.getTarget();
             if (current != null && !link.targetAllowed(current)) link.mob.setTarget(null);
             if (closing || CONTROLLED.get(link.mob.getUniqueId()) != link) return;
             link.draw();
             if (closing) return;
-            if (age <= 1 || age % 10 == 0) {
-                Location origin = link.mob.getLocation();
+            if (getRunningTicks() <= 1 || getRunningTicks() % 10 == 0) {
+                Location origin = link.mob.getBoundingBox().getCenter().toLocation(link.mob.getWorld());
+                Vector center = origin.toVector();
                 var candidates = origin.getWorld().getNearbyEntities(origin, targetRange, targetRange, targetRange).stream()
                         .filter(LivingEntity.class::isInstance).map(LivingEntity.class::cast)
                         .filter(link::targetAllowed).filter(target -> clear(link.mob, target))
-                        .sorted(Comparator.comparingDouble(target -> target.getLocation().distanceSquared(origin))).toList();
+                        .sorted(Comparator.comparingDouble(target -> target.getBoundingBox().getCenter().distanceSquared(center))).toList();
                 for (LivingEntity target : candidates) {
+                    if (closing || CONTROLLED.get(link.mob.getUniqueId()) != link) return;
+                    if (!link.targetAllowed(target) || !clear(link.mob, target)) continue;
                     link.mob.setTarget(target);
                     if (closing || CONTROLLED.get(link.mob.getUniqueId()) != link) return;
                     if (target.equals(link.mob.getTarget())) { link.last = target.getUniqueId(); break; }

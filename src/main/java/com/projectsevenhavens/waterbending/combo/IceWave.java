@@ -90,8 +90,10 @@ public class IceWave extends IceAbility implements ComboAbility {
             } finally {
                 attaching = false;
             }
-		} else if (this.attachedWave.isRemoved() && !this.attachedWave.maintainIceSpheres()) {
-			this.remove();
+		} else {
+			WaterSpoutWave ride = attachedWave;
+			boolean pending = ride.maintainIceSpheres();
+			if (!pending && ride.isRemoved() && attachedWave == ride) remove();
 		}
 	}
 
@@ -113,14 +115,17 @@ public class IceWave extends IceAbility implements ComboAbility {
 	public void remove() {
 		if (isRemoved()) return;
 		reservedWave = null;
+		WaterSpoutWave owned = attachedWave;
+		attachedWave = null;
+		if (owned != null) owned.setIceWave(false);
 		super.remove();
-		if (attachedWave != null) {
-			attachedWave.setIceWave(false);
+		if (owned != null) {
 			for (TempBlock ice : WaterSpoutWave.getFrozenBlocks().values()) {
-				if (ice.getAbility().orElse(null) == attachedWave)
+				if (ice.getAbility().orElse(null) == owned)
 					com.projectsevenhavens.waterbending.util.WaterSourceVolume.releaseLayer(ice);
 			}
-			attachedWave = null;
+			if (player.isOnline() && !player.isDead() && origin != null && origin.getWorld() == player.getWorld()
+					&& cooldown > 0 && !hasAbility(player, IceWave.class)) bPlayer.addCooldown("IceWave", cooldown);
 		}
 	}
 

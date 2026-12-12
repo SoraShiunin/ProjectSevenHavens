@@ -87,7 +87,7 @@ public final class Stamina {
         state.remaining = Double.isFinite(saved)
                 ? Math.clamp(saved + elapsed * amount("RegenerationPerSecond"), 0, maximum()) : maximum();
         state.recoverAt = ticksUntil(restoreAt, now);
-        state.exhaustedUntil = ticksUntil(exhaustedUntil, now);
+        state.exhaustedUntil = exhaustedUntil > now ? ticksUntil(exhaustedUntil, now) : 0;
         STATES.put(id, state);
         return state;
     }
@@ -151,23 +151,48 @@ public final class Stamina {
     }
 
     public static boolean spend(CoreAbility ability, boolean sustaining) {
-        return spend(ability, sustaining ? "PerSecond" : "Activation", sustaining ? 20 : 1);
+        return spend(ability, sustaining ? "PerSecond" : "Activation", sustaining ? 0.05 : 1);
     }
 
     public static boolean spendForAction(CoreAbility ability, String action) {
-        return spend(ability, action, 1);
+        return spendForAction(ability, action, 1);
     }
 
-    private static boolean spend(CoreAbility ability, String costKey, int divisor) {
+    /** Debit all units as a single transaction, e.g. one tick for several controlled mobs. */
+    public static boolean spendForAction(CoreAbility ability, String action, int units) {
+        if (units < 0) throw new IllegalArgumentException("Negative action count");
+        return units == 0 || spend(ability, action, units);
+    }
+
+    private static boolean spend(CoreAbility ability, String costKey, double multiplier) {
         Player player = ability.getPlayer();
         if (player == null || !enabled() || ability instanceof PassiveAbility || ability.isHiddenAbility()
                 || player.hasPermission(BYPASS_PERMISSION)) return true;
-        return spend(player, amount("Abilities." + ability.getName() + "." + costKey) / divisor);
+        return spend(player, amount("Abilities." + ability.getName() + "." + costKey) * multiplier);
     }
 
     public static boolean spendCombo(Player player, String combo) {
         return !enabled() || player.hasPermission(BYPASS_PERMISSION)
                 || spend(player, amount("Abilities." + combo + ".Activation"));
+    }
+
+    private static void exhaust(Player player, State state) {
+        FileConfiguration config = ConfigManager.staminaConfig.get();
+        state.remaining = 0;
+        state.exhaustedUntil = tick + Math.clamp(config.getLong("ExhaustionTicks"), 1, Integer.MAX_VALUE);
+        state.recoverAt = state.exhaustedUntil;
+        int duration = (int) Math.clamp(state.exhaustedUntil - tick, 0, Integer.MAX_VALUE);
+        if (duration > 0) {
+            for (var effect : java.util.List.of(org.bukkit.potion.PotionEffectType.SLOWNESS,
+                    org.bukkit.potion.PotionEffectType.MINING_FATIGUE)) {
+                player.addPotionEffect(new org.bukkit.potion.PotionEffect(effect, duration, 9, false, false, true));
+            }
+            if (player.getGameMode() != org.bukkit.GameMode.CREATIVE && player.getGameMode() != org.bukkit.GameMode.SPECTATOR) {
+                player.setFlying(false);
+                player.setAllowFlight(false);
+            }
+        }
+        player.sendMessage(ConfigManager.languageConfig.get().getString("Stamina.Exhausted", "Not enough stamina."));
     }
 
     private static boolean spend(Player player, double cost) {
@@ -180,21 +205,7 @@ public final class Stamina {
         state.remaining = Math.min(state.remaining, maximum());
         FileConfiguration config = ConfigManager.staminaConfig.get();
         if (state.remaining + 1e-9 < cost) {
-            state.remaining = 0;
-            state.exhaustedUntil = tick + Math.clamp(config.getLong("ExhaustionTicks"), 1, Integer.MAX_VALUE);
-            state.recoverAt = state.exhaustedUntil;
-            int duration = (int) Math.clamp(state.exhaustedUntil - tick, 0, Integer.MAX_VALUE);
-            if (duration > 0) {
-                for (var effect : java.util.List.of(org.bukkit.potion.PotionEffectType.SLOWNESS,
-                        org.bukkit.potion.PotionEffectType.MINING_FATIGUE)) {
-                    player.addPotionEffect(new org.bukkit.potion.PotionEffect(effect, duration, 9, false, false, true));
-                }
-                if (player.getGameMode() != org.bukkit.GameMode.CREATIVE && player.getGameMode() != org.bukkit.GameMode.SPECTATOR) {
-                    player.setFlying(false);
-                    player.setAllowFlight(false);
-                }
-            }
-            player.sendMessage(ConfigManager.languageConfig.get().getString("Stamina.Exhausted", "Not enough stamina."));
+            exhaust(player, state);
             return false;
         }
         state.remaining = Math.max(0, state.remaining - cost);
@@ -253,10 +264,15 @@ public final class Stamina {
         for (Player player : Bukkit.getOnlinePlayers()) {
             State state = state(player);
             if (state == null) continue;
+            // A cast may legally spend the last point. Apply its penalty on the following tick,
+            // once, so the accepted action can finish and the recovery deadline can still expire.
+            if (state.remaining <= 1e-9 && state.exhaustedUntil == 0 && !player.isDead()
+                    && !player.hasPermission(BYPASS_PERMISSION)) exhaust(player, state);
             if (player.isSprinting()) state.recoverAt = Math.max(state.recoverAt, tick + delay);
             if (tick >= state.recoverAt && tick >= state.exhaustedUntil && !player.isDead()) {
                 state.remaining = Math.min(maximum, state.remaining + regeneration * com.projectsevenhavens.spirit.ability.dark.HuntStance.activeRegenerationMultiplier(player));
             }
+            if (state.remaining > 1e-9 && tick >= state.exhaustedUntil) state.exhaustedUntil = 0;
             if (state.remaining >= maximum && tick >= state.exhaustedUntil && tick >= state.recoverAt) {
                 STATES.remove(player.getUniqueId());
             }

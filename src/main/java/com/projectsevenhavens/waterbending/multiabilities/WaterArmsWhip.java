@@ -2,7 +2,6 @@ package com.projectsevenhavens.waterbending.multiabilities;
 
 import com.projectsevenhavens.board.BendingBoardManager;
 
-import com.projectsevenhavens.airbending.AirShield;
 
 import java.util.HashMap;
 
@@ -10,7 +9,6 @@ import com.projectsevenhavens.Element;
 import com.projectsevenhavens.util.ActionBar;
 import org.bukkit.Location;
 import org.bukkit.Material;
-import org.bukkit.block.Block;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
@@ -22,7 +20,6 @@ import com.projectsevenhavens.ability.util.MultiAbilityManager;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.command.Commands;
 import com.projectsevenhavens.util.DamageHandler;
-import com.projectsevenhavens.util.TempBlock;
 import com.projectsevenhavens.waterbending.multiabilities.WaterArms.Arm;
 
 public class WaterArmsWhip extends WaterAbility {
@@ -70,6 +67,7 @@ public class WaterArmsWhip extends WaterAbility {
 	private long usageCooldown;
 	private long time;
 	private double pullMultiplier;
+	private double punchPush;
 	@Attribute("PunchDamage")
 	private double punchDamage;
 	private double playerHealth;
@@ -98,7 +96,8 @@ public class WaterArmsWhip extends WaterAbility {
 		this.punchLengthNight = getConfig().getInt("Abilities.Water.WaterArms.Whip.Punch.NightAugments.MaxLength.Normal");
 		this.punchLengthFullMoon = getConfig().getInt("Abilities.Water.WaterArms.Whip.Punch.NightAugments.MaxLength.FullMoon");
 		this.activeLength = this.initLength;
-		this.whipSpeed = 1;
+		this.whipSpeed = getConfig().getInt("Abilities.Water.WaterArms.Whip.Speed", 1);
+		this.punchPush = getConfig().getDouble("Abilities.Water.WaterArms.Whip.Punch.Push", .15);
 		this.grabDuration = getConfig().getLong("Abilities.Water.WaterArms.Whip.Grab.Duration");
 		this.pullMultiplier = getConfig().getDouble("Abilities.Water.WaterArms.Whip.Pull.Multiplier");
 		this.punchDamage = getConfig().getDouble("Abilities.Water.WaterArms.Whip.Punch.Damage");
@@ -120,9 +119,6 @@ public class WaterArmsWhip extends WaterAbility {
 				this.usageCooldown = 200;
 
 		}
-        // A held target belongs to its original arm until released, thrown or interrupted.
-        if (ability == Whip.GRAB && getAbilities(player, WaterArmsWhip.class).stream().anyMatch(w -> w.grabbed)) return;
-
 		if (this.ability.equals(Whip.PUNCH)) {
 			this.whipLength = this.punchLength;
 		}
@@ -135,7 +131,7 @@ public class WaterArmsWhip extends WaterAbility {
 		if (!waterArms.isFullSource()) whipLength = whipLengthWeak;
 		if (whipLength <= 0) return;
 		int slot = player.getInventory().getHeldItemSlot();
-		arm = waterArms.availableHand(ability != Whip.GRAPPLE);
+		arm = waterArms.availableHand(false);
 		if (arm == null) return;
 		waterArms.setBusy(arm, true);
 		reserved = true;
@@ -148,13 +144,17 @@ public class WaterArmsWhip extends WaterAbility {
 			return;
 		}
 		committed = true;
+		whipLength = Math.clamp(whipLength, 1, 64);
+		initLength = Math.clamp(initLength, 1, Math.min(16, whipLength));
+		whipSpeed = Math.clamp(whipSpeed, 1, 8);
+		activeLength = initLength;
 		time = System.currentTimeMillis() + grabDuration;
 		playerHealth = player.getHealth();
 		waterArms.setActiveArm(arm);
 		waterArms.setMaxUses(waterArms.getMaxUses() - 1);
 		if (ability == Whip.GRAPPLE) {
 			grapple = ArmAnchor.aim(waterArms, false, whipLength);
-			activeLength = 0;
+			end = waterArms.shoulder(arm);
 		}
 		if (usageCooldownEnabled) bPlayer.addCooldown("WaterArms_" + arm.name(), usageCooldown);
 	}
@@ -173,42 +173,26 @@ public class WaterArmsWhip extends WaterAbility {
 			return;
 		}
 
-		if (ability == Whip.GRAPPLE && grapple != null) {
-			if (!grapple.valid(waterArms, arm)) {
-				remove();
-				return;
-			}
-			activeLength += Math.max(1, whipSpeed);
-			if (grapple.render(waterArms, arm, activeLength)) {
-				grappled = waterArms.latchGrapple(arm, grapple);
-				if (grappled) reserved = false; // The anchor owns the hand until detached.
-				remove();
+		if (!player.hasPermission("bending.ability.WaterArms." + ability.name())) {
+			remove();
+			return;
+		}
+		if (grabbed) {
+			if (!canKeepGrab()) remove();
+			else {
+				end = grabbedEntity.getBoundingBox().getCenter().toLocation(player.getWorld());
+				dragEntity(end);
 			}
 			return;
 		}
-		if (this.activeLength < this.whipLength && !this.reverting) {
-			this.activeLength += this.whipSpeed;
-		} else if (this.activeLength > this.initLength) {
-			if (!this.grabbed) {
-				this.activeLength -= this.whipSpeed;
-			}
-		} else {
-			this.remove();
+		if (!reverting && activeLength < whipLength) activeLength = Math.min(whipLength, activeLength + whipSpeed);
+		else if (activeLength > initLength) activeLength = Math.max(initLength, activeLength - whipSpeed);
+		else {
+			remove();
 			return;
 		}
-
-		if (this.activeLength >= this.whipLength && !this.grabbed) {
-			this.reverting = true;
-		}
-
-		if (this.grabbed && !canKeepGrab()) releaseGrab();
-
-		this.end = null;
-		this.useArm();
-		if (this.grabbed && !isRemoved()) {
-			if (this.end == null) releaseGrab();
-			else this.dragEntity(this.end);
-		}
+		if (activeLength >= whipLength) reverting = true;
+		useArm();
 	}
 
 	private boolean ownsArm() {
@@ -219,12 +203,13 @@ public class WaterArmsWhip extends WaterAbility {
 	private boolean legalTarget(LivingEntity target) {
 		if (!ownsArm() || target == null || target == player || !target.isValid() || target.isDead()
 				|| target instanceof org.bukkit.entity.ArmorStand || target.hasMetadata("BendingImmunity")
+				|| target.isInvulnerable() || BendingBoardManager.isTeammate(player, target)
 				|| target.getWorld() != player.getWorld() || GeneralMethods.isRegionProtectedFromBuild(this, target.getLocation())
 				|| GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) return false;
 		if (target instanceof Player other) {
 			return other.isOnline() && player.canSee(other) && player.getWorld().getPVP()
 					&& other.getGameMode() != org.bukkit.GameMode.SPECTATOR && other.getGameMode() != org.bukkit.GameMode.CREATIVE
-					&& !Commands.invincible.contains(other.getName()) && !BendingBoardManager.isTeammate(player, other);
+					&& !Commands.invincible.contains(other.getName());
 		}
 		return true;
 	}
@@ -240,87 +225,74 @@ public class WaterArmsWhip extends WaterAbility {
 		return grabbed && legalTarget(grabbedEntity) && GRABBED_ENTITIES.get(grabbedEntity) == this
 				&& player.getHealth() >= playerHealth
 				&& getCurrentTick() - grabbedTick <= Math.clamp(Math.round(grabDuration / 50.0), 0L, 1200L)
-				&& player.getEyeLocation().distanceSquared(grabbedEntity.getEyeLocation()) <= (double) whipLength * whipLength
-				&& !GeneralMethods.isObstructed(player.getEyeLocation(), grabbedEntity.getEyeLocation());
+				&& waterArms.shoulder(arm).distance(grabbedEntity.getBoundingBox().getCenter().toLocation(player.getWorld()))
+						<= getConfig().getDouble("Abilities.Water.WaterArms.Whip.MaxLength", 12)
+				&& ArmAnchor.clear(waterArms, waterArms.shoulder(arm), grabbedEntity.getBoundingBox().getCenter().toLocation(player.getWorld()));
 	}
 
 	private void releaseGrab() {
+		if (waterArms != null && waterArms.focusedGrab == this) waterArms.focusedGrab = null;
 		if (grabbedEntity != null) GRABBED_ENTITIES.remove(grabbedEntity, this);
 		grabbed = false;
 		reverting = true;
 	}
 
-	private boolean canPlaceBlock(final Block block) {
-		if (!isTransparent(this.player, block) && !(isWater(block) && TempBlock.isTempBlock(block))) {
-			return false;
-		} else if (GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())
-				|| TempBlock.isTempBlock(block) && TempBlock.get(block).getAbility().orElse(null) != waterArms) {
-			return false;
-		}
-		return true;
-	}
-
 	private void useArm() {
-		if (this.arm == Arm.LEFT ? this.waterArms.displayLeftArm() : this.waterArms.displayRightArm()) {
-			Location l1 = null;
-
-			if (this.arm.equals(Arm.LEFT)) {
-				l1 = this.waterArms.getLeftArmEnd().clone();
-			} else {
-				l1 = this.waterArms.getRightArmEnd().clone();
+		Location root = waterArms.shoulder(arm);
+		if (!loaded(root)) {
+			remove();
+			return;
+		}
+		touched.clear();
+		end = root;
+		Vector direction = grapple == null ? player.getEyeLocation().getDirection()
+				: grapple.point().toVector().subtract(root.toVector());
+		if (direction.lengthSquared() < 1e-8) {
+			remove();
+			return;
+		}
+		double reach = grapple == null ? activeLength : Math.min(activeLength, direction.length());
+		direction.normalize();
+		boolean grappling = ability == Whip.GRAPPLE;
+		int samples = grappling ? (int) Math.ceil(reach * 5) : activeLength;
+		for (int i = 1; i <= samples && ownsArm(); i++) {
+			double distance = Math.min(reach, grappling ? i * .2 : i);
+			Location next = root.clone();
+			if (grapple == null && i == samples) {
+				next.setX(player.getLocation().getX());
+				next.setZ(player.getLocation().getZ());
 			}
-
-			final Vector dir = this.player.getLocation().getDirection().clone();
-			for (int i = 1; i <= this.activeLength && ownsArm(); i++) {
-				final Location l2 = l1.clone().add(dir.normalize().multiply(i));
-
-                if (!loaded(l2) || GeneralMethods.isRegionProtectedFromBuild(this, l2) || AirShield.blocksAttack(this, l2)) {
-                    this.releaseGrab();
-                    this.reverting = true;
-                    break;
-                }
-                if (!this.canPlaceBlock(l2.getBlock())) {
-					if (l2.getBlock().getType() != Material.BARRIER) {
-						this.grappled = true;
-					}
-					this.reverting = true;
-					this.performAction(l2);
-					break;
-				}
-
-				final int j = Math.clamp((int) Math.ceil(8 / Math.cbrt(i)), 1, 7);
-				this.waterArms.addToArm(l2.getBlock(), this.arm);
-				this.waterArms.addBlock(l2.getBlock(), GeneralMethods.getWaterData(j), 40);
-
-				if (i == this.activeLength) {
-					this.end = l2.clone();
-					if (this.arm == Arm.LEFT) {
-						this.end = GeneralMethods.getRightSide(this.end, 1);
-					} else {
-						this.end = GeneralMethods.getLeftSide(this.end, 1);
-					}
-
-                    if (!loaded(this.end) || GeneralMethods.isRegionProtectedFromBuild(this, this.end) || AirShield.blocksAttack(this, this.end)) {
-                        this.releaseGrab();
-                        this.reverting = true;
-                        break;
-                    }
-                    if (!this.canPlaceBlock(this.end.getBlock())) {
-						if (this.end.getBlock().getType() != Material.BARRIER) {
-							this.grappled = true;
-						}
-						this.reverting = true;
-						this.performAction(this.end);
-						break;
-					}
-
-					this.waterArms.addToArm(this.end.getBlock(), this.arm);
-					this.waterArms.addBlock(this.end.getBlock(), GeneralMethods.getWaterData(5), 40);
-					this.performAction(this.end);
-				} else {
-					this.performAction(l2);
-				}
+			next.add(direction.clone().multiply(distance));
+			if (!loaded(next) || GeneralMethods.isRegionProtectedFromBuild(this, next) || !ownsArm()) {
+				remove();
+				return;
 			}
+			if (!next.getBlock().isPassable() && next.getBlock().getType() != Material.WATER) {
+				if (grappling) {
+					var contact = ArmAnchor.contact(waterArms, end, next, whipLength);
+					if (contact != null && waterArms.latchGrapple(arm, contact)) {
+						grappled = true;
+						reserved = false;
+						remove();
+						return;
+					}
+				}
+				reverting = true;
+				break;
+			}
+			if (!ArmAnchor.clear(waterArms, end, next)) {
+				remove();
+				return;
+			}
+			Location previous = end;
+			end = next;
+			if (!grappling) performAction(previous, next, root);
+			if (grabbed || !ownsArm()) return;
+		}
+		if (grapple != null && end.distanceSquared(grapple.point()) < 1e-6) {
+			grappled = waterArms.latchGrapple(arm, grapple);
+			if (grappled) reserved = false;
+			remove();
 		}
 	}
 
@@ -330,27 +302,32 @@ public class WaterArmsWhip extends WaterAbility {
                 && point.getWorld().isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4);
     }
 
-	private void performAction(final Location location) {
-		if (!ownsArm()) return;
-		if (ability == Whip.GRAPPLE) return;
-		if (grabbedEntity != null || reverting && grappled) return;
-		final Location root = arm == Arm.LEFT ? waterArms.getLeftArmEnd() : waterArms.getRightArmEnd();
-		for (Entity entity : GeneralMethods.getEntitiesAroundPoint(location, 2)) {
+	private void performAction(Location previous, Location location, Location root) {
+		Vector segment = location.toVector().subtract(previous.toVector());
+		var box = org.bukkit.util.BoundingBox.of(previous, location).expand(2);
+		for (Entity entity : location.getWorld().getNearbyEntities(box)) {
 			if (!(entity instanceof LivingEntity target) || touched.contains(target.getUniqueId()) || !legalTarget(target)) continue;
 			Location center = target.getBoundingBox().getCenter().toLocation(target.getWorld());
-			if (GeneralMethods.isRegionProtectedFromBuild(this, center) || GeneralMethods.isObstructed(location, center)) continue;
+			double fraction = segment.lengthSquared() < 1e-8 ? 0 : Math.clamp(center.toVector().subtract(previous.toVector()).dot(segment)
+					/ segment.lengthSquared(), 0, 1);
+			double radius = 2 + target.getWidth() / 2;
+			if (previous.clone().add(segment.clone().multiply(fraction)).distanceSquared(center) > radius * radius
+					|| GeneralMethods.isRegionProtectedFromBuild(this, center) || !ArmAnchor.clear(waterArms, location, center)
+					|| !ownsArm()) continue;
 			touched.add(target.getUniqueId());
 			switch (ability) {
 				case PULL -> move(target, root.toVector().subtract(target.getLocation().toVector()).multiply(pullMultiplier));
 				case PUNCH -> {
 					if (DamageHandler.damageEntityConfirmed(target, punchDamage, this)) {
 						hasDamaged = true;
-						move(target, target.getLocation().toVector().subtract(root.toVector()).multiply(.15));
+						move(target, target.getLocation().toVector().subtract(root.toVector()).multiply(punchPush));
 					}
 				}
 				case GRAB -> {
 					if (GRABBED_ENTITIES.putIfAbsent(target, this) != null) continue;
 					grabbedEntity = target;
+					waterArms.focusedGrab = this;
+					end = center;
 					grabbed = true;
 					reverting = true;
 					grabbedTick = getCurrentTick();
@@ -370,7 +347,7 @@ public class WaterArmsWhip extends WaterAbility {
 			releaseGrab();
 			return;
 		}
-		if (player.getInventory().getHeldItemSlot() == 3) {
+		if (waterArms.focusedGrab == this && player.getInventory().getHeldItemSlot() == 3) {
 			Location eye = player.getEyeLocation();
 			grabHold = eye.clone().add(eye.getDirection().multiply(grabDistance));
 		}
@@ -380,13 +357,14 @@ public class WaterArmsWhip extends WaterAbility {
 	}
 
 	static void throwHeldTarget(Player player) {
-        WaterArmsWhip whip = getAbilities(player, WaterArmsWhip.class).stream()
-                .filter(w -> w.grabbed && w.ownsArm()).findFirst().orElse(null);
+        WaterArms arms = getAbility(player, WaterArms.class);
+        WaterArmsWhip whip = arms == null ? null : arms.focusedGrab;
         if (whip == null || !whip.grabbed || whip.grabbedEntity == null) return;
         LivingEntity target = whip.grabbedEntity;
         boolean eligible = whip.canKeepGrab();
         whip.releaseGrab();
         if (eligible) whip.move(target, player.getEyeLocation().getDirection().multiply(1.2));
+        whip.remove();
     }
 	public static void checkValidEntities() {
 		GRABBED_ENTITIES.entrySet().removeIf(entry -> !entry.getValue().ownsArm() || !entry.getValue().grabbed || entry.getValue().grabbedEntity != entry.getKey());

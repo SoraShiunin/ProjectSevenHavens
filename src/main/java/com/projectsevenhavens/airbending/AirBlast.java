@@ -23,7 +23,6 @@ import org.bukkit.util.Vector;
 
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.GeneralMethods;
-import com.projectsevenhavens.ProjectSevenHavens;
 import com.projectsevenhavens.ability.AirAbility;
 import com.projectsevenhavens.ability.FireAbility;
 import com.projectsevenhavens.ability.util.Collision;
@@ -85,7 +84,8 @@ public class AirBlast extends AirAbility {
 
 		Selection selection = ORIGINS.remove(player);
         Location eye = player.getEyeLocation();
-        if (selection != null && isSelectionValid(player, selection)) {
+		if (selection != null && !isSelectionValid(player, selection)) return;
+		if (selection != null) {
             this.isFromOtherOrigin = true;
             this.origin = selection.location().clone();
             Location target = aimed(player, this.range);
@@ -101,7 +101,7 @@ public class AirBlast extends AirAbility {
 		}
 		this.location = this.origin.clone();
 		this.start();
-        if (isStarted()) this.bPlayer.addCooldown(this);
+		if (isStarted() && !isRemoved()) this.bPlayer.addCooldown(this);
 	}
 
 	public AirBlast(final Player player, final Location location, final Vector direction, final double modifiedPushFactor, final AirBurst burst) {
@@ -168,22 +168,7 @@ public class AirBlast extends AirAbility {
     }
 
     static Location aimed(Player player, double range) {
-        Location eye = player.getEyeLocation();
-        Vector direction = eye.getDirection();
-        if (!loaded(eye) || !Double.isFinite(range)) return eye;
-        final double maximum = Math.clamp(range, .25, 128);
-        final int samples = Math.max(1, (int) Math.ceil(maximum / .2));
-        double distance = 0;
-        for (int step = 1; step <= samples; step++) {
-            final double reach = maximum * step / samples;
-            final Location point = eye.clone().add(direction.clone().multiply(reach));
-            if (!loaded(point) || RegionProtection.isRegionProtected(player, point, "AirBlast")) break;
-            distance = reach;
-        }
-        if (distance <= .001) return eye;
-        var hit = player.getWorld().rayTraceBlocks(eye, direction, distance, org.bukkit.FluidCollisionMode.ALWAYS, true);
-        if (hit != null) distance = Math.max(0, hit.getHitPosition().distance(eye.toVector()) - .05);
-        return eye.add(direction.multiply(distance));
+        return AirMovementRoute.aimGust(player, "AirBlast", range);
     }
 
     boolean independent() {
@@ -199,6 +184,13 @@ public class AirBlast extends AirAbility {
         ORIGINS.remove(player);
     }
 
+	static boolean hasOrigin(Player player) {
+		Selection selected = ORIGINS.get(player);
+		return selected != null && selected.expires() >= getCurrentTick()
+				&& selected.slot() == player.getInventory().getHeldItemSlot() + 1
+				&& selected.location().getWorld() == player.getWorld();
+	}
+
     public static void progressOrigins() {
         for (var entry : ORIGINS.entrySet()) {
             if (isSelectionValid(entry.getKey(), entry.getValue())) {
@@ -210,17 +202,23 @@ public class AirBlast extends AirAbility {
     }
 
     public static void setOrigin(final Player player) {
+		if (!loaded(player.getEyeLocation()) || player.getEyeLocation().getBlock().isLiquid()) return;
         Location location = aimed(player, Math.clamp(getSelectRange(), .5, 64));
         if (!loaded(location) || location.getBlock().isLiquid() || !location.getBlock().isPassable()
                 || RegionProtection.isRegionProtected(player, location, "AirBlast")) return;
-        ORIGINS.put(player, new Selection(location, getCurrentTick() + 600L, player.getInventory().getHeldItemSlot() + 1));
+		BendingPlayer profile = BendingPlayer.getBendingPlayer(player);
+		var ability = getAbility(AirBlast.class);
+		if (profile == null || ability == null || !profile.canBend(ability)) return;
+		int slot = player.getInventory().getHeldItemSlot() + 1;
+		Selection previous = ORIGINS.get(player);
+		long expires = previous != null && previous.slot() == slot && previous.expires() >= getCurrentTick()
+				? previous.expires() : getCurrentTick() + 600L;
+		ORIGINS.put(player, new Selection(location, expires, slot));
     }
 
-    private static boolean loaded(Location at) {
-        final var world = at.getWorld();
-        return world != null && at.getBlockY() >= world.getMinHeight() && at.getBlockY() < world.getMaxHeight()
-                && world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4);
-    }
+	private static boolean loaded(Location at) {
+		return AirMovementRoute.loaded(at);
+	}
 
     private boolean clearLoadedPath(Vector path) {
         final double length = path.length();
@@ -244,11 +242,11 @@ public class AirBlast extends AirAbility {
 		int samples = Math.max(1, (int) Math.ceil(speedFactor / .2));
         for (int i = 0; i < samples; i++) {
             Location next = this.location.clone().add(this.direction.clone().multiply(speedFactor / samples));
-            if (!loaded(next) || next.distanceSquared(this.origin) > this.range * this.range) {
+            if (!loaded(next) || AirShield.blocksAttack(this, this.location, next) || next.distanceSquared(this.origin) > this.range * this.range) {
                 this.remove();
                 return;
             }
-            if (!checkLocation(next.getBlock())) return;
+			if (!checkLocation(next.getBlock()) || isRemoved()) return;
             if (next.getWorld().rayTraceBlocks(this.location, this.direction, speedFactor / samples,
                     org.bukkit.FluidCollisionMode.NEVER, true) != null) { remove(); return; }
             this.location = next;
@@ -264,7 +262,7 @@ public class AirBlast extends AirAbility {
 		if (block.isLiquid()) {
             if (block.getType() == Material.LAVA && this.canCoolLava) {
                 if (LavaFlow.isLavaFlowBlock(block)) LavaFlow.removeBlock(block);
-                else if (!TempBlock.isTempBlock(block) && block.getBlockData() instanceof Levelled level) {
+                else if (block.getBlockData() instanceof Levelled level && AirMechanisms.mayBreak(this, block)) {
                     new TempBlock(block, level.getLevel() == 0 ? Material.OBSIDIAN : Material.COBBLESTONE)
                             .setRevertTime(coolingMillis());
                 }
@@ -310,29 +308,20 @@ public class AirBlast extends AirAbility {
 
 		
 
-		final Vector push = this.direction.clone();
-
 		if (this.location.getWorld().equals(this.origin.getWorld())) {
 			knockback *= 1 - this.location.distance(this.origin) / (2 * this.range);
 		}
 		
-		if (GeneralMethods.isSolid(entity.getLocation().add(0, -0.5, 0).getBlock()) && source == null) {
+		if (entity.isOnGround() && source == null) {
 			knockback *= 0.85;
 		}
 		
-		if (knockback <= 0 || push.lengthSquared() <= .000001) return;
-		push.normalize().multiply(knockback);
-		final Vector motion = entity.getVelocity();
-		if (motion.lengthSquared() > .000001 && Math.abs(motion.dot(push)) > knockback
-				&& motion.angle(push) > Math.PI / 3) {
-			push.normalize().add(motion).multiply(knockback);
-		}
-		final boolean moved = permitsPushContact(caster, entity, struckAt)
-				&& GeneralMethods.trySetVelocity(this, entity, push, (affected, actual) ->
-						affected == entity && permitsPushRoute(caster, affected, struckAt, actual));
-		if (moved && entity instanceof LivingEntity victim && !isUser) AirWallImpact.track(this, victim, victim.getVelocity(), 0);
-
-        if (this.damage > 0 && entity instanceof LivingEntity && !entity.equals(this.player) && !this.affectedEntities.contains(entity)) {
+		if (!Double.isFinite(knockback) || knockback <= 0 || direction.lengthSquared() <= .000001
+				|| !permitsPushContact(caster, entity, struckAt)) return;
+		final Vector push = AirMovementRoute.gustImpulse(direction, entity.getVelocity(), knockback, false);
+		// Native damage can impart its own knockback. Apply and track the gust last.
+		if (this.damage > 0 && entity instanceof LivingEntity && !isUser
+				&& this.affectedEntities.size() < 128 && !this.affectedEntities.contains(entity)) {
 			if (this.source != null) {
 				DamageHandler.damageEntity(entity, this.damage, this.source);
 			} else {
@@ -340,8 +329,14 @@ public class AirBlast extends AirAbility {
 			}
 			
 			this.affectedEntities.add(entity);
+			if (!permitsPushContact(caster, entity, struckAt)) return;
 		}
 
+		final boolean moved = (entity instanceof LivingEntity || AirMovementRoute.loose(this, entity, push))
+				&& GeneralMethods.trySetVelocity(this, entity, push, (affected, actual) ->
+						affected == entity && permitsPushRoute(caster, affected, struckAt, actual));
+		if (!permitsPushContact(caster, entity, struckAt)) return;
+		if (moved && entity instanceof LivingEntity victim && !isUser) AirWallImpact.track(this, victim, victim.getVelocity(), 0);
 		if (!isUser && entity.getFireTicks() > 0) {
 			entity.getWorld().playEffect(entity.getLocation(), Effect.EXTINGUISH, 0);
 			entity.setFireTicks(0);
@@ -356,19 +351,13 @@ public class AirBlast extends AirAbility {
 				|| !target.isValid() || target.isDead() || target.getLocation().distanceSquared(struckAt) > .000001
 				|| !loaded(struckAt) || !world.getWorldBorder().isInside(struckAt)
 				|| GeneralMethods.isRegionProtectedFromBuild(this, struckAt)) return false;
-		return !(target instanceof LivingEntity living) || AirWallImpact.allowed(this, living);
+		return !target.hasMetadata("BendingImmunity")
+				&& (!(target instanceof LivingEntity living) || AirWallImpact.allowed(this, living));
 	}
 
 	private boolean permitsPushRoute(final Player caster, final Entity target, final Location struckAt, final Vector impulse) {
-		final double length = impulse.length();
-		if (!Double.isFinite(length) || !permitsPushContact(caster, target, struckAt)) return false;
-		final var world = struckAt.getWorld();
-		final int samples = Math.max(1, (int) Math.ceil(length / .2));
-		for (int i = 1; i <= samples; ++i) {
-			final Location at = struckAt.clone().add(impulse.clone().multiply(i / (double) samples));
-			if (!loaded(at) || !world.getWorldBorder().isInside(at) || GeneralMethods.isRegionProtectedFromBuild(this, at)) return false;
-		}
-		return true;
+		return permitsPushContact(caster, target, struckAt) && AirMovementRoute.permitsImpulse(this, target, impulse)
+				&& (target instanceof LivingEntity || AirMovementRoute.loose(this, target, impulse));
 	}
 
 	@Override
@@ -377,12 +366,13 @@ public class AirBlast extends AirAbility {
 				|| this.player.getWorld() != this.location.getWorld() || !loaded(this.location)) {
 			this.remove();
 			return;
-		} else if (GeneralMethods.isRegionProtectedFromBuild(this, this.location)) {
+		} else if (GeneralMethods.isRegionProtectedFromBuild(this, this.location)
+				|| AirShield.blocksAttack(this, this.location)) {
 			this.remove();
 			return;
 		}
 
-		this.speedFactor = Math.clamp(this.speed * (ProjectSevenHavens.time_step / 1000.0), .05, 8);
+		this.speedFactor = Math.clamp(this.speed / 20.0, .05, 8);
 		this.ticks++;
 
 		if (this.ticks > MAX_TICKS) {
@@ -399,6 +389,7 @@ public class AirBlast extends AirAbility {
 			if (cell.distanceSquared(this.location) > contactRadius * contactRadius || !loaded(cell)) continue;
 			if (FireAbility.isFire(cell.getBlock().getType()) && !RegionProtection.isRegionProtected(this, cell)
 					&& clearLoadedPath(cell.toVector().subtract(this.location.toVector()))) processBlock(cell);
+			if (isRemoved()) return;
 		}
 
         /*
@@ -421,13 +412,17 @@ public class AirBlast extends AirAbility {
 		for (final Entity entity : this.location.getWorld().getNearbyEntities(this.location, contactRadius, contactRadius, contactRadius)) {
 			if (++visited > 128) break;
 			if (!entity.isValid() || !contact.overlaps(entity.getBoundingBox())) continue;
+			if (!(entity instanceof LivingEntity || entity instanceof org.bukkit.entity.Item
+					|| entity instanceof org.bukkit.entity.FallingBlock) || entity.hasMetadata("BendingImmunity")) continue;
+			if (entity == player && (!isFromOtherOrigin || entity.getLocation().distanceSquared(this.location) > contactRadius * contactRadius)) continue;
 			if (GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation()) || ((entity instanceof Player) && Commands.invincible.contains(((Player) entity).getName()))) {
 				continue;
 			}
 			if (entity instanceof LivingEntity living && !AirWallImpact.allowed(this, living)) continue;
-            Vector path = entity.getBoundingBox().getCenter().subtract(this.location.toVector());
-            if (!clearLoadedPath(path)) continue;
-            this.affect(entity);
+			Vector path = entity.getLocation().add(0, .5, 0).toVector().subtract(this.location.toVector());
+			if (!AirMovementRoute.clear(this, this.location, path, .01)) continue;
+			this.affect(entity);
+			if (isRemoved() || player.getWorld() != this.location.getWorld()) return;
 		}
 
 		this.advanceLocation();
@@ -444,10 +439,8 @@ public class AirBlast extends AirAbility {
 		if (GeneralMethods.isRegionProtectedFromBuild(this, location)) {
 			return false;
 		} else if (FireAbility.isFire(testblock.getType())) {
-			if (TempBlock.isTempBlock(testblock)) {
-				TempBlock.removeBlock(testblock);
-			} else {
-				testblock.setType(Material.AIR);
+			if (!AirMechanisms.extinguish(this, testblock)) {
+				return false;
 			}
 			
 			testblock.getWorld().playEffect(testblock.getLocation(), Effect.EXTINGUISH, 0);

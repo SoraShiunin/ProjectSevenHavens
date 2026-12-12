@@ -6,23 +6,21 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import org.bukkit.Location;
 import org.bukkit.block.Block;
+import org.bukkit.block.BlockFace;
 import org.bukkit.entity.Player;
 import org.bukkit.util.Vector;
 
 import com.projectsevenhavens.ability.EarthAbility;
-import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.attribute.Attribute;
-import com.projectsevenhavens.configuration.ConfigManager;
 import com.projectsevenhavens.util.BlockSource;
 import com.projectsevenhavens.util.ClickType;
-import com.projectsevenhavens.util.TempBlock;
 
 public class RaiseEarth extends EarthAbility {
 
 	private boolean independent = true;
 
 	@Override
-	public boolean consumesSustainedStamina() { return independent; }
+	public boolean consumesSustainedStamina() { return independent && shift != null && shift.paid(); }
 
 	private int distance;
 	@Attribute(Attribute.HEIGHT)
@@ -40,7 +38,7 @@ public class RaiseEarth extends EarthAbility {
 	private Location origin;
 	private Location location;
 	private ConcurrentHashMap<Block, Block> affectedBlocks;
-	private int occupantWaits;
+	private EarthColumnShift shift;
 
 	public RaiseEarth(final Player player) {
 		super(player);
@@ -64,13 +62,7 @@ public class RaiseEarth extends EarthAbility {
 			return;
 		}
 
-		if (this.distance != 0 && this.canInstantiate()) {
-			this.loadAffectedBlocks();
-			
-			this.time = System.currentTimeMillis() - this.interval;
-			this.start();
-			if (isStarted() && !isRemoved()) bPlayer.addCooldown("RaiseEarthPillar", cooldown);
-		}
+		begin(new EarthColumnShift.Cast("RaiseEarthPillar", cooldown, false));
 	}
 
 	public RaiseEarth(final Player player, final Location origin) {
@@ -83,11 +75,7 @@ public class RaiseEarth extends EarthAbility {
 		this.recalculateAttributes(); // Recalculate attributes to get the correct height
 		this.distance = EarthColumnGuard.risingDepth(this, this.block, this.height);
 
-		if (this.distance != 0 && this.canInstantiate()) {
-			this.loadAffectedBlocks();
-			this.time = System.currentTimeMillis() - this.interval;
-			this.start();
-		}
+		begin(new EarthColumnShift.Cast(null, 0, false));
 	}
 
 	public RaiseEarth(final Player player, final Location origin, final int height) {
@@ -95,12 +83,16 @@ public class RaiseEarth extends EarthAbility {
 	}
 
 	RaiseEarth(Player player, Location origin, int height, boolean chargeActivation, double columnSpeed) {
+		this(player, origin, height, chargeActivation, columnSpeed, new EarthColumnShift.Cast(null, 0, !chargeActivation));
+	}
+
+	RaiseEarth(Player player, Location origin, int height, boolean chargeActivation, double columnSpeed, EarthColumnShift.Cast cast) {
 		super(player);
 		this.independent = chargeActivation;
 		this.setFields();
 
 		this.speed = Math.max(.1, columnSpeed);
-		this.interval = (long) (1000 / this.speed);
+		this.interval = (long) Math.ceil(1000 / this.speed);
 		this.height = height;
 		this.origin = origin;
 		this.location = origin.clone();
@@ -108,11 +100,7 @@ public class RaiseEarth extends EarthAbility {
 		this.recalculateAttributes(); // Recalculate attributes to get the correct height
 		this.distance = EarthColumnGuard.risingDepth(this, this.block, this.height);
 
-		if (this.distance != 0 && this.canInstantiate()) {
-			this.loadAffectedBlocks();
-			this.time = System.currentTimeMillis() - this.interval;
-			this.start(chargeActivation);
-		}
+		begin(cast);
 	}
 
 	private void setFields() {
@@ -121,12 +109,18 @@ public class RaiseEarth extends EarthAbility {
 		this.selectRange = getConfig().getDouble("Abilities.Earth.RaiseEarth.Column.SelectRange");
 		this.cooldown = getConfig().getLong("Abilities.Earth.RaiseEarth.Column.Cooldown");
 		this.direction = new Vector(0, 1, 0);
-		this.interval = (long) (1000.0 / this.speed);
+		this.interval = (long) Math.ceil(1000.0 / Math.max(.1, this.speed));
 		this.affectedBlocks = new ConcurrentHashMap<>();
 	}
 
-	private boolean canInstantiate() {
-		return EarthColumnGuard.canShift(this, this.block, org.bukkit.block.BlockFace.UP, this.distance);
+	private void begin(EarthColumnShift.Cast cast) {
+		if (!EarthColumnGuard.canShift(this, block, BlockFace.UP, distance)) return;
+		shift = new EarthColumnShift(this, block, BlockFace.UP, distance, cast);
+		loadAffectedBlocks();
+		interval = (long) Math.ceil(1000.0 / Math.max(.1, speed));
+		time = -interval;
+		start(false);
+		if (!isStarted()) shift.close();
 	}
 
 	private void loadAffectedBlocks() {
@@ -135,51 +129,35 @@ public class RaiseEarth extends EarthAbility {
 		for (int i = 0; i < this.distance; i++) {
 			thisBlock = this.block.getWorld().getBlockAt(this.location.clone().add(this.direction.clone().multiply(-i)));
 			this.affectedBlocks.put(thisBlock, thisBlock);
-			if (Collapse.blockInAllAffectedBlocks(thisBlock)) {
-				Collapse.revert(thisBlock);
-			}
 		}
 	}
 
 	@Override
 	public void progress() {
-		if (System.currentTimeMillis() - this.time >= this.interval) {
-			this.time = System.currentTimeMillis();
-			final Block block = this.location.getBlock();
-			if (!EarthColumnGuard.canShift(this, block, org.bukkit.block.BlockFace.UP, this.distance)) {
-				this.remove();
-				return;
-			}
-			var occupants = EarthColumnGuard.occupants(block.getRelative(org.bukkit.block.BlockFace.UP));
-			if (!occupants.isEmpty()) {
-				if (++occupantWaits > 20 || occupants.stream().anyMatch(entity -> !EarthColumnGuard.canLift(this, entity))) {
-					this.remove();
-					return;
-				}
-				for (var entity : occupants) GeneralMethods.trySetVelocity(this, entity, new Vector(0, .75, 0),
-						(affected, velocity) -> affected == entity && velocity.getX() == 0 && velocity.getZ() == 0
-								&& velocity.getY() > 0 && velocity.getY() <= .75 && EarthColumnGuard.canLift(this, entity));
-				return;
-			}
-			occupantWaits = 0;
-			if (!this.moveEarth(block, this.direction, this.distance, false)) {
-				this.remove();
-				return;
-			}
-			this.location.add(this.direction);
-
+		if (getRunningTicks() * 50L - this.time >= this.interval) {
+			this.time = getRunningTicks() * 50L;
+			var result = shift.advance();
+			if (result == EarthColumnShift.Result.WAIT || isRemoved()) return;
+			if (result == EarthColumnShift.Result.STOP) { remove(); return; }
+			this.location.add(0, 1, 0);
 			this.loadAffectedBlocks();
+			if (shift.complete()) remove();
+		}
+	}
 
-			if (this.location.distanceSquared(this.origin) >= this.distance * this.distance) {
-				this.remove();
-				return;
-			}
+	@Override
+	public void remove() {
+		if (isRemoved()) return;
+		try {
+			super.remove();
+		} finally {
+			if (shift != null) shift.close();
 		}
 	}
 
 	public static boolean blockInAllAffectedBlocks(final Block block) {
 		for (RaiseEarth raiseEarth : getAbilities(RaiseEarth.class)) {
-			if (raiseEarth.affectedBlocks.contains(block)) {
+			if (raiseEarth.affectedBlocks.containsKey(block)) {
 				return true;
 			}
 		}

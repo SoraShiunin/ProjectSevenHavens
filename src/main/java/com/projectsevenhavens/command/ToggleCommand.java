@@ -1,16 +1,10 @@
 package com.projectsevenhavens.command;
 
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
-import java.util.stream.Collectors;
+import java.util.Locale;
+import java.util.stream.Stream;
 
-import com.projectsevenhavens.ProjectSevenHavens;
-import com.projectsevenhavens.ability.Ability;
-import com.projectsevenhavens.ability.CoreAbility;
-import com.projectsevenhavens.ability.PassiveAbility;
 import com.projectsevenhavens.util.ChatUtil;
 import net.md_5.bungee.api.ChatColor;
 import org.bukkit.Bukkit;
@@ -30,10 +24,8 @@ public class ToggleCommand extends BendingCommand {
 
 	private final String toggledOffForAll, toggleOffSelf, toggleOnSelf, toggleOffAll, toggleOnAll, toggledOffSingleElement, toggledOnSingleElement, toggledOnSingleElementPassive, toggledOffSingleElementPassive, wrongElementOther, toggledOnOtherElementConfirm, toggledOffOtherElementConfirm, toggledOnOtherElement, toggledOffOtherElement, wrongElement, notFound, toggleAllPassivesOffSelf, toggleAllPassivesOnSelf;
 
-	private Set<Element> cachedPassiveElements = new HashSet<>();
-
 	public ToggleCommand() {
-		super("toggle", "/b toggle <All/Element> [Player]", ConfigManager.languageConfig.get().getString("Commands.Toggle.Description"), new String[] { "toggle", "t" });
+		super("toggle", "/b toggle [all|element [player]|passives [element]]", ConfigManager.languageConfig.get().getString("Commands.Toggle.Description"), new String[] { "toggle", "t" });
 
 		final FileConfiguration c = ConfigManager.languageConfig.get();
 
@@ -56,11 +48,19 @@ public class ToggleCommand extends BendingCommand {
 		this.toggleAllPassivesOffSelf = c.getString("Commands.Toggle.ToggledPassivesOff");
 		this.toggleAllPassivesOnSelf =  c.getString("Commands.Toggle.ToggledPassivesOn");
 
-		//1 tick later because commands are created before abilities are
-		Bukkit.getScheduler().runTaskLater(ProjectSevenHavens.plugin, () ->
-				cachedPassiveElements = CoreAbility.getAbilities().stream().filter(ab -> ab instanceof PassiveAbility)
-						.map(Ability::getElement).collect(Collectors.toSet())
-		, 1L);
+	}
+
+	private static Element toggleElement(String name) {
+		return name.equalsIgnoreCase("spiritualprojection") ? Element.SPIRITUAL : Element.fromString(name);
+	}
+
+	private static BendingPlayer loaded(Player player, CommandSender sender) {
+		BendingPlayer profile = BendingPlayer.getBendingPlayer(player);
+		if (profile == null) {
+			ChatUtil.sendBrandingMessage(sender, ChatColor.RED + ConfigManager.languageConfig.get()
+					.getString("Commands.Bind.LoadingInfo", "Bending data is still loading."));
+		}
+		return profile;
 	}
 
 	@Override
@@ -75,7 +75,8 @@ public class ToggleCommand extends BendingCommand {
 				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.toggledOffForAll);
 				return;
 			}
-			BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(sender.getName());
+			BendingPlayer bPlayer = loaded((Player) sender, sender);
+			if (bPlayer == null) return;
 
 			if (bPlayer.isToggled()) {
 				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.toggleOffSelf);
@@ -86,16 +87,17 @@ public class ToggleCommand extends BendingCommand {
 			}
 		} else if (args.size() == 2 && args.get(0).equalsIgnoreCase("passives") && sender instanceof Player) {
             if (!this.hasPermission(sender)) return;
-			Element element = Element.fromString(args.get(1));
-			if (element == null || element instanceof SubElement) {
+			Element element = toggleElement(args.get(1));
+			if (element == null) {
 				help(sender, false);
 				return;
 			}
 			execute(sender, java.util.List.of(element.getName() + "passives"));
 		} else if (args.size() == 1) {
             if (!args.getFirst().equalsIgnoreCase("all") && !this.hasPermission(sender)) return;
-			String toggleableParam = args.get(0).toLowerCase();
-			if (toggleableParam.equals("all") && this.hasPermission(sender, "all")) { // bending toggle all.
+			String toggleableParam = args.get(0).toLowerCase(Locale.ROOT);
+			if (toggleableParam.equals("all")) { // bending toggle all.
+				if (!this.hasPermission(sender, "all")) return;
 				if (Commands.isToggledForAll) { // Bending is toggled off for all players.
 					Commands.isToggledForAll = false;
 					for (final Player player : Bukkit.getOnlinePlayers()) {
@@ -114,39 +116,32 @@ public class ToggleCommand extends BendingCommand {
 						ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.toggleOffAll);
 					}
 				}
-			} else if (sender instanceof Player && args.size() == 1 && Element.fromString(toggleableParam) != null && !(Element.fromString(toggleableParam) instanceof SubElement)) {
-				final Element e = Element.fromString(toggleableParam);
-				if (!BendingPlayer.getBendingPlayer(sender.getName()).hasElement(e)) {
+			} else if (sender instanceof Player player && !toggleableParam.equals("passives")) {
+				boolean passives = toggleableParam.endsWith("passives");
+				Element e = toggleElement(passives ? toggleableParam.substring(0, toggleableParam.length() - 8) : toggleableParam);
+				if (e == null) {
+					help(sender, false);
+					return;
+				}
+				BendingPlayer bPlayer = loaded(player, sender);
+				if (bPlayer == null) return;
+				if (!bPlayer.hasElement(e)) {
 					ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.wrongElement);
 					return;
 				}
-
-				final ChatColor color = e.getColor();
-				final BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(sender.getName());
-				bPlayer.toggleElement(e);
-
-				if (bPlayer.isElementToggled(e)) {
-					ChatUtil.sendBrandingMessage(sender, color + this.toggledOnSingleElement.replace("{element}", e.getName() + (e.getType() != null ? e.getType().getBending() : "")));
+				String message;
+				if (passives) {
+					bPlayer.togglePassive(e);
+					message = bPlayer.isToggledPassives() && bPlayer.isPassiveToggled(e)
+							? this.toggledOnSingleElementPassive : this.toggledOffSingleElementPassive;
 				} else {
-					ChatUtil.sendBrandingMessage(sender, color + this.toggledOffSingleElement.replace("{element}", e.getName() + (e.getType() != null ? e.getType().getBending() : "")));
+					bPlayer.toggleElement(e);
+					message = bPlayer.isElementToggled(e) ? this.toggledOnSingleElement : this.toggledOffSingleElement;
 				}
-			}  else if (sender instanceof Player && args.size() == 1 && !toggleableParam.equals("passives") && Element.fromString(toggleableParam.split("passives")[0]) != null) {
-				final Element e = Element.fromString(toggleableParam.split("passives")[0]);
-				if (!BendingPlayer.getBendingPlayer(sender.getName()).hasElement(e)) {
-					ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.wrongElement);
-					return;
-				}
-				final ChatColor color = e.getColor();
-				final BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(sender.getName());
-				bPlayer.togglePassive(e);
-
-				if (bPlayer.isPassiveToggled(e)) {
-					ChatUtil.sendBrandingMessage(sender, color + this.toggledOnSingleElementPassive.replace("{element}", e.getName() + (e.getType() != null ? e.getType().getBending() : "")));
-				} else {
-					ChatUtil.sendBrandingMessage(sender, color + this.toggledOffSingleElementPassive.replace("{element}", e.getName() + (e.getType() != null ? e.getType().getBending() : "")));
-				}
-			} else if (sender instanceof Player && args.size() == 1 && toggleableParam.equals("passives")) {
-				BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(sender.getName());
+				ChatUtil.sendBrandingMessage(sender, e.getColor() + message.replace("{element}", e.getName() + e.getType().getBending()));
+			} else if (sender instanceof Player player) {
+				BendingPlayer bPlayer = loaded(player, sender);
+				if (bPlayer == null) return;
 
 				if (bPlayer.isToggledPassives()) {
 					ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.toggleAllPassivesOffSelf);
@@ -164,15 +159,16 @@ public class ToggleCommand extends BendingCommand {
 			if (!this.hasAdminPermission(sender)) {
 				return;
 			}
-			if (target == null) {
+			if (target == null || target.hasMetadata("NPC") || !((Player) sender).canSee(target)) {
 				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.notFound);
 				return;
 			}
-			if (!BendingPlayer.getBendingPlayer(target.getName()).hasElement(e)) {
+			final BendingPlayer bPlayer = loaded(target, sender);
+			if (bPlayer == null) return;
+			if (!bPlayer.hasElement(e)) {
 				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.wrongElementOther.replace("{target}", ChatColor.DARK_AQUA + target.getName() + ChatColor.RED));
 				return;
 			}
-			final BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(target.getName());
 			final ChatColor color = e.getColor();
 
 			if (bPlayer.isElementToggled(e)) {
@@ -202,20 +198,17 @@ public class ToggleCommand extends BendingCommand {
 			return new ArrayList<String>();
 		}
 		final List<String> l = new ArrayList<String>();
-		if (args.size() == 0) {
-			final List<String> elements = new ArrayList<String>();
-			for (final Element e : Element.getAllElements()) {
-				elements.add(e.getName());
-			}
-			cachedPassiveElements.forEach(e -> elements.add(e.getName() + "Passives"));
-			Collections.sort(elements);
+		if (args.isEmpty() || args.getFirst().equalsIgnoreCase("passives")) {
+			var elements = Stream.concat(Stream.of(Element.getAllElements()), Stream.of(Element.getAllSubElements()))
+					.map(Element::getName).sorted(String.CASE_INSENSITIVE_ORDER).toList();
+			if (!args.isEmpty()) return elements;
 			if (sender.hasPermission("bending.command.toggle.all")) l.add("All");
 			l.add("Passives");
 			l.addAll(elements);
-        } else if (args.getFirst().equalsIgnoreCase("passives")) {
-            cachedPassiveElements.stream().map(Element::getName).sorted().forEach(l::add);
+			elements.forEach(name -> l.add(name + "Passives"));
 		} else if (sender.hasPermission("bending.admin.toggle")) {
-			for (final Player p : Bukkit.getOnlinePlayers()) {
+			for (final Player p : getOnlinePlayers(sender)) {
+				if (p.hasMetadata("NPC")) continue;
 				l.add(p.getName());
 			}
 		}

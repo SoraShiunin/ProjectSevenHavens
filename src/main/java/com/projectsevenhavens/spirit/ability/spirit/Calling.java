@@ -42,7 +42,7 @@ public class Calling extends SpiritAbility {
 	public Entity SpiritSummon;
 	private int openedAt;
     private LivingEntity focus;
-	private final List<org.bukkit.entity.BlockDisplay> rim = new ArrayList<>();
+	private final SpiritSummons.Portal portal = new SpiritSummons.Portal();
 	private int portalTicks;
     private int charge;
 	private boolean opened;
@@ -61,7 +61,7 @@ public class Calling extends SpiritAbility {
 	public Calling(Player player) {
 		super(player);
 		
-		if (bPlayer == null || !bPlayer.canBend(this) || hasAbility(player, Calling.class)) {
+		if (bPlayer == null || !bPlayer.canBend(this)) {
 			return;
 		}
 		this.target = player;
@@ -70,11 +70,11 @@ public class Calling extends SpiritAbility {
 			return;
 		}
         this.cooldown = SpiritModule.getConfig().getLong("Abilities.Spirits.Neutral.Calling.Cooldown");
-        this.duration = SpiritModule.getConfig().getLong("Abilities.Spirits.Neutral.Calling.Duration");
+        this.duration = SpiritModule.getConfig().getLong("Abilities.Spirits.Neutral.Calling.Duration", 16000);
         this.amount = SpiritModule.getConfig().getInt("Abilities.Spirits.Neutral.Calling.Amount");
         charge = Math.clamp(SpiritModule.getConfig().getInt("Abilities.Spirits.Neutral.Calling.PortalChargeTicks", 15), 0, 1200);
         this.attackRadius = SpiritModule.getConfig().getInt("Abilities.Spirits.Neutral.Calling.AttackRadius");
-        this.attackYRadius = SpiritModule.getConfig().getInt("Abilities.Spirits.Neutral.Calling.AttackYRadius");
+        this.attackYRadius = SpiritModule.getConfig().getInt("Abilities.Spirits.Neutral.Calling.AttackYRadius", 22);
         this.selfDamage = SpiritModule.getConfig().getLong("Abilities.Spirits.Neutral.Calling.SelfDamage");
         this.spiritDamage = SpiritModule.getConfig().getInt("Abilities.Spirits.Neutral.Calling.SpiritDamage");
 		if (!allowed(origin) || GeneralMethods.isRegionProtectedFromBuild(player, "Calling", origin)) {
@@ -86,14 +86,12 @@ public class Calling extends SpiritAbility {
                 || player.getHealth() - selfDamage < 2 || !player.isSneaking() || !origin.getBlock().isPassable()) return;
         Location eye = player.getEyeLocation();
         var route = origin.toVector().subtract(eye.toVector());
-        if (!AirMovementRoute.clear(this, eye, route, .3)) return;
-        start();
-        if (!isStarted() || isRemoved()) return;
-        if (!player.isOnline() || player.isDead() || player.getWorld() != origin.getWorld() || !allowed(origin)
-                || !player.isSneaking() || !bPlayer.canBend(this) || player.getHealth() - selfDamage < 2 || isRemoved()) {
-            remove();
-            return;
-        }
+        if (!AirMovementRoute.clear(this, eye, route.clone(), .3)) return;
+        if (!SpiritSummons.begin(this, amount, () -> beginSelection(false)
+                && selectedAtOrigin(origin.getWorld()) && bPlayer.canBend(this) && allowed(origin)
+                && origin.getBlock().isPassable() && AirMovementRoute.clear(this, eye, route, .3) && hasOpening()
+                && selectedAtOrigin(origin.getWorld()) && eye.toVector().equals(player.getEyeLocation().toVector())
+                && player.isSneaking() && player.getHealth() - selfDamage >= 2)) return;
         player.setHealth(player.getHealth() - selfDamage);
         origin.getWorld().playSound(player.getLocation(), Sound.ENTITY_EVOKER_CAST_SPELL, 1, 1);
         bPlayer.addCooldown(this);
@@ -110,6 +108,19 @@ public class Calling extends SpiritAbility {
         return world == origin.getWorld() && at.getBlockY() >= world.getMinHeight() && at.getBlockY() < world.getMaxHeight()
                 && world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4)
                 && !GeneralMethods.isRegionProtectedFromBuild(this, at);
+    }
+
+    private Location opening(int index) {
+        double angle = index * Math.PI * 2 / amount;
+        return origin.clone().add(.6 * Math.cos(angle), 0, .6 * Math.sin(angle));
+    }
+
+    private boolean hasOpening() {
+        for (int i = 0; i < amount; i++) {
+            Location at = opening(i);
+            if (summonSpace(at) && clear(origin, at)) return true;
+        }
+        return false;
     }
 
     private boolean summonSpace(Location at) {
@@ -160,31 +171,14 @@ public class Calling extends SpiritAbility {
 			return;
 		}	
 		portalTicks = (int) getRunningTicks();
-		double growth = Math.min(1, portalTicks / (double) Math.max(1, charge));
-		for (int i = 0; i < 16; i++) {
-			double angle = i * Math.PI / 8 + portalTicks * .06;
-			if (i == rim.size()) {
-				var segment = origin.getWorld().spawn(origin, org.bukkit.entity.BlockDisplay.class, piece -> {
-					piece.setPersistent(false);
-					piece.setBlock(Material.WARPED_STEM.createBlockData());
-					piece.setInterpolationDuration(1);
-				});
-				if (isRemoved() || !segment.isValid()) { segment.remove(); remove(); return; }
-				rim.add(segment);
-			}
-			var offset = new org.joml.Vector3f((float)(growth * Math.cos(angle)), (float)(growth * Math.sin(angle)), 0);
-			rim.get(i).setTransformation(new org.bukkit.util.Transformation(offset, new org.joml.Quaternionf().rotateZ((float) angle),
-					new org.joml.Vector3f(.12f, .12f, .3f), new org.joml.Quaternionf()));
-			rim.get(i).setInterpolationDelay(0);
-		}
+		if (!portal.draw(this, origin, Material.WARPED_STEM, charge)) { remove(); return; }
 		if (portalTicks < charge) return;
 		if (!opened) {
 			opened = true;
 			
             openedAt = portalTicks;
 			for (int i = 0; i < amount; i++) {
-				double angle = i * Math.PI * 2 / amount;
-				Location at = origin.clone().add(.6 * Math.cos(angle), 0, .6 * Math.sin(angle));
+				Location at = opening(i);
 				if (!summonSpace(at) || !clear(origin, at)) continue;
 				Mob spirit = SpiritSummons.spawn(this, at, org.bukkit.entity.Vex.class,
                         Math.clamp(duration / 50, 1, 1200), this::eligible, vex -> {
@@ -205,10 +199,10 @@ public class Calling extends SpiritAbility {
 				at.getWorld().playSound(at, Sound.ENTITY_ENDERMAN_TELEPORT, 1F, .5F);
 				Methods.spawnParticle(Particle.NAUTILUS, at, 2, .2F, .2F, .2F, .2F);
 			}
+            SpiritSummons.releaseReservation(this);
 		}
 		entities.removeIf(entity -> !entity.isValid() || entity.isDead());
 		if (entities.isEmpty()) { remove(); return; }
-		if (portalTicks % 4 == 0) Methods.spawnParticle(Particle.REVERSE_PORTAL, origin, 5, .5F, .5F, .5F, 0);
         focus = chooseFocus();
         for (Entity entity : List.copyOf(entities)) {
             if (isRemoved()) return;
@@ -238,17 +232,13 @@ public class Calling extends SpiritAbility {
 	@Override
 	public void remove() {
 		if (isRemoved()) return;
+        SpiritSummons.releaseReservation(this);
 		super.remove();
-		rim.forEach(Entity::remove);
-		rim.clear();
-
-		for (Entity entity : entities) {
-			Methods.spawnParticle(Particle.ASH, entity.getLocation().add(0, 1, 0), 4, 0.2F, 0.2F, 0.2F, 0.2F);
-			Methods.spawnParticle(Particle.PORTAL, entity.getLocation(), 3, 0.2F, 0.2F, 0.2F);
-			entity.getWorld().playSound(entity.getLocation(), Sound.ENTITY_ENDERMAN_TELEPORT, 0.5F, 0.2F);
-			
-			SpiritSummons.release(entity);
-		}
+		portal.close();
+		for (Entity entity : entities) SpiritSummons.dismiss(this, entity);
+		entities.clear();
+		focus = null;
+		SpiritSummon = null;
 	}
 	
 	@Override

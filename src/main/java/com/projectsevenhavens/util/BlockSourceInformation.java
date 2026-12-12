@@ -16,6 +16,13 @@ public class BlockSourceInformation {
 	private BlockSourceType sourceType;
 	private ClickType clickType;
 	private long creationTime;
+	// Two gestures can arrive in the same millisecond. Preserve their server order.
+	private static final java.util.concurrent.atomic.AtomicLong SEQUENCE = new java.util.concurrent.atomic.AtomicLong();
+	private final long order = SEQUENCE.incrementAndGet();
+
+	boolean moreRecentThan(BlockSourceInformation other) {
+		return creationTime > other.creationTime || creationTime == other.creationTime && order > other.order;
+	}
 
 	/**
 	 * Creates a new BlockSourceInformation.

@@ -1,7 +1,6 @@
 package com.projectsevenhavens.spirit.ability.spirit;
 
 import org.bukkit.Location;
-import org.bukkit.util.BoundingBox;
 import org.bukkit.util.Vector;
 import org.bukkit.Sound;
 import org.bukkit.World;
@@ -12,6 +11,7 @@ import org.bukkit.potion.PotionEffectType;
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.util.MultiAbilityManager;
+import com.projectsevenhavens.airbending.AirMovementRoute;
 import com.projectsevenhavens.attribute.Attribute;
 
 import com.projectsevenhavens.spirit.SpiritModule;
@@ -35,7 +35,7 @@ public class Dash extends SpiritAbility {
         castSlot = bPlayer == null ? 0 : bPlayer.getCurrentSlot() + 1;
         castWorld = player == null ? null : player.getWorld();
 
-        if (bPlayer == null || !bPlayer.canBend(this) || CoreAbility.hasAbility(player, Levitation.class)) {
+        if (bPlayer == null || !bPlayer.canBend(this) || bPlayer.isOnCooldown("Dash") || CoreAbility.hasAbility(player, Levitation.class)) {
             return;
         }
 
@@ -80,33 +80,20 @@ public class Dash extends SpiritAbility {
     public static boolean clearRoute(SpiritAbility ability, Player player, Vector velocity) {
         if (!Double.isFinite(velocity.lengthSquared()) || velocity.lengthSquared() < 1e-8) return false;
         Location feet = player.getLocation();
-        if (GeneralMethods.isRegionProtectedFromBuild(ability, feet.clone().add(velocity))) return false;
         // Keep the bottom of the sweep above the supporting block when launching horizontally.
-        return clearPath(player.getEyeLocation(), velocity, .25) && clearPath(feet.add(0, .300001, 0), velocity, .3);
+        return AirMovementRoute.permitted(ability, feet, velocity)
+                && AirMovementRoute.clear(ability, player.getEyeLocation(), velocity, .25)
+                && AirMovementRoute.clear(ability, feet.add(0, .300001, 0), velocity, .3);
     }
 
-    private static boolean clearPath(Location start, Vector velocity, double radius) {
-        var world = start.getWorld();
-        int steps = (int) Math.ceil(velocity.length() / .2);
-        for (int step = 1; step <= steps; step++) {
-            Vector point = start.toVector().add(velocity.clone().multiply((double) step / steps));
-            BoundingBox box = BoundingBox.of(point, radius, radius, radius);
-            for (int x = (int) Math.floor(box.getMinX()); x <= Math.floor(box.getMaxX()); x++) {
-                for (int z = (int) Math.floor(box.getMinZ()); z <= Math.floor(box.getMaxZ()); z++) {
-                    if (!world.isChunkLoaded(x >> 4, z >> 4)) return false;
-                    for (int y = (int) Math.floor(box.getMinY()); y <= Math.floor(box.getMaxY()); y++) {
-                        if (y < world.getMinHeight() || y >= world.getMaxHeight()) return false;
-                        var block = world.getBlockAt(x, y, z);
-                        if (!block.isPassable() && block.getBoundingBox().overlaps(box)) return false;
-                    }
-                }
-            }
-        }
-        return true;
-    }
     private void progressDash(Vector velocity) {
         bPlayer.addCooldown("Dash", cooldown);
-        GeneralMethods.setVelocity(this, player, velocity);
+        if (isRemoved() || !GeneralMethods.trySetVelocity(this, player, velocity, (affected, actual) ->
+                affected == player && !isRemoved() && player.isOnline() && !player.isDead() && ownsSelectedCast()
+                        && clearRoute(this, player, actual) && !isRemoved())) {
+            remove();
+            return;
+        }
         Location location = player.getLocation();
         location.getWorld().playSound(location, Sound.ENTITY_ELDER_GUARDIAN_HURT, 1.5F, 0.5F);
         location.getWorld().playSound(location, Sound.ENTITY_PLAYER_ATTACK_SWEEP, 0.3F, 0.5F);

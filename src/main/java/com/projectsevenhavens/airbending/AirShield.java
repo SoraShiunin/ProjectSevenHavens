@@ -133,7 +133,7 @@ public class AirShield extends AirAbility {
         return false;
     }
 
-    static void release(Player player) {
+    public static void release(Player player) {
         AirShield shield = getAbility(player, AirShield.class);
         if (shield != null && !shield.isRemoved() && !shield.hasAvatarProjection()) shield.closeHeld();
     }
@@ -152,7 +152,7 @@ public class AirShield extends AirAbility {
 		this.remove();
 	}
 
-    private boolean hasAvatarProjection() {
+    boolean hasAvatarProjection() {
         return bPlayer != null && bPlayer.isAvatarState() && this.isToggledByAvatarState;
     }
 
@@ -211,10 +211,7 @@ public class AirShield extends AirAbility {
     private boolean allowsRepulsion(final Location start, final Vector impulse) {
         if (!loadedAt(start) || !Double.isFinite(impulse.lengthSquared())
                 || RegionProtection.isRegionProtected(player, start, getName())) return false;
-        // Match the packet cap that trySetVelocity applies before accepting an impulse.
-        final Location end = start.clone().add(Math.clamp(impulse.getX(), -4, 4),
-                Math.clamp(impulse.getY(), -4, 4), Math.clamp(impulse.getZ(), -4, 4));
-        return loadedAt(end) && !RegionProtection.isRegionProtected(player, end, getName());
+		return AirMovementRoute.permitted(this, start, impulse);
     }
 
 	private void rotateShield() {
@@ -228,10 +225,7 @@ public class AirShield extends AirAbility {
 			if (entity instanceof org.bukkit.entity.LivingEntity living
                     && (living instanceof org.bukkit.entity.ArmorStand || living.hasMetadata("BendingImmunity")
                     || !AirWallImpact.allowed(this, living))) continue;
-            if (entity instanceof org.bukkit.entity.Projectile projectile) {
-                if (projectile.getShooter() == player) continue;
-                if (projectile.getShooter() instanceof Player shooter && !AirWallImpact.allowed(this, shooter)) continue;
-            }
+			if (entity instanceof org.bukkit.entity.Projectile projectile && !AirWallImpact.opposingProjectile(this, projectile)) continue;
             final Location contact = entity.getLocation();
             if (!loadedAt(contact) || !entity.isValid() || entity.isDead()) continue;
 			if (origin.distanceSquared(contact) > 4) {
@@ -263,14 +257,17 @@ public class AirShield extends AirAbility {
 				if (allowsRepulsion(contact, velocity) && GeneralMethods.trySetVelocity(this, entity, velocity,
                         (affected, actual) -> affected == entity && affected.isValid() && !affected.isDead()
                                 && affected.getWorld() == castWorld && isCollidable()
+						&& (!(affected instanceof org.bukkit.entity.LivingEntity living) || AirWallImpact.allowed(this, living))
+						&& (!(affected instanceof org.bukkit.entity.Projectile projectile) || AirWallImpact.opposingProjectile(this, projectile))
                                 && player.getLocation().distanceSquared(origin) < .000001
                                 && affected.getLocation().distanceSquared(contact) < .000001
-                                && allowsRepulsion(affected.getLocation(), actual))) {
+                                && AirMovementRoute.permitsImpulse(this, affected, actual))) {
                     entity.setFallDistance(0);
                 }
 			}
 		}
 
+		if (!isCollidable()) return;
 		int extent = (int) Math.ceil(Math.clamp(radius, 0, 12));
 		int width = 2 * extent + 1;
 		int total = width * width * width;
@@ -285,18 +282,9 @@ public class AirShield extends AirAbility {
 			if (by < world.getMinHeight() || by >= world.getMaxHeight() || !world.isChunkLoaded(bx >> 4, bz >> 4)) continue;
 			Block block = world.getBlockAt(bx, by, bz);
 			Material fire = block.getType();
-			if ((fire != Material.FIRE && fire != Material.SOUL_FIRE)
-                    || com.projectsevenhavens.util.TempBlock.isTempBlock(block)
-                    || RegionProtection.isRegionProtected(this, block.getLocation())) continue;
-			var permission = new org.bukkit.event.block.BlockBreakEvent(block, player);
-			permission.setDropItems(false);
-			permission.setExpToDrop(0);
-			org.bukkit.Bukkit.getPluginManager().callEvent(permission);
-			if (permission.isCancelled() || block.getType() != fire
-                    || com.projectsevenhavens.util.TempBlock.isTempBlock(block)
-                    || RegionProtection.isRegionProtected(this, block.getLocation())) continue;
-			block.setType(Material.AIR);
-			world.playEffect(block.getLocation(), Effect.EXTINGUISH, 0);
+            if (fire != Material.FIRE && fire != Material.SOUL_FIRE) continue;
+            if (AirMechanisms.extinguish(this, block)) world.playEffect(block.getLocation(), Effect.EXTINGUISH, 0);
+            if (!isCollidable() || player.getLocation().distanceSquared(origin) > .000001) return;
 		}
 
 		if (++shieldTicks % 10 == 0 && getConfig().getBoolean("Properties.Air.PlaySound")) {

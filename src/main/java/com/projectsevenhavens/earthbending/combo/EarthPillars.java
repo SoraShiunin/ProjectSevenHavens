@@ -14,6 +14,7 @@ import org.bukkit.Location;
 import org.bukkit.Particle;
 import org.bukkit.block.BlockFace;
 import org.bukkit.entity.Entity;
+import org.bukkit.entity.BlockDisplay;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.util.Vector;
@@ -43,6 +44,8 @@ public class EarthPillars extends EarthAbility implements ComboAbility {
 	@Attribute(Attribute.KNOCKUP)
 	private double knockup;
 	private boolean damaging;
+	private boolean moveTerrain;
+	private boolean blockDisplays;
 	private static final int HEIGHT = 3;
 	private final List<Pillar> pillars = new ArrayList<>();
 	private boolean firstTime = true;
@@ -61,11 +64,12 @@ public class EarthPillars extends EarthAbility implements ComboAbility {
 		private int steps;
 		private int waits;
 		private boolean finished;
+		private BlockDisplay display;
 
 		private Pillar(Block floor, LivingEntity target) {
 			this.floor = floor;
 			this.target = target;
-			for (int depth = 0; depth < HEIGHT; depth++) {
+			for (int depth = 0; depth < (moveTerrain ? HEIGHT : 1); depth++) {
 				Block block = floor.getRelative(0, -depth, 0);
 				if (!canEdit(block) || !isEarthbendable(block)) break;
 				source.add(block.getBlockData());
@@ -73,8 +77,42 @@ public class EarthPillars extends EarthAbility implements ComboAbility {
 		}
 
 		private boolean ready() {
-			return !source.isEmpty() && canEdit(floor.getRelative(BlockFace.UP))
-					&& floor.getRelative(BlockFace.UP).getType().isAir();
+			Block above = floor.getRelative(BlockFace.UP);
+			return !source.isEmpty() && canEdit(above)
+					&& (moveTerrain ? above.getType().isAir() : above.isPassable());
+		}
+
+		private void animate(long age) {
+			if (finished || isRemoved()) return;
+			Location base = floor.getLocation().add(.5, 1, .5);
+			double height = 1.6 * Math.min(1, age / 6.0) * Math.min(1, (30 - age) / 8.0);
+			Location top = base.clone().add(0, height, 0);
+			if (!loaded(base) || !loaded(top) || GeneralMethods.isRegionProtectedFromBuild(EarthPillars.this, base)
+					|| GeneralMethods.isRegionProtectedFromBuild(EarthPillars.this, top) || isRemoved()) {
+				finished = true;
+				revert();
+				return;
+			}
+			if (!blockDisplays) {
+				if (age % 2 == 0) castWorld.spawnParticle(Particle.BLOCK, top, 5, .3, .1, .3, 0, source.getFirst());
+				return;
+			}
+			if (display == null) {
+				display = castWorld.spawn(base.subtract(.375, 0, .375), BlockDisplay.class);
+				if (isRemoved() || !display.isValid()) {
+					display.remove();
+					finished = true;
+					return;
+				}
+				display.setPersistent(false);
+				display.setBlock(source.getFirst());
+				display.setInterpolationDuration(1);
+			}
+			if (!display.isValid()) { finished = true; return; }
+			var transform = display.getTransformation();
+			transform.getScale().set(.75f, (float) Math.max(.05, height), .75f);
+			display.setInterpolationDelay(0);
+			display.setTransformation(transform);
 		}
 
 		private void rise() {
@@ -132,6 +170,10 @@ public class EarthPillars extends EarthAbility implements ComboAbility {
 		}
 
 		private void revert() {
+			if (display != null) {
+				display.remove();
+				display = null;
+			}
 			EarthLayers.rollback(changes);
 		}
 	}
@@ -141,16 +183,19 @@ public class EarthPillars extends EarthAbility implements ComboAbility {
 		if (bPlayer == null || !bPlayer.canBendIgnoreBinds(this)) return;
 		final Location feet = player.getLocation();
 		final Location support = feet.clone().subtract(0, 1, 0);
-		if (!loaded(support) || !loaded(feet) || !isEarthbendable(support.getBlock())
+		if (!loaded(support) || !loaded(feet) || !isEarthbendable(support.getBlock()) || support.getBlock().isLiquid()
+				|| TempBlock.isTempBlock(support.getBlock()) || support.getBlock().getState() instanceof TileState
 				|| !feet.getBlock().isPassable() || feet.getBlock().isLiquid()
 				|| GeneralMethods.isRegionProtectedFromBuild(this, support)) return;
 		double threshold = getConfig().getDouble("Abilities.Earth.EarthPillars.FallThreshold");
 		if (fall && player.getFallDistance() < threshold) return;
-		radius = fall ? threshold : getConfig().getDouble("Abilities.Earth.EarthPillars.Radius");
+		moveTerrain = getConfig().getBoolean("Abilities.Earth.EarthPillars.MoveTerrain", false);
+		blockDisplays = getConfig().getBoolean("Abilities.Earth.EarthPillars.BlockDisplays", true);
+		radius = fall && moveTerrain ? threshold : getConfig().getDouble("Abilities.Earth.EarthPillars.Radius");
 		damage = getConfig().getDouble("Abilities.Earth.EarthPillars.Damage.Value");
 		knockup = getConfig().getDouble("Abilities.Earth.EarthPillars.Knockup");
-		damaging = fall || getConfig().getBoolean("Abilities.Earth.EarthPillars.Damage.Enabled");
-		if (fall) {
+		damaging = fall && moveTerrain || getConfig().getBoolean("Abilities.Earth.EarthPillars.Damage.Enabled");
+		if (fall && moveTerrain) {
 			damage *= knockup;
 			knockup += player.getFallDistance() / 100;
 		}
@@ -227,13 +272,15 @@ public class EarthPillars extends EarthAbility implements ComboAbility {
 			remove();
 			return;
 		}
-		long now = System.currentTimeMillis();
+		long now = getRunningTicks() * 50L;
 		if (firstTime) {
 			var columns = new java.util.HashSet<Block>();
-			for (Entity entity : GeneralMethods.getEntitiesAroundPoint(player.getLocation(), Math.clamp(radius, 0, 32))) {
+			Location center = player.getLocation();
+			if (!moveTerrain) center = center.getBlock().getLocation().add(.5, 0, .5);
+			for (Entity entity : GeneralMethods.getEntitiesAroundPoint(center, Math.clamp(radius, 0, moveTerrain ? 32 : 16))) {
 				if (!(entity instanceof LivingEntity target) || !target.isOnGround() || !validTarget(target)) continue;
 				Block floor = target.getLocation().getBlock().getRelative(BlockFace.DOWN);
-				if (!columns.add(floor)) continue;
+				if (moveTerrain && !columns.add(floor)) continue;
 				Pillar pillar = new Pillar(floor, target);
 				if (pillar.ready()) pillars.add(pillar);
 				if (pillars.size() >= 32) break;
@@ -243,12 +290,26 @@ public class EarthPillars extends EarthAbility implements ComboAbility {
 				return;
 			}
 			firstTime = false;
+			if (!moveTerrain) {
+				finishedAt = now;
+				bPlayer.addCooldown(this);
+				if (isRemoved()) return;
+				castWorld.playSound(center, org.bukkit.Sound.BLOCK_STONE_BREAK, .8f, .7f);
+				castWorld.spawnParticle(Particle.BLOCK, center, 12, .4, .4, .4, 0,
+						center.getBlock().getRelative(BlockFace.DOWN).getBlockData());
+			}
 			// A vetoed hit must never be followed by the physical pillar's displacement.
 			for (Pillar pillar : List.copyOf(pillars)) {
 				if (isRemoved()) return;
 				if (!launch(pillar.target)) pillar.finished = true;
 			}
 			if (isRemoved()) return;
+		}
+		if (!moveTerrain) {
+			long age = (now - finishedAt) / 50;
+			if (age >= 30) { remove(); return; }
+			for (Pillar pillar : List.copyOf(pillars)) pillar.animate(age);
+			return;
 		}
 		if (finishedAt >= 0) {
 			if (now - finishedAt >= Math.max(50, getConfig().getLong("Abilities.Earth.EarthPillars.Duration", 300000))) remove();

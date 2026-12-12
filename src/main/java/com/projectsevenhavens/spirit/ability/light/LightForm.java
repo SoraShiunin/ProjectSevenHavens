@@ -7,8 +7,10 @@ import java.util.UUID;
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.airbending.AirShield;
+import com.projectsevenhavens.airbending.AirMovementRoute;
 import com.projectsevenhavens.ability.util.MultiAbilityManager;
 import com.projectsevenhavens.ability.util.Stamina;
+import com.projectsevenhavens.board.BendingBoardManager;
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.LightAbility;
 import com.projectsevenhavens.spirit.ability.api.SpiritBuffs;
@@ -17,8 +19,9 @@ import com.projectsevenhavens.spirit.utilities.Methods;
 import com.projectsevenhavens.util.ActionBar;
 import org.bukkit.FluidCollisionMode;
 import org.bukkit.Location;
-import org.bukkit.Particle;
+import org.bukkit.Material;
 import org.bukkit.World;
+import org.bukkit.entity.BlockDisplay;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -37,6 +40,7 @@ public final class LightForm extends LightAbility {
     private static final int[] COST = {2, 2, 1, 1, 2, 1};
     private static final String[] NAMES = {"Shower", "Armor", "Attack", "Hover", "Float", "Shoot", "Exit"};
     private static final Map<UUID, Long> HINDERED = new HashMap<>();
+    private static final java.util.Set<UUID> OPENING = new java.util.HashSet<>();
     private final Cluster[] clusters = new Cluster[4];
     private final World world;
     private final int oldSlot;
@@ -47,6 +51,8 @@ public final class LightForm extends LightAbility {
     private boolean closed;
 
     private static final class Cluster {
+        BlockDisplay fragment;
+        boolean hidden;
         Location point;
         Vector direction;
         double travel;
@@ -71,13 +77,19 @@ public final class LightForm extends LightAbility {
                 c.job = RETURN;
             }
         }
-        start();
+        UUID id = player.getUniqueId();
+        if (!OPENING.add(id)) return;
+        try {
+            start();
+        } finally {
+            OPENING.remove(id);
+        }
         if (!isStarted() || isRemoved()) return;
         if (player.getWorld() != world || !bPlayer.canBend(this) || !allowed(player.getLocation())
                 || player.getInventory().getHeldItemSlot() != oldSlot || hasAbility(player, SelfScale.class)
                 || MultiAbilityManager.hasMultiAbilityBound(player)) { remove(); return; }
         committed = true;
-        bPlayer.addCooldown(this);
+        if (!live()) { remove(); return; }
         player.getInventory().setHeldItemSlot(0);
         show();
     }
@@ -99,6 +111,12 @@ public final class LightForm extends LightAbility {
         var form = getAbility(player, LightForm.class);
         return form != null && form.committed && !form.closed;
     }
+    public static String modeName(int slot) {
+        return slot >= 0 && slot < NAMES.length ? NAMES[slot] : "";
+    }
+    public boolean modeToggled(int slot) {
+        return committed && !closed && slot >= 0 && slot < SHOT && active(slot);
+    }
     public static boolean modeSlot(Player player, int slot) {
         if (!ownsModeInput(player)) return false;
         if (slot >= 0 && slot < NAMES.length) ActionBar.sendActionBar("LightForm · " + NAMES[slot], player);
@@ -113,6 +131,8 @@ public final class LightForm extends LightAbility {
         return false;
     }
     private void show() {
+        if (closed) return;
+        BendingBoardManager.updateModeSlots(player);
         int free = 0;
         for (var c : clusters) if (c.job == FREE) free++;
         var labels = new java.util.StringJoiner(" · ");
@@ -131,12 +151,12 @@ public final class LightForm extends LightAbility {
         }
         if (job == 1) clearBuff(PotionEffectType.RESISTANCE);
         if (job == 3) clearBuff(PotionEffectType.SLOW_FALLING);
-        if (job == 4 && allowed(player.getLocation()))
+        if (!closed && job == 4 && allowed(player.getLocation()))
             player.addPotionEffect(new PotionEffect(PotionEffectType.SLOW_FALLING, 40, 0, true, false, false));
     }
     private void punch() {
         int mode = mode();
-        if (!live() || mode >= NAMES.length) return;
+        if (!live() || mode < 0 || mode >= NAMES.length) return;
         if (mode == EXIT) { remove(); return; }
         if (mode != SHOT && active(mode)) { release(mode); show(); return; }
         int opposite = mode == 4 ? 3 : mode == 3 ? 4 : -999;
@@ -169,10 +189,11 @@ public final class LightForm extends LightAbility {
     private Location center(LivingEntity e) { return e.getBoundingBox().getCenter().toLocation(world); }
     private boolean clear(Location a, Location b) {
         Vector d = b.toVector().subtract(a.toVector());
-        return d.lengthSquared() < .000001 || world.rayTraceBlocks(a, d, d.length(), FluidCollisionMode.NEVER, true) == null;
+        return AirMovementRoute.clear(this, a, d, .05);
     }
     private boolean hostile(LivingEntity target) {
-        return target != player && !target.isDead() && !target.isInvulnerable() && player.canSee(target)
+        return !closed && target != player && target.isValid() && target.getWorld() == world
+                && !target.isDead() && !target.isInvulnerable() && player.canSee(target)
                 && !(target instanceof org.bukkit.entity.ArmorStand) && !target.hasMetadata("BendingImmunity")
                 && (!(target instanceof Player other) || other.getGameMode() != org.bukkit.GameMode.CREATIVE
                     && other.getGameMode() != org.bukkit.GameMode.SPECTATOR)
@@ -182,13 +203,13 @@ public final class LightForm extends LightAbility {
         double r = decimal("ShowerRadius", 4, 0, 32);
         Location feet = player.getLocation();
         for (var entity : world.getNearbyEntities(feet, r, r, r)) {
-            if (!(entity instanceof LivingEntity living) || living == player || living.isDead()
-                    || living instanceof Player other && other.getGameMode() == org.bukkit.GameMode.SPECTATOR) continue;
+            if (closed || !active(0)) return;
+            if (!(entity instanceof LivingEntity living) || living == player || !LightRecipients.eligible(player, living)) continue;
             Location at = center(living);
-            if (allowed(at) && clear(player.getEyeLocation(), at))
+            if (allowed(living.getLocation()) && allowed(at) && clear(player.getEyeLocation(), at) && !closed)
                 living.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION, 40, 0));
         }
-        player.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION, 40, 0));
+        if (live() && active(0)) player.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION, 40, 0));
     }
     private void hinder(long now) {
         HINDERED.entrySet().removeIf(entry -> entry.getValue() <= now);
@@ -222,13 +243,13 @@ public final class LightForm extends LightAbility {
         double step = Math.min(range - c.travel, decimal("ShotSpeed", .55, .1, 2));
         if (step <= 0) { c.job = RETURN; return; }
         Location end = c.point.clone().add(c.direction.clone().multiply(step));
-        if (!allowed(end) || AirShield.blocksAttack(this, c.point, end)) { c.job = RETURN; return; }
+        if (!allowed(c.point) || !allowed(end) || !AirMovementRoute.clear(this, c.point, c.direction.clone().multiply(step), .1)
+                || AirShield.blocksAttack(this, c.point, end) || closed) { c.job = RETURN; return; }
         var ray = world.rayTrace(c.point, c.direction, step, FluidCollisionMode.NEVER, true, .2,
-                e -> e != player && e instanceof LivingEntity && !e.isDead()
-                        && (!(e instanceof Player other) || other.getGameMode() != org.bukkit.GameMode.SPECTATOR));
+                e -> e != player && e instanceof LivingEntity living && LightRecipients.eligible(player, living));
         if (ray != null) {
             c.point = ray.getHitPosition().toLocation(world);
-            if (ray.getHitEntity() instanceof LivingEntity target && allowed(c.point) && allowed(target.getLocation())
+            if (ray.getHitEntity() instanceof LivingEntity target && allowed(c.point) && allowed(target.getLocation()) && allowed(center(target))
                     && (!harmsUndead(target) || hostile(target))) {
                 if (harmsUndead(target)) com.projectsevenhavens.util.DamageHandler.damageEntity(target, 6, this);
                 else {
@@ -237,8 +258,9 @@ public final class LightForm extends LightAbility {
                         var event = new org.bukkit.event.entity.EntityRegainHealthEvent(target, 4,
                                 org.bukkit.event.entity.EntityRegainHealthEvent.RegainReason.MAGIC);
                         org.bukkit.Bukkit.getPluginManager().callEvent(event);
-                        if (!event.isCancelled() && Double.isFinite(event.getAmount()) && event.getAmount() > 0 && !target.isDead()
-                                && target.isValid() && live() && allowed(target.getLocation()))
+                        if (!event.isCancelled() && Double.isFinite(event.getAmount()) && event.getAmount() > 0
+                                && live() && LightRecipients.eligible(player, target) && allowed(target.getLocation())
+                                && allowed(center(target)) && target.getBoundingBox().expand(.21).contains(c.point.toVector()))
                             target.setHealth(Math.min(max.getValue(), target.getHealth() + event.getAmount()));
                     }
                 }
@@ -251,28 +273,71 @@ public final class LightForm extends LightAbility {
         }
     }
 
+    // Each job owns a single visual throughout launch, travel and recovery.
+    // A denied spawn or teleport leaves gameplay intact without retrying every tick.
+    private void draw(Cluster c, long tick) {
+        if (!allowed(c.point) || closed) {
+            if (c.fragment != null) { c.fragment.remove(); c.fragment = null; }
+            return;
+        }
+        Location point = c.point.clone();
+        point.setYaw(0);
+        point.setPitch(0);
+        if (c.fragment == null && !c.hidden) {
+            BlockDisplay fragment = world.spawn(point, BlockDisplay.class, display -> {
+                display.setBlock(Material.WHITE_STAINED_GLASS.createBlockData());
+                display.setPersistent(false);
+                display.setTeleportDuration(1);
+            });
+            if (closed || !fragment.isValid()) {
+                fragment.remove();
+                c.hidden = true;
+                return;
+            }
+            c.fragment = fragment;
+        }
+        BlockDisplay fragment = c.fragment;
+        if (fragment != null) {
+            if (!fragment.isValid() || !fragment.teleport(point) || closed) {
+                fragment.remove();
+                c.fragment = null;
+                c.hidden = true;
+                return;
+            }
+            var transform = fragment.getTransformation();
+            transform.getScale().set(.24f);
+            transform.getLeftRotation().rotationYXZ((float) (tick * .05), (float) -Math.atan(.3), 0);
+            transform.getLeftRotation().transform(transform.getTranslation().set(-.12f));
+            fragment.setTransformation(transform);
+        }
+        if (tick % 6 == 0) LightMotes.glow(point, tick, 1, .1);
+    }
+
     @Override public void progress() {
         if (!live()) { remove(); return; }
         long tick = getRunningTicks();
         if (tick % 20 == 0) { show(); if (active(0)) shower(); }
         if (active(1)) selfBuff(PotionEffectType.RESISTANCE, 1);
         if (active(3)) selfBuff(PotionEffectType.SLOW_FALLING, 0);
-        if (active(2) && tick % 10 == 0) hinder(getCurrentTick());
+        if (!closed && active(2) && tick % 10 == 0) hinder(getCurrentTick());
         if (closed) return;
         if (active(4)) {
-            if (tick % 20 == 0 && !Stamina.spendForAction(this, "Float")) release(4);
-            else {
+            if (tick % 20 == 0 && !Stamina.spendForAction(this, "Float")) {
+                if (!closed) { release(4); show(); }
+            } else {
                 Location eye = player.getEyeLocation(), above = eye.clone().add(0, .5, 0);
-                if (allowed(above) && clear(eye, above)) {
+                if (allowed(above) && AirMovementRoute.clear(this, eye, new Vector(0, .5, 0), .3)) {
                     var v = player.getVelocity();
                     v.setY(player.getLocation().getY() - floatStart < decimal("FloatHeight", 16, 1, 32) ? .1 : 0);
                     if (GeneralMethods.trySetVelocity(this, player, v, (affected, velocity) -> affected == player && live()
-                            && Double.isFinite(velocity.lengthSquared()) && allowed(player.getLocation().add(velocity))))
+                            && active(4) && AirMovementRoute.permitted(this, player.getLocation(), velocity)
+                            && AirMovementRoute.clear(this, player.getEyeLocation(), velocity, .3)))
                         player.setFallDistance(0);
                 }
             }
         }
         for (int i = 0; i < clusters.length; i++) {
+            if (closed) return;
             Cluster c = clusters[i];
             if (c.job == SHOT) advanceShot(c);
             else {
@@ -286,20 +351,26 @@ public final class LightForm extends LightAbility {
                 c.point.add(delta);
                 if (c.job == RETURN && length < .15 && tick >= c.ready && !bPlayer.isOnCooldown(key(i))) c.job = FREE;
             }
-            if (tick % 3 == 0 && allowed(c.point)) world.spawnParticle(Particle.END_ROD, c.point, 2, .08, .08, .08, .01);
+            if (!closed) draw(c, tick);
         }
     }
     @Override public void remove() {
         if (closed || isRemoved()) return;
-        if (!closed && committed) {
+        try {
+            if (!committed) return;
             closed = true;
+            for (Cluster cluster : clusters) if (cluster.fragment != null) cluster.fragment.remove();
             clearBuff(PotionEffectType.RESISTANCE);
             clearBuff(PotionEffectType.SLOW_FALLING);
+            bPlayer.addCooldown(this);
             for (int i = 0; i < clusters.length; i++) if (clusters[i].job != FREE) recover(i);
-            if (player.isOnline() && !MultiAbilityManager.hasMultiAbilityBound(player))
+            if (player.isOnline() && !MultiAbilityManager.hasMultiAbilityBound(player)) {
                 player.getInventory().setHeldItemSlot(oldSlot);
+                BendingBoardManager.updateModeSlots(player);
+            }
+        } finally {
+            super.remove();
         }
-        super.remove();
     }
     private static int integer(String key, int fallback, int min, int max) {
         return Math.clamp(SpiritModule.getConfig().getInt(PATH + key, fallback), min, max);

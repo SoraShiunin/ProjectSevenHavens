@@ -143,7 +143,7 @@ public class Twister extends AirAbility implements ComboAbility {
 			if (lift.lengthSquared() < 1e-10) continue;
 			GeneralMethods.trySetVelocity(this, entity, lift.normalize().multiply(.3), (affected, actual) ->
 					affected == entity && !isRemoved() && exposed(entity, top)
-							&& AirMovementRoute.permitted(this, entity.getLocation(), actual));
+							&& AirMovementRoute.permitsImpulse(this, entity, actual));
 			if (isRemoved()) return;
 		}
 	}
@@ -177,7 +177,8 @@ public class Twister extends AirAbility implements ComboAbility {
 		Vector delta = next.toVector().subtract(this.currentLoc.toVector());
 		int samples = Math.max(1, (int) Math.ceil(delta.length() / .25));
 		for (int i = 1; i <= samples; i++) {
-			if (!this.allowedCenter(this.currentLoc.clone().add(delta.clone().multiply((double) i / samples)))) return false;
+            Location sample = this.currentLoc.clone().add(delta.clone().multiply((double) i / samples));
+            if (!this.allowedCenter(sample) || AirShield.blocksAttack(this, sample.add(0, 1, 0))) return false;
 		}
 		this.currentLoc = next;
 		this.travelDistance += stride;
@@ -208,7 +209,7 @@ public class Twister extends AirAbility implements ComboAbility {
 
 	private boolean loaded(final Location at) {
 		World world = at == null ? null : at.getWorld();
-		return world != null && world == this.player.getWorld()
+		return world != null && world == this.player.getWorld() && world.getWorldBorder().isInside(at)
 				&& at.getBlockY() >= world.getMinHeight() && at.getBlockY() < world.getMaxHeight()
 				&& world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4);
 	}
@@ -227,8 +228,7 @@ public class Twister extends AirAbility implements ComboAbility {
 	private boolean canLift(Entity entity) {
 		if (!entity.isValid() || entity.isDead() || entity.hasMetadata("BendingImmunity") || !entity.getPassengers().isEmpty()
 				|| entity instanceof Player target && (target.getGameMode() == org.bukkit.GameMode.SPECTATOR || Commands.invincible.contains(target.getName()))
-				|| entity instanceof org.bukkit.entity.Projectile projectile && projectile.getShooter() instanceof Player shooter
-						&& (shooter == player || !AirWallImpact.allowed(this, shooter))
+                || entity instanceof org.bukkit.entity.Projectile projectile && !AirWallImpact.opposingProjectile(this, projectile)
 				|| entity.equals(player) || entity.isInsideVehicle() || !entity.getWorld().equals(player.getWorld())
 				|| entity.getLocation().distanceSquared(player.getLocation()) > 128 * 128
 				|| GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation())) return false;

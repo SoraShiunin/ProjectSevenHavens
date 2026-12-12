@@ -58,6 +58,7 @@ public class EarthBlast extends EarthAbility {
 	private double travelled;
 	private org.bukkit.entity.BlockDisplay display;
 	private org.bukkit.block.data.BlockData appearance;
+	private TempBlock selectedLayer;
 	private TempBlock borrowed;
 	private static final java.util.Set<java.util.UUID> SELECTING = new java.util.HashSet<>();
 	private boolean redirecting;
@@ -86,11 +87,12 @@ public class EarthBlast extends EarthAbility {
 		if (this.bPlayer == null || getAbilities(EarthBlast.class).size() + SELECTING.size() >= 256
 				|| !SELECTING.add(player.getUniqueId())) return;
 		try {
-			if (!bPlayer.canBendIgnoreCooldowns(this)
+			if (!(hovering ? bPlayer.canBend(this) : bPlayer.canBendIgnoreCooldowns(this))
 					|| getAbilities(player, EarthBlast.class).stream().anyMatch(shot -> !shot.isRemoved() && !shot.isProgressing)
 					|| deflectIncoming()) return;
 			if (prepare()) {
 				start(!hovering);
+				if (hovering && isStarted() && !isRemoved()) extractSource();
 				this.time = System.currentTimeMillis();
 			}
 		} finally {
@@ -103,7 +105,7 @@ public class EarthBlast extends EarthAbility {
 				|| target.hasMetadata("BendingImmunity") || target.isInvulnerable()
 				|| GeneralMethods.isRegionProtectedFromBuild(this, target.getLocation())) return false;
 		if (target.equals(player)) return canHitSelf;
-		if (target instanceof Player other && (!player.getWorld().getPVP() || !player.canSee(other)
+		if (target instanceof Player other && (!other.isOnline() || !player.getWorld().getPVP() || !player.canSee(other)
 				|| other.getGameMode() == org.bukkit.GameMode.CREATIVE || other.getGameMode() == org.bukkit.GameMode.SPECTATOR
 				|| Commands.invincible.contains(other.getName()))) return false;
 		return !BendingBoardManager.isTeammate(player, target);
@@ -124,8 +126,10 @@ public class EarthBlast extends EarthAbility {
 		for (int i = 0; i <= samples; i++) {
 			if (!EarthAim.loaded(eye.clone().add(delta.clone().multiply(i / (double) samples)))) return false;
 		}
-		return eye.getWorld().rayTraceBlocks(eye, delta.normalize(), Math.sqrt(distance),
-				org.bukkit.FluidCollisionMode.NEVER, true) == null && !shot.isRemoved() && !shot.redirecting;
+		var obstruction = eye.getWorld().rayTraceBlocks(eye, delta.normalize(), Math.sqrt(distance),
+				org.bukkit.FluidCollisionMode.NEVER, true);
+		return !shot.isRemoved() && (obstruction == null || !shot.hovering && shot.ownsLegacyCell()
+				&& shot.sourceBlock.equals(obstruction.getHitBlock()));
 	}
 
 	private boolean deflectIncoming() {
@@ -160,22 +164,24 @@ public class EarthBlast extends EarthAbility {
 		isProgressing = true;
 		isSettingUp = false;
 		destination = getTargetLocation();
-		nearest.redirecting = true;
+		// Neither projectile can be taken from a nested cast during start or protection callbacks.
+		redirecting = nearest.redirecting = true;
 		try {
 			start(false);
+			if (!isStarted() || isRemoved() || !bPlayer.canBend(this) || nearest.player != sender
+					|| !canTake(nearest, player.getEyeLocation(), reach * reach)
+					|| !location.equals(nearest.location) || isRemoved() || !Stamina.spend(this, false)) {
+				if (isStarted() && !isRemoved()) remove();
+				return true;
+			}
+			display = nearest.display;
+			nearest.display = null;
+			nearest.remove();
 		} finally {
-			nearest.redirecting = false;
+			redirecting = nearest.redirecting = false;
 		}
-		if (!isStarted() || isRemoved() || !bPlayer.canBend(this) || nearest.player != sender
-				|| !canTake(nearest, player.getEyeLocation(), reach * reach)
-				|| !location.equals(nearest.location) || isRemoved() || !Stamina.spend(this, false)) {
-			if (isStarted() && !isRemoved()) remove();
-			return true;
-		}
-		display = nearest.display;
-		nearest.display = null;
-		nearest.remove();
 		if (!isRemoved()) {
+			launchSound();
 			com.projectsevenhavens.util.ChatUtil.castStarted(this);
 			bPlayer.addCooldown(this);
 		}
@@ -234,10 +240,13 @@ public class EarthBlast extends EarthAbility {
 	}
 
 	public boolean prepare() {
-		final Block block = BlockSource.getEarthSourceBlock(this.player, this.selectRange, ClickType.SHIFT_DOWN);
-		if (block == null || !this.isEarthbendable(block)) {
+		// A paid hover must come from this gesture, never a previously cached block behind an obstruction.
+		final Block block = hovering ? EarthAim.target(player, selectRange)
+				: BlockSource.getEarthSourceBlock(this.player, this.selectRange, ClickType.SHIFT_DOWN);
+		if (block == null || !this.isEarthbendable(block) || block.isLiquid() && (!hovering || !isLavabendable(block))) {
 			return false;
-		} else if (TempBlock.isTempBlock(block) && !EarthAbility.isBendableEarthTempBlock(block)) {
+		} else if (TempBlock.isTempBlock(block) && !DensityShift.isPassiveSand(block)
+				&& !EarthAbility.isBendableEarthTempBlock(block)) {
 			return false;
 		}
 
@@ -245,7 +254,7 @@ public class EarthBlast extends EarthAbility {
 		for (final EarthBlast blast : getAbilities(this.player, EarthBlast.class)) {
 			if (!blast.isProgressing) {
 				blast.remove();
-			} else if (blast.isProgressing && block.equals(blast.sourceBlock)) {
+			} else if (blast.ownsSource(block)) {
 				selectedABlockInUse = true;
 			}
 		}
@@ -260,7 +269,7 @@ public class EarthBlast extends EarthAbility {
 		}
 
 
-		if (block.getLocation().distanceSquared(this.player.getLocation()) > this.selectRange * this.selectRange) {
+		if (!hovering && block.getLocation().distanceSquared(this.player.getLocation()) > this.selectRange * this.selectRange) {
 			return false;
 		}
 
@@ -268,6 +277,7 @@ public class EarthBlast extends EarthAbility {
 		this.sourceBlock = block;
 		appearance = block.getBlockData();
 		if (hovering) {
+			selectedLayer = TempBlock.get(block);
 			sourceType = block.getType();
 			location = block.getLocation().add(.5, .5, .5);
 			if (isMetalbendable(sourceType)) damage *= getConfig().getDouble("Abilities.Earth.EarthBlast.MetalDamageMultiplier", 1.25);
@@ -280,31 +290,57 @@ public class EarthBlast extends EarthAbility {
 		return true;
 	}
 
+	private void extractSource() {
+		if (sourceBlock.getWorld() != player.getWorld() || !loadedHoverCell(sourceBlock.getLocation())
+				|| !sourceBlock.getBlockData().equals(appearance) || !isEarthbendable(sourceBlock)
+				|| castSlot != bPlayer.getCurrentSlot() + 1 || !bPlayer.canBend(this)
+				|| GeneralMethods.isRegionProtectedFromBuild(this, location)
+				|| TempBlock.get(sourceBlock) != selectedLayer || isRemoved()) { remove(); return; }
+		if (DensityShift.isPassiveSand(sourceBlock)) {
+			var underSand = selectedLayer.getState().getBlockData();
+			DensityShift.revertSand(sourceBlock);
+			selectedLayer = null;
+			if (isRemoved() || !loadedHoverCell(sourceBlock.getLocation()) || !isEarthbendable(sourceBlock)
+					|| !sourceBlock.getBlockData().equals(underSand) || sourceBlock.isLiquid()
+					|| sourceBlock.getState() instanceof org.bukkit.block.TileState) { remove(); return; }
+			sourceType = sourceBlock.getType();
+			appearance = sourceBlock.getBlockData();
+			if (isMetalbendable(sourceType)) damage *= getConfig().getDouble("Abilities.Earth.EarthBlast.MetalDamageMultiplier", 1.25);
+		}
+		if (TempBlock.get(sourceBlock) != selectedLayer || selectedLayer != null && !isBendableEarthTempBlock(selectedLayer)
+				|| !appearance.equals(sourceBlock.getBlockData()) || isRemoved() || !Stamina.spend(this, false)) { remove(); return; }
+		selectedLayer = null;
+		borrowed = new TempBlock(sourceBlock, Material.AIR.createBlockData(), this);
+		if (isRemoved() || !borrowed.isExposed()) {
+			EarthLayers.retire(borrowed);
+			if (!isRemoved()) remove();
+			return;
+		}
+		if (getConfig().getBoolean("Abilities.Earth.EarthBlast.BlockDisplays", true)) {
+			display = location.getWorld().spawn(location.clone().subtract(.275,.275,.275), org.bukkit.entity.BlockDisplay.class);
+			if (isRemoved() || !display.isValid()) { display.remove(); remove(); return; }
+			display.setPersistent(false);
+			display.setBillboard(org.bukkit.entity.Display.Billboard.FIXED);
+			display.setBlock(sourceType == Material.LAVA ? Material.MAGMA_BLOCK.createBlockData() : appearance);
+			var transform = display.getTransformation();
+			transform.getScale().set(.55f,.55f,.55f);
+			display.setTransformation(transform);
+		}
+		com.projectsevenhavens.util.ChatUtil.castStarted(this);
+		bPlayer.addCooldown(this);
+	}
+
+	private void launchSound() {
+		var sound = isMetal(sourceType) ? org.bukkit.Sound.BLOCK_ANVIL_HIT
+				: isLava(sourceType) ? org.bukkit.Sound.ITEM_BUCKET_EMPTY_LAVA : org.bukkit.Sound.BLOCK_STONE_BREAK;
+		location.getWorld().playSound(location, sound, .55F, 1F);
+	}
+
 	private void hoverProgress() {
 		if (location == null || !player.getWorld().equals(location.getWorld())
 				|| !loadedHoverCell(location) || !bPlayer.canBendIgnoreBindsCooldowns(this)
 				|| !isProgressing && (castSlot != bPlayer.getCurrentSlot() + 1
 				|| !getName().equalsIgnoreCase(bPlayer.getBoundAbilityName()))) { remove(); return; }
-		if (borrowed == null && !isProgressing) {
-			if (!loadedHoverCell(sourceBlock.getLocation()) || !sourceBlock.getBlockData().equals(appearance)
-					|| GeneralMethods.isRegionProtectedFromBuild(this, location)) { remove(); return; }
-			if (TempBlock.isTempBlock(sourceBlock) && !isBendableEarthTempBlock(sourceBlock)) { remove(); return; }
-			borrowed = new TempBlock(sourceBlock, Material.AIR.createBlockData(), this);
-			if (isRemoved() || !borrowed.isExposed()) {
-				EarthLayers.retire(borrowed);
-				if (!isRemoved()) remove();
-				return;
-			}
-			if (org.bukkit.entity.EntityType.fromName("block_display") != null && getConfig().getBoolean("Abilities.Earth.EarthBlast.BlockDisplays", true)) {
-				display = location.getWorld().spawn(location.clone().subtract(.275,.275,.275), org.bukkit.entity.BlockDisplay.class);
-				if (isRemoved() || !display.isValid()) { display.remove(); remove(); return; }
-				display.setPersistent(false);
-				display.setBlock(appearance);
-				var transform = display.getTransformation();
-				transform.getScale().set(.55f,.55f,.55f);
-				display.setTransformation(transform);
-			}
-		}
 		Location hand = player.getEyeLocation().add(player.getEyeLocation().getDirection());
 		Vector delta = (isProgressing ? destination : hand).toVector().subtract(location.toVector());
 		if (!isProgressing && (borrowed == null || !borrowed.isExposed() || !loadedHoverCell(sourceBlock.getLocation())
@@ -314,6 +350,8 @@ public class EarthBlast extends EarthAbility {
 		}
 		if (!isProgressing && delta.length() <= .3) {
 			ready = true;
+			if (display == null && getRunningTicks() % 4 == 0)
+				location.getWorld().spawnParticle(org.bukkit.Particle.BLOCK, location, 5,.15,.15,.15,0,appearance);
 			if (queued) throwEarth();
 			return;
 		}
@@ -373,7 +411,7 @@ public class EarthBlast extends EarthAbility {
 
 	private boolean permitsHitImpulse(final Player attacker, final LivingEntity victim, final Location struckAt, final Vector velocity) {
 		final var world = struckAt.getWorld();
-		if (isRemoved() || location == null || attacker != player || !attacker.isOnline() || attacker.isDead()
+		if (isRemoved() || location == null || attacker != player || !attacker.isOnline() || attacker.isDead() || !mayHit(victim)
 				|| attacker.getWorld() != world || location.getWorld() != world || !victim.isValid()
 				|| victim.isDead() || victim.getWorld() != world || victim.getLocation().distanceSquared(struckAt) > .000001
 				|| !Double.isFinite(velocity.lengthSquared())) return false;
@@ -596,15 +634,14 @@ public class EarthBlast extends EarthAbility {
 	public void throwEarth() {
 		if (hovering) {
 			if (!ready) { queued = true; return; }
-			if (!bPlayer.canBend(this) || isRemoved() || isProgressing || borrowed == null || !borrowed.isExposed()
+			if (!bPlayer.canBendIgnoreCooldowns(this) || castSlot != bPlayer.getCurrentSlot() + 1
+					|| isRemoved() || isProgressing || borrowed == null || !borrowed.isExposed()
 					|| !loadedHoverCell(location) || GeneralMethods.isRegionProtectedFromBuild(this, location)
-					|| GeneralMethods.isRegionProtectedFromBuild(this, sourceBlock.getLocation()) || isRemoved()
-					|| !Stamina.spend(this, false)) { remove(); return; }
+					|| GeneralMethods.isRegionProtectedFromBuild(this, sourceBlock.getLocation()) || isRemoved()) { remove(); return; }
 			destination = getTargetLocation();
 			isProgressing = true;
 			isSettingUp = false;
-			com.projectsevenhavens.util.ChatUtil.castStarted(this);
-			bPlayer.addCooldown(this);
+			launchSound();
 			return;
 		}
 		if (!ownsLegacyCell() || !sourceBlock.getWorld().equals(player.getWorld())
@@ -700,9 +737,15 @@ public class EarthBlast extends EarthAbility {
 		return list;
 	}
 
+	/** Deflection keeps the material but leaves the original terrain with the sender. */
+	private boolean ownsSource(Block block) {
+		return !isRemoved() && block != null && block.equals(sourceBlock)
+				&& (hovering ? borrowed != null && borrowed.isExposed() : ownsLegacyCell());
+	}
+
 	public static EarthBlast getBlastFromSource(final Block block) {
 		for (final EarthBlast blast : getAbilities(EarthBlast.class)) {
-			if (block != null && block.equals(blast.sourceBlock)) {
+			if (blast.ownsSource(block)) {
 				return blast;
 			}
 		}
@@ -739,7 +782,7 @@ public class EarthBlast extends EarthAbility {
 		}
 
 		for (final EarthBlast blast : getAbilities(player, EarthBlast.class)) {
-			if (!blast.isProgressing && bPlayer.canBend(blast)) {
+			if (!blast.isProgressing && (blast.hovering ? bPlayer.canBendIgnoreCooldowns(blast) : bPlayer.canBend(blast))) {
 				blast.throwEarth();
 				ignore.add(blast);
 				earthBlast = blast;

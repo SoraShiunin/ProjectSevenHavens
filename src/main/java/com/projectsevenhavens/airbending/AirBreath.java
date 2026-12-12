@@ -79,6 +79,8 @@ public class AirBreath extends AirAbility {
     private static final Particle.DustOptions WHITE_DUST = new Particle.DustOptions(org.bukkit.Color.WHITE, .7f);
     private int breathTicks;
     private World channelWorld;
+    private int preparedSlots;
+    private final Set<Block> affectedTerrain = new HashSet<>();
     private boolean closing;
     private long tempBlockRevertTime;
     private double knockBackFallOffRangeFactor;
@@ -123,6 +125,7 @@ public class AirBreath extends AirAbility {
         this.knockBackVerticalLift = getConfig().getDouble(CONFIG_ROOT_PATH + "KnockBackVerticalLift");
         this.exitBurstFactor =  getConfig().getDouble(CONFIG_ROOT_PATH + "ExitBurstFactor");
         this.channelWorld = player.getWorld();
+        this.preparedSlots = AirInput.slots(this);
 
         start();
     }
@@ -146,10 +149,12 @@ public class AirBreath extends AirAbility {
         breathTicks++;
         BreathContext breathContext = createBreathContext();
         BreathTraceResult breathTraceResult = traceBreathPath(breathContext);
-
+        if (closing || player.getWorld() != channelWorld) return;
         playBreathAnimation(breathContext, breathTraceResult);
         applyBreathImpact(breathTraceResult);
+        if (closing || player.getWorld() != channelWorld) return;
         advanceLavaWave();
+        if (closing || player.getWorld() != channelWorld) return;
 
         handleKnockback(new BreathContext(breathContext.mouthLocation(), breathContext.lookDirection(), breathTraceResult.hitDistance()));
         if (closing) return;
@@ -186,6 +191,7 @@ public class AirBreath extends AirAbility {
     private boolean shouldRemoveWithCooldown() {
         return !this.channelWorld.equals(player.getWorld())
                 || !bPlayer.canBendIgnoreBinds(this)
+                || !AirInput.retains(this, preparedSlots)
                 || !player.isSneaking()
                 || hasExpired()
                 || isInvalidEffectLocation(getMouthLocation());
@@ -255,7 +261,7 @@ public class AirBreath extends AirAbility {
         int count = Math.clamp(getConfig().getInt(CONFIG_ROOT_PATH + "BeamParticles", 3), 0, 32);
         World world = player.getWorld();
         world.spawnParticle(Particle.DUST, player.getLocation(), count, .15, .15, .15, 0, WHITE_DUST);
-        if (breathTicks % 8 == 0) world.playSound(player.getLocation(), Sound.ENTITY_BREEZE_IDLE_AIR, .5f, 1f);
+        if (breathTicks % 8 == 0 && getConfig().getBoolean("Properties.Air.PlaySound")) world.playSound(player.getLocation(), Sound.ENTITY_BREEZE_IDLE_AIR, .5f, 1f);
         for (int step = 1; step <= breathTraceResult.hitDistance(); step++) {
             Location point = breathContext.mouthLocation().clone().add(breathContext.lookDirection().clone().multiply(step));
             if (isInvalidEffectLocation(point)) continue;
@@ -278,10 +284,9 @@ public class AirBreath extends AirAbility {
         for (int step = 1; step <= breathTraceResult.hitDistance(); step++) {
             Location point = mouth.clone().add(direction.clone().multiply(step));
             if (isInvalidEffectLocation(point)) break;
-            forEachBlockInRadius(point, 2, this::canAffectBeamBlock, block -> {
+            forEachBlockInRadius(point, 2, block -> isFireBlock(block) || block.getType() == Material.LAVA, block -> {
                 if (block.getType() == Material.LAVA) hardenLavaBlock(block);
-                else if (TempBlock.isTempBlock(block)) TempBlock.removeBlock(block);
-                else block.setType(Material.AIR);
+                else clearFlame(block);
             });
         }
         switch (breathTraceResult.hitType()) {
@@ -413,18 +418,24 @@ public class AirBreath extends AirAbility {
     }
 
     private boolean canAffectBeamBlock(Block block) {
-        if (block.getType() != Material.LAVA && !isFireBlock(block)) return false;
+        if (closing || block.getWorld() != channelWorld || affectedTerrain.size() >= 512
+                || affectedTerrain.contains(block) || block.getType() == Material.LAVA && TempBlock.isTempBlock(block)
+                || block.getType() != Material.LAVA && !isFireBlock(block)) return false;
         Location center = block.getLocation().add(.5, .5, .5);
         if (isInvalidEffectLocation(center)) return false;
         Location mouth = getMouthLocation();
         Vector offset = center.toVector().subtract(mouth.toVector());
-        double distance = offset.length();
-        return distance < .001 || mouth.getWorld().rayTraceBlocks(mouth, offset, Math.max(.001, distance - .88),
-                FluidCollisionMode.NEVER, true) == null;
+        return !AirShield.blocksAttack(this, mouth, center)
+                && AirMovementRoute.clear(this, mouth, offset, .01);
     }
 
-        private void hardenLavaBlock(Block block) {
-        if (block.getType() != Material.LAVA || TempBlock.isTempBlock(block) || !canAffectBeamBlock(block)) return;
+    private void clearFlame(Block block) {
+        if (canAffectBeamBlock(block) && affectedTerrain.add(block)) AirMechanisms.extinguish(this, block);
+    }
+
+    private void hardenLavaBlock(Block block) {
+        if (block.getType() != Material.LAVA || !canAffectBeamBlock(block)
+                || !affectedTerrain.add(block) || !AirMechanisms.mayBreak(this, block)) return;
 
         if (block.getBlockData() instanceof Levelled levelled && levelled.getLevel() == 0) {
             new TempBlock(block, Material.OBSIDIAN.createBlockData(), tempBlockRevertTime, this);
@@ -439,11 +450,7 @@ public class AirBreath extends AirAbility {
     private void extinguishFireInCone(Location center, double distance) {
         if (isInvalidEffectLocation(center)) return;
 
-        forEachBlockInRadius(center, getConeRadius(distance), block -> {
-            if (isFireBlock(block)) {
-                new TempBlock(block, Material.AIR.createBlockData(), tempBlockRevertTime, this);
-            }
-        });
+        forEachBlockInRadius(center, getConeRadius(distance), this::isFireBlock, this::clearFlame);
 
         World world = center.getWorld();
         if (world == null) return;
@@ -492,8 +499,7 @@ public class AirBreath extends AirAbility {
         if (isInvalidEffectLocation(center)) return;
 
         forEachBlockInRadius(center, getConeRadius(distance), block -> {
-            if (!isSuspiciousBlock(block)) return;
-            if (RegionProtection.isRegionProtected(this, block.getLocation())) return;
+            if (!isSuspiciousBlock(block) || !AirMechanisms.mayBreak(this, block)) return;
 
             Location dropLocation = block.getLocation().add(0.5, 0.7, 0.5);
 
@@ -557,19 +563,27 @@ public class AirBreath extends AirAbility {
             Location mouth = breathContext.mouthLocation();
             Vector sight = center.subtract(mouth.toVector());
             if (sight.lengthSquared() > .000001 && !AirMovementRoute.clear(this, mouth, sight, .03)) continue;
+            if (AirShield.blocksAttack(this, mouth, entity.getBoundingBox().getCenter().toLocation(channelWorld))) continue;
             if (entity instanceof org.bukkit.entity.LivingEntity living) {
-                if (!AirWallImpact.allowed(this, living)) continue;
+                if (living instanceof Player other && (!player.canSee(other)
+                        || other.getGameMode() == org.bukkit.GameMode.SPECTATOR)) continue;
+                // Aid can reach a teammate even when hostile control and damage are disabled.
                 if (living.getFireTicks() > 0) living.setFireTicks(0);
-                if (living.isSwimming() && !living.hasPotionEffect(org.bukkit.potion.PotionEffectType.WATER_BREATHING)) {
+                if (living.isSwimming() && living.isInWater()
+                        && !living.hasPotionEffect(org.bukkit.potion.PotionEffectType.WATER_BREATHING)) {
                     living.addPotionEffect(new org.bukkit.potion.PotionEffect(org.bukkit.potion.PotionEffectType.WATER_BREATHING, 100, 2));
+                    if (closing || player.getWorld() != channelWorld) return;
                 }
+                if (!AirWallImpact.allowed(this, living)) continue;
                 double damage = getConfig().getDouble(CONFIG_ROOT_PATH + (living instanceof Player ? "PlayerDamage" : "MobDamage"));
                 if (damage > 0) {
                     double before = living.getHealth() + living.getAbsorptionAmount();
                     com.projectsevenhavens.util.DamageHandler.damageEntity(living, damage, this);
                     if (closing) return;
-                    if (living.isDead() || living.getHealth() + living.getAbsorptionAmount() >= before) continue;
+                    if (!AirWallImpact.allowed(this, living) || living.getHealth() + living.getAbsorptionAmount() >= before) continue;
                 }
+            } else if (!(entity instanceof org.bukkit.entity.Item || entity instanceof org.bukkit.entity.FallingBlock)) {
+                continue;
             }
             entitiesInCone.add(entity);
 
@@ -583,16 +597,19 @@ public class AirBreath extends AirAbility {
              }
 
              push(entity, newVelocity);
+            if (closing || player.getWorld() != channelWorld) return;
         }
 
         // Entities that just left the cone get a final burst so they fly past the range boundary (makes it seem more like a wind burst)
         for (Entity entity : Set.copyOf(previouslyInCone)) {
             if (entitiesInCone.contains(entity) || entity.isDead() || entity.getWorld() != player.getWorld()
                     || RegionProtection.isRegionProtected(this, entity.getLocation()) || !player.hasLineOfSight(entity)
+                    || AirShield.blocksAttack(this, breathContext.mouthLocation(), entity.getLocation())
                     || entity instanceof org.bukkit.entity.LivingEntity living && !AirWallImpact.allowed(this, living)) continue;
 
             Vector burst = breathContext.lookDirection().clone().multiply(knockback * exitBurstFactor);
             push(entity, entity.getVelocity().add(burst));
+            if (closing || player.getWorld() != channelWorld) return;
         }
 
         previouslyInCone.clear();
@@ -638,8 +655,10 @@ public class AirBreath extends AirAbility {
                 affected == body && !closing && player.isOnline() && player.getWorld() == channelWorld
                         && body.isValid() && !body.isDead() && body.getWorld() == channelWorld
                         && (body == player || !body.hasMetadata("BendingImmunity"))
+                        && (!(body instanceof Projectile projectile) || AirWallImpact.opposingProjectile(this, projectile))
+                        && (body instanceof org.bukkit.entity.LivingEntity || body instanceof Projectile || AirMovementRoute.loose(this, body, actual))
                         && (!(body instanceof org.bukkit.entity.LivingEntity living) || AirWallImpact.allowed(this, living))
-                        && AirMovementRoute.permitted(this, body.getLocation(), actual)
+                        && AirMovementRoute.permitsImpulse(this, body, actual)
                         && (body != player || AirMovementRoute.clear(this, player.getEyeLocation(), actual, .25)));
     }
 
@@ -703,8 +722,7 @@ public class AirBreath extends AirAbility {
     private void handleProjectileRedirect(BreathContext breathContext) {
         for (Entity entity : GeneralMethods.getEntitiesAroundPoint(breathContext.mouthLocation(), breathContext.reach() + 2)) {
             if (!(entity instanceof Projectile projectile)) continue;
-            if (player.equals(projectile.getShooter())
-                    || projectile.getShooter() instanceof Player shooter && !AirWallImpact.allowed(this, shooter)) continue;
+            if (!AirWallImpact.opposingProjectile(this, projectile)) continue;
             if (RegionProtection.isRegionProtected(this, entity.getLocation())) continue;
             Vector center = entity.getBoundingBox().getCenter();
             Vector offset = center.clone().subtract(breathContext.mouthLocation().toVector());
@@ -718,7 +736,8 @@ public class AirBreath extends AirAbility {
             if (strength <= 0 && !(entity instanceof org.bukkit.entity.LivingEntity)) continue;
 
             Vector newVelocity = entity.getVelocity().add(breathContext.lookDirection().clone().multiply(strength));
-            if (!AirMovementRoute.clear(this, breathContext.mouthLocation(), center.subtract(breathContext.mouthLocation().toVector()), .03)
+            if (AirShield.blocksAttack(this, breathContext.mouthLocation(), entity.getLocation())
+                    || !AirMovementRoute.clear(this, breathContext.mouthLocation(), center.subtract(breathContext.mouthLocation().toVector()), .03)
                     || !push(entity, newVelocity)) continue;
             newVelocity = entity.getVelocity();
             if (newVelocity.lengthSquared() < 1e-10) continue;
@@ -816,6 +835,7 @@ public class AirBreath extends AirAbility {
             for (int dy = -r; dy <= r; dy++) {
                 for (int dz = -r; dz <= r; dz++) {
                     Location at = center.clone().add(dx, dy, dz);
+                    if (closing || player.getWorld() != channelWorld) return;
                     if (!AirMovementRoute.loaded(at)) continue;
                     Block block = at.getBlock();
 

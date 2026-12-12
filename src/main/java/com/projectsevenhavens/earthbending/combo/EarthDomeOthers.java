@@ -78,8 +78,7 @@ public class EarthDomeOthers extends EarthAbility implements ComboAbility {
 		final BlockData data = block.getBlockData();
 		if (block.isLiquid() || data instanceof Waterlogged wet && wet.isWaterlogged()
 				|| block.getState() instanceof TileState || !isEarthbendable(block)) return null;
-		final TempBlock layer = TempBlock.get(block);
-		return layer == null || layer.isExposed() ? data : null;
+		return TempBlock.isTempBlock(block) ? null : data;
 	}
 
 	@Override
@@ -111,10 +110,13 @@ public class EarthDomeOthers extends EarthAbility implements ComboAbility {
 		this.loc.getWorld().spawnParticle(Particle.CRIT, this.loc, 9, 0.4, 0, 0.4, 0.001, null, true);
 		this.loc.getWorld().spawnParticle(Particle.BLOCK, this.loc, 7, 0.2, 0.1, 0.2, 0.001, top.getBlockData(), true);
 
-		for (final Entity entity : GeneralMethods.getEntitiesAroundPoint(this.loc, 2)) {
+		int examined = 0;
+		for (final Entity entity : loc.getWorld().getNearbyEntities(loc, 2, 2, 2)) {
+			if (++examined > 128) break;
 			if (!(entity instanceof LivingEntity living) || !living.isValid() || living.isDead() || living.isInvulnerable()
-					|| entity.equals(this.player) || GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation())) continue;
-			if (entity instanceof Player target && (!player.getWorld().getPVP() || target.getGameMode() == GameMode.CREATIVE
+					|| entity.hasMetadata("BendingImmunity") || entity.equals(this.player)
+					|| GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation())) continue;
+			if (entity instanceof Player target && (!player.getWorld().getPVP() || !player.canSee(target) || target.getGameMode() == GameMode.CREATIVE
 					|| target.getGameMode() == GameMode.SPECTATOR || com.projectsevenhavens.command.Commands.invincible.contains(target.getName()))) continue;
 			if (BendingBoardManager.isTeammate(player, entity)) continue;
 			new EarthDome(this.player, entity.getLocation().clone().subtract(0, 1, 0), true);

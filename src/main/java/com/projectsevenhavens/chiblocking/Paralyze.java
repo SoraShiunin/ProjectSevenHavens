@@ -34,7 +34,7 @@ public class Paralyze extends ChiAbility {
 		}
 		this.target = targetentity;
 		if (!canAffectTarget(targetentity) || !ChiContact.reachable(player, targetentity,
-				Math.clamp(getConfig().getDouble("Abilities.Chi.Paralyze.Range", 3), 0, 8), false)
+				meleeRange(getConfig().getDouble("Abilities.Chi.Paralyze.Range", 3)), false)
 				|| !canRestrain()) {
 			return;
 		}
@@ -62,7 +62,7 @@ public class Paralyze extends ChiAbility {
 				this.remove();
 				return;
 			}
-			final FootRestraint acquired = FootRestraint.apply(victim, releaseChi);
+			final FootRestraint acquired = FootRestraint.apply(victim, this, releaseChi);
 			if (acquired == null) {
 				releaseChi.run();
 				this.remove();

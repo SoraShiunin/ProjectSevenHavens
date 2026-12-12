@@ -5,3 +5,22 @@ Abilities:
   Air:
     AirBlast:
       Range: 17.75
+    Twister:
+      Combination: ['AirShield:SNEAK_DOWN', 'AirShield:SNEAK_UP', 'Tornado:SNEAK_DOWN', 'Tornado:LEFT_CLICK']
+      AlternateCombination: ['AirShield:SNEAK_DOWN', 'AirShield:SNEAK_UP', 'Tornado:SNEAK_DOWN', 'Tornado:LEFT_CLICK']
+Stamina:
+  Abilities:
+    LightForm:
+      Activation: 8.0
+      PerSecond: 7.5
+    MetalClips:
+      ControlTick: 0.32
+    SelfScale:
+      Break: 0
+    EarthSmash:
+      Throw: 80
+    DarkTether:
+      Activation: 0.0
+      PerSecond: 1.25
+    CustomAction:
+      Activation: 44

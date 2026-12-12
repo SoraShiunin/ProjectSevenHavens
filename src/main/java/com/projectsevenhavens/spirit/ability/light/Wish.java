@@ -51,21 +51,28 @@ public class Wish extends LightAbility {
     private boolean closing;
 
     public static void bindingChanged(Player player, int slotOneBased, String replacement) {
-        Wish cast = getAbility(player, Wish.class);
-        if (cast != null && !cast.isRemoved() && cast.releaseTick < 0 && cast.castSlot == slotOneBased
+        Wish cast = preparing(player);
+        if (cast != null && cast.castSlot == slotOneBased
                 && !cast.getName().equalsIgnoreCase(replacement)) cast.remove();
     }
 
     public static void release(Player player) {
-        Wish cast = getAbility(player, Wish.class);
-        if (cast != null && !cast.isRemoved() && cast.releaseTick < 0) cast.advance(true);
+        Wish cast = preparing(player);
+        if (cast != null) cast.advance(true);
     }
 
     // Cover both variants during cancellable start callbacks, before CoreAbility registers the instance.
     private static final java.util.Set<java.util.UUID> opening = new java.util.HashSet<>();
 
     static boolean reserve(Player player) {
-        return hasRoom(false) && hasRoom(true) && opening.add(player.getUniqueId());
+        return hasRoom(false) && canRelease(player) && opening.add(player.getUniqueId());
+    }
+
+    static boolean canRelease(Player player) {
+        int delayed = 0;
+        for (var wish : getAbilities(player, Wish.class)) if (wish.releaseTick >= 0) delayed++;
+        for (var wish : getAbilities(player, Wish2.class)) if (wish.pending()) delayed++;
+        return delayed < 32 && hasRoom(true);
     }
 
     static void unreserve(Player player) { opening.remove(player.getUniqueId()); }
@@ -82,7 +89,7 @@ public class Wish extends LightAbility {
         castSlot = bPlayer == null ? 0 : bPlayer.getCurrentSlot() + 1;
         castWorld = player == null ? null : player.getWorld();
 
-		if (bPlayer == null || hasAbility(player, Wish.class) || Wish2.isPreparing(player) || !Wish.hasRoom(false)
+		if (bPlayer == null || Wish.isPreparing(player) || Wish2.isPreparing(player) || !Wish.hasRoom(false)
                 || !Wish.hasRoom(true) || !bPlayer.canBend(this)) {
 			return;
 		}
@@ -128,8 +135,13 @@ public class Wish extends LightAbility {
 	}
 
     public static boolean isPreparing(Player player) {
-        final Wish wish = getAbility(player, Wish.class);
-        return wish != null && wish.isStarted() && !wish.isRemoved() && wish.releaseTick < 0;
+        return preparing(player) != null;
+    }
+
+    private static Wish preparing(Player player) {
+        for (var wish : getAbilities(player, Wish.class))
+            if (!wish.closing && !wish.isRemoved() && wish.releaseTick < 0) return wish;
+        return null;
     }
 
     private boolean ownsPreparation() {
@@ -164,12 +176,14 @@ public class Wish extends LightAbility {
                 remove();
                 return;
             }
-            if (!Wish.hasRoom(true) || !com.projectsevenhavens.ability.util.Stamina.spend(this, false)) {
+            if (!Wish.canRelease(player) || !com.projectsevenhavens.ability.util.Stamina.spend(this, false)) {
                 remove();
                 return;
             }
             releaseTick = age;
             releaseOrigin = player.getLocation().add(0, .7, 0);
+            bPlayer.addCooldown(this);
+            if (closing || player.getWorld() != castWorld) return;
             drawFragments(releaseOrigin, 1, age, true);
             if (closing) return;
             player.getWorld().playSound(releaseOrigin, Sound.BLOCK_PORTAL_TRAVEL, .3F, 1F);
@@ -184,7 +198,8 @@ public class Wish extends LightAbility {
             }
         }
         if ((age - releaseTick) * 50 >= Math.min(60000, Math.max(0, waitDuration))) {
-            if (canReward() && com.projectsevenhavens.ability.util.Stamina.spend(this, true)) {
+            // Release already paid the activation. The delayed grant is not a channel.
+            if (canReward()) {
                 grantWish();
             }
             remove();
@@ -225,8 +240,10 @@ public class Wish extends LightAbility {
             if (!fragment.teleport(point) || closing) { clearFragments(); return; }
             float width = released ? .065F : .12F;
             float height = released ? 6 : .12F;
-            fragment.setTransformation(new Transformation(new Vector3f(-width / 2, -height / 2, -width / 2),
-                    new Quaternionf().rotateY((float) angle), new Vector3f(width, height, width), new Quaternionf()));
+            Quaternionf rotation = released ? new Quaternionf()
+                    : new Quaternionf().rotationYXZ((float) angle, (float) -Math.atan(.4), (float) angle);
+            Vector3f offset = rotation.transform(new Vector3f(-width / 2, -height / 2, -width / 2));
+            fragment.setTransformation(new Transformation(offset, rotation, new Vector3f(width, height, width), new Quaternionf()));
         }
     }
 
@@ -248,8 +265,9 @@ public class Wish extends LightAbility {
     }
 
     private void clearFragments() {
-        fragments.forEach(BlockDisplay::remove);
+        var owned = List.copyOf(fragments);
         fragments.clear();
+        owned.forEach(BlockDisplay::remove);
     }
 
     @Override
@@ -258,7 +276,6 @@ public class Wish extends LightAbility {
         closing = true;
         try {
             clearFragments();
-            if (releaseTick >= 0) bPlayer.addCooldown(this);
         } finally {
             super.remove();
         }

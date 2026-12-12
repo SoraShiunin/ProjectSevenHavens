@@ -13,7 +13,8 @@ public class AirSaturation extends AirAbility implements PassiveAbility {
 	}
 
 	public static double getExhaustionFactor() {
-		return ConfigManager.getConfig().getDouble("Abilities.Air.Passive.Factor");
+		double value = ConfigManager.getConfig().getDouble("Abilities.Air.Passive.Factor");
+		return Double.isFinite(value) ? Math.clamp(value, 0, 1) : 1;
 	}
 
 	@Override

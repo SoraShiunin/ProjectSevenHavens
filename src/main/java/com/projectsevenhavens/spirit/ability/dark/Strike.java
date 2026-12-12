@@ -26,6 +26,8 @@ public class Strike extends DarkAbility {
     private boolean committed, closing;
     @Attribute(Attribute.DAMAGE)
     private double damage;
+    @Attribute(Attribute.SPEED)
+    private double speed;
     @Attribute(Attribute.RADIUS)
     private double radius;
     @Attribute(Attribute.RANGE)
@@ -36,18 +38,20 @@ public class Strike extends DarkAbility {
     public Strike(Player player) {
         super(player);
 
-        if (bPlayer == null || !bPlayer.canBend(this) || hasAbility(player, Strike.class) || getAbilities(Strike.class).size() >= 256) {
+        if (bPlayer == null || !bPlayer.canBend(this)) {
             return;
         }
 
         setFields();
-        if (!Double.isFinite(radius) || !Double.isFinite(range) || radius <= 0 || range <= 0) return;
-        start(false);
+        if (!Double.isFinite(radius) || !Double.isFinite(range) || !Double.isFinite(speed)
+                || radius <= 0 || range <= 0 || speed <= 0) return;
+        beginSelection();
     }
 
     private void setFields() {
         this.cooldown = SpiritModule.getConfig().getLong("Abilities.Spirits.DarkSpirit.Strike.Cooldown");
         this.damage = SpiritModule.getConfig().getDouble("Abilities.Spirits.DarkSpirit.Strike.Damage");
+        this.speed = SpiritModule.getConfig().getDouble("Abilities.Spirits.DarkSpirit.Strike.Speed", .9);
         this.range = SpiritModule.getConfig().getDouble("Abilities.Spirits.DarkSpirit.Strike.Range");
         this.radius = SpiritModule.getConfig().getDouble("Abilities.Spirits.DarkSpirit.Strike.Radius");
         this.location = player.getEyeLocation();
@@ -64,7 +68,8 @@ public class Strike extends DarkAbility {
         if (!world.isChunkLoaded(location.getBlockX() >> 4, location.getBlockZ() >> 4)
                 || GeneralMethods.isRegionProtectedFromBuild(this, location)
                 || com.projectsevenhavens.airbending.AirShield.blocksAttack(this, eye, location)
-                || world.rayTraceBlocks(eye, direction, distance, org.bukkit.FluidCollisionMode.NEVER, true) != null)
+                || !com.projectsevenhavens.airbending.AirMovementRoute.clear(this, eye, direction.clone().multiply(distance), .15)
+                || isRemoved())
             return false;
         drawTendril(location);
         if (isRemoved()) return false;
@@ -106,21 +111,30 @@ public class Strike extends DarkAbility {
         if (delta.length() <= Math.max(1.1, target.getWidth() / 2 + .6)) {
             if (DamageHandler.damageEntityConfirmed(target, damage, this) && !isRemoved() && binding.valid(this)) {
                 player.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION, 40, 1));
+                if (closing || !binding.valid(this)) { remove(); return; }
                 player.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 60, 7));
+                if (closing || !binding.valid(this)) { remove(); return; }
                 player.getWorld().playSound(location, Sound.ENTITY_PLAYER_BURP, .2F, .5F);
                 location.getWorld().spawnParticle(Particle.REVERSE_PORTAL, location, 16, .3, .3, .3, 0);
             }
             remove();
             return;
         }
-        Vector motion = delta.normalize().multiply(.9);
+        if (!Double.isFinite(speed) || speed <= 0) { remove(); return; }
+        Vector motion = delta.normalize().multiply(Math.min(1.5, speed));
         motion.setY(Math.clamp(motion.getY(), -.5, .5));
         if (!com.projectsevenhavens.spirit.ability.spirit.Dash.clearRoute(this, player, motion)
                 || com.projectsevenhavens.airbending.AirShield.blocksAttack(this, center, center.clone().add(motion))) {
             remove();
             return;
         }
-        GeneralMethods.setVelocity(this, player, motion);
+        if (!GeneralMethods.trySetVelocity(this, player, motion, (affected, actual) -> {
+            if (affected != player || closing || !binding.valid(this) || !player.isOnline() || player.isDead()
+                    || bPlayer.getCurrentSlot() + 1 != binding.slot() || !DarkInputs.opponent(this, target)) return false;
+            Location from = player.getLocation().add(0, .9, 0);
+            return com.projectsevenhavens.spirit.ability.spirit.Dash.clearRoute(this, player, actual)
+                    && !com.projectsevenhavens.airbending.AirShield.blocksAttack(this, from, from.clone().add(actual)) && !closing;
+        })) { remove(); return; }
         if (!isRemoved()) drawTendril(location);
     }
 
@@ -172,8 +186,14 @@ public class Strike extends DarkAbility {
     }
 
     @Override
+    public boolean isCollidable() {
+        return committed && !closing && isStarted() && !isRemoved() && binding.valid(this);
+    }
+
+    @Override
     public Location getLocation() {
-        return location;
+        // The acquisition zone never launches. Only the rushing caster can collide.
+        return isCollidable() ? player.getLocation().add(0, .9, 0) : null;
     }
 
     @Override

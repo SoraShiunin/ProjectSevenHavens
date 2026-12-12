@@ -5,6 +5,7 @@ import java.util.List;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 
+import com.projectsevenhavens.ability.util.Stamina;
 import com.projectsevenhavens.board.BendingBoardManager;
 import com.projectsevenhavens.configuration.ConfigManager;
 
@@ -24,8 +25,10 @@ public class BoardCommand extends BendingCommand {
 		}
 		if (!args.isEmpty()) {
 			if (!args.get(0).equalsIgnoreCase("stamina")) { sender.sendMessage("/b board [stamina]"); return; }
-			boolean enabled = com.projectsevenhavens.ability.util.Stamina.toggleBar((Player) sender);
-			sender.sendMessage(enabled ? "Stamina bar preference enabled." : "Stamina bar hidden.");
+			boolean enabled = Stamina.toggleBar((Player) sender);
+			var language = ConfigManager.languageConfig.get();
+			sender.sendMessage(enabled ? language.getString("Commands.Board.StaminaOn", "Stamina bar preference enabled.")
+					: language.getString("Commands.Board.StaminaOff", "Stamina bar hidden."));
 			return;
 		}
 		BendingBoardManager.toggleBoard((Player) sender, false);
@@ -33,6 +36,7 @@ public class BoardCommand extends BendingCommand {
 
 	@Override
 	protected List<String> getTabCompletion(CommandSender sender, List<String> args) {
-		return args.isEmpty() && hasPermission(sender) ? List.of("stamina") : List.of();
+		return args.isEmpty() && sender instanceof Player && sender.hasPermission("bending.command.board")
+				? List.of("stamina") : List.of();
 	}
 }

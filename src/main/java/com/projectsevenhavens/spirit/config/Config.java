@@ -57,7 +57,7 @@ public class Config {
         refreshStockHelp(config, "Language.Abilities.Spirit.Paint.Instructions", "Paint: Left Click", "Hold sneak to draw where you aim, or left-click to place one mark. Sneak and left-click to clear your marks and pause drawing until you release sneak.");
         
         refreshStockHelp(config, "Language.Abilities.Primal.CallingRift.Description", "Unleash Terror by using your massive energy to open a rift that immediatly sucks in something into your world from another plane. You need High Health to use Dark Terror. Terrors will attack ANYTHING.", "Open a small or large rift at a health cost to summon temporary attackers. Summons seek eligible nearby targets; they do not attack indiscriminately.");
-        config.addDefault("Language.Abilities.Primal.CallingRift.Instructions", "Left-click to summon a Terror. Tap sneak or left-click while sneaking to open the dark rift.");
+        refreshStockHelp(config, "Language.Abilities.Primal.CallingRift.Instructions", "Left-click to summon a Terror. Tap sneak or left-click while sneaking to open the dark rift.", "Punch to summon a Terror. For a dark rift, tap sneak or punch while sneaking. The dark rift requires near-full health and leaves you with one health point.");
         
         refreshStockHelp(config, "Language.Abilities.Spirit.Exchange.Description", "Change different materials in your hand", "Turn plain iron ore into the same amount of gold ore, or trade 64 diamond ore for one nether star.");
         refreshStockHelp(config, "Language.Abilities.Spirit.Exchange.Instructions", "Exchange: Left Click", "Hold the ore in your main hand and punch in Survival or Adventure mode.");
@@ -82,7 +82,7 @@ public class Config {
         refreshStockHelp(config, "Language.Abilities.DarkSpirit.Berserker.Instructions", "Left-Click to Activate", "Left-click while bound to activate.");
         
         refreshStockHelp(config, "Language.Abilities.Spirit.Passive.SpiritualBody.Description", "Spirits do not have a physical form. As such, they are immune to all forms of kinetic damage like fall damage", "Reduces fall damage for spirits. It does not grant immunity to unrelated kinetic attacks.");
-        config.addDefault("Language.Abilities.Spirit.Passive.SpiritualBody.Instructions", "Spirits are passively immune to fall damage");
+        refreshStockHelp(config, "Language.Abilities.Spirit.Passive.SpiritualBody.Instructions", "Spirits are passively immune to fall damage", "Passively reduces fall damage. The default setting prevents it entirely.");
         //Abilities.SpiritModule.LightSpirit.Passive.EphemerealBody.FallDamageModifier
         config.addDefault("Language.Abilities.DarkSpirit.Passive.EtherealBody.Description", "DarkSpirits are natural fighters and their bodies have adapted to take strong hits");
         refreshStockHelp(config, "Language.Abilities.DarkSpirit.Passive.EtherealBody.Instructions", "DarkSpirits are take reduced fall and attack damage", "Dark spirits take reduced fall and eligible melee damage.");
@@ -176,16 +176,18 @@ public class Config {
         config.addDefault("Abilities.Spirits.Neutral.SpiritStruck.Cooldown", 3900);
         config.addDefault("Abilities.Spirits.Neutral.SpiritStruck.Duration", 1200);
         config.addDefault("Abilities.Spirits.Neutral.SpiritStruck.MobDamage", 12);
+        config.addDefault("Abilities.Spirits.Neutral.SpiritStruck.Range", 3.0);
+        config.addDefault("Abilities.Spirits.Neutral.SpiritStruck.EffectDurationTicks", 100);
         
         config.addDefault("Abilities.Spirits.Neutral.Calling.Enabled", true);
         config.addDefault("Abilities.Spirits.Neutral.Calling.Cooldown", 100);
-        config.addDefault("Abilities.Spirits.Neutral.Calling.Duration", 8000);
+        referenceDefault(config, "Abilities.Spirits.Neutral.Calling.Duration", 8000, 16000, 2);
         config.addDefault("Abilities.Spirits.Neutral.Calling.PortalChargeTicks", 15);
         config.addDefault("Abilities.Spirits.Neutral.Calling.Amount", 3);
         config.addDefault("Abilities.Spirits.Neutral.Calling.SelfDamage", 4);
         config.addDefault("Abilities.Spirits.Neutral.Calling.SpiritDamage", 0);
         config.addDefault("Abilities.Spirits.Neutral.Calling.AttackRadius", 22);
-        config.addDefault("Abilities.Spirits.Neutral.Calling.AttackYRadius", 9);
+        referenceDefault(config, "Abilities.Spirits.Neutral.Calling.AttackYRadius", 9, 22, 2);
         
         config.addDefault("Language.Abilities.Primal.CallingRift2.Description", "Spend health to open a short-lived primal rift. Its terror attacks eligible targets through your bending. A large rift requires at least three quarters of your maximum health.");
         config.addDefault("Language.Abilities.Primal.CallingRift2.Instructions", "Punch for a small rift. Start sneaking for the large rift. Either cast must leave at least two health.");
@@ -242,6 +244,15 @@ public class Config {
         config.addDefault("Abilities.Spirits.LightSpirit.LightBarrier.DurationTicks", 280);
         config.addDefault("Abilities.Spirits.LightSpirit.LightBarrier.Cooldown", 21000);
         config.addDefault("Abilities.Spirits.LightSpirit.LightBarrier.DarkField", true);
+        config.addDefault("Abilities.Spirits.LightSpirit.LightBarrier.EffectLevel", 3);
+        config.addDefault("Abilities.Spirits.LightSpirit.LightBarrier.ResistanceLevel", 2);
+        config.addDefault("Abilities.Spirits.LightSpirit.LightBarrier.CompanionLevelCap", 3);
+        config.addDefault("Abilities.Spirits.LightSpirit.LightBarrier.DamageMultiplier", 1.25);
+        config.addDefault("Abilities.Spirits.LightSpirit.LightBarrier.CompanionDamageStep", 0.15);
+        config.addDefault("Abilities.Spirits.LightSpirit.LightBarrier.CompanionDamageCap", 0.75);
+        config.addDefault("Abilities.Spirits.LightSpirit.LightBarrier.FieldRadius", 4.0);
+        config.addDefault("Abilities.Spirits.LightSpirit.LightBarrier.Repel", 0.3);
+        config.addDefault("Abilities.Spirits.LightSpirit.LightBarrier.Damage", 3.0);
         config.addDefault("Abilities.Spirits.DarkSpirit.Combo.Overtake.Enabled", true);
         config.addDefault("Abilities.Spirits.DarkSpirit.Combo.Overtake.Range", 16.0);
         config.addDefault("Abilities.Spirits.DarkSpirit.Combo.Overtake.SelectionRange", 12.0);
@@ -625,6 +636,7 @@ public class Config {
         config.addDefault("Abilities.Spirits.DarkSpirit.Strike.Range", 12);
         config.addDefault("Abilities.Spirits.DarkSpirit.Strike.Damage", 4);
         config.addDefault("Abilities.Spirits.DarkSpirit.Strike.Radius", 1);
+        config.addDefault("Abilities.Spirits.DarkSpirit.Strike.Speed", 0.9);
 
         //COMBOS
 
@@ -882,7 +894,7 @@ public class Config {
 
         //Combos
         //Awakening
-        config.addDefault("Abilities.Spirits.LightSpirit.Combo.Awakening.AttackInterval", 5);
+        referenceDefault(config, "Abilities.Spirits.LightSpirit.Combo.Awakening.AttackInterval", 5, 20, 2);
         config.addDefault("Abilities.Spirits.LightSpirit.Combo.Awakening.SpawnChance", 0.15);
         config.addDefault("Abilities.Spirits.LightSpirit.Combo.Awakening.Enabled", true);
         config.addDefault("Abilities.Spirits.LightSpirit.Combo.Awakening.Cooldown", 21000);
@@ -949,14 +961,18 @@ public class Config {
         refreshStockHelp(config, "Language.Abilities.Spirit.Combo.Skyrocket.Instructions", "Agility (Tap sneak) > Agility (Tap sneak) > Agility (Left click)", "");
 
         ConfigManager.languageConfig.save();
-        if (config.getInt(DEFAULTS_VERSION, 0) < 1) config.set(DEFAULTS_VERSION, 1);
+        if (config.getInt(DEFAULTS_VERSION, 0) < 2) config.set(DEFAULTS_VERSION, 2);
         config.options().copyDefaults(true);
         if (save) SpiritModule.saveConfig();
     }
 
     private static void referenceDefault(FileConfiguration config, String path, Number oldStock, Number current) {
+        referenceDefault(config, path, oldStock, current, 1);
+    }
+
+    private static void referenceDefault(FileConfiguration config, String path, Number oldStock, Number current, int version) {
         config.addDefault(path, current);
-        if (config.getInt(DEFAULTS_VERSION, 0) < 1 && config.contains(path, true)
+        if (config.getInt(DEFAULTS_VERSION, 0) < version && config.contains(path, true)
                 && config.get(path) instanceof Number saved
                 && Double.compare(saved.doubleValue(), oldStock.doubleValue()) == 0) {
             config.set(path, current);

@@ -20,8 +20,36 @@ import com.projectsevenhavens.util.TempBlock;
 final class AirMechanisms {
     private AirMechanisms() {}
 
+    /** Give protection plugins a veto, then recheck the original cell and live cast after callbacks. */
+    static boolean mayBreak(CoreAbility ability, Block block) {
+        if (!canEdit(ability, block)) return false;
+        var before = block.getBlockData();
+        var caster = ability.getPlayer().getLocation();
+        var event = new org.bukkit.event.block.BlockBreakEvent(block, ability.getPlayer());
+        event.setDropItems(false);
+        event.setExpToDrop(0);
+        Bukkit.getPluginManager().callEvent(event);
+        return !event.isCancelled() && canEdit(ability, block)
+                && caster.getWorld() == ability.getPlayer().getWorld()
+                && caster.distanceSquared(ability.getPlayer().getLocation()) < .000001
+                && before.equals(block.getBlockData());
+    }
+
+    static boolean extinguish(CoreAbility ability, Block block) {
+        if (block.getType() != Material.FIRE && block.getType() != Material.SOUL_FIRE) return false;
+        if (TempBlock.isTempBlock(block)) {
+            return !ability.isRemoved() && ability.getPlayer().getWorld() == block.getWorld()
+                    && AirMovementRoute.loaded(block.getLocation())
+                    && !GeneralMethods.isRegionProtectedFromBuild(ability, block.getLocation())
+                    && TempBlock.extinguishFire(block);
+        }
+        if (!mayBreak(ability, block)) return false;
+        block.setType(Material.AIR);
+        return true;
+    }
+
     static void activate(CoreAbility ability, Block block, Collection<Block> touched, boolean doors, boolean levers, boolean buttons) {
-        if (touched.contains(block) || !canEdit(ability, block)) return;
+        if (touched.size() >= 192 || touched.contains(block) || !canEdit(ability, block)) return;
         var data = block.getBlockData();
         if (doors && data instanceof Door door && Tag.WOODEN_DOORS.isTagged(block.getType())) {
             int offset = door.getHalf() == Bisected.Half.TOP ? -1 : 1;
@@ -75,6 +103,8 @@ final class AirMechanisms {
     }
 
     private static boolean canEdit(CoreAbility ability, Block block) {
-        return !TempBlock.isTempBlock(block) && !GeneralMethods.isRegionProtectedFromBuild(ability, block.getLocation());
+        return !ability.isRemoved() && ability.getPlayer().isOnline() && ability.getPlayer().getWorld() == block.getWorld()
+                && AirMovementRoute.loaded(block.getLocation()) && !TempBlock.isTempBlock(block)
+                && !GeneralMethods.isRegionProtectedFromBuild(ability, block.getLocation());
     }
 }

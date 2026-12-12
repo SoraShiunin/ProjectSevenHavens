@@ -1,26 +1,57 @@
 package com.projectsevenhavens.ability.util;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 import com.projectsevenhavens.board.BendingBoardManager;
 import net.md_5.bungee.api.ChatColor;
 import org.bukkit.Bukkit;
+import org.bukkit.GameMode;
+import org.bukkit.World;
 import org.bukkit.entity.Player;
 
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.Element;
 import com.projectsevenhavens.event.PlayerBindChangeEvent;
+import com.projectsevenhavens.spirit.ability.light.LightForm;
+import com.projectsevenhavens.spirit.ability.spirit.SelfScale;
 
 public class MultiAbilityManager {
 
-	public static Map<Player, HashMap<Integer, String>> playerAbilities = new ConcurrentHashMap<>();
-	public static Map<Player, Integer> playerSlot = new ConcurrentHashMap<>();
-	public static Map<Player, String> playerBoundAbility = new ConcurrentHashMap<>();
+	// Bukkit players from successive logins may compare equal. A late quit must
+	// never read, remove or replace the new connection's permanent bindings.
+	public static Map<Player, HashMap<Integer, String>> playerAbilities = Collections.synchronizedMap(new IdentityHashMap<>());
+	public static Map<Player, Integer> playerSlot = Collections.synchronizedMap(new IdentityHashMap<>());
+	public static Map<Player, String> playerBoundAbility = Collections.synchronizedMap(new IdentityHashMap<>());
 	public static ArrayList<MultiAbilityInfo> multiAbilityList = new ArrayList<MultiAbilityInfo>();
+
+	private record Session(BendingPlayer profile, World world, String name, int slot, List<String> modes) {
+		boolean owns(Player player) {
+			return profile.getPlayer() == player && BendingPlayer.getBendingPlayer(player) == profile;
+		}
+
+		boolean usable(Player player) {
+			return owns(player) && player.isOnline() && Bukkit.getPlayer(player.getUniqueId()) == player
+					&& !player.isDead() && player.getGameMode() != GameMode.SPECTATOR && player.getWorld() == world
+					&& profile.canBendInWorld() && !profile.isPermaRemoved()
+					&& !SelfScale.ownsModeInput(player) && !LightForm.ownsModeInput(player);
+		}
+
+		boolean permitted(Player player, int index) {
+			return player.hasPermission("bending.ability." + name + "." + modes.get(index));
+		}
+	}
+
+	private static final Map<UUID, Session> sessions = new ConcurrentHashMap<>();
+	// A null entry keeps an interrupted bind blocked until its callback unwinds.
+	private static final Map<UUID, Player> opening = new HashMap<>();
+	private static boolean closingAll;
 
 	public MultiAbilityManager() {
 		multiAbilityList.clear();
@@ -43,57 +74,82 @@ public class MultiAbilityManager {
 	 * @param multiAbility MultiAbility being bound
 	 */
 	public static void bindMultiAbility(final Player player, final String multiAbility) {
-		if (closingAll || !opening.add(player.getUniqueId())) return;
+		UUID id = player.getUniqueId();
+		if (closingAll || opening.containsKey(id)) return;
+		opening.put(id, player);
 		try {
 			bind(player, multiAbility);
 		} finally {
-			opening.remove(player.getUniqueId());
+			opening.remove(id);
 		}
 	}
 
-	private static boolean closingAll;
-	private static final java.util.Set<java.util.UUID> opening = new java.util.HashSet<>();
+	private static List<String> modeNames(MultiAbilityInfo registered) {
+		var modes = registered.getAbilities();
+		if (modes == null || modes.isEmpty() || modes.size() > 9) return List.of();
+		List<String> names = new ArrayList<>(modes.size());
+		for (var mode : modes) {
+			if (mode == null || mode.getName() == null || mode.getName().isBlank()) return List.of();
+			names.add(mode.getName());
+		}
+		return List.copyOf(names);
+	}
 
 	private static void bind(Player player, String multiAbility) {
 		var registered = getMultiAbility(multiAbility);
-		var previous = playerAbilities.get(player);
-		var origin = player.getWorld();
-		int slot = player.getInventory().getHeldItemSlot();
 		var profile = BendingPlayer.getBendingPlayer(player);
-		if (!player.isOnline() || profile == null || profile.getPlayer() != player || registered == null || registered.getAbilities().isEmpty()
-				|| registered.getAbilities().size() > 9) return;
-		
-		final PlayerBindChangeEvent event = new PlayerBindChangeEvent(player, multiAbility, 0, true, true);
-		Bukkit.getServer().getPluginManager().callEvent(event);
-		if (event.isCancelled() || !player.isOnline() || profile != BendingPlayer.getBendingPlayer(player)
-				|| player.isDead() || origin != player.getWorld() || playerAbilities.get(player) != previous
-				|| player.getInventory().getHeldItemSlot() != slot || getMultiAbility(multiAbility) != registered) return;
-
-		if (playerAbilities.containsKey(player)) {
-			unbindMultiAbility(player);
+		UUID id = player.getUniqueId();
+		if (profile == null || profile.getPlayer() != player || registered == null || Bukkit.getPlayer(id) != player) return;
+		int held = player.getInventory().getHeldItemSlot();
+		var names = modeNames(registered);
+		if (held < 0 || held >= 9 || names.isEmpty()) return;
+		Session previous = sessions.get(id);
+		if (previous != null && !previous.owns(player)) {
+			close(previous);
+			previous = null;
 		}
-		
-		final BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(player);
-		
-		if (bPlayer != profile || !player.isOnline() || player.isDead() || origin != player.getWorld()
-				|| playerAbilities.containsKey(player) || getMultiAbility(multiAbility) != registered) return;
-		playerSlot.put(player, player.getInventory().getHeldItemSlot());
-		playerBoundAbility.put(player, multiAbility);
-		playerAbilities.put(player, new HashMap<Integer, String>(bPlayer.getAbilities()));
+		var next = new Session(profile, player.getWorld(), registered.getName(),
+				previous == null ? held : previous.slot(), names);
+		if (!next.usable(player)) return;
+		var underlying = playerAbilities.get(player);
+		var saved = profile.savedBinds();
+		var event = new PlayerBindChangeEvent(player, next.name(), 0, true, true);
+		Bukkit.getPluginManager().callEvent(event);
+		if (event.isCancelled() || sessions.get(id) != previous || !ready(player, next, registered, saved, held)) return;
 
-		final List<MultiAbilityInfoSub> modes = registered.getAbilities();
-
-		bPlayer.getAbilities().clear();
-		for (int i = 0; i < modes.size(); i++) {
-			if (!player.hasPermission("bending.ability." + multiAbility + "." + modes.get(i).getName())) {
-				bPlayer.getAbilities().put(i + 1, new StringBuilder().append(modes.get(i).getAbilityColor()).append(ChatColor.STRIKETHROUGH).append(modes.get(i).getName()).toString());
-			} else {
-				bPlayer.getAbilities().put(i + 1, modes.get(i).getAbilityColor() + modes.get(i).getName());
-			}
+		// Prepare every label before publishing any part of the overlay. Permission
+		// hooks and bind listeners can change the player's profile, selection or binds.
+		var labels = new HashMap<Integer, String>();
+		var modes = List.copyOf(registered.getAbilities());
+		for (int index = 0; index < modes.size(); index++) {
+			var color = modes.get(index).getAbilityColor();
+			labels.put(index + 1, (color == null ? ChatColor.RESET : color).toString()
+					+ (next.permitted(player, index) ? "" : ChatColor.STRIKETHROUGH.toString()) + names.get(index));
 		}
-		BendingBoardManager.updateAllSlots(player);
-		
+		if (!ready(player, next, registered, saved, held) || sessions.get(id) != previous
+				|| playerAbilities.get(player) != underlying) return;
+		if (previous != null) {
+			// A repeated request for the active bar must not reset its selected mode.
+			if (previous.equals(next)) return;
+			close(previous);
+			if (!ready(player, next, registered, saved, next.slot()) || sessions.containsKey(id)) return;
+		}
+
+		playerSlot.put(player, next.slot());
+		playerBoundAbility.put(player, next.name());
+		playerAbilities.put(player, saved);
+		profile.getAbilities().clear();
+		profile.getAbilities().putAll(labels);
+		sessions.put(id, next);
 		player.getInventory().setHeldItemSlot(0);
+		BendingBoardManager.updateModeSlots(player);
+	}
+
+	private static boolean ready(Player player, Session next, MultiAbilityInfo registered,
+			Map<Integer, String> saved, int held) {
+		return opening.get(player.getUniqueId()) == player && next.usable(player)
+				&& player.getInventory().getHeldItemSlot() == held && saved.equals(next.profile().savedBinds())
+				&& getMultiAbility(next.name()) == registered && next.modes().equals(modeNames(registered));
 	}
 
 	/**
@@ -104,10 +160,8 @@ public class MultiAbilityManager {
 	 * @return name of multi ability bounded
 	 */
 	public static String getBoundMultiAbility(final Player player) {
-		if (playerBoundAbility.containsKey(player)) {
-			return playerBoundAbility.get(player);
-		}
-		return null;
+		Session session = sessions.get(player.getUniqueId());
+		return session != null && session.owns(player) ? session.name() : null;
 	}
 
 	/**
@@ -132,7 +186,7 @@ public class MultiAbilityManager {
 	 * @return true If player has a multiability active
 	 */
 	public static boolean hasMultiAbilityBound(final Player player) {
-		return playerAbilities.containsKey(player);
+		return getBoundMultiAbility(player) != null;
 	}
 
 	/**
@@ -145,12 +199,7 @@ public class MultiAbilityManager {
 	 * @return true If player has the specified multiability active
 	 */
 	public static boolean hasMultiAbilityBound(final Player player, final String multiAbility) {
-		final BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(player);
-		if (bPlayer == null) {
-			return false;
-		}
-
-		return playerAbilities.containsKey(player) && multiAbility.equals(playerBoundAbility.get(player));
+		return multiAbility != null && multiAbility.equalsIgnoreCase(getBoundMultiAbility(player));
 	}
 
 	/**
@@ -159,11 +208,13 @@ public class MultiAbilityManager {
 	 * @param player
 	 */
 	public static void remove(final Player player) {
-		boolean guard = opening.add(player.getUniqueId());
+		UUID id = player.getUniqueId();
+		boolean guard = !opening.containsKey(id);
+		if (guard || opening.get(id) == player) opening.put(id, null);
 		try {
 			unbindMultiAbility(player);
 		} finally {
-			if (guard) opening.remove(player.getUniqueId());
+			if (guard) opening.remove(id);
 		}
 	}
 
@@ -172,9 +223,8 @@ public class MultiAbilityManager {
 		if (closingAll) return;
 		closingAll = true;
 		try {
-			for (Player player : List.copyOf(playerAbilities.keySet())) unbindMultiAbility(player);
-			playerSlot.clear();
-			playerBoundAbility.clear();
+			opening.replaceAll((id, player) -> null);
+			for (Session session : List.copyOf(sessions.values())) close(session);
 		} finally {
 			closingAll = false;
 		}
@@ -184,16 +234,11 @@ public class MultiAbilityManager {
 	 * Keeps track of the player's selected slot while a MultiAbility is active.
 	 */
 	public static boolean canChangeSlot(final Player player, int slot) {
-		if (playerAbilities.isEmpty()) {
-			return true;
-		}
-		final BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(player);
-		if (bPlayer != null) {
-			if (bPlayer.getBoundAbility() == null && multiAbilityList.contains(getMultiAbility(playerBoundAbility.getOrDefault(player, "")))) {
-				return slot < getMultiAbility(playerBoundAbility.get(player)).getAbilities().size();
-			}
-		}
-		return true;
+		if (slot < 0 || slot >= 9) return false;
+		Session session = sessions.get(player.getUniqueId());
+		if (session == null || !session.owns(player)) return true;
+		return slot < session.modes().size() && session.permitted(player, slot)
+				&& session.usable(player) && sessions.get(player.getUniqueId()) == session;
 	}
 
 	/**
@@ -203,18 +248,30 @@ public class MultiAbilityManager {
 	 * @param player
 	 */
 	public static void unbindMultiAbility(final Player player) {
-		// Restore before dispatching callbacks. A listener may change a bind, quit or open another mode.
+		UUID id = player.getUniqueId();
+		if (opening.get(id) == player) opening.put(id, null);
+		Session session = sessions.get(id);
+		if (session != null && session.profile().getPlayer() == player) close(session);
+	}
+
+	private static void close(Session session) {
+		var profile = session.profile();
+		Player player = profile.getPlayer();
+		UUID id = player.getUniqueId();
+		if (sessions.get(id) != session || !sessions.remove(id, session)) return;
+		// An offhand exchange may have replaced the permanent bar while controls
+		// were displayed. Restore the latest saved binds to their original owner.
 		HashMap<Integer, String> saved = playerAbilities.remove(player);
-		String name = playerBoundAbility.remove(player);
-		Integer slot = playerSlot.remove(player);
+		playerBoundAbility.remove(player);
+		playerSlot.remove(player);
 		if (saved == null) return;
-		var profile = BendingPlayer.getBendingPlayer(player);
-		if (profile == null || profile.getPlayer() != player) return;
 		profile.getAbilities().clear();
 		profile.getAbilities().putAll(saved);
-		if (slot != null && slot >= 0 && slot < 9 && player.isOnline()) player.getInventory().setHeldItemSlot(slot);
-		if (name != null) Bukkit.getPluginManager().callEvent(new PlayerBindChangeEvent(player, name, false, true));
-		if (player.isOnline() && profile == BendingPlayer.getBendingPlayer(player)) BendingBoardManager.updateAllSlots(player);
+		if (!session.owns(player) || !player.isOnline() || Bukkit.getPlayer(id) != player) return;
+		player.getInventory().setHeldItemSlot(session.slot());
+		// A normal unbind listener may edit the restored binds or immediately reopen.
+		Bukkit.getPluginManager().callEvent(new PlayerBindChangeEvent(player, session.name(), session.slot(), false, true));
+		if (!closingAll && session.owns(player) && !sessions.containsKey(id)) BendingBoardManager.updateModeSlots(player);
 	}
 
 	/**

@@ -56,18 +56,25 @@ public class Vortex extends SpiritAbility {
         pulseSlowTicks = Math.clamp(cfg.getInt(CONFIG + "PulseSlowTicks", stockOrCustomTicks), 1, 12000);
         if (!Double.isFinite(radius) || !Double.isFinite(pull) || radius <= 0) return;
         origin = center;
-        start();
-        if (!isStarted() || isRemoved()) return;
+        if (!beginSelection()) return;
+        if (!selectedAtOrigin(center.getWorld()) || !player.isSneaking() || !bPlayer.canBend(this)
+                || !permits(center) || isRemoved() || !com.projectsevenhavens.ability.util.Stamina.spend(this, false)) {
+            remove();
+            return;
+        }
+        committed = true;
         origin.getWorld().playSound(origin, Sound.BLOCK_BELL_RESONATE, .6f, 2f);
     }
+
+    private boolean committed;
 
     @Override public void remove() {
         if (isRemoved()) return;
         super.remove();
-        if (isStarted()) bPlayer.addCooldown(this);
+        if (committed) bPlayer.addCooldown(this);
     }
 
-    @Override public boolean consumesSustainedStamina() { return isStarted() && !isRemoved(); }
+    @Override public boolean consumesSustainedStamina() { return committed && !isRemoved(); }
 
     @Override public void progress() {
         long age = getRunningTicks();
@@ -86,7 +93,7 @@ public class Vortex extends SpiritAbility {
         if (!permits(origin)) return;
         var from = origin.clone().add(0, 1, 0);
         var nearby = world.getNearbyEntities(origin, radius, radius, radius).stream()
-                .filter(this::eligible).sorted(Comparator.comparingDouble(e -> e.getLocation().distanceSquared(origin)))
+                .filter(this::eligible).sorted(Comparator.comparingDouble(e -> e.getBoundingBox().getCenter().distanceSquared(origin.toVector())))
                 .limit(128).toList();
         for (var entity : nearby) {
             if (isRemoved() || player.getWorld() != world) return;
@@ -143,7 +150,7 @@ public class Vortex extends SpiritAbility {
     private boolean eligible(Entity entity) {
         if (entity.equals(player) || !entity.isValid() || entity.isDead()
                 || entity instanceof Display || entity instanceof ArmorStand || entity.hasMetadata("BendingImmunity")
-                || entity instanceof LivingEntity && entity.isInvulnerable()
+                || entity.hasMetadata("BendingMovementImmunity") || entity instanceof LivingEntity && entity.isInvulnerable()
                 || GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation())) return false;
         if (entity instanceof Player other
                 && (other.getGameMode() == GameMode.CREATIVE || other.getGameMode() == GameMode.SPECTATOR)) return false;
@@ -151,7 +158,7 @@ public class Vortex extends SpiritAbility {
                 && tame.getOwner().getUniqueId().equals(player.getUniqueId())) return false;
         if (entity instanceof Projectile projectile && projectile.getShooter() instanceof LivingEntity shooter
                 && !Methods.canTargetOpponent(player, shooter, this)) return false;
-        return !(entity instanceof LivingEntity living) || Methods.canTargetOpponent(player, living, this);
+        return !(entity instanceof LivingEntity living) || Methods.canHarm(this, living);
     }
 
     private void draw(long age) {

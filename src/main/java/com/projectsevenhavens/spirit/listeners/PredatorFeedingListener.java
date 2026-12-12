@@ -16,7 +16,9 @@ import com.projectsevenhavens.util.DamageHandler;
 public final class PredatorFeedingListener implements Listener {
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void feed(EntityDamageByEntityEvent event) {
-        if (event.getFinalDamage() <= 0 || event.getCause() != EntityDamageEvent.DamageCause.ENTITY_ATTACK
+        if (!(event.getFinalDamage() > 0) || !Double.isFinite(event.getFinalDamage())
+                || event.getCause() != EntityDamageEvent.DamageCause.ENTITY_ATTACK
+                || com.projectsevenhavens.GeneralMethods.isFakeEvent(event)
                 || !(event.getDamager() instanceof Player attacker)
                 || !(event.getEntity() instanceof LivingEntity victim)
                 || DamageHandler.isReceivingDamage(victim)) return;

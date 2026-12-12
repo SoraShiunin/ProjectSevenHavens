@@ -43,8 +43,8 @@ public final class EnergyScreech extends SpiritAbility {
         experience = Math.clamp(cfg.getInt(CONFIG + "Experience", 1), 0, 20);
         castWorld = player.getWorld();
         castSlot = bPlayer.getCurrentSlot() + 1;
-        committed = beginChannel();
-        if (committed && !ownsChannel()) remove();
+        committed = beginChannel(() -> true, () -> bPlayer.canBend(this)
+                && !GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation()) && ownsChannel());
     }
 
     private static double finite(double value, double fallback, double min, double max) {
@@ -89,17 +89,14 @@ public final class EnergyScreech extends SpiritAbility {
             var center = living.getBoundingBox().getCenter().toLocation(castWorld);
             var delta = center.toVector().subtract(eye.toVector());
             if (!Cone.includes(direction, delta, range, cosine) || !visible(eye, center) || damage <= 0) continue;
-            double health = living.getHealth() + living.getAbsorptionAmount();
-            DamageHandler.damageEntity(living, player, damage, this);
+            if (!DamageHandler.damageEntityConfirmed(living, damage, this)) continue;
             if (!canContinue()) {
                 remove();
                 return;
             }
-            // The PSH damage hook is void; compare receipt so blocked damage cannot also drain XP.
             if (experience > 0 && living instanceof Player target && !target.isDead()
                     && target.getWorld() == castWorld && target.isOnline()
                     && target.getGameMode() != GameMode.SPECTATOR
-                    && target.getHealth() + target.getAbsorptionAmount() < health
                     && !MultiAbilityManager.hasMultiAbilityBound(target) && Methods.canHarm(this, target)) {
                 int removable = Math.min(experience, spendableExperience(target));
                 if (removable > 0) {

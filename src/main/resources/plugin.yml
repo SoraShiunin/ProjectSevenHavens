@@ -8,6 +8,10 @@ commands:
   projectsevenhavens:
     aliases: [b,bending,mtla,tla,bend,psh]
     usage: /<command>
+  elements:
+    description: Review and confirm an element choice.
+    usage: /elements [element]
+    permission: bending.command.choose
   paintcolor:
     description: Choose the color for new Paint strokes.
     usage: /paintcolor <#RRGGBB>

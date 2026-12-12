@@ -59,6 +59,9 @@ public class Bloodbending extends BloodAbility {
 	private final java.util.Map<Entity, Vector> movement = new java.util.HashMap<>();
 	private final Map<Creature, PriorTarget> suppressedTargets = new IdentityHashMap<>();
 	private boolean closing;
+	private final int startingSlot;
+	private final org.bukkit.World castWorld;
+	private static final Set<java.util.UUID> STARTING = new HashSet<>();
 	private long lastPunch = Long.MIN_VALUE;
 	private String actionBarMessage;
 
@@ -66,6 +69,9 @@ public class Bloodbending extends BloodAbility {
 
 	public Bloodbending(final Player player) {
 		super(player);
+		startingSlot = player == null ? -1 : player.getInventory().getHeldItemSlot();
+		castWorld = player == null ? null : player.getWorld();
+		if (bPlayer == null) return;
 
 		final Bloodbending ability = getAbility(player, Bloodbending.class);
 		if (ability != null) {
@@ -94,27 +100,13 @@ public class Bloodbending extends BloodAbility {
 
 		this.recalculateAttributes(); //We call this so the range is updated based on the modifiers
 
-		if (this.bPlayer.isAvatarState()) {
-			for (final Entity entity : GeneralMethods.getEntitiesAroundPoint(player.getLocation(), this.range)) {
-				if (entity instanceof LivingEntity) {
-					if (entity == player || TARGETED_ENTITIES.containsKey(entity) || RegionProtection.isRegionProtected(this, entity.getLocation()) || BLOODLESS_ENTITIES.contains(entity.getType())) {
-						continue;
-					}
-					if (entity instanceof Player) {
-						final Player enemyPlayer = (Player) entity;
-						final BendingPlayer enemyBPlayer = BendingPlayer.getBendingPlayer(enemyPlayer);
-						if (enemyBPlayer == null || RegionProtection.isRegionProtected(this, entity.getLocation()) || enemyBPlayer.isAvatarState() || entity.getEntityId() == player.getEntityId() || enemyBPlayer.canBendIgnoreBindsCooldowns(this)) {
-							continue;
-						}
-					}
-					DamageHandler.damageEntity(entity, 0, this);
-					AirAbility.breakBreathbendingHold(entity);
-					TARGETED_ENTITIES.put(entity, player);
-					this.target = entity;
-				}
-			}
+		// No hold may escape a cancelled or reentrant start. Avatar capture begins on progress.
+		if (!STARTING.add(player.getUniqueId())) return;
+		try {
+			start();
+		} finally {
+			STARTING.remove(player.getUniqueId());
 		}
-		this.start();
 	}
 
 	@Override
@@ -129,29 +121,47 @@ public class Bloodbending extends BloodAbility {
 
 	public static void launch(final Player player) {
 		final Bloodbending bloodbending = getAbility(player, Bloodbending.class);
-		if (bloodbending != null && !bloodbending.closing && bloodbending.lastPunch != getCurrentTick()
-				&& player.isSneaking() && bloodbending.bPlayer.canBendIgnoreCooldowns(bloodbending)) {
-			bloodbending.lastPunch = getCurrentTick();
-			Location eye = player.getEyeLocation();
-            var hit = eye.getWorld().rayTraceEntities(eye, eye.getDirection(), Math.clamp(bloodbending.range, 0, 64),
-                    .45, entity -> bloodbending.eligible(entity) && !TARGETED_ENTITIES.containsKey(entity));
-            Entity aimed = hit == null ? null : hit.getHitEntity();
-			if (aimed instanceof LivingEntity && !TARGETED_ENTITIES.containsKey(aimed) && !bloodbending.bPlayer.isAvatarState()) {
-				bloodbending.addTarget(aimed);
-			} else {
-				bloodbending.launch();
-			}
-		}
+		if (bloodbending == null || bloodbending.closing || bloodbending.lastPunch == getCurrentTick()
+				|| !player.isSneaking() || !bloodbending.bPlayer.canBendIgnoreCooldowns(bloodbending)) return;
+		bloodbending.lastPunch = getCurrentTick();
+		// Prefer a new target even when the controlled group is between it and the caster.
+		Entity aimed = bloodbending.aimed(false);
+		if (aimed != null && !bloodbending.bPlayer.isAvatarState()) bloodbending.addTarget(aimed);
+		else if (getConfig().getBoolean("Abilities.Water.Bloodbending.LaunchHeldTargets", true)
+				&& bloodbending.aimed(true) != null) bloodbending.launch();
+	}
+
+	private Entity aimed(boolean held) {
+		Location eye = player.getEyeLocation();
+		double reach = Math.clamp(range, 0, 64);
+		if (!(reach > 0) || isRemoved() || closing || player.getWorld() != castWorld) return null;
+		var hit = castWorld.rayTraceEntities(eye, eye.getDirection(), reach, .45, entity ->
+				(held ? TARGETED_ENTITIES.get(entity) == player : !TARGETED_ENTITIES.containsKey(entity))
+						&& eligible(entity) && entity.getLocation().distanceSquared(player.getLocation()) <= reach * reach);
+		if (hit == null) return null;
+		double distance = hit.getHitPosition().distance(eye.toVector());
+		if (distance > .001 && castWorld.rayTraceBlocks(eye, eye.getDirection(), distance,
+				org.bukkit.FluidCollisionMode.NEVER, true) != null) return null;
+		return hit.getHitEntity();
+	}
+
+	public static void bindingChanged(Player player, int editedSlot) {
+		Bloodbending held = getAbility(player, Bloodbending.class);
+		if (held != null && editedSlot == held.startingSlot + 1) held.remove();
 	}
 
 	private boolean eligible(Entity entity) {
-		if (!(entity instanceof LivingEntity) || entity == player || entity instanceof ArmorStand || entity.hasMetadata("BendingImmunity")
-				|| BLOODLESS_ENTITIES.contains(entity.getType()) || entity.isDead() || !entity.isValid()
+		if (closing || isRemoved() || player.getWorld() != castWorld
+				|| !(entity instanceof LivingEntity) || entity == player || entity instanceof ArmorStand || entity.hasMetadata("BendingImmunity")
+				|| BLOODLESS_ENTITIES.contains(entity.getType()) || entity.isDead() || !entity.isValid() || entity.isInvulnerable()
+				|| BendingBoardManager.isTeammate(player, entity)
 				|| entity.getWorld() != player.getWorld() || RegionProtection.isRegionProtected(this, entity.getLocation())
+				|| RegionProtection.isRegionProtected(this, entity.getBoundingBox().getCenter().toLocation(castWorld))
 				|| (!canBeUsedOnUndeadMobs && GeneralMethods.isUndead(entity))) return false;
 		if (entity instanceof Player other) {
 			BendingPlayer bp = BendingPlayer.getBendingPlayer(other);
-            return player.getWorld().getPVP() && !BendingBoardManager.isTeammate(player, other)
+            return other.isOnline() && player.getWorld().getPVP() && player.canSee(other)
+					&& other.getGameMode() != org.bukkit.GameMode.CREATIVE && other.getGameMode() != org.bukkit.GameMode.SPECTATOR
                     && !com.projectsevenhavens.command.Commands.invincible.contains(other.getName())
                     && bp != null && bp.canBeBloodbent() && !bp.isAvatarState()
 					&& (canBloodbendOtherBloodbenders || !bp.canBloodbend() && !bp.canBloodbendAtAnytime());
@@ -160,13 +170,15 @@ public class Bloodbending extends BloodAbility {
 	}
 
 	private void addTarget(Entity entity) {
-		if (!player.isSneaking() || !bPlayer.canBendIgnoreCooldowns(this) || !eligible(entity) || !player.hasLineOfSight(entity)
+		if (!player.isSneaking() || !bPlayer.canBendIgnoreCooldowns(this) || !eligible(entity)
+				|| entity.getWorld() != castWorld || player.getWorld() != castWorld
 				|| player.getLocation().distanceSquared(entity.getLocation()) > range * range
                 || TARGETED_ENTITIES.containsKey(entity) || TARGETED_ENTITIES.values().stream().filter(player::equals).count()
 						>= Math.clamp(getConfig().getInt("Abilities.Water.Bloodbending.MaxTargets", 8), 1, 8)) return;
-		if (!com.projectsevenhavens.ability.util.Stamina.spendForAction(this, "AddTarget")) return;
+		if (closing || isRemoved() || TARGETED_ENTITIES.size() >= 1024
+				|| !com.projectsevenhavens.ability.util.Stamina.spendForAction(this, "AddTarget")
+				|| closing || isRemoved() || TARGETED_ENTITIES.putIfAbsent(entity, player) != null) return;
 		HorizontalVelocityTracker.remove(entity);
-		TARGETED_ENTITIES.put(entity, player);
 		this.target = entity;
 		AirAbility.breakBreathbendingHold(entity);
 	}
@@ -180,9 +192,12 @@ public class Bloodbending extends BloodAbility {
 			if (location.getWorld().equals(target.getWorld())) {
 				vector = GeneralMethods.getDirection(location, GeneralMethods.getTargetedLocation(this.player, location.distance(target)));
 			}
-			vector.normalize();
-			GeneralMethods.setVelocity(this, entity, vector.multiply(this.knockback));
-			new HorizontalVelocityTracker(entity, this.player, 200, this);
+			if (vector.lengthSquared() < .0001) continue;
+			if (GeneralMethods.trySetVelocity(this, entity, vector.normalize().multiply(this.knockback),
+					(affected, actual) -> affected == entity && TARGETED_ENTITIES.get(entity) == player
+							&& eligible(entity) && permittedMotion(entity, actual))) {
+				new HorizontalVelocityTracker(entity, this.player, 200, this);
+			}
 		}
 		this.remove();
 	}
@@ -191,7 +206,8 @@ public class Bloodbending extends BloodAbility {
 	public void progress() {
 		final PotionEffect effect = new PotionEffect(PotionEffectType.SLOWNESS, 60, 1);
 
-		if (!this.player.isSneaking()) {
+		if (!this.player.isSneaking() || player.getWorld() != castWorld
+				|| !getName().equalsIgnoreCase(bPlayer.getAbilities().get(startingSlot + 1))) {
 			this.remove();
 			return;
 		} else if (this.duration > 0 && getRunningTicks() > Math.round(this.duration / 50.0)) {
@@ -213,7 +229,7 @@ public class Bloodbending extends BloodAbility {
 		} else if (this.canOnlyBeUsedAtNight && !isNight(this.player.getWorld()) && !this.bPlayer.canBloodbendAtAnytime()) {
 			this.remove();
 			return;
-		} else if (!this.bPlayer.canBendIgnoreCooldowns(this)) {
+		} else if (!this.bPlayer.canBendIgnoreBindsCooldowns(this)) {
 			this.remove();
 			return;
 		}
@@ -222,31 +238,18 @@ public class Bloodbending extends BloodAbility {
 			final ArrayList<Entity> entities = new ArrayList<>();
 
 			for (final Entity entity : GeneralMethods.getEntitiesAroundPoint(this.player.getLocation(), this.range)) {
-				if (RegionProtection.isRegionProtected(this, entity.getLocation())) {
-					continue;
-				} else if (!(entity instanceof LivingEntity)) {
-					continue;
-				} else if (entity instanceof Player) {
-					final BendingPlayer targetBPlayer = BendingPlayer.getBendingPlayer((Player) entity);
-					if (targetBPlayer != null) {
-						if (!targetBPlayer.canBeBloodbent() || entity.getEntityId() == this.player.getEntityId() || targetBPlayer.isAvatarState()) {
-							continue;
-						}
-					}
-				}
-
-				if (BLOODLESS_ENTITIES.contains(entity.getType()) || TARGETED_ENTITIES.containsKey(entity) && TARGETED_ENTITIES.get(entity) != player) continue;
-				entities.add(entity);
-				if (!TARGETED_ENTITIES.containsKey(entity) && !BLOODLESS_ENTITIES.contains(entity.getType())) {
+				if (!eligible(entity)) continue;
+				if (!TARGETED_ENTITIES.containsKey(entity)) {
+					if (TARGETED_ENTITIES.size() >= 1024 || TARGETED_ENTITIES.putIfAbsent(entity, player) != null) continue;
+					target = entity;
 					DamageHandler.damageEntity(entity, 0, this);
-					TARGETED_ENTITIES.put(entity, this.player);
 				}
-
-				if (this.player.getWorld() != entity.getLocation().getWorld()) {
-					releaseTarget(entity);
-					continue;
-				}
-                GeneralMethods.setVelocity(this, entity, this.vector);
+				if (TARGETED_ENTITIES.get(entity) != player || !eligible(entity)) continue;
+				if (!GeneralMethods.trySetVelocity(this, entity, new Vector(), (affected, actual) ->
+						affected == entity && TARGETED_ENTITIES.get(entity) == player
+								&& eligible(entity) && permittedMotion(entity, actual))) continue;
+				entities.add(entity);
+				movement.put(entity, entity.getVelocity().clone());
                 new TempPotionEffect((LivingEntity) entity, effect);
                 entity.setFallDistance(0);
                 if (entity instanceof Creature creature) suppressCreatureTarget(creature);
@@ -281,13 +284,16 @@ public class Bloodbending extends BloodAbility {
             Location center = player.getEyeLocation();
             for (double step = .2; step <= distance; step += .2) {
                 Location next = player.getEyeLocation().add(aim.clone().multiply(step));
-                if (!next.getBlock().isPassable() || RegionProtection.isRegionProtected(this, next)) break;
+                if (next.getBlockY() < castWorld.getMinHeight() || next.getBlockY() >= castWorld.getMaxHeight()
+						|| !castWorld.isChunkLoaded(next.getBlockX() >> 4, next.getBlockZ() >> 4)
+						|| !next.getBlock().isPassable() || RegionProtection.isRegionProtected(this, next)) break;
                 center = next;
             }
             for (int i = 0; i < group.size(); i++) {
                 Entity entity = group.get(i);
                 Location desired = center.clone().add(offsets.get(i));
-                if (RegionProtection.isRegionProtected(this, desired)) {
+                if (!com.projectsevenhavens.util.BlockSource.loaded(desired)
+						|| RegionProtection.isRegionProtected(this, desired)) {
                     releaseTarget(entity);
                     continue;
                 }
@@ -421,7 +427,8 @@ public class Bloodbending extends BloodAbility {
 	}
 
 	public static Location getBloodbendingLocation(final Entity entity) {
-		return entity != null ? TARGETED_ENTITIES.get(entity).getLocation() : null;
+		Player owner = entity == null ? null : TARGETED_ENTITIES.get(entity);
+		return owner == null ? null : owner.getLocation();
 	}
 
 	public static Vector getBloodbendingVector(final Entity entity) {
@@ -439,7 +446,7 @@ public class Bloodbending extends BloodAbility {
 		}
 
 		final Bloodbending bb = getAbility(TARGETED_ENTITIES.get(entity), Bloodbending.class);
-		return bb.getBendingPlayer();
+		return bb == null ? null : bb.getBendingPlayer();
 	}
 	
 	public static Iterable<EntityType> getBloodlessEntities() {

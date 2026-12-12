@@ -38,8 +38,10 @@ public class Methods {
             com.projectsevenhavens.ability.CoreAbility ability) {
         if (target == caster || !target.isValid() || target.isDead() || target.getWorld() != caster.getWorld()
                 || com.projectsevenhavens.GeneralMethods.isRegionProtectedFromBuild(ability, target.getLocation())) return false;
+        if (BendingBoardManager.isTeammate(caster, target)) return false;
         if (!(target instanceof Player other)) return true;
-        return caster.getWorld().getPVP() && !BendingBoardManager.isTeammate(caster, other)
+        return other.isOnline() && caster.canSee(other) && other.getGameMode() != org.bukkit.GameMode.CREATIVE
+                && other.getGameMode() != org.bukkit.GameMode.SPECTATOR && caster.getWorld().getPVP()
                 && !com.projectsevenhavens.command.Commands.invincible.contains(other.getName());
     }
 

@@ -7,7 +7,6 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.entity.FoodLevelChangeEvent;
 
 import com.projectsevenhavens.ability.CoreAbility;
-import com.projectsevenhavens.ability.FireAbility;
 import com.projectsevenhavens.spirit.SpiritModule;
 
 /** Wilds SpiritHandover: real melee fills the player's food meter at a bounded interval. */
@@ -28,8 +27,7 @@ public final class PredatorStance extends WildsSpiritStance {
     public void feed(LivingEntity victim) {
         long now = CoreAbility.getCurrentTick();
         if (feeding || !stillActive() || !DarkInputs.opponent(this, victim) || hunger == 0 || player.getFoodLevel() >= 20
-                || lastFed != Long.MIN_VALUE && now - lastFed < interval
-                || !FireAbility.canAffectTarget(this, victim)) return;
+                || lastFed != Long.MIN_VALUE && now - lastFed < interval) return;
         var food = new FoodLevelChangeEvent(player, Math.min(20, player.getFoodLevel() + hunger));
         int before = player.getFoodLevel();
         feeding = true;

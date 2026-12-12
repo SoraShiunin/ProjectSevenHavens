@@ -4,7 +4,12 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import com.projectsevenhavens.spirit.ability.api.TetherAbility;
 import org.bukkit.World;
+import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.inventory.InventoryOpenEvent;
+import org.bukkit.event.player.PlayerDropItemEvent;
+import org.bukkit.event.player.PlayerSwapHandItemsEvent;
+import org.bukkit.event.world.WorldUnloadEvent;
 import org.bukkit.event.player.PlayerGameModeChangeEvent;
 import org.bukkit.event.player.PlayerItemConsumeEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
@@ -41,13 +46,16 @@ import org.bukkit.inventory.EquipmentSlot;
 public final class PrimalLink2 extends PrimalLink {
     private static final class Offer {
         final Player caster, recipient;
+        final PrimalLink2 pending;
         final World world;
         final long expiry;
         long acceptAt = Long.MAX_VALUE;
+        PlayerInteractEntityEvent acceptance;
 
         Offer(Player caster, Player recipient, int ticks) {
             this.caster = caster;
             this.recipient = recipient;
+            this.pending = new PrimalLink2(caster);
             this.world = caster.getWorld();
             this.expiry = getCurrentTick() + ticks;
         }
@@ -57,8 +65,10 @@ public final class PrimalLink2 extends PrimalLink {
                     || !PrimalConnectionLease.available(caster, recipient, true)) return false;
             var profile = BendingPlayer.getBendingPlayer(caster);
             var combo = getAbility(PrimalLink2.class);
-            return profile != null && combo != null && profile.canBendIgnoreBinds(combo)
-                    && TetherAbility.tripleTargets(caster).contains(recipient);
+            return profile != null && profile == pending.bPlayer && combo != null && PrimalConnectionLease.authorizedCaster(caster, combo)
+                    && profile.canBendIgnoreBinds(combo)
+                    && TetherAbility.tripleTargets(caster).contains(recipient)
+                    && PrimalConnectionLease.canOffer(caster, recipient, pending);
         }
 
         boolean close() {
@@ -90,8 +100,9 @@ public final class PrimalLink2 extends PrimalLink {
         for (var offer : new HashSet<>(OFFERS.values())) {
             if (!offer.ready()) { offer.close(); continue; }
             if (getCurrentTick() < offer.acceptAt || !offer.close()) continue;
-            if (!offer.caster.isSneaking() && !offer.recipient.isSneaking() && offer.recipient.hasLineOfSight(offer.caster))
-                new PrimalLink2(offer.caster).begin(offer.recipient, true);
+            if (offer.acceptance != null && offer.acceptance.isCancelled() && !offer.caster.isSneaking()
+                    && !offer.recipient.isSneaking() && offer.recipient.hasLineOfSight(offer.caster))
+                offer.pending.begin(offer.recipient, true);
         }
     }
 
@@ -157,8 +168,11 @@ public final class PrimalLink2 extends PrimalLink {
             Player caster = (Player) event.getRightClicked();
             Offer offer = OFFERS.get(caster.getUniqueId());
             event.setCancelled(true);
-            if (offer.acceptAt != Long.MAX_VALUE || !offer.ready() || !recipient.hasLineOfSight(caster)
+            if (offer.acceptAt != Long.MAX_VALUE || caster.isSneaking() || recipient.isSneaking()
+                    || !offer.ready() || !recipient.hasLineOfSight(caster)
                     || OFFERS.get(caster.getUniqueId()) != offer || OFFERS.get(recipient.getUniqueId()) != offer) return;
+            // PSH consumes this gesture. Never merge if another plugin reclaimed that same click.
+            offer.acceptance = event;
             offer.acceptAt = getCurrentTick() + 1;
         }
         @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -176,12 +190,34 @@ public final class PrimalLink2 extends PrimalLink {
         @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
         public void mode(PlayerGameModeChangeEvent event) { forget(event.getPlayer()); }
         @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+        public void unload(WorldUnloadEvent event) {
+            for (var offer : new HashSet<>(OFFERS.values())) if (offer.world == event.getWorld()) offer.close();
+            PrimalConnectionLease.unload(event.getWorld());
+        }
+        @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
         public void move(PlayerMoveEvent event) {
-            PrimalConnectionLease.checkHostMove(event.getPlayer(), event.getFrom(), event.getTo());
+            if (!PrimalConnectionLease.checkHostMove(event.getPlayer(), event.getFrom(), event.getTo()))
+                event.setCancelled(true);
         }
         @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
         public void inventory(InventoryOpenEvent event) {
             if (event.getPlayer() instanceof Player caster && PrimalConnectionLease.controlsCaster(caster)) event.setCancelled(true);
+        }
+        @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+        public void click(InventoryClickEvent event) {
+            if (event.getWhoClicked() instanceof Player caster && PrimalConnectionLease.controlsCaster(caster)) event.setCancelled(true);
+        }
+        @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+        public void drag(InventoryDragEvent event) {
+            if (event.getWhoClicked() instanceof Player caster && PrimalConnectionLease.controlsCaster(caster)) event.setCancelled(true);
+        }
+        @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+        public void drop(PlayerDropItemEvent event) {
+            if (PrimalConnectionLease.controlsCaster(event.getPlayer())) event.setCancelled(true);
+        }
+        @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+        public void swap(PlayerSwapHandItemsEvent event) {
+            if (PrimalConnectionLease.controlsCaster(event.getPlayer())) event.setCancelled(true);
         }
         @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
         public void consume(PlayerItemConsumeEvent event) {

@@ -43,6 +43,9 @@ public class Tornado extends AirAbility {
 	private Location origin;
 	private int age;
 	private final Map<Integer, Integer> angles;
+	private int preparedSlots;
+	private static final java.util.Set<String> WIND_TARGETS = java.util.Set.of("ARROW", "SPECTRAL_ARROW",
+			"SNOWBALL", "EGG", "FIREBALL", "SMALL_FIREBALL", "WIND_CHARGE", "BREEZE_WIND_CHARGE", "TRIDENT");
 
 	public Tornado(final Player player) {
 		super(player);
@@ -67,8 +70,9 @@ public class Tornado extends AirAbility {
 			return;
 		}
 
+		this.preparedSlots = AirInput.slots(this);
 		this.start();
-        if (!isStarted()) return;
+		if (!isStarted() || isRemoved()) return;
         this.flightHandler.createInstance(player, this.getName());
 		player.setAllowFlight(true);
 	}
@@ -82,7 +86,9 @@ public class Tornado extends AirAbility {
 
 	@Override
 	public void progress() {
-		if (!this.player.getWorld().equals(this.origin.getWorld()) || this.player.getEyeLocation().getBlock().isLiquid() || !this.player.isSneaking() || !this.bPlayer.canBendIgnoreBinds(this)) {
+		if (!this.player.getWorld().equals(this.origin.getWorld()) || !AirInput.retains(this, preparedSlots)
+				|| !canRead(player.getEyeLocation()) || this.player.getEyeLocation().getBlock().isLiquid()
+				|| !this.player.isSneaking() || !this.bPlayer.canBendIgnoreBinds(this)) {
 			this.bPlayer.addCooldown(this);
 			this.remove();
 			return;
@@ -101,9 +107,10 @@ public class Tornado extends AirAbility {
 
 	@Override
 	public void remove() {
-        if (!isStarted()) { super.remove(); return; }
-		super.remove();
+		if (isRemoved()) return;
+		if (!isStarted()) { super.remove(); return; }
 		this.flightHandler.removeInstance(this.player, this.getName());
+		super.remove();
 	}
 
 	private Location ground() {
@@ -114,7 +121,7 @@ public class Tornado extends AirAbility {
 		if (reached == 0) return null;
 
 		final var hit = eye.getWorld().rayTraceBlocks(eye, direction, reached,
-				org.bukkit.FluidCollisionMode.NEVER, true);
+				org.bukkit.FluidCollisionMode.ALWAYS, false);
 		final Block direct = hit == null ? null : hit.getHitBlock();
 		if (direct != null && isSupport(direct)
 				&& direct.getLocation().add(.5, .5, .5).distanceSquared(player.getLocation()) <= reach * reach) {
@@ -193,7 +200,7 @@ public class Tornado extends AirAbility {
 		if (step.length() > limit) step.normalize().multiply(limit);
 		Location next = origin.clone().add(step);
 		if (GeneralMethods.isRegionProtectedFromBuild(this, next)
-				|| !clear(origin.clone().add(0, 1, 0), next.clone().add(0, 1, 0))) {
+                || !AirMovementRoute.clear(this, origin.clone().add(0, 1, 0), step, .1)) {
 			remove();
 			return;
 		}
@@ -202,18 +209,18 @@ public class Tornado extends AirAbility {
         double scale = Math.min(1, ++age / 20.0);
         currentHeight = maximum * scale;
         currentRadius = Math.clamp(radius, 0, 32) * scale;
-        int bands = Math.max(1, (int) (.3 * maximum));
-        int stepHeight = Math.max(1, (int) maximum / bands);
-        double rotation = age * 25.0 * (int) Math.clamp(speed, 0, 3);
-        for (int layer = 0, band = 0; layer <= maximum && band < 32; layer += stepHeight, band++) {
-            double angle = Math.toRadians(band * 90 + rotation);
-            double visualRadius = currentRadius * layer / maximum;
-            Location point = origin.clone().add(visualRadius * Math.cos(angle), scale * layer, visualRadius * Math.sin(angle));
-            if (GeneralMethods.isRegionProtectedFromBuild(this, point)) continue;
-            playAirbendingParticles(point, Math.clamp(particleCount, 1, 16));
-            if (getConfig().getBoolean("Properties.Air.PlaySound")
-                    && java.util.concurrent.ThreadLocalRandom.current().nextInt(20) == 0) {
-                point.getWorld().playSound(point, org.bukkit.Sound.ENTITY_CREEPER_HURT, 1, 2);
+        if (age % 10 == 0 && getConfig().getBoolean("Properties.Air.PlaySound")) {
+            origin.getWorld().playSound(origin, "minecraft:entity.breeze.wind_burst", .35F, .8F);
+        }
+        if (age % 2 == 0) {
+            for (int i = 0; i < 60; i++) {
+                double h = (i + .5) / 60 * currentHeight;
+                double theta = 1.1 * i + age * .3;
+                double spread = .3 + currentRadius * h / Math.max(.1, currentHeight);
+                Location point = origin.clone().add(spread * Math.cos(theta), h, spread * Math.sin(theta));
+                if (AirMovementRoute.loaded(point) && !GeneralMethods.isRegionProtectedFromBuild(this, point)) {
+                    playAirbendingParticles(point, Math.clamp(particleCount, 1, 16), .03, .03, .03);
+                }
             }
         }
 
@@ -223,6 +230,8 @@ public class Tornado extends AirAbility {
         for (Entity entity : origin.getWorld().getNearbyEntities(center, reach, currentHeight / 2 + 1, reach)) {
             if (++considered > 128) break;
             if (entity == player || !(entity instanceof LivingEntity || entity instanceof Projectile)
+                    || entity instanceof Projectile projectile && (!WIND_TARGETS.contains(projectile.getType().name())
+                    || !AirWallImpact.opposingProjectile(this, projectile))
                     || entity.isDead() || entity.isInsideVehicle()
                     || GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation())
                     || entity instanceof LivingEntity living && !AirWallImpact.allowed(this, living)) continue;
@@ -232,7 +241,9 @@ public class Tornado extends AirAbility {
             double horizontal = Math.hypot(offset.getX(), offset.getZ());
             double funnel = Math.max(.5, currentRadius * (y + 1) / Math.max(1, currentHeight));
             if (y < -.5 || y > currentHeight || horizontal > funnel
-                    || !clear(origin.clone().add(0, Math.max(.2, y), 0), origin.clone().add(offset))) continue;
+                    || !clear(origin.clone().add(0, Math.max(.2, y), 0), origin.clone().add(offset))
+                    || !AirMovementRoute.clear(this, origin.clone().add(0, Math.max(.2, y), 0),
+                            offset.clone().subtract(new Vector(0, Math.max(.2, y), 0)), .1)) continue;
 
             double push = Math.clamp(entity instanceof Player ? playerPushFactor : npcPushFactor, 0, 4);
             final Vector velocity = spin(offset, push);
@@ -249,9 +260,10 @@ public class Tornado extends AirAbility {
         if (own.lengthSquared() < Math.pow(Math.max(1, currentRadius * .6), 2)) {
             moveCaster(new Vector(0, .45, 0));
         } else {
-            final double y = own.getY() + player.getEyeHeight() * .5;
+            final double y = own.getY() + player.getHeight() * .5;
             final double funnel = Math.max(.5, currentRadius * (y + 1) / Math.max(1, currentHeight));
-            if (y >= -.5 && y <= currentHeight && Math.hypot(own.getX(), own.getZ()) <= funnel) {
+            if (y >= -.5 && y <= currentHeight && Math.hypot(own.getX(), own.getZ()) <= funnel
+                    && clear(origin.clone().add(0, Math.max(.2, y), 0), player.getLocation().add(0, player.getHeight() * .5, 0))) {
                 moveCaster(spin(own, Math.clamp(playerPushFactor, 0, 4)));
             }
         }
@@ -276,15 +288,8 @@ public class Tornado extends AirAbility {
             return false;
         }
         if (target instanceof LivingEntity living && !AirWallImpact.allowed(this, living)) return false;
-        final Location start = target.getLocation();
-        final var world = start.getWorld();
-        final int samples = Math.max(1, (int) Math.ceil(magnitude / .2));
-        for (int step = 0; step <= samples; step++) {
-            final Location point = start.clone().add(velocity.clone().multiply(step / (double) samples));
-            if (!canRead(point) || !world.getWorldBorder().isInside(point)
-                    || GeneralMethods.isRegionProtectedFromBuild(this, point)) return false;
-        }
-        return true;
+        if (target instanceof Projectile projectile && !AirWallImpact.opposingProjectile(this, projectile)) return false;
+        return AirMovementRoute.permitsImpulse(this, target, velocity);
     }
 
     private void moveCaster(final Vector velocity) {

@@ -32,12 +32,17 @@ import org.bukkit.util.Vector;
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.Element;
 import com.projectsevenhavens.ability.CoreAbility;
+import com.projectsevenhavens.ability.util.Collision;
+import com.projectsevenhavens.ability.util.CollisionInitializer;
+import com.projectsevenhavens.ability.util.CollisionManager;
 import com.projectsevenhavens.ability.util.ComboManager;
 import com.projectsevenhavens.ability.util.MultiAbilityManager;
 import com.projectsevenhavens.ability.util.Stamina;
+import com.projectsevenhavens.airbending.AirBlast;
 import com.projectsevenhavens.airbending.AirShield;
 import com.projectsevenhavens.airbending.AirSwipe;
 import com.projectsevenhavens.configuration.ConfigManager;
+import com.projectsevenhavens.event.AbilityCollisionEvent;
 import com.projectsevenhavens.event.AbilityDamageEntityEvent;
 import com.projectsevenhavens.event.AbilityStartEvent;
 import com.projectsevenhavens.firebending.FireBlast;
@@ -51,7 +56,7 @@ public final class ProjectileCheck extends JavaPlugin implements Listener {
     private final List<Session> sessions = new ArrayList<>();
     private final Map<Block, BlockData> floor = new HashMap<>();
     private static final List<Class<? extends CoreAbility>> TYPES =
-            List.of(AirSwipe.class, AirShield.class, FireBlast.class);
+            List.of(AirSwipe.class, AirShield.class, FireBlast.class, AirBlast.class);
     private Player one, two;
     private World world;
     private BukkitTask task;
@@ -62,6 +67,10 @@ public final class ProjectileCheck extends JavaPlugin implements Listener {
     private AirShield shield;
     private FireBlast shot;
     private double baseDamage, targetHealth;
+    private CoreAbility left, right, survivor;
+    private int clashes;
+    private enum Decision { CANCEL, FIRST_ONLY, DEFAULT }
+    private Decision decision;
 
     @Override public void onEnable() {
         Bukkit.getPluginManager().registerEvents(this, this);
@@ -257,6 +266,62 @@ public final class ProjectileCheck extends JavaPlugin implements Listener {
             if (vetoDamage) e.setCancelled(true);
         }
     }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void clash(AbilityCollisionEvent event) {
+        if (task == null || decision == null) return;
+        Collision hit = event.getCollision();
+        CoreAbility a = hit.getAbilityFirst(), b = hit.getAbilitySecond();
+        if (!(a == left && b == right || a == right && b == left)) return;
+        clashes++;
+        if (decision == Decision.CANCEL) event.setCancelled(true);
+        else if (decision == Decision.FIRST_ONLY) {
+            survivor = b;
+            event.setCollision(new Collision(a, b, true, false, hit.getLocationFirst(), hit.getLocationSecond()));
+        }
+    }
+
+    private void checkOverrides() {
+        // This manager never starts a task or changes the live registry.
+        CollisionManager isolated = new CollisionManager();
+        CoreAbility air = CoreAbility.getAbility(AirBlast.class), fire = CoreAbility.getAbility(FireBlast.class);
+        require(air != null && fire != null, "missing clash families");
+        Collision early = new Collision(fire, air, false, true);
+        isolated.addCollision(early);
+        new CollisionInitializer(isolated).initializeDefaultCollisions();
+        require(pairRules(isolated, air, fire).equals(List.of(early)), "core defaults replaced addon override");
+        Collision late = new Collision(air, fire, false, false);
+        isolated.addCollision(late);
+        require(pairRules(isolated, air, fire).equals(List.of(late)), "opposite-order override duplicated");
+    }
+
+    private static List<Collision> pairRules(CollisionManager manager, CoreAbility a, CoreAbility b) {
+        return manager.getCollisions().stream().filter(rule ->
+                rule.getAbilityFirst() == a && rule.getAbilitySecond() == b
+                || rule.getAbilityFirst() == b && rule.getAbilitySecond() == a).toList();
+    }
+
+    private void startClash(boolean mixed) {
+        // Spawn real projectiles side by side away from the clients. Matching speeds keep
+        // them in contact through a cancelled tick regardless of scheduler registration order.
+        Location point = new Location(world, 4.5, y + 4, 4.5);
+        Vector direction = new Vector(0, 0, 1);
+        if (mixed) {
+            FireBlast child = new FireBlast(point, direction, one, 0, new ArrayList<>());
+            child.setSpeed(5);
+            left = child;
+        } else {
+            AirBlast gust = new AirBlast(one, point, direction, 0, null);
+            gust.setSpeed(5);
+            left = gust;
+        }
+        AirBlast gust = new AirBlast(two, point, direction, 0, null);
+        gust.setSpeed(5);
+        right = gust;
+        require(left.isStarted() && !left.isRemoved() && right.isStarted() && !right.isRemoved(), "clash setup rejected");
+        decision = mixed ? Decision.DEFAULT : Decision.CANCEL;
+        clashes = 0;
+    }
     private void punch() {
         Bukkit.getPluginManager().callEvent(new PlayerInteractEvent(one, Action.LEFT_CLICK_AIR, null, null,
                 BlockFace.SELF, EquipmentSlot.HAND));
@@ -391,6 +456,32 @@ public final class ProjectileCheck extends JavaPlugin implements Listener {
             require(hits == 1 && two.getHealth() < targetHealth && (shot.getFireTicks() <= 0 || two.getFireTicks() > 0),
                     "expected one damaging impact and configured ignition, got " + hits + ", health "
                             + two.getHealth() + ", fire " + two.getFireTicks());
+            return true;
+        }));
+        once("addon clash precedence", this::checkOverrides);
+        once("AirBlast pair launch", () -> {
+            two.setFireTicks(0);
+            startClash(false);
+        });
+        stages.add(new Stage("same-family clash veto once", 8, () -> {
+            if (clashes == 0) return false;
+            require(clashes == 1 && !left.isRemoved() && !right.isRemoved(), "veto repeated or consumed a shot");
+            decision = Decision.FIRST_ONLY;
+            return true;
+        }));
+        stages.add(new Stage("collision replacement mirrored", 8, () -> {
+            if (survivor == null) return false;
+            require(clashes == 2 && !survivor.isRemoved() && (survivor == left ? right : left).isRemoved(),
+                    "event removal flags not mirrored");
+            decision = null;
+            survivor.remove();
+            return true;
+        }));
+        once("AirBlast and FireBurst child launch", () -> startClash(true));
+        stages.add(new Stage("equal-tier projectile clash", 8, () -> {
+            if (clashes == 0) return false;
+            require(clashes == 1 && left.isRemoved() && right.isRemoved(), "default clash did not retire both shots");
+            decision = null;
             return true;
         }));
     }

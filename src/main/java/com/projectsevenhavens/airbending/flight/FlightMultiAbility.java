@@ -96,7 +96,7 @@ public class FlightMultiAbility extends FlightAbility implements MultiAbility {
 					if (player.hasPermission("bending.ability.Flight.Soar")) f.manageSoarSpeed();
 					break;
 				case 3:
-					f.remove();
+					if (player.hasPermission("bending.ability.Flight.Ending")) f.remove();
 					break;
 			}
 			return;
@@ -144,14 +144,16 @@ public class FlightMultiAbility extends FlightAbility implements MultiAbility {
 			return;
 		}
 		if (!canContinue() || player.isOnGround() || !player.hasPermission("bending.ability.Flight.Soar")
+				|| player.isGliding() || !player.getPassengers().isEmpty() || isWater(player.getEyeLocation().getBlock())
 				|| !com.projectsevenhavens.ability.util.Stamina.spend(this, false)) {
 			remove();
 			return;
 		}
 		ChatUtil.castStarted(this);
 		CoreAbility conflict = getAbility(player, FireJet.class);
-		if (conflict == null) conflict = getAbility(player, AirScooter.class);
 		if (conflict != null) conflict.remove();
+		if (isRemoved()) return;
+		AirScooter.check(player);
 		if (isRemoved() || !canContinue()) {
 			if (!isRemoved()) remove();
 			return;
@@ -192,6 +194,7 @@ public class FlightMultiAbility extends FlightAbility implements MultiAbility {
 
 	private boolean canContinue() {
 		if (closing || isRemoved() || !player.isOnline() || player.isDead() || player.isInsideVehicle()
+				|| player.getGameMode() == GameMode.SPECTATOR || !player.isValid()
 				|| player.getWorld() != castWorld || !ownsOverlay() || duration > 0 && getRunningTicks() * 50L >= duration) return false;
 		var original = MultiAbilityManager.playerAbilities.get(player);
 		return original != null && getName().equalsIgnoreCase(original.get(castSlot)) && bPlayer.canBendIgnoreBinds(this);
@@ -204,7 +207,10 @@ public class FlightMultiAbility extends FlightAbility implements MultiAbility {
 			return;
 		}
 		tickPassenger();
-		if (closing || isRemoved()) return;
+		if (!canContinue()) {
+			remove();
+			return;
+		}
 		player.setFallDistance(0F);
 
 		FlightMode oldMode = this.mode;
@@ -240,6 +246,7 @@ public class FlightMultiAbility extends FlightAbility implements MultiAbility {
 		}
 		if (mode == FlightMode.LEVITATE) {
 			player.setGliding(false);
+			if (!canContinue()) { remove(); return; }
 			player.setAllowFlight(true);
 			player.setFlying(true);
 			player.setFlySpeed(levitateSpeed);
@@ -253,6 +260,7 @@ public class FlightMultiAbility extends FlightAbility implements MultiAbility {
 			}
 		} else {
 			player.setGliding(true);
+			if (!canContinue()) { remove(); return; }
 			player.setFlying(false);
 			player.setAllowFlight(false);
 			Vector motion = player.getEyeLocation().getDirection();
@@ -266,7 +274,7 @@ public class FlightMultiAbility extends FlightAbility implements MultiAbility {
 				final Vector applied = player.getVelocity();
 				particles();
 				if (steeringMode == FlightMode.SOAR && applied.lengthSquared() > .75 * .75
-						&& player.getTicksLived() >= nextContact) {
+						&& getCurrentTick() >= nextContact) {
 					strike(applied);
 				}
 			}
@@ -278,7 +286,7 @@ public class FlightMultiAbility extends FlightAbility implements MultiAbility {
         final double length = motion.lengthSquared();
         if (!Double.isFinite(length) || length > 25 || !clearMotion(player, motion)) return false;
         for (final Entity passenger : player.getPassengers()) {
-            if (!clearMotion(passenger, motion)) return false;
+            if (passenger != rider || !mounted || !eligiblePassenger(rider) || !clearMotion(passenger, motion)) return false;
         }
         return true;
     }
@@ -291,27 +299,32 @@ public class FlightMultiAbility extends FlightAbility implements MultiAbility {
                 && hasSteeringRoute(actual);
     }
 
+    private boolean canStrike(LivingEntity target, Location center) {
+        if (target == player || !canContinue() || mode != FlightMode.SOAR
+                || player.getPassengers().contains(target) || !AirWallImpact.allowed(this, target)
+                || player.getLocation().add(0, 1, 0).distanceSquared(center) > .000001) return false;
+        Location contact = target.getBoundingBox().getCenter().toLocation(castWorld);
+        Location eye = player.getEyeLocation();
+        return contact.distanceSquared(center) <= 1.3 * 1.3 && !AirShield.blocksAttack(this, contact)
+                && AirMovementRoute.clear(this, eye, contact.toVector().subtract(eye.toVector()), .05);
+    }
+
     private void strike(final Vector applied) {
+        if (contactDamage <= 0) return;
         final Location center = player.getLocation().add(0, 1, 0);
-        final Vector centerPoint = center.toVector();
         for (final Entity entity : GeneralMethods.getEntitiesAroundPoint(center, 1.3)) {
-            if (!(entity instanceof LivingEntity living) || living == player || player.getPassengers().contains(entity)
-                    || living.getBoundingBox().getCenter().distanceSquared(centerPoint) > 1.3 * 1.3
-                    || !AirWallImpact.allowed(this, living) || living.hasMetadata("BendingImmunity")
-                    || AirShield.blocksAttack(this, living.getEyeLocation())
-                    || GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation())
-                    || !player.hasLineOfSight(entity)) continue;
+            if (!(entity instanceof LivingEntity living) || !canStrike(living, center)) continue;
             final double healthBefore = living.getHealth() + living.getAbsorptionAmount();
-            if (contactDamage <= 0) continue;
             DamageHandler.damageEntity(entity, contactDamage, this);
-            if (living.isDead() || living.getHealth() + living.getAbsorptionAmount() >= healthBefore) continue;
+            if (isRemoved()) return;
+            if (living.getHealth() + living.getAbsorptionAmount() >= healthBefore) continue;
+            nextContact = getCurrentTick() + 10;
+            if (!canStrike(living, center)) break;
             final Vector push = applied.clone();
             if (push.lengthSquared() > 4) push.normalize().multiply(2);
-            nextContact = player.getTicksLived() + 10;
             GeneralMethods.trySetVelocity(this, living, push, (affected, actual) ->
-                    affected == living && canContinue() && !living.isDead() && living.isValid()
-                            && !player.getPassengers().contains(living) && AirWallImpact.allowed(this, living)
-                            && AirMovementRoute.permitted(this, living.getLocation(), actual));
+                    affected == living && canStrike(living, center)
+                            && AirMovementRoute.permitsImpulse(this, living, actual));
             break;
         }
     }
@@ -333,7 +346,8 @@ public class FlightMultiAbility extends FlightAbility implements MultiAbility {
         Vector movement = to.toVector().subtract(from.toVector());
         if (!flight.clearMotion(player, from, movement)) return false;
         for (Entity passenger : player.getPassengers()) {
-            if (!flight.clearMotion(passenger, movement)) return false;
+            if (passenger != flight.rider || !flight.mounted || !flight.eligiblePassenger(flight.rider)
+                    || !flight.clearMotion(passenger, movement)) return false;
         }
         return true;
     }
@@ -347,19 +361,45 @@ public class FlightMultiAbility extends FlightAbility implements MultiAbility {
         if (motion.lengthSquared() < .000001) return true;
         Player passenger = entity instanceof Player target && target != player ? target : null;
         if (!AirMovementRoute.permitted(this, passenger, position, motion)) return false;
-        Location feet = position.clone().add(0, .2, 0);
-        Location head = position.clone().add(0, entity instanceof LivingEntity living ? living.getEyeHeight() : entity.getHeight(), 0);
-        return AirMovementRoute.clear(this, passenger, feet, motion, .3) && AirMovementRoute.clear(this, passenger, head, motion, .35);
+        double width = passenger == null ? .3 : Math.min(.5, entity.getWidth() / 2 + .05);
+        // Keep the boarding envelope flush with the ground for a standing passenger.
+        double height = Math.min(3, entity.getHeight());
+        Location feet = position.clone().add(0, passenger == null ? .2 : width, 0);
+        double headHeight = passenger == null ? player.getEyeHeight() : Math.max(width, height - width);
+        Location head = position.clone().add(0, headHeight, 0);
+        return AirMovementRoute.clear(this, passenger, feet, motion, width)
+                && AirMovementRoute.clear(this, passenger, head, motion, passenger == null ? .35 : width);
     }
 
 	private boolean eligiblePassenger(Player candidate) {
 		return candidate != null && candidate != player && !closing && player.isOnline() && !player.isDead()
 				&& player.getWorld() == castWorld && !player.isInsideVehicle()
-				&& candidate.getWorld() == castWorld && candidate.isOnline() && !candidate.isDead()
+				&& candidate.getWorld() == castWorld && candidate.isOnline() && candidate.isValid() && !candidate.isDead()
 				&& candidate.getGameMode() != GameMode.SPECTATOR && !candidate.isSneaking()
 				&& player.canSee(candidate) && candidate.canSee(player) && !flying.contains(candidate.getUniqueId())
 				&& !RegionProtection.isRegionProtected(player, candidate.getLocation(), this)
 				&& !RegionProtection.isRegionProtected(candidate, candidate.getLocation(), this);
+	}
+
+	/** A use gesture can miss the native interaction box while still aiming at a nearby player. */
+	public void requestAimedCarry() {
+		if (!canContinue() || rider != null || !player.getPassengers().isEmpty()) return;
+		Location eye = player.getEyeLocation();
+		Vector direction = eye.getDirection();
+		Player nearest = null;
+		double distance = 9;
+		for (Entity body : castWorld.getNearbyEntities(eye, 3, 3, 3)) {
+			if (!(body instanceof Player target) || target == player) continue;
+			Vector delta = target.getBoundingBox().getCenter().subtract(eye.toVector());
+			if (delta.lengthSquared() > distance) continue;
+			double along = Math.clamp(delta.dot(direction), 0, 3);
+			double radius = Math.max(.8, target.getWidth() / 2);
+			if (delta.distanceSquared(direction.clone().multiply(along)) > radius * radius
+					|| !readyPassenger(target) || !AirMovementRoute.clear(this, eye, delta, .05)) continue;
+			nearest = target;
+			distance = delta.lengthSquared();
+		}
+		if (nearest != null) requestCarry(nearest);
 	}
 
 	private boolean readyPassenger(Player candidate) {
@@ -386,9 +426,11 @@ public class FlightMultiAbility extends FlightAbility implements MultiAbility {
 		Location eye = player.getEyeLocation();
 		Vector to = candidate.getBoundingBox().getCenter().subtract(eye.toVector());
 		Vector aim = eye.getDirection();
-		double along = to.dot(aim);
-		if (to.lengthSquared() > 9 || along < 0 || along > 3 || to.distanceSquared(aim.multiply(along)) > .8 * .8
-				|| !AirMovementRoute.clear(this, eye, to, .05) || !player.hasLineOfSight(candidate)) return;
+		double along = Math.clamp(to.dot(aim), 0, 3);
+		double radius = Math.max(.8, candidate.getWidth() / 2);
+		if (to.lengthSquared() > 9 || to.distanceSquared(aim.multiply(along)) > radius * radius
+				|| !AirMovementRoute.clear(this, eye, to, .05) || !canContinue() || rider != null
+				|| offered.containsKey(candidate.getUniqueId())) return;
 
 		rider = candidate;
 		offered.put(rider.getUniqueId(), this);
@@ -479,9 +521,14 @@ public class FlightMultiAbility extends FlightAbility implements MultiAbility {
 		for (Dismount request : java.util.List.copyOf(deferredDismounts.values())) tryDismount(request);
 	}
 
-	public static void stopFor(final Player player) {
+	/** Handle even a press and release between two flight ticks, without ending the carrier's own flight. */
+	public static void releaseRide(final Player player) {
 		FlightMultiAbility carrier = offered.get(player.getUniqueId());
-		if (carrier != null) carrier.releasePassenger();
+		if (carrier != null && carrier.rider == player) carrier.releasePassenger();
+	}
+
+	public static void stopFor(final Player player) {
+		releaseRide(player);
 		FlightMultiAbility flight = getAbility(player, FlightMultiAbility.class);
 		if (flight != null) flight.remove();
 	}
@@ -524,6 +571,20 @@ public class FlightMultiAbility extends FlightAbility implements MultiAbility {
 		speedLevel = (speedLevel + 1) % speedLevels;
 		String label = speedLevels == 3 ? new String[]{"Slow", "Normal", "Fast"}[speedLevel] : Integer.toString(speedLevel + 1);
 		ChatUtil.sendActionBar(ChatColor.AQUA + "Flight speed: " + label + " (" + (speedLevel + 1) + "/" + speedLevels + ")", player);
+	}
+
+	public String getModeName() {
+		return switch (mode) {
+			case SOAR -> "Soar";
+			case GLIDE -> "Glide";
+			case LEVITATE -> "Levitate";
+			case ENDING -> "Ending";
+		};
+	}
+
+	/** One-based, as displayed when cycling Soar speed. */
+	public int getSpeedLevel() {
+		return speedLevel + 1;
 	}
 
 	public void cancel(final String reason) {

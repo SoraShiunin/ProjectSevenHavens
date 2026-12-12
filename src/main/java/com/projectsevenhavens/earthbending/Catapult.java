@@ -33,7 +33,7 @@ public class Catapult extends EarthAbility {
 	private Location target;
 
 	private int stage;
-	private int stageStart;
+	private long stageStart;
 	private boolean charging;
 	private double speed;
 	private Vector up;
@@ -85,7 +85,7 @@ public class Catapult extends EarthAbility {
 		this.cancelWithAngle = getConfig().getBoolean("Abilities.Earth.Catapult.CancelWithAngle");
 		this.speed = Math.max(0, getConfig().getDouble("Abilities.Earth.Catapult.Speed", 1));
 		this.stage = 1;
-		this.stageStart = player.getTicksLived();
+		this.stageStart = 0;
 		this.up = new Vector(0, 1, 0);
 	}
 
@@ -214,9 +214,9 @@ public class Catapult extends EarthAbility {
 			if (this.stage == 4 || !this.player.isSneaking()) {
 				this.charging = false;
 			} else {
-				if ((long) player.getTicksLived() - this.stageStart >= Math.ceil(Math.max(0, this.stageTimeMult * (this.stage - 1)) * 20)) {
+				if (getRunningTicks() - this.stageStart >= Math.ceil(Math.max(0, this.stageTimeMult) * 20) * (this.stage - 1)) {
 					this.stage++;
-					this.stageStart = player.getTicksLived();
+					this.stageStart = getRunningTicks();
 					this.player.getWorld().spawnParticle(Particle.BLOCK, this.player.getLocation(), 15, ThreadLocalRandom.current().nextFloat(), ThreadLocalRandom.current().nextFloat(), ThreadLocalRandom.current().nextFloat(), 0, this.bentBlockData, true);
 					this.player.getWorld().spawnParticle(Particle.BLOCK, this.player.getLocation().add(0, 0.5, 0), 10, ThreadLocalRandom.current().nextFloat(), ThreadLocalRandom.current().nextFloat(), ThreadLocalRandom.current().nextFloat(), 0, this.bentBlockData, true);
 					this.player.getWorld().playEffect(this.player.getLocation(), Effect.GHAST_SHOOT, 0, 10);

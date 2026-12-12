@@ -85,16 +85,21 @@ public class ProjectSevenHavens extends JavaPlugin {
 
 		OfflineBendingPlayer.resumeLoads();
 		Manager.startup();
+		com.projectsevenhavens.util.TempBlock.recoverLoadedChunks();
 		BendingBoardManager.setup();
 		BendingPlayer.DISABLED_WORLDS = new HashSet<>(ConfigManager.ownerSettings().getStringList("Properties.DisabledWorlds"));
 
+		this.getServer().getPluginManager().registerEvents(new com.projectsevenhavens.util.TempEquipmentListener(), this);
 		this.getServer().getPluginManager().registerEvents(new BendingListener(), this);
+		this.getServer().getPluginManager().registerEvents(new com.projectsevenhavens.earthbending.TremorEvents(), this);
+		com.projectsevenhavens.command.ElementMenu.start(this);
         SpiritModule.registerListeners();
 		com.projectsevenhavens.earthbending.metal.Extraction.initializeRecovery();
 		scheduleManagers();
 		for (final Player player : Bukkit.getOnlinePlayers()) {
 			BendingListener.getJumpStatistics().put(player, player.getStatistic(Statistic.JUMP));
 
+			com.projectsevenhavens.util.TempArmor.recover(player);
 			OfflineBendingPlayer.loadAsync(player.getUniqueId(), true);
 			if (isStatisticsEnabled()) Manager.getManager(StatisticsManager.class).load(player.getUniqueId());
 		}
@@ -128,6 +133,7 @@ public class ProjectSevenHavens extends JavaPlugin {
 	public void onDisable() {
 		if (!initialized) return;
 		initialized = false;
+		com.projectsevenhavens.command.ElementMenu.stop();
         BendingBoardManager.shutdown();
 		com.projectsevenhavens.ability.util.Stamina.shutdown();
 		if (this.revertChecker != null) this.revertChecker.cancel();

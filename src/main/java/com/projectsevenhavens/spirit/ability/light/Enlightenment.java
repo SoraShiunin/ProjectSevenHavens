@@ -33,6 +33,8 @@ public class Enlightenment extends LightAbility {
 	private boolean enableForcefield;
 	
     private long begun = -1;
+    private double ring;
+    private double shield;
     private boolean closing;
     private org.bukkit.World castWorld;
     private final int castSlot;
@@ -130,11 +132,12 @@ public class Enlightenment extends LightAbility {
             long charge = Math.max(1, Math.round(chargeTime * 20));
             if (tick > Math.max(200, charge)) { remove(); return; }
             if (!releasing && player.isSneaking()) {
-                double size = ((tick + 1) * .1) % Math.max(.1, radius);
-                if (!Double.isFinite(size)) return;
+                if (!Double.isFinite(radius)) return;
+                ring += .1;
+                if (ring >= radius) ring = 0;
                 for (int i = 0; i < 18; i++) {
                     double angle = i * Math.PI / 9;
-                    Location at = player.getLocation().add(Math.cos(angle) * size, 0, Math.sin(angle) * size);
+                    Location at = player.getLocation().add(Math.cos(angle) * ring, 0, Math.sin(angle) * ring);
                     if (LightBarrier.allowed(this, at)) Methods.displaySpellInstantParticle(at, 1, 0, 0, 0, 0);
                 }
                 return;
@@ -155,8 +158,8 @@ public class Enlightenment extends LightAbility {
         if (age >= potionDuration) { remove(); return; }
         bPlayer.addCooldown(this);
         if (releasing || closing || !enableForcefield) return;
-        double size = (age + 1) * .325;
-        if (size <= shieldRange) LightBarrier.field(this, player.getLocation().add(0, size, 0), size, damage, repel, true);
+        shield += .325;
+        if (shield <= shieldRange) LightBarrier.field(this, player.getLocation().add(0, shield, 0), shield, damage, repel, true);
     }
 
     private void addEffects(Player recipient, int duration, int level) {

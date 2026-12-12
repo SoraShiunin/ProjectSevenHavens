@@ -22,7 +22,6 @@ import org.bukkit.util.Vector;
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.EarthAbility;
-import com.projectsevenhavens.ability.ElementalAbility;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.command.Commands;
 import com.projectsevenhavens.util.ClickType;
@@ -115,6 +114,7 @@ public class EarthSmash extends EarthAbility {
 		if (type == ClickType.SHIFT_DOWN || type == ClickType.SHIFT_UP && !player.isSneaking()) {
 			final EarthSmash flySmash = flyingInSmashCheck(player);
 			if (flySmash != null && bPlayer.canBendIgnoreCooldowns(this) && canTake(flySmash)) {
+				if (flySmash.player != player && !com.projectsevenhavens.ability.util.Stamina.spend(this, false)) return;
 				flySmash.state = State.FLYING;
 				flySmash.setPlayer(player);
 				flySmash.setFields();
@@ -122,15 +122,11 @@ public class EarthSmash extends EarthAbility {
 				return;
 			}
 
-			EarthSmash grabbedSmash = this.aimingAtSmashCheck(player, State.LIFTED);
-			if (grabbedSmash == null) {
-				if (this.bPlayer.isOnCooldown(this)) {
-					return;
-				}
-				grabbedSmash = this.aimingAtSmashCheck(player, State.SHOT);
-			}
+			EarthSmash grabbedSmash = this.aimingAtSmashCheck(player);
 
 			if (grabbedSmash != null && bPlayer.canBendIgnoreCooldowns(this) && canTake(grabbedSmash)) {
+				if (grabbedSmash.player != player && !com.projectsevenhavens.ability.util.Stamina.spend(this, false)) return;
+				grabbedSmash.affectedEntities.clear();
 				grabbedSmash.state = State.GRABBED;
 				grabbedSmash.grabbedDistance = 0;
 				if (grabbedSmash.location.getWorld().equals(player.getWorld())) {
@@ -141,7 +137,7 @@ public class EarthSmash extends EarthAbility {
 				return;
 			}
 
-			this.start(false);
+			if (bPlayer.canBend(this)) this.start(false);
 		} else if (type == ClickType.LEFT_CLICK && player.isSneaking()) {
 			for (final EarthSmash smash : getAbilities(EarthSmash.class)) {
 				if (smash.state == State.GRABBED && smash.player == player) {
@@ -153,15 +149,10 @@ public class EarthSmash extends EarthAbility {
 			}
 			return;
 		} else if (type == ClickType.RIGHT_CLICK && player.isSneaking()) {
-			final EarthSmash grabbedSmash = this.aimingAtSmashCheck(player, State.GRABBED);
-			if (grabbedSmash != null && grabbedSmash.player.equals(player) && grabbedSmash.allowFlight) {
-				Location seat = grabbedSmash.location.getBlock().getLocation().add(.5, 2.02, .5);
-				if (!seat.getBlock().isPassable() || !seat.clone().add(0,1,0).getBlock().isPassable()
-						|| GeneralMethods.isRegionProtectedFromBuild(this, seat) || !player.teleport(seat)) return;
-				grabbedSmash.state = State.FLYING;
-				grabbedSmash.setPlayer(player);
-				grabbedSmash.setFields();
-				grabbedSmash.setFlightStartTime(System.currentTimeMillis());
+			for (EarthSmash held : getAbilities(player, EarthSmash.class)) {
+				if (held.state != State.GRABBED || !held.allowFlight) continue;
+				held.board();
+				return;
 			}
 			return;
 		}
@@ -208,9 +199,10 @@ public class EarthSmash extends EarthAbility {
 		}
 
         boolean preparing = state == State.START;
-        boolean steering = state == State.LIFTING || state == State.GRABBED || state == State.FLYING;
+        boolean steering = state == State.LIFTING || state == State.GRABBED;
         if (tiedToSlot() && castSlot != bPlayer.getCurrentSlot() + 1
                 || (preparing && !bPlayer.canBend(this)) || (steering && !bPlayer.canBendIgnoreCooldowns(this))
+                || state == State.FLYING && (!EarthInput.bound(player, castSlot, getName()) || !bPlayer.canBendIgnoreBindsCooldowns(this))
                 || (location != null && (location.getWorld() != player.getWorld() || !EarthAim.loaded(location)
                         || GeneralMethods.isRegionProtectedFromBuild(this, location)))) {
             remove();
@@ -241,27 +233,25 @@ public class EarthSmash extends EarthAbility {
 				tempLoc.getWorld().spawnParticle(Particle.SMOKE, tempLoc, 4, 0.3, 0.1, 0.3, 0, null, true);
 			}
 		} else if (this.state == State.LIFTING) {
-			if (System.currentTimeMillis() - this.delay >= this.liftAnimationInterval) {
-				this.delay = System.currentTimeMillis();
+			if (animationCounter == 0 || getRunningTicks() * 50L - this.delay >= this.liftAnimationInterval) {
+				this.delay = getRunningTicks() * 50L;
 				this.animateLift();
 			}
 		} else if (this.state == State.GRABBED) {
 			if (this.player.isSneaking()) {
-				this.revert();
 				final Location oldLoc = this.location.clone();
 				Location aim = player.getEyeLocation().add(player.getEyeLocation().getDirection().multiply(grabbedDistance));
 				Vector movement = aim.toVector().subtract(location.toVector());
 				if (movement.lengthSquared() > .36) movement.normalize().multiply(.6);
-				this.location = oldLoc.clone().add(movement);
-
-				// Check to make sure the new location is available to move to.
-				for (final Block block : this.getBlocks()) {
-					if (!EarthAim.loaded(block.getLocation()) || foreignTemporary(block) || GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())
-							|| (!ElementalAbility.isAir(block.getType()) && !this.isTransparent(block))) {
-						this.location = oldLoc;
-						break;
-					}
+				Location next = oldLoc.clone().add(movement);
+				if (oldLoc.getBlock().equals(next.getBlock())) {
+					checkRemainingBlocks();
+					if (currentBlocks.isEmpty()) remove();
+					else location = next;
+					return;
 				}
+				revert();
+				if (canFit(next)) location = next;
 				this.draw();
 				return;
 			} else {
@@ -269,8 +259,8 @@ public class EarthSmash extends EarthAbility {
 				return;
 			}
 		} else if (this.state == State.SHOT) {
-			if (System.currentTimeMillis() - this.delay >= this.shootAnimationInterval) {
-				this.delay = System.currentTimeMillis();
+			if (getRunningTicks() * 50L - this.delay >= this.shootAnimationInterval) {
+				this.delay = getRunningTicks() * 50L;
 				if (GeneralMethods.isRegionProtectedFromBuild(this, this.location)) {
 					this.remove();
 					return;
@@ -335,39 +325,97 @@ public class EarthSmash extends EarthAbility {
 				this.remove();
 				return;
 			}
-			if (System.currentTimeMillis() - delay >= flightAnimationInterval) {
-				delay = System.currentTimeMillis();
+			if (getRunningTicks() * 50L - delay >= flightAnimationInterval) {
+				delay = getRunningTicks() * 50L;
 				revert();
-				Location previous = location.clone();
-				Vector heading = player.getEyeLocation().getDirection().setY(0);
-				if (heading.lengthSquared() > .0001) heading.normalize().multiply(Math.clamp(flightSpeed, .1, .5));
-				Location next = previous.clone().add(heading);
-				double floor = previous.getY() - 3;
-				for (Block piece : getBlocks()) {
-					Block below = piece.getRelative(0, -1, 0);
-					for (int depth = 1; depth <= 6; depth++, below = below.getRelative(0, -1, 0)) {
-						if (!EarthAim.loaded(below.getLocation()) || GeneralMethods.isRegionProtectedFromBuild(this, below.getLocation())) {
-							remove();
-							return;
-						}
-						if (below.getType().isSolid()) {
-							floor = Math.max(floor, below.getY() + 1 + previous.getBlockY() - piece.getY());
-							break;
-						}
-					}
-				}
-				if (Math.abs(floor - previous.getY()) > .05) next = previous.clone().add(0, Math.clamp(floor - previous.getY(), -.35, .35), 0);
-				location = next;
-				for (Block cell : getBlocks()) {
-					if (!EarthAim.loaded(cell.getLocation()) || !cell.isPassable() || cell.isLiquid() || foreignTemporary(cell) || GeneralMethods.isRegionProtectedFromBuild(this, cell.getLocation())) { location = previous; break; }
-				}
+				Location next = groundStep();
+				if (canFit(next) && clearSeat(next)) location = next;
 				draw();
 				if (isRemoved()) return;
-				Vector motion = location.getBlock().getLocation().add(.5, 2.02, .5).toVector().subtract(player.getLocation().toVector());
+				Vector motion = seat(location).toVector().subtract(player.getLocation().toVector());
 				if (motion.lengthSquared() > 1) motion.normalize();
 				applyBoulderImpulse(player, motion);
 			}
 		}
+	}
+
+	private static Location seat(Location center) {
+		Location at = center.clone().add(.5, 0, .5);
+		at.setY(center.getBlockY() + 2.02);
+		return at;
+	}
+
+	private boolean clearSeat(Location center) {
+		Location at = seat(center);
+		for (double x : new double[]{-.3, .3}) for (double z : new double[]{-.3, .3}) {
+			for (int y = 0; y <= 1; y++) {
+				Location point = at.clone().add(x, y, z);
+				if (!EarthAim.loaded(point) || !point.getWorld().getWorldBorder().isInside(point)
+						|| !point.getBlock().isPassable() || point.getBlock().isLiquid()
+						|| GeneralMethods.isRegionProtectedFromBuild(this, point)) return false;
+			}
+		}
+		return !isRemoved();
+	}
+
+	private void board() {
+		if (!bPlayer.canBendIgnoreCooldowns(this) || castSlot != bPlayer.getCurrentSlot() + 1
+				|| location == null || location.getWorld() != player.getWorld() || !clearSeat(location)) return;
+		Location target = seat(location);
+		target.setDirection(player.getEyeLocation().getDirection());
+		if (!player.teleport(target) || state != State.GRABBED || isRemoved()
+				|| player.getWorld() != target.getWorld() || player.getLocation().distanceSquared(target) > .01
+				|| !player.isSneaking() || !clearSeat(location)) return;
+		state = State.FLYING;
+		setFlightStartTime(System.currentTimeMillis());
+	}
+
+	private boolean canFit(Location center) {
+		for (BlockRepresenter piece : currentBlocks) {
+			Location at = center.clone().add(piece.x, piece.y, piece.z);
+			if (!EarthAim.loaded(at) || GeneralMethods.isRegionProtectedFromBuild(this, at)) return false;
+			Block cell = at.getBlock();
+			if (!cell.isPassable() || cell.isLiquid() || isWater(cell.getBlockData()) || foreignTemporary(cell)
+					|| cell.getState() instanceof org.bukkit.block.TileState || getPreventEarthbendingBlocks().contains(cell)) return false;
+		}
+		return !isRemoved() && !currentBlocks.isEmpty();
+	}
+
+	// Use only the lowest surviving piece per column. A hollow pit must not pull the rim through intact terrain.
+	private double supportHeight(Location center, BlockRepresenter[] feet) {
+		double support = Double.NEGATIVE_INFINITY;
+		for (BlockRepresenter foot : feet) {
+			if (foot == null) continue;
+			Location sample = center.clone().add(foot.x, foot.y + 1, foot.z);
+			for (int depth = 0; depth < 64 && sample.getBlockY() >= center.getWorld().getMinHeight(); depth++, sample.subtract(0, 1, 0)) {
+				if (!EarthAim.loaded(sample)) return Double.NaN;
+				Block below = sample.getBlock();
+				if (!below.getType().isSolid() || below.isPassable() || below.isLiquid()) continue;
+				if (GeneralMethods.isRegionProtectedFromBuild(this, sample)) return Double.NaN;
+				support = Math.max(support, below.getY() + 1 - foot.y);
+				break;
+			}
+		}
+		return Double.isFinite(support) ? support : center.getY() - 4;
+	}
+
+	private Location groundStep() {
+		BlockRepresenter[] feet = new BlockRepresenter[9];
+		for (BlockRepresenter piece : currentBlocks) {
+			if (Math.abs(piece.x) > 1 || Math.abs(piece.z) > 1) return location;
+			int index = (piece.x + 1) * 3 + piece.z + 1;
+			if (feet[index] == null || feet[index].y > piece.y) feet[index] = piece;
+		}
+		Location eye = player.getEyeLocation();
+		Vector step = eye.toVector().add(eye.getDirection().multiply(6)).subtract(location.toVector()).setY(0);
+		if (step.lengthSquared() > .0001) step.normalize().multiply(Math.clamp(flightSpeed, .1, .5));
+		Location next = location.clone().add(step);
+		double floor = Math.max(supportHeight(location, feet), supportHeight(next, feet));
+		double rise = floor - location.getY();
+		if (!Double.isFinite(rise) || rise > 2.01) return location;
+		if (Math.abs(rise) > .05) return location.clone().add(0, Math.clamp(rise, -.35, .35), 0);
+		next.setY(floor);
+		return next;
 	}
 
 	/**
@@ -417,6 +465,7 @@ public class EarthSmash extends EarthAbility {
 					return;
 				}
 				bPlayer.addCooldown(this);
+				if (isRemoved() || state != State.LIFTING || location.getWorld() != player.getWorld()) return;
 				// Design what this EarthSmash looks like by using BlockRepresenters.
 				final Location tempLoc = this.location.clone().add(0, -2, 0);
 				for (int x = -1; x <= 1; x++) {
@@ -424,9 +473,10 @@ public class EarthSmash extends EarthAbility {
 						for (int z = -1; z <= 1; z++) {
 							if ((Math.abs(x) + Math.abs(y) + Math.abs(z)) % 2 == 0) {
 								final Block block = tempLoc.clone().add(x, y, z).getBlock();
-                                Material material = selectMaterialForRepresenter(block.getType());
-                                currentBlocks.add(new BlockRepresenter(x, y, z, material,
-                                        block.getType() == material ? block.getBlockData() : material.createBlockData()));
+								boolean captured = eligibleSource(block);
+								Material material = selectMaterial(captured ? block.getType() : origin.getType());
+								currentBlocks.add(new BlockRepresenter(x, y, z, material,
+										captured && block.getType() == material ? block.getBlockData() : material.createBlockData()));
 							}
 						}
 					}
@@ -532,16 +582,26 @@ public class EarthSmash extends EarthAbility {
     }
 
     private boolean canTake(EarthSmash smash) {
-        if (smash.location == null || GeneralMethods.isRegionProtectedFromBuild(this, smash.location)
+        if (smash.isRemoved() || smash.location == null || !EarthAim.loaded(smash.location)
+                || GeneralMethods.isRegionProtectedFromBuild(this, smash.location)
                 || smash.player != player && !mayAffect(smash.player)) return false;
-        return !smash.currentBlocks.isEmpty() && smash.currentBlocks.stream().allMatch(piece ->
-                EarthAbility.isEarthbendable(piece.getType(), bPlayer.canMetalbend(), true, bPlayer.canLavabend()));
+        smash.checkRemainingBlocks();
+        for (BlockRepresenter piece : List.copyOf(smash.currentBlocks)) {
+            Block cell = smash.shotPieceCell(piece);
+            if (!EarthAim.loaded(cell.getLocation()) || !smash.occupiesBoulderCell(cell)
+                    || cell.getType() != piece.getType() || !EarthAbility.isEarthbendable(
+                            piece.getType(), bPlayer.canMetalbend(), bPlayer.canSandbend(), bPlayer.canLavabend())
+                    || GeneralMethods.isRegionProtectedFromBuild(this, cell.getLocation())) return false;
+        }
+        return !smash.currentBlocks.isEmpty() && !smash.isRemoved();
     }
 
     private boolean mayAffect(Entity target) {
-        if (target.hasMetadata("BendingImmunity") || target.getWorld() != player.getWorld()
+        if (target.hasMetadata("BendingImmunity") || !target.isValid() || target.isDead() || target.isInvulnerable()
+                || target.getWorld() != player.getWorld()
                 || GeneralMethods.isRegionProtectedFromBuild(this, target.getLocation())
                 || target instanceof Player other && (!player.getWorld().getPVP() || !player.canSee(other)
+                || other.getGameMode() == GameMode.CREATIVE || other.getGameMode() == GameMode.SPECTATOR
                 || Commands.invincible.contains(other.getName()))) return false;
         return !BendingBoardManager.isTeammate(player, target);
     }
@@ -706,7 +766,7 @@ public class EarthSmash extends EarthAbility {
 	 * Determines if a player is trying to grab an EarthSmash. A player is
 	 * trying to grab an EarthSmash if they are staring at it and holding shift.
 	 */
-	private EarthSmash aimingAtSmashCheck(final Player player, final State reqState) {
+	private EarthSmash aimingAtSmashCheck(final Player player) {
 		if (!this.allowGrab) {
 			return null;
 		}
@@ -717,11 +777,12 @@ public class EarthSmash extends EarthAbility {
         double nearestDistance = grabRange;
         for (EarthSmash smash : getAbilities(EarthSmash.class)) {
             if (smash.location == null || smash.location.getWorld() != eye.getWorld()
-                    || reqState != null && smash.state != reqState || !canTake(smash)) continue;
+                    || smash.state != State.LIFTED && smash.state != State.SHOT) continue;
             Vector offset = smash.location.clone().add(.5, .5, .5).toVector().subtract(eye.toVector());
             double along = offset.dot(aim);
             if (along < 0 || along > nearestDistance
-                    || offset.subtract(aim.clone().multiply(along)).lengthSquared() > grabDetectionRadius * grabDetectionRadius) continue;
+                    || offset.subtract(aim.clone().multiply(along)).lengthSquared() > grabDetectionRadius * grabDetectionRadius
+                    || !canTake(smash)) continue;
             nearest = smash;
             nearestDistance = along;
         }
@@ -747,8 +808,8 @@ public class EarthSmash extends EarthAbility {
 
 				LivingEntity victim = (LivingEntity) entity;
 				double health = victim.getHealth() + victim.getAbsorptionAmount();
-				DamageHandler.damageEntity(entity, damage, this);
-				if (victim.getHealth() + victim.getAbsorptionAmount() >= health) continue;
+				if (!DamageHandler.damageEntityConfirmed(victim, damage, this)
+						|| victim.getHealth() + victim.getAbsorptionAmount() >= health || isRemoved() || !mayAffect(victim)) continue;
 				final Vector travelVec = GeneralMethods.getDirection(this.location, entity.getLocation());
 				applyBoulderImpulse(victim, travelVec.setY(this.knockup).normalize().multiply(this.knockback));
 			}
@@ -763,7 +824,7 @@ public class EarthSmash extends EarthAbility {
 	 */
 	public void smashToSmashCollisionDetection() {
 		for (final EarthSmash smash : getAbilities(EarthSmash.class)) {
-			if (smash.location != null && smash != this && smash.location.getWorld() == this.location.getWorld() && smash.location.distanceSquared(this.location) < Math.pow(this.flightDetectionRadius, 2)) {
+			if (canClashWith(smash)) {
 				smash.remove();
 				this.remove();
 				return;
@@ -783,7 +844,9 @@ public class EarthSmash extends EarthAbility {
 			}
 			// Check to see if the player is standing on top of the smash.
 			if (smash.state == State.LIFTED) {
-				if (smash.location.getWorld().equals(player.getWorld()) && smash.location.clone().add(0, 2, 0).distanceSquared(player.getLocation()) <= Math.pow(smash.flightDetectionRadius, 2)) {
+				if (smash.location.getWorld().equals(player.getWorld()) && player.isOnGround()
+						&& smash.occupiesBoulderCell(player.getLocation().subtract(0, .1, 0).getBlock())
+						&& smash.location.clone().add(0, 2, 0).distanceSquared(player.getLocation()) <= Math.pow(smash.flightDetectionRadius, 2)) {
 					return smash;
 				}
 			}

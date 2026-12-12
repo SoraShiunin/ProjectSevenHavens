@@ -1,7 +1,5 @@
 package com.projectsevenhavens.airbending.combo;
 
-import com.projectsevenhavens.board.BendingBoardManager;
-
 import com.projectsevenhavens.airbending.AirShield;
 import com.projectsevenhavens.airbending.AirMovementRoute;
 
@@ -23,7 +21,6 @@ import com.projectsevenhavens.ability.AirAbility;
 import com.projectsevenhavens.ability.ComboAbility;
 import com.projectsevenhavens.ability.util.ComboManager.AbilityInformation;
 import com.projectsevenhavens.attribute.Attribute;
-import com.projectsevenhavens.command.Commands;
 import com.projectsevenhavens.util.ClickType;
 
 public class AirStream extends AirAbility implements ComboAbility {
@@ -77,7 +74,10 @@ public class AirStream extends AirAbility implements ComboAbility {
 		currentLoc = origin.clone();
 		if (!allowedCarryPoint(origin)) return;
 		this.start();
-		if (isStarted() && !isRemoved()) this.bPlayer.addCooldown(this);
+		if (isStarted() && !isRemoved()) {
+			AirShield.release(player);
+			if (!isRemoved()) this.bPlayer.addCooldown(this);
+		}
 	}
 
 	@Override
@@ -136,7 +136,8 @@ public class AirStream extends AirAbility implements ComboAbility {
 			final Vector impulse = force.normalize().multiply(Math.clamp(this.speed, 0, 4));
 			if (!allowedImpulse(body.getLocation(), impulse)) continue;
 			final boolean applied = GeneralMethods.trySetVelocity(this, body, impulse, (target, motion) ->
-					target == body && validChannel() && motion.lengthSquared() > 1e-10 && canCarry(body) && allowedImpulse(body.getLocation(), motion));
+					target == body && validChannel() && motion.lengthSquared() > 1e-10 && canCarry(body)
+							&& AirMovementRoute.permitsImpulse(this, body, motion));
 			if (isRemoved()) return;
 			if (applied && body instanceof LivingEntity living && canCarry(living)) living.setFallDistance(0F);
 		}
@@ -202,10 +203,9 @@ public class AirStream extends AirAbility implements ComboAbility {
 			return (!(living instanceof Player target) || target.getGameMode() != GameMode.SPECTATOR)
 					&& com.projectsevenhavens.airbending.AirWallImpact.allowed(this, living);
 		}
-		if (entity instanceof Projectile projectile && projectile.getShooter() instanceof Player shooter) {
-			return !player.getUniqueId().equals(shooter.getUniqueId()) && player.getWorld().getPVP()
-					&& !BendingBoardManager.isTeammate(player, shooter) && !Commands.invincible.contains(shooter.getName());
-		}
+        if (entity instanceof Projectile projectile) {
+            return com.projectsevenhavens.airbending.AirWallImpact.opposingProjectile(this, projectile);
+        }
 		return true;
 	}
 

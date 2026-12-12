@@ -4,16 +4,24 @@ import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.Element;
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.util.Stamina;
+import com.projectsevenhavens.attribute.AttributeCache;
+import com.projectsevenhavens.avatar.AvatarState;
 import com.projectsevenhavens.board.BendingBoardManager;
+import com.projectsevenhavens.chiblocking.RapidPunch;
 import com.projectsevenhavens.configuration.ConfigManager;
 import com.projectsevenhavens.earthbending.EarthArmor;
 import com.projectsevenhavens.earthbending.EarthGrab;
 import com.projectsevenhavens.earthbending.metal.MetalClips;
 import com.projectsevenhavens.event.AbilityDamageEntityEvent;
+import com.projectsevenhavens.event.AbilityStartEvent;
 import com.projectsevenhavens.event.AbilityVelocityAffectEntityEvent;
 import com.projectsevenhavens.event.EntityBendingDeathEvent;
+import com.projectsevenhavens.event.PlayerSwingEvent;
 import com.projectsevenhavens.firebending.FireJet;
 import com.projectsevenhavens.util.DamageHandler;
+import com.projectsevenhavens.util.FootRestraint;
+import com.projectsevenhavens.util.MovementHandler;
+import com.projectsevenhavens.util.TempArmor;
 import com.projectsevenhavens.util.TempBlock;
 
 import java.util.ArrayList;
@@ -60,6 +68,7 @@ public final class CombatCheck extends JavaPlugin implements Listener {
     private final List<BlockState> pad = new ArrayList<>();
     private final List<TempBlock> layers = new ArrayList<>();
     private final List<Item> refused = new ArrayList<>();
+    private final List<Item> clipDrops = new ArrayList<>();
     private final List<CoreAbility> casts = new ArrayList<>();
     private BukkitTask task;
     private boolean started, failed, vetoJet, vetoDrop, vetoAbility;
@@ -68,8 +77,16 @@ public final class CombatCheck extends JavaPlugin implements Listener {
     private Fixture first, second;
     private Location origin;
     private Cow cow;
+    private Cow sparring;
+    private int rapidHits, rapidStarts;
+    private boolean blockMelee, observedMelee;
+    private Cow probe;
+    private int probeEvents;
+    private boolean grantImmunity, watchProbe, nestedAccepted, replaceWindow;
     private LivingEntity vetoDamage;
     private MetalClips clips;
+    private boolean watchingClips, vetoClipStart, vetoThrow;
+    private int clipStarts, clipVetoes, throwAttempts;
     private EarthArmor armor;
     private double wardDuring;
     private boolean callbackCorrect, refundStarted;
@@ -126,6 +143,8 @@ public final class CombatCheck extends JavaPlugin implements Listener {
                 check("sidebar-main-personal-and-hostile", this::teams);
                 if (check("metalclips-cast", this::metal)) {
                     check("stacked-terrain", this::terrain);
+                    check("restraint-owners-and-teleport", this::restraints);
+                    check("damage-window-ownership", this::scopedDamage);
                     check("damage-and-death", this::damage);
                     check("iron-shot-veto", this::shot);
                     check("iron-refund-full", this::refund);
@@ -144,6 +163,18 @@ public final class CombatCheck extends JavaPlugin implements Listener {
                 check("no-duplicate-death", () -> require(deaths == 1 && callbacks == 1 && callbackCorrect,
                         "native=" + deaths + " bending=" + callbacks));
                 check("no-duplicate-iron", this::retry);
+                check("avatar-benefits-and-costs", this::avatarFactors);
+                check("metalclips-veto-marks-control-and-restore", this::metalControl);
+                if (!check("chi-aim-and-hurt-window", this::chiContact)) { finish(); return; }
+            }
+            if (tick == 171 && !check("chi-swing-before-veto", this::swingBeforeVeto)) { finish(); return; }
+            if (tick == 173 && !check("chi-veto-cleared-aim", this::unclaimedSwing)) { finish(); return; }
+            if (tick == 175) {
+                check("chi-deferred-aim", () -> {
+                    RapidPunch cast = CoreAbility.getAbility(two, RapidPunch.class);
+                    require(rapidStarts == 1 && cast != null && cast.getTarget() == sparring,
+                            "Unclaimed native swing did not start exactly once on its original target");
+                });
                 finish();
             }
         } catch (RuntimeException | LinkageError | AssertionError error) {
@@ -296,6 +327,7 @@ public final class CombatCheck extends JavaPlugin implements Listener {
                 team.addEntry(two.getName());
                 require(board.isVisible() && BendingBoardManager.isTeammate(one, two)
                         && BendingBoardManager.blocksFriendlyFire(one, two), "Team missing " + team.getName());
+                require(!DamageHandler.rapidDamage(two, 1, pulse), "Direct damage bypassed team " + team.getName());
                 pulse.project();
                 require(!pulse.isRemoved() && pulse.getTarget() == null, "Protected contact " + team.getName());
                 team.removeEntry(two.getName());
@@ -360,9 +392,85 @@ public final class CombatCheck extends JavaPlugin implements Listener {
 
     private boolean hit(LivingEntity victim, double amount) {
         victim.setNoDamageTicks(0);
+        victim.setLastDamage(0);
         boolean result = DamageHandler.damageEntityConfirmed(victim, amount, clips);
         require(!DamageHandler.isReceivingDamage(victim), "Hit context leaked");
         return result;
+    }
+
+    private void restraints() {
+        Location from = two.getLocation();
+        Location attempted = from.clone().add(1, -.25, 1);
+        attempted.setYaw(75);
+        attempted.setPitch(20);
+        int[] released = {0};
+        MovementHandler full = new MovementHandler(two, clips);
+        MovementHandler trap = new MovementHandler(two, CoreAbility.getAbility(EarthGrab.class));
+        try {
+            FootRestraint a = FootRestraint.apply(two, clips, () -> released[0]++);
+            FootRestraint b = FootRestraint.apply(two, clips, () -> released[0]++);
+            require(a != null && b != null, "Could not acquire independent foot restraints");
+            a.close();
+            a.close();
+            Location limited = FootRestraint.constrain(two, from, attempted);
+            require(released[0] == 1 && b.progress() && limited.getX() == from.getX()
+                    && limited.getZ() == from.getZ() && limited.getY() == attempted.getY()
+                    && limited.getYaw() == 75 && limited.getPitch() == 20,
+                    "Lost gravity, aim or second restraint");
+            full.stopWithDuration(40, "fixture");
+            trap.stop("fixture");
+            require(MovementHandler.blocksAttacks(two), "EarthGrab masked a full stop");
+            full.reset();
+            require(MovementHandler.isStopped(two) && !MovementHandler.blocksAttacks(two),
+                    "Remaining trap no longer owns the movement stop");
+            require(two.teleport(from.clone().add(.125, 0, 0)), "Administrative teleport vetoed");
+            require(released[0] == 2 && !b.progress() && !MovementHandler.isStopped(two)
+                    && FootRestraint.constrain(two, from, attempted) == attempted, "Teleport retained a restraint");
+        } finally {
+            full.reset();
+            trap.reset();
+            FootRestraint.release(two.getUniqueId());
+            require(two.teleport(from), "Could not restore defender position");
+        }
+    }
+
+    private void scopedDamage() {
+        probe = one.getWorld().spawn(at(-3, 0, 2), Cow.class, c -> {
+            c.setAI(false);
+            c.setPersistent(false);
+        });
+        try {
+            probe.damage(3);
+            double previous = probe.getLastDamage();
+            require(previous == 3 && probe.getNoDamageTicks() == 0, "Missing baseline native damage threshold");
+            watchProbe = true;
+            // In Spigot 26.3 this API sets independent temporary invulnerability, not the last-hit threshold.
+            probe.setNoDamageTicks(14);
+            require(!DamageHandler.rapidDamage(probe, 2, clips) && probeEvents == 0
+                    && probe.getNoDamageTicks() == 14 && probe.getLastDamage() == previous,
+                    "Rapid damage bypassed explicit invulnerability");
+            probe.setNoDamageTicks(0);
+            grantImmunity = true;
+            require(!DamageHandler.rapidDamage(probe, 2, clips) && probe.hasMetadata("BendingImmunity")
+                    && probe.getLastDamage() == previous && probeEvents == 0, "Late immunity was bypassed");
+            grantImmunity = false;
+            DamageHandler.setImmunity(probe, false);
+            double before = probe.getHealth();
+            boolean accepted = DamageHandler.rapidDamage(probe, 2, clips);
+            require(!accepted && probeEvents == 1 && !nestedAccepted
+                    && probe.getHealth() == before - 1 && probe.getLastDamage() == previous,
+                    "Veto accepted=" + accepted + ", nested=" + nestedAccepted + ", events=" + probeEvents
+                            + ", loss=" + (before - probe.getHealth()) + ", threshold=" + probe.getLastDamage());
+            replaceWindow = true;
+            require(!DamageHandler.rapidDamage(probe, 2, clips) && probeEvents == 2 && !nestedAccepted
+                    && probe.getNoDamageTicks() == 7 && probe.getLastDamage() == 7 && !DamageHandler.isReceivingDamage(probe),
+                    "Veto overwrote an independently changed window or leaked context");
+        } finally {
+            watchProbe = grantImmunity = false;
+            DamageHandler.setImmunity(probe, false);
+            probe.remove();
+            probe = null;
+        }
     }
 
     private void damage() {
@@ -441,6 +549,116 @@ public final class CombatCheck extends JavaPlugin implements Listener {
         require(armor.isStarted() && !armor.isRemoved(), "EarthArmor failed to select stone");
     }
 
+    private void metalControl() {
+        require(!TempArmor.hasTempArmor(two) && !MetalClips.isControlled(two)
+                && one.teleport(at(1, 0, 0)) && two.teleport(at(1, 0, 2)), "Metal control setup");
+        first.grant.setPermission("bending.ability.MetalClips.4clips", true);
+        first.grant.setPermission("bending.ability.MetalClips.throw", true);
+        one.getInventory().clear();
+        one.getInventory().setItem(0, new ItemStack(Material.IRON_INGOT, 5));
+        first.select("MetalClips");
+        second.select("EarthGrab");
+        var bend = CoreAbility.getAbility(EarthGrab.class);
+        ItemStack[] kit = {new ItemStack(Material.LEATHER_BOOTS), new ItemStack(Material.LEATHER_LEGGINGS),
+                new ItemStack(Material.LEATHER_CHESTPLATE), new ItemStack(Material.LEATHER_HELMET)};
+        for (ItemStack piece : kit) {
+            var meta = piece.getItemMeta();
+            meta.setUnbreakable(true);
+            piece.setItemMeta(meta);
+        }
+        two.getInventory().setArmorContents(kit);
+        double before = Stamina.remaining(one);
+        watchingClips = true;
+        try {
+            vetoClipStart = true;
+            MetalClips denied = track(new MetalClips(one, 0));
+            vetoClipStart = false;
+            require(clipStarts == 1 && denied.isRemoved() && !CoreAbility.hasAbility(one, MetalClips.class)
+                    && ironCount() == 5 && clipDrops.isEmpty() && Stamina.remaining(one) == before
+                    && !first.profile.isOnCooldown("MetalClips Shoot") && !first.profile.isOnCooldown("MetalClips"),
+                    "Start veto spent resources, shot an ingot or retained the cast");
+
+            MetalClips cast = track(new MetalClips(one, 0));
+            require(cast.isStarted() && !cast.isRemoved() && cast.isCanUse4Clips() && cast.isCanThrow(),
+                    "Missing four-clip or throw permission");
+            vetoDamage = two;
+            Item missed = contact(cast);
+            vetoDamage = null;
+            require(clipVetoes == 1 && missed.isValid() && ironCount() == 4 && !MetalClips.isControlled(two)
+                    && !TempArmor.hasTempArmor(two) && Arrays.equals(kit, two.getInventory().getArmorContents()),
+                    "Damage veto attached armor or lost the paid ingot");
+
+            TempArmor lease = null;
+            for (int count = 1; count <= 4; count++) {
+                // Isolate successive contacts from elapsed cooldowns and vanilla hurt immunity.
+                first.profile.removeCooldown("MetalClips Shoot");
+                cast.shootMetal();
+                Item paid = contact(cast);
+                if (count == 1) lease = TempArmor.getVisibleTempArmor(two);
+                long borrowed = Arrays.stream(two.getInventory().getArmorContents()).filter(TempArmor::isBorrowed).count();
+                require(!paid.isValid() && ironCount() == 4 - count && lease != null
+                        && TempArmor.getVisibleTempArmor(two) == lease && TempArmor.getTempArmorList(two).size() == 1
+                        && MetalClips.getTargetToAbility().get(two) == cast && cast.getMetalClipsCount() == count
+                        && borrowed == count && cast.fullyWrapped() == (count == 4)
+                        && !second.profile.isControlledByMetalClips() && second.profile.canBend(bend),
+                        "Unexpected mark ownership or premature control at " + count);
+                one.setSneaking(true);
+                cast.selectForControl();
+                require(cast.isControlling() == (count == 4) && second.profile.isControlledByMetalClips() == (count == 4)
+                        && second.profile.canBend(bend) == (count < 4), "Wrong aimed control threshold at " + count);
+                if (count < 4) one.setSneaking(false);
+            }
+            two.setVelocity(new Vector());
+            cast.progress();
+            require(two.getVelocity().getZ() > 0 && MetalClips.isActivelyControlled(two),
+                    "Full aimed control did not move the defender toward the aim point");
+            two.setVelocity(new Vector());
+            vetoThrow = true;
+            one.setSneaking(false);
+            cast.releaseControl();
+            vetoThrow = false;
+            require(throwAttempts == 1 && two.getVelocity().lengthSquared() < .000001
+                    && !cast.isControlling() && MetalClips.isControlled(two) && !MetalClips.isActivelyControlled(two)
+                    && second.profile.canBend(bend), "Throw veto retained control, moved the target or cleared the marks");
+
+            DamageHandler.setImmunity(two, true);
+            cast.progress();
+            require(!MetalClips.isControlled(two) && !TempArmor.hasTempArmor(two)
+                    && Arrays.equals(kit, two.getInventory().getArmorContents()),
+                    "Immunity did not release the mark and original equipment immediately");
+            DamageHandler.setImmunity(two, false);
+            cast.remove();
+            require(!MetalClips.isControlled(two) && !MetalClips.getEntityClipsCount().containsKey(two)
+                    && !TempArmor.hasTempArmor(two) && Arrays.equals(kit, two.getInventory().getArmorContents())
+                    && missed.isValid() && clipDrops.stream().filter(Item::isValid).count() == 2
+                    && clipDrops.stream().filter(Item::isValid).mapToInt(i -> i.getItemStack().getAmount()).sum() == 5
+                    && ironCount() == 0 && !one.getPersistentDataContainer().getKeys().contains(DUE),
+                    "Original kit or exact paid iron return lost after immunity and removal");
+        } finally {
+            vetoClipStart = vetoThrow = false;
+            vetoDamage = null;
+            DamageHandler.setImmunity(two, false);
+            one.setSneaking(false);
+            for (MetalClips active : List.copyOf(CoreAbility.getAbilities(one, MetalClips.class))) active.remove();
+            watchingClips = false;
+            for (Item item : clipDrops) if (item.isValid()) item.remove();
+            two.getInventory().setArmorContents(new ItemStack[4]);
+            two.setVelocity(new Vector());
+        }
+    }
+
+    /** Move the real paid item across the defender in one sweep. Natural flight timing is a separate check. */
+    private Item contact(MetalClips cast) {
+        require(cast.getTrackedIngots().size() == 1, "Expected exactly one paid shot");
+        Item item = cast.getTrackedIngots().getFirst();
+        require(item.teleport(item.getLocation().add(0, 0, 2.25)), "Could not stage ingot sweep");
+        two.setNoDamageTicks(0);
+        two.setLastDamage(0);
+        cast.progress();
+        require(cast.getTrackedIngots().isEmpty() && !cast.isRemoved(), "Sweep missed the intended target");
+        return item;
+    }
+
     private void ward() {
         require(armor != null && armor.isFormed() && !armor.isRemoved(), "Formation deadline missed");
         double before = armor.getGoldHearts();
@@ -459,8 +677,134 @@ public final class CombatCheck extends JavaPlugin implements Listener {
                 "Foreign shield lost during armor cleanup");
     }
 
+    private void avatarFactors() {
+        CoreAbility punch = CoreAbility.getAbility(RapidPunch.class);
+        require(punch != null && AvatarState.getValue(4, punch, "Hits") == 10
+                && AvatarState.getValue(2.0, punch, "Damage") == 3.0
+                && AvatarState.getValue(2500, punch, "Cooldown") == 1000,
+                "RapidPunch cached Avatar modifiers");
+        require(AttributeCache.referenceAvatarFactor("grapple-range") == 2.5
+                && AttributeCache.referenceAvatarFactor("SelfDamage") == 1
+                && AttributeCache.referenceAvatarFactor("StaminaCost") == 1
+                && AttributeCache.referenceAvatarFactor("MaxShots") == 1
+                && AttributeCache.referenceAvatarFactor("DamageEnabled") == 1,
+                "Fixed range, resource, budget or switch scaling");
+    }
+
+    private void chiContact() {
+        second.grant.setPermission("bending.ability.RapidPunch", true);
+        second.profile.addElement(Element.CHI);
+        second.select("RapidPunch");
+        try {
+            aimedPunches();
+        } finally {
+            for (RapidPunch cast : List.copyOf(CoreAbility.getAbilities(two, RapidPunch.class))) cast.remove();
+            if (second.profile.isOnCooldown("RapidPunch")) second.profile.removeCooldown("RapidPunch");
+        }
+    }
+
+    private void placeSparringTarget() {
+        if (sparring != null && sparring.isValid()) sparring.remove();
+        sparring = two.getWorld().spawn(at(-2, 0, 2), Cow.class, c -> {
+            c.setAI(false);
+            c.setPersistent(false);
+        });
+        Location stance = at(-2, 0, 0);
+        stance.setDirection(sparring.getBoundingBox().getCenter().subtract(stance.toVector().add(new Vector(0, two.getEyeHeight(), 0))));
+        require(sparring.isValid() && two.teleport(stance), "Sparring setup");
+    }
+
+    private void nativeSwing() {
+        Bukkit.getPluginManager().callEvent(new org.bukkit.event.player.PlayerInteractEvent(two,
+                org.bukkit.event.block.Action.LEFT_CLICK_AIR, null, null, org.bukkit.block.BlockFace.SELF,
+                org.bukkit.inventory.EquipmentSlot.HAND));
+    }
+
+    private void swingBeforeVeto() {
+        placeSparringTarget();
+        rapidStarts = 0;
+        observedMelee = false;
+        double before = Stamina.remaining(two);
+        nativeSwing();
+        require(rapidStarts == 0 && before == Stamina.remaining(two), "Provisional swing started before contact");
+        blockMelee = true;
+        try { sparring.damage(1, two); } finally { blockMelee = false; }
+        require(observedMelee && rapidStarts == 0 && before == Stamina.remaining(two),
+                "Later vetoed contact started a strike or spent stamina");
+    }
+
+    private void unclaimedSwing() {
+        require(rapidStarts == 0 && !CoreAbility.hasAbility(two, RapidPunch.class)
+                && !second.profile.isOnCooldown("RapidPunch"), "Vetoed swing fired on a later tick");
+        double before = Stamina.remaining(two);
+        nativeSwing();
+        require(rapidStarts == 0 && before == Stamina.remaining(two), "Unclaimed swing fired synchronously");
+    }
+
+    private void aimedPunches() {
+        placeSparringTarget();
+        double before = Stamina.remaining(two);
+        // A vetoed native attack still claims its matching swing. It must not be reinterpreted as a new aimed punch.
+        blockMelee = true;
+        try { sparring.damage(1, two); } finally { blockMelee = false; }
+        nativeSwing();
+        require(observedMelee && !CoreAbility.hasAbility(two, RapidPunch.class) && before == Stamina.remaining(two),
+                "Vetoed melee re-entered as an aimed punch");
+        // A direct contact belongs to the damage handler. The swing cannot select a second victim.
+        Bukkit.getPluginManager().callEvent(new PlayerSwingEvent(two, one));
+        require(!CoreAbility.hasAbility(two, RapidPunch.class), "Direct contact retargeted");
+        build(-2, 1, 1);
+        Bukkit.getPluginManager().callEvent(new PlayerSwingEvent(two));
+        require(!CoreAbility.hasAbility(two, RapidPunch.class) && before == Stamina.remaining(two),
+                "Obstructed punch spent stamina or started");
+        at(-2, 1, 1).getBlock().setType(Material.AIR, false);
+
+        sparring.setNoDamageTicks(7);
+        Bukkit.getPluginManager().callEvent(new PlayerSwingEvent(two));
+        require(!CoreAbility.hasAbility(two, RapidPunch.class) && before == Stamina.remaining(two)
+                && sparring.getNoDamageTicks() == 7, "Aimed strike bypassed explicit invulnerability");
+        sparring.setNoDamageTicks(0);
+        // A real hit installs the independent vanilla damage cooldown. Both strikes below run in this tick.
+        sparring.damage(3);
+        double health = sparring.getHealth();
+        double previous = sparring.getLastDamage();
+        require(previous == 3 && sparring.getNoDamageTicks() == 0, "Missing sparring damage threshold");
+        Bukkit.getPluginManager().callEvent(new PlayerSwingEvent(two));
+        RapidPunch denied = CoreAbility.getAbility(two, RapidPunch.class);
+        require(denied != null && sparring.equals(denied.getTarget()), "Clear aimed swing missed");
+        vetoAbility = true;
+        try { denied.progress(); } finally { vetoAbility = false; }
+        require(rapidHits == 1 && denied.isRemoved() && sparring.getHealth() == health
+                && sparring.getLastDamage() == previous, "Veto lost prior damage threshold");
+        second.profile.removeCooldown("RapidPunch");
+        Bukkit.getPluginManager().callEvent(new PlayerSwingEvent(two));
+        RapidPunch accepted = CoreAbility.getAbility(two, RapidPunch.class);
+        require(accepted != null && sparring.equals(accepted.getTarget()), "Second aimed swing missed");
+        accepted.progress();
+        require(rapidHits == 2 && accepted.getNumPunches() == 1
+                && Math.abs(health - sparring.getHealth() - accepted.getDamage()) < .001
+                && Math.abs(sparring.getLastDamage() - accepted.getDamage()) < .001
+                && !DamageHandler.isReceivingDamage(sparring), "Rapid strike did not apply full damage");
+        double after = sparring.getHealth();
+        sparring.damage(accepted.getDamage());
+        require(sparring.getHealth() == after, "Rapid strike removed ordinary damage protection");
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void start(AbilityStartEvent event) {
+        if (event.getAbility() instanceof RapidPunch punch && punch.getPlayer() == two) rapidStarts++;
+        if (vetoClipStart && event.getAbility() instanceof MetalClips cast && one.equals(cast.getPlayer())) {
+            clipStarts++;
+            event.setCancelled(true);
+        }
+    }
+
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void velocity(AbilityVelocityAffectEntityEvent event) {
+        if (vetoThrow && event.getAbility() instanceof MetalClips && two.equals(event.getAffected())) {
+            throwAttempts++;
+            event.setCancelled(true);
+        }
         if (vetoJet && event.getAbility() instanceof FireJet && one.equals(event.getAffected())) {
             jetEvents++;
             event.setCancelled(true);
@@ -470,8 +814,12 @@ public final class CombatCheck extends JavaPlugin implements Listener {
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void item(ItemSpawnEvent event) {
         Item drop = event.getEntity();
+        if (watchingClips && drop.getItemStack().getType() == Material.IRON_INGOT
+                && drop.getWorld() == one.getWorld() && drop.getLocation().distanceSquared(one.getLocation()) < 16)
+            clipDrops.add(drop);
         if (vetoDrop && drop.getItemStack().getType() == Material.IRON_INGOT
-                && drop.getWorld() == one.getWorld() && drop.getLocation().distanceSquared(one.getLocation()) <= 2) {
+                && drop.getWorld() == one.getWorld() && (drop.getLocation().distanceSquared(one.getLocation()) < .000001
+                    || drop.getLocation().distanceSquared(one.getEyeLocation()) < .000001)) {
             refused.add(drop);
             event.setCancelled(true);
         }
@@ -479,18 +827,44 @@ public final class CombatCheck extends JavaPlugin implements Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void ability(AbilityDamageEntityEvent event) {
+        if (grantImmunity && probe != null && probe.equals(event.getEntity())) DamageHandler.setImmunity(probe, true);
+        if (sparring != null && sparring.equals(event.getEntity()) && event.getAbility() instanceof RapidPunch) {
+            rapidHits++;
+            if (vetoAbility) event.setCancelled(true);
+        }
         if (cow != null && cow.equals(event.getEntity()) && event.getAbility() == clips) {
             abilityEvents++;
             if (vetoAbility) event.setCancelled(true);
         }
     }
 
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void meleeGuard(org.bukkit.event.entity.EntityDamageByEntityEvent event) {
+        if (blockMelee && event.getDamager() == two && event.getEntity() == sparring
+                && event.getCause() == EntityDamageEvent.DamageCause.ENTITY_ATTACK) {
+            observedMelee = true;
+            event.setCancelled(true);
+        }
+    }
+
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void damageEvent(EntityDamageEvent event) {
+        if (watchProbe && probe != null && probe.equals(event.getEntity())) {
+            event.setCancelled(true);
+            if (++probeEvents <= 2) {
+                nestedAccepted |= DamageHandler.rapidDamage(probe, 2, clips);
+                if (replaceWindow) {
+                    probe.setLastDamage(7);
+                    probe.setNoDamageTicks(7);
+                }
+                else probe.setHealth(probe.getHealth() - 1);
+            }
+        }
         if (cow != null && cow.equals(event.getEntity())) nativeEvents++;
         if (vetoDamage != null && vetoDamage.equals(event.getEntity())) {
             event.setCancelled(true);
-            if (vetoDamage == two && armor != null) wardDuring = armor.getGoldHearts();
+            if (watchingClips && vetoDamage == two) clipVetoes++;
+            else if (vetoDamage == two && armor != null) wardDuring = armor.getGoldHearts();
         }
     }
 
@@ -517,9 +891,15 @@ public final class CombatCheck extends JavaPlugin implements Listener {
         task = null;
         HandlerList.unregisterAll((Listener) this);
         check("cleanup-casts", () -> {
+            if (second != null) {
+                com.projectsevenhavens.chiblocking.ChiContact.discardAim(two);
+                for (RapidPunch cast : List.copyOf(CoreAbility.getAbilities(two, RapidPunch.class))) cast.remove();
+                if (second.profile.isOnCooldown("RapidPunch")) second.profile.removeCooldown("RapidPunch");
+            }
             for (CoreAbility cast : casts.reversed()) if (cast.isStarted() && !cast.isRemoved()) cast.remove();
             for (TempBlock layer : layers.reversed()) layer.revertBlock();
             if (cow != null && cow.isValid()) cow.remove();
+            if (sparring != null && sparring.isValid()) sparring.remove();
             for (Item item : refused) if (item.isValid()) item.remove();
         });
         if (first != null) check("cleanup-one", first::restore);

@@ -1,9 +1,12 @@
 package com.projectsevenhavens.board;
 
 import java.util.List;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.IntFunction;
+import java.util.function.IntPredicate;
 
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
@@ -16,10 +19,17 @@ import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.Element;
 import com.projectsevenhavens.ProjectSevenHavens;
 import com.projectsevenhavens.ability.CoreAbility;
+import com.projectsevenhavens.ability.PassiveAbility;
+import com.projectsevenhavens.ability.passive.WallRun;
 import com.projectsevenhavens.ability.util.MultiAbilityManager;
 import com.projectsevenhavens.ability.util.Stamina;
+import com.projectsevenhavens.airbending.flight.FlightMultiAbility;
+import com.projectsevenhavens.firebending.FireSki;
 import com.projectsevenhavens.region.RegionProtection;
 import com.projectsevenhavens.configuration.ConfigManager;
+import com.projectsevenhavens.spirit.ability.light.LightForm;
+import com.projectsevenhavens.spirit.ability.spirit.SelfScale;
+import com.projectsevenhavens.util.ChatUtil;
 
 import net.md_5.bungee.api.ChatColor;
 import org.jetbrains.annotations.NotNull;
@@ -38,6 +48,7 @@ public class BendingBoard {
 		public int slot;
 		protected Team team;
 		protected String entry;
+		private String lastPrefix, lastSuffix;
 		public Optional<BoardSlot> next = Optional.empty(), prev = Optional.empty();
 
 		public BoardSlot(Scoreboard board, Objective obj, int slot) {
@@ -48,6 +59,7 @@ public class BendingBoard {
 		}
 
 		public void formTeam() {
+			lastPrefix = lastSuffix = null;
 			this.team = board.getTeam("slot" + this.slot) == null
 					? board.registerNewTeam("slot" + this.slot)
 					: board.getTeam("slot" + this.slot);
@@ -63,8 +75,16 @@ public class BendingBoard {
 		}
 		
 		public void update(@NotNull String prefix, @NotNull String name) {
-			if (!prefix.equals(team.getPrefix())) team.setPrefix(prefix);
-			if (!name.equals(team.getSuffix())) team.setSuffix(name);
+			// Spigot can normalize legacy colors and resets on readback. Compare the
+			// text we sent so that unchanged rows don't generate team updates.
+			if (!prefix.equals(lastPrefix)) {
+				team.setPrefix(prefix);
+				lastPrefix = prefix;
+			}
+			if (!name.equals(lastSuffix)) {
+				team.setSuffix(name);
+				lastSuffix = name;
+			}
 			set();
 		}
 		
@@ -107,9 +127,26 @@ public class BendingBoard {
 	protected int selectedSlot;
 	private Scoreboard previousBoard;
 	private String regionLine;
+	private boolean hidden;
+	private boolean destroyed;
+	private boolean pendingSelection;
 
-	void showInitially() {
-		if (previousBoard == null) show();
+	void refreshVisibility() {
+		if (hidden || destroyed || !player.isOnline()) return;
+		// An unrelated personal scoreboard may own teams even without a sidebar.
+		// Wait for its owner to hand the player back to the main scoreboard.
+		Scoreboard main = Bukkit.getScoreboardManager().getMainScoreboard();
+		if (isVisible()) {
+			// A vanilla sidebar can also be enabled after PSH attached. Yield
+			// without changing the saved preference or an explicit hide.
+			if (previousBoard == main && main.getObjective(DisplaySlot.SIDEBAR) != null) {
+				player.setScoreboard(main);
+			} else {
+				refreshStatus();
+			}
+		} else if (player.getScoreboard() == main && main.getObjective(DisplaySlot.SIDEBAR) == null) {
+			show();
+		}
 	}
 
 	Scoreboard gameplayScoreboard() {
@@ -146,9 +183,10 @@ public class BendingBoard {
 	}
 
 	void destroy() {
+		if (destroyed) return;
 		hide();
-		bendingBoard.clearSlot(DisplaySlot.SIDEBAR);
-		bendingSlots.unregister();
+		destroyed = true;
+		if (bendingSlots.getScoreboard() != null) bendingSlots.unregister();
 	}
 	
 	private ChatColor getElementColor() {
@@ -175,12 +213,15 @@ public class BendingBoard {
 	}
 
 	public void hide() {
+		hidden = true;
 		if (player.isOnline() && isVisible()) {
 			player.setScoreboard(previousBoard == null ? Bukkit.getScoreboardManager().getMainScoreboard() : previousBoard);
 		}
 	}
 
 	public void show() {
+		if (destroyed || !player.isOnline() || BendingPlayer.getBendingPlayer(player) != bendingPlayer) return;
+		hidden = false;
 		if (!isVisible()) {
 			previousBoard = player.getScoreboard();
 			player.setScoreboard(bendingBoard);
@@ -189,7 +230,7 @@ public class BendingBoard {
 	}
 
 	public boolean isVisible() {
-		return player.getScoreboard().equals(bendingBoard);
+		return !destroyed && player.isOnline() && player.getScoreboard().equals(bendingBoard);
 	}
 
 	public void setVisible(boolean show) {
@@ -200,10 +241,47 @@ public class BendingBoard {
 		}
 	}
 
+    // The two inline positions prioritize timers that block the entire ability.
+    private static final Comparator<String> LANE_ORDER = Comparator
+            .comparingInt((String lane) -> lane.isEmpty() ? 0 : lane.equalsIgnoreCase("source") ? 1 : 2)
+            .thenComparing(String.CASE_INSENSITIVE_ORDER);
+
     private record BoardTimer(String key, String owner, String lane, long remaining) {
         String label() {
             return lane.isEmpty() ? owner : owner + " · " + lane;
         }
+
+        boolean matchesMode(String name) {
+            return lane.isEmpty() || lane.equalsIgnoreCase("source")
+                    || lane.replace(" ", "").equalsIgnoreCase(name.replace(" ", ""));
+        }
+    }
+
+    // Display-only, zero-based view. Spirit forms leave the nine actual bindings in place.
+    private record ModeView(String owner, IntFunction<String> label, IntPredicate toggled) {}
+
+    private ModeView modeView() {
+        String parent = MultiAbilityManager.getBoundMultiAbility(player);
+        if (parent != null) {
+            var flight = "Flight".equalsIgnoreCase(parent) ? CoreAbility.getAbility(player, FlightMultiAbility.class) : null;
+            // MultiAbilityManager supplies per-mode colors and permission strikes, including for addons.
+            IntFunction<String> labels = index -> bendingPlayer.getAbilities().get(index + 1);
+            return new ModeView(parent, labels, index -> flight != null
+                    && flight.getModeName().equalsIgnoreCase(ChatColor.stripColor(labels.apply(index))));
+        }
+        if (SelfScale.ownsModeInput(player)) {
+            var scale = CoreAbility.getAbility(player, SelfScale.class);
+            return new ModeView(scale.getName(), index -> modeLabel(scale, SelfScale.modeName(index)), scale::modeToggled);
+        }
+        if (LightForm.ownsModeInput(player)) {
+            var light = CoreAbility.getAbility(player, LightForm.class);
+            return new ModeView(light.getName(), index -> modeLabel(light, LightForm.modeName(index)), light::modeToggled);
+        }
+        return null;
+    }
+
+    private static String modeLabel(CoreAbility form, String name) {
+        return name.isBlank() ? "" : form.getElement().getColor() + name;
     }
 
     private List<BoardTimer> readTimers() {
@@ -211,36 +289,60 @@ public class BendingBoard {
         return bendingPlayer.getCooldowns().entrySet().stream()
                 .filter(entry -> entry.getValue().getCooldown() > now)
                 .map(entry -> boardTimer(entry.getKey(), entry.getValue().getCooldown() - now))
+                .filter(this::displayTimer)
                 .toList();
     }
 
-    public void setSlot(int slot, String ability, boolean cooldown) {
-        if (isVisible()) setSlot(slot, ability, cooldown, readTimers());
+    private boolean displayTimer(BoardTimer timer) {
+        // Keep explicit server/addon extras and the global WallRun input. Internal
+        // passive timers and command delays don't displace ability recoveries.
+        if (extraColors.containsKey(timer.key()) || BendingBoardManager.cooldownColor(timer.key(), null) != null) return true;
+        CoreAbility owner = CoreAbility.getAbility(timer.owner());
+        return owner != null && (!(owner instanceof PassiveAbility) || owner instanceof WallRun);
     }
 
-    private void setSlot(int slot, String ability, boolean cooldown, List<BoardTimer> timers) {
-        if (slot < 1 || slot > slots.length) return;
+    public void setSlot(int slot, String ability, boolean cooldown) {
+        if (isVisible() && BendingPlayer.getBendingPlayer(player) == bendingPlayer) {
+            setSlot(slot, ability, cooldown, readTimers(), modeView());
+        }
+    }
+
+    private void setSlot(int slot, String ability, boolean cooldown, List<BoardTimer> timers, ModeView modes) {
+        if (slot < 1 || slot > slots.length || !isVisible() || BendingPlayer.getBendingPlayer(player) != bendingPlayer) return;
+        if (modes != null) ability = modes.label().apply(slot - 1);
         String suffix;
         if (ability == null || ability.isBlank()) {
             suffix = emptySlot.replace("{slot_number}", Integer.toString(slot));
         } else {
             String name = ChatColor.stripColor(ability);
-            String parent = MultiAbilityManager.getBoundMultiAbility(player);
-            String owner = parent == null ? name : parent;
-            var slotTimers = new java.util.TreeMap<String, Long>(String.CASE_INSENSITIVE_ORDER);
+            String owner = modes == null ? name : modes.owner();
+            var slotTimers = new java.util.TreeMap<String, Long>(LANE_ORDER);
             for (BoardTimer timer : timers) {
-                if (owner.equalsIgnoreCase(timer.owner())
-                        && (parent == null || timer.lane().isEmpty() || name.equalsIgnoreCase(timer.lane()))) {
+                if (owner.equalsIgnoreCase(timer.owner()) && (modes == null || timer.matchesMode(name))) {
                     slotTimers.merge(timer.lane(), timer.remaining(), Math::max);
                 }
             }
 
-            CoreAbility coreAbility = parent == null ? CoreAbility.getAbility(name) : null;
-            boolean primaryCooldown = cooldown || slotTimers.containsKey("");
+            CoreAbility coreAbility = modes == null ? CoreAbility.getAbility(name) : null;
+            boolean primaryCooldown = (modes == null && cooldown) || slotTimers.containsKey("") || slotTimers.containsKey("source");
             if (coreAbility != null) {
                 suffix = coreAbility.getMovePreviewWithoutCooldownTimer(player, primaryCooldown);
-            } else if (primaryCooldown && ability.endsWith(name)) {
-                suffix = ability.substring(0, ability.length() - name.length()) + ChatColor.STRIKETHROUGH + name;
+                if ("FireJet".equalsIgnoreCase(name)) {
+                    var ski = CoreAbility.getAbility(player, FireSki.class);
+                    if (ski != null && ski.isFlying()) {
+                        suffix += ChatColor.RESET + " · " + ski.getElement().getColor() + ChatColor.BOLD + ChatColor.UNDERLINE + ski.getName();
+                    }
+                }
+            } else if (ability.endsWith(name)) {
+                String style = ability.substring(0, ability.length() - name.length());
+                if (modes != null && ("Flight".equalsIgnoreCase(owner) || "WaterArms".equalsIgnoreCase(owner))) {
+                    // Permission or temporary ice access can change while this bar is open.
+                    style = style.replace(ChatColor.STRIKETHROUGH.toString(), "");
+                    if (ChatUtil.modeRestriction(player, bendingPlayer, owner, name) != null) style += ChatColor.STRIKETHROUGH;
+                }
+                if (modes != null && modes.toggled().test(slot - 1)) style += ChatColor.BOLD.toString() + ChatColor.UNDERLINE;
+                if (primaryCooldown && !style.contains(ChatColor.STRIKETHROUGH.toString())) style += ChatColor.STRIKETHROUGH;
+                suffix = style + name;
             } else {
                 suffix = ability;
             }
@@ -253,6 +355,7 @@ public class BendingBoard {
             }
         }
         String marker = slot == selectedSlot ? prefix : "  ";
+        if (!isVisible() || BendingPlayer.getBendingPlayer(player) != bendingPlayer) return;
         slots[slot - 1].update((slot == selectedSlot ? selectedColor : altColor) + marker
                 + ChatColor.GRAY + slot + " · ", suffix);
     }
@@ -277,6 +380,9 @@ public class BendingBoard {
             case "Agility2Dash", "Agility2Soar" -> "Agility2";
             case "DarkDash", "DarkSoar" -> "DarkAgility";
             case "LightDash", "LightSoar" -> "LightAgility";
+            case "SelfScaleJump", "SelfScaleBreak", "SelfScaleRelease" -> "SelfScale";
+            case "LightFormFragment0", "LightFormFragment1", "LightFormFragment2", "LightFormFragment3" -> "LightForm";
+            case "FireSki" -> "FireJet";
             default -> "";
         };
         String lane;
@@ -290,6 +396,10 @@ public class BendingBoard {
                 case "OctopusAttack" -> "Attack";
                 case "Dash", "LightDash", "DarkDash" -> "Dash";
                 case "Soar", "LightSoar", "DarkSoar" -> "Soar";
+                case "SelfScaleRelease" -> "EnergyRelease";
+                case "LightFormFragment0", "LightFormFragment1", "LightFormFragment2", "LightFormFragment3" ->
+                        "Fragment " + (key.charAt(key.length() - 1) - '0' + 1);
+                case "FireSki" -> "Ski";
                 default -> key.substring(owner.length());
             };
         }
@@ -318,10 +428,27 @@ public class BendingBoard {
 	}
 
 	public void setActiveSlot(int newSlot) {
+		if (newSlot < 1 || newSlot > slots.length) return;
 		int oldSlot = selectedSlot;
 		selectedSlot = newSlot;
-		setSlot(oldSlot, bendingPlayer.getAbilities().get(oldSlot), false);
-		setSlot(newSlot, bendingPlayer.getAbilities().get(newSlot), false);
+		if (!isVisible() || BendingPlayer.getBendingPlayer(player) != bendingPlayer) return;
+		List<BoardTimer> timers = readTimers();
+		ModeView modes = modeView();
+		setSlot(oldSlot, bendingPlayer.getAbilities().get(oldSlot), false, timers, modes);
+		setSlot(newSlot, bendingPlayer.getAbilities().get(newSlot), false, timers, modes);
+	}
+
+	// The held-item event runs before the inventory commits the new slot. Later
+	// listeners can cancel it or switch modes. Reconcile once after a burst of input.
+	void confirmSelection() {
+		if (!isVisible() || pendingSelection) return;
+		pendingSelection = true;
+		Bukkit.getScheduler().runTask(ProjectSevenHavens.plugin, () -> {
+			pendingSelection = false;
+			if (isVisible() && BendingPlayer.getBendingPlayer(player) == bendingPlayer) {
+				BendingBoardManager.updateModeSlots(player);
+			}
+		});
 	}
 
     public void setAbilityCooldown(String name, boolean cooldown) {
@@ -330,11 +457,12 @@ public class BendingBoard {
         // immediately, but never strike out a whole ability for just one cooling action.
         BoardTimer changed = boardTimer(name, 0);
         List<BoardTimer> timers = readTimers();
+        ModeView modes = modeView();
         for (int slot = 1; slot <= slots.length; slot++) {
             String bound = bendingPlayer.getAbilities().get(slot);
             boolean direct = name.equalsIgnoreCase(bound);
-            if (direct || changed.owner().equalsIgnoreCase(bound)) {
-                setSlot(slot, bound, direct && cooldown, timers);
+            if (modes != null ? changed.owner().equalsIgnoreCase(modes.owner()) : direct || changed.owner().equalsIgnoreCase(bound)) {
+                setSlot(slot, bound, direct && cooldown, timers, modes);
             }
         }
         drawTimers(timers);
@@ -346,7 +474,7 @@ public class BendingBoard {
         } else {
             extraColors.remove(name);
         }
-        refreshStatus();
+        updateModeSlots();
     }
 
     public void refreshStatus() {
@@ -363,16 +491,22 @@ public class BendingBoard {
             String format = language.getString("Board.Region", "&bRegion &7· &f{status}");
             regionLine = ChatColor.translateAlternateColorCodes('&', format.replace("{status}", region));
         }
+        updateModeSlots();
+    }
+
+    void updateModeSlots() {
         if (!isVisible() || BendingPlayer.getBendingPlayer(player) != bendingPlayer) return;
         selectedSlot = player.getInventory().getHeldItemSlot() + 1;
         List<BoardTimer> timers = readTimers();
+        ModeView modes = modeView();
         for (int slot = 1; slot <= slots.length; slot++) {
-            setSlot(slot, bendingPlayer.getAbilities().get(slot), false, timers);
+            setSlot(slot, bendingPlayer.getAbilities().get(slot), false, timers, modes);
         }
         drawTimers(timers);
     }
 
     private void drawTimers(List<BoardTimer> timers) {
+        if (!isVisible() || BendingPlayer.getBendingPlayer(player) != bendingPlayer) return;
         var unique = new java.util.TreeMap<String, BoardTimer>(String.CASE_INSENSITIVE_ORDER);
         for (BoardTimer timer : timers) {
             unique.merge(timer.label(), timer, (first, second) -> first.remaining() >= second.remaining() ? first : second);
@@ -383,10 +517,10 @@ public class BendingBoard {
             status[row++].update("", miscSeparator);
         }
         if (regionLine != null) status[row++].update("", regionLine);
-        long now = System.currentTimeMillis();
         int capacity = status.length - row;
         int pages = Math.max(1, (cooldowns.size() + capacity - 1) / capacity);
-        int start = (int) (now / 3000 % pages) * capacity;
+        // Hold each page for six scheduled sidebar frames, including during lag.
+        int start = Math.floorMod(CoreAbility.getCurrentTick() / 60L, pages) * capacity;
         for (int i = start; i < cooldowns.size() && row < status.length; i++) {
             BoardTimer timer = cooldowns.get(i);
             CoreAbility ability = CoreAbility.getAbility(timer.owner());

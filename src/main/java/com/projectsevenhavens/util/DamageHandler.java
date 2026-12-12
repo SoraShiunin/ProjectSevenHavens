@@ -1,10 +1,15 @@
 package com.projectsevenhavens.util;
 
+import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.Element;
 import com.projectsevenhavens.ProjectSevenHavens;
+import com.projectsevenhavens.board.BendingBoardManager;
+import com.projectsevenhavens.firebending.combustion.Combustion;
+import com.projectsevenhavens.region.RegionProtection;
 import com.projectsevenhavens.spirit.ability.api.TetherAbility;
 import com.projectsevenhavens.spirit.listeners.TetherHealthListener;
 import org.bukkit.Bukkit;
+import org.bukkit.GameMode;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.damage.DamageSource;
 import org.bukkit.damage.DamageType;
@@ -26,22 +31,43 @@ import org.jetbrains.annotations.NotNull;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.UUID;
 
 public class DamageHandler {
 
-	// Armor percentage
-	private static final HashMap<Integer, Double> ARMOR_PERCENTAGE_BY_ENTITY_ID = new HashMap<>();
 	private static final String IGNORE_ARMOR_PREFIX = "Properties.IgnoreArmorPercentage.";
-	private static final Set<LivingEntity> BEING_DAMAGED = new HashSet<>();
-	private static final Set<Entity> PREPARING = new HashSet<>();
-	private record Hit(Ability ability, Player attacker, double amount) {}
+	private static final Set<UUID> PREPARING = new HashSet<>();
 	private static final HashMap<LivingEntity, Hit> HITS = new HashMap<>();
+	private enum Mode { NORMAL, RAPID, MISFIRE }
+
+	private static final class Hit {
+		final Ability ability;
+		final Player attacker;
+		final double amount;
+		double ignoreArmor;
+		EntityDamageEvent event;
+		boolean death;
+
+		Hit(Ability ability, Player attacker, double amount, double ignoreArmor) {
+			this.ability = ability;
+			this.attacker = attacker;
+			this.amount = amount;
+			this.ignoreArmor = ignoreArmor;
+		}
+	}
+
+	/** Remember the native event itself. A listener can issue another hit before armor handling runs. */
+	public static void observeDamage(EntityDamageEvent event) {
+		Hit hit = HITS.get(event.getEntity());
+		if (hit != null && hit.event == null) hit.event = event;
+	}
 
 	/** Spigot fires death during damage(). A lethal estimate can still be absorbed, vetoed or survived. */
 	public static void confirmDeath(LivingEntity victim) {
-		Hit hit = HITS.remove(victim);
-		if (hit != null) Bukkit.getPluginManager().callEvent(
-				new EntityBendingDeathEvent(victim, hit.amount(), hit.ability(), hit.attacker()));
+		Hit hit = HITS.get(victim);
+		if (hit == null || hit.death || hit.event == null || hit.event.isCancelled()) return;
+		hit.death = true;
+		Bukkit.getPluginManager().callEvent(new EntityBendingDeathEvent(victim, hit.amount, hit.ability, hit.attacker));
 	}
 
 	private static boolean checkTicks(LivingEntity entity, double damage) {
@@ -54,7 +80,8 @@ public class DamageHandler {
 	 * @return If this damage event should be call-backed to {@link #entityDamageCallback(EntityDamageEvent)}.
 	 */
 	public static boolean ignoreArmor(@NotNull Entity entity) {
-		return ARMOR_PERCENTAGE_BY_ENTITY_ID.containsKey(entity.getEntityId());
+		Hit hit = HITS.get(entity);
+		return hit != null && hit.ignoreArmor > 0;
 	}
 
 	/**
@@ -84,28 +111,7 @@ public class DamageHandler {
 			}
 		}
 
-		return Math.max(Math.min(percentage, 1.0), 0.0);
-	}
-
-	/**
-	 *
-	 * Completely ignores armor for the next DamageEvent
-	 *
-	 * @param lent The entity the armor is going to be ignored
-	 */
-	private static void ignoreArmorDamage(LivingEntity lent) {
-		ignorePercentageArmorDamage(lent, 1.0);
-	}
-
-	/**
-	 *
-	 * Ignores a percentage of armor for the next DamageEvent
-	 *
-	 * @param lent The entity the armor is going to be ignored
-	 * @param percentage The percentage to be ignored (1.0 meaning no armor, 0.0 meaning full armor)
-	 */
-	private static void ignorePercentageArmorDamage(LivingEntity lent, double percentage) {
-		ARMOR_PERCENTAGE_BY_ENTITY_ID.put(lent.getEntityId(), percentage);
+		return Double.isFinite(percentage) ? Math.clamp(percentage, 0, 1) : 0;
 	}
 
 	/**
@@ -125,9 +131,10 @@ public class DamageHandler {
 	 * @param event The event we want to modify
 	 */
 	public static void entityDamageCallback(EntityDamageEvent event) {
-		if (!ARMOR_PERCENTAGE_BY_ENTITY_ID.containsKey(event.getEntity().getEntityId())) return;
-		double ignorePercentage = ARMOR_PERCENTAGE_BY_ENTITY_ID.get(event.getEntity().getEntityId());
-		ARMOR_PERCENTAGE_BY_ENTITY_ID.remove(event.getEntity().getEntityId()); // We get rid of the entry, so it doesn't call back future non-ability related damage.
+		Hit hit = HITS.get(event.getEntity());
+		if (hit == null || hit.event != event || event.isCancelled()) return;
+		double ignorePercentage = hit.ignoreArmor;
+		hit.ignoreArmor = 0;
 
 		if (ignorePercentage == 0) return;
 
@@ -148,7 +155,7 @@ public class DamageHandler {
 	 * @return If the player is receiving bending damage, return true. Used to stop swing events that shouldn't fire
 	 */
 	public static boolean isReceivingDamage(LivingEntity livingEntity) {
-		return BEING_DAMAGED.contains(livingEntity);
+		return HITS.containsKey(livingEntity);
 	}
 
 	/**
@@ -160,31 +167,67 @@ public class DamageHandler {
 	 * @param damage The amount of damage to deal
 	 */
 	public static void damageEntity(final Entity entity, Player source, double damage, final Ability ability, boolean ignoreArmor, boolean doSourcelessDamage) {
-		applyDamage(entity, source, damage, ability, ignoreArmor, doSourcelessDamage, false);
+		applyDamage(entity, source, damage, ability, ignoreArmor, doSourcelessDamage, Mode.NORMAL);
 	}
 
 	/** Damage through the normal ability path, reporting whether the Bukkit hit reduced health or absorption. */
 	public static boolean damageEntityConfirmed(final LivingEntity entity, final double damage, final Ability ability) {
-		return applyDamage(entity, null, damage, ability, false, false, true);
+		return applyDamage(entity, null, damage, ability, false, false, Mode.NORMAL);
+	}
+
+	/** Ignore the prior damage threshold for one hostile strike. Explicit invulnerability still applies. */
+	public static boolean rapidDamage(final LivingEntity target, final double damage, final Ability ability) {
+		Player source = ability == null ? null : ability.getPlayer();
+		if (source == null || source.equals(target)) return false;
+		return applyDamage(target, source, damage, ability, false, false, Mode.RAPID);
+	}
+
+	/** An interrupted Combustion charge is a self-inflicted explosion, even during a prior hurt window. */
+	public static boolean chargeMisfire(final Player caster, final double damage, final Ability ability) {
+		if (!(ability instanceof Combustion) || caster == null || caster != ability.getPlayer() || damage > 1000) return false;
+		return applyDamage(caster, caster, damage, ability, false, false, Mode.MISFIRE);
 	}
 
 	private static boolean applyDamage(final Entity entity, Player source, double damage, final Ability ability,
-			boolean ignoreArmor, boolean doSourcelessDamage, boolean confirmHit) {
-		if (entity == null || ability == null || !Double.isFinite(damage) || damage < 0 || !PREPARING.add(entity)) return false;
+			boolean ignoreArmor, boolean doSourcelessDamage, Mode mode) {
+		if (entity == null || ability == null || !Bukkit.isPrimaryThread() || !Double.isFinite(damage)
+				|| damage < 0 || damage > 1_000_000 || mode != Mode.NORMAL && damage == 0) return false;
+		UUID victim = entity.getUniqueId();
+		if (!PREPARING.add(victim)) return false;
 		try {
-			return applyOnce(entity, source, damage, ability, ignoreArmor, doSourcelessDamage, confirmHit);
+			return applyOnce(entity, source, damage, ability, ignoreArmor, doSourcelessDamage, mode);
 		} finally {
-			PREPARING.remove(entity);
+			PREPARING.remove(victim);
 		}
 	}
 
+	/** Check the actual participants after the cancellable ability hook. RegionProtection checks both ends. */
+	private static boolean permitted(LivingEntity victim, Player source, Ability ability) {
+		if (source != null) {
+			if (source.getWorld() != victim.getWorld() || !source.isValid() || !victim.isValid()) return false;
+			var at = victim.getLocation();
+			var origin = source.getLocation();
+			if (RegionProtection.isRegionProtected(source, at, ability instanceof CoreAbility core ? core : null)
+					|| !at.equals(victim.getLocation()) || !origin.equals(source.getLocation())
+					|| !source.isValid() || source.isDead() || !source.isOnline() && !source.hasMetadata("NPC")) return false;
+		}
+		if (!victim.isValid() || victim.isDead() || victim.isInvulnerable()
+				|| victim.hasMetadata("BendingImmunity") || BendingPlayer.isWorldDisabled(victim.getWorld())) return false;
+		if (victim instanceof Player player && ((!player.isOnline() && !player.hasMetadata("NPC"))
+				|| player.getGameMode() == GameMode.CREATIVE || player.getGameMode() == GameMode.SPECTATOR
+				|| Commands.invincible.contains(player.getName()))) return false;
+		// Preserve intentional self-hazards, recoil and unowned environmental damage.
+		return source == null || source.equals(victim) || !BendingBoardManager.isTeammate(source, victim)
+				&& (!(victim instanceof Player player) || source.getWorld().getPVP() && source.canSee(player));
+	}
+
 	private static boolean applyOnce(final Entity entity, Player source, double damage, final Ability ability,
-			boolean ignoreArmor, boolean doSourcelessDamage, boolean confirmHit) {
+			boolean ignoreArmor, boolean doSourcelessDamage, Mode mode) {
 
 		if (entity.hasMetadata("BendingImmunity")) return false;
 		
 		if (entity instanceof LivingEntity) {
-			if (checkTicks((LivingEntity) entity, damage)) {
+			if (mode == Mode.NORMAL && checkTicks((LivingEntity) entity, damage)) {
 				return false;
 			}
 			
@@ -205,75 +248,59 @@ public class DamageHandler {
 			damageEvent.setCancelled(true);
 		}
 		
-		Bukkit.getServer().getPluginManager().callEvent(damageEvent);
-		
-		if (entity instanceof LivingEntity && !damageEvent.isCancelled()) {
-			LivingEntity lent = (LivingEntity) entity;
-			damage = Math.max(0, damageEvent.getDamage());
-			if (!Double.isFinite(damage) || lent.isDead() || BEING_DAMAGED.contains(lent)) return false;
+		final var world = entity.getWorld();
+		final CoreAbility active = ability instanceof CoreAbility core && core.isStarted() && !core.isRemoved() ? core : null;
+		Bukkit.getPluginManager().callEvent(damageEvent);
+		if (damageEvent.isCancelled() || !(entity instanceof LivingEntity lent) || lent.getWorld() != world) return false;
+		final double amount = damageEvent.getDamage();
+		// Preserve intentional zero-damage contacts, but never turn an event veto into a native hit.
+		if (!Double.isFinite(amount) || amount < 0 || amount > (mode == Mode.MISFIRE ? 1000 : 1_000_000)
+				|| amount == 0 && damage > 0 || !permitted(lent, source, ability)
+				|| active != null && active.isRemoved()) return false;
 
-			if (!lent.isValid() || lent.hasMetadata("BendingImmunity")
-					|| lent instanceof Player p && Commands.invincible.contains(p.getName())) return false;
-			final var links = TetherAbility.healthLinks(lent);
-			// Preparing the event call back
-			if (damage > 0) {
-				if (damageEvent.doesIgnoreArmor()) {
-					ignoreArmorDamage(lent);
-				} else {
-					if (percentage == 1d) {
-						ignoreArmorDamage(lent);
-					} else if (percentage != 0d) {
-						ignorePercentageArmorDamage(lent, percentage);
-					}
-				}
-			}
+		final DamageSource misfire = mode == Mode.MISFIRE ? DamageSource.builder(DamageType.EXPLOSION)
+				.withCausingEntity(source).withDirectEntity(source).withDamageLocation(source.getEyeLocation()).build() : null;
 
-			final DamageSource damageSource;
-			if (doSourcelessDamage || source == null) {
-				damageSource = null;
-			} else {
-				damageSource = DamageSource.builder(DamageType.GENERIC)
-						.withCausingEntity(source)
-						.withDirectEntity(source)
-						.build();
+		final var links = TetherAbility.healthLinks(lent);
+		final double prevHealth = lent.getHealth();
+		final double prevVitality = prevHealth + lent.getAbsorptionAmount();
+		final Hit hit = new Hit(ability, source, amount, amount == 0 ? 0 : damageEvent.doesIgnoreArmor() ? 1 : percentage);
+		// Spigot 26.3 exposes temporary invulnerability through getNoDamageTicks(), separately
+		// from the damage cooldown. That cooldown compares against (and subtracts) last damage.
+		// Clear only this threshold so a rapid strike still respects actual invulnerability.
+		final double previous = mode == Mode.NORMAL ? 0 : lent.getLastDamage();
+		boolean accepted = false;
+		double nextHealth;
+		HITS.put(lent, hit);
+		try {
+			if (previous != 0) lent.setLastDamage(0);
+			if (misfire != null) lent.damage(amount, misfire);
+			else if (doSourcelessDamage || source == null) lent.damage(amount);
+			else lent.damage(amount, source);
+			nextHealth = lent.getHealth();
+			accepted = hit.event != null && !hit.event.isCancelled()
+					&& (hit.death || nextHealth + lent.getAbsorptionAmount() < prevVitality - 1e-9);
+		} finally {
+			HITS.remove(lent);
+			if (!accepted && previous != 0 && lent.isValid() && !lent.isDead() && lent.getLastDamage() == 0) {
+				lent.setLastDamage(previous);
 			}
-
-			final double prevHealth = lent.getHealth();
-			final double prevAbsorption = confirmHit ? lent.getAbsorptionAmount() : 0;
-			if (!BEING_DAMAGED.add(lent)) return false;
-			HITS.put(lent, new Hit(ability, source, damage));
-			try {
-				if (damageSource == null) {
-					lent.damage(damage);
-				} else {
-					lent.damage(damage, damageSource);
-				}
-			} finally {
-				HITS.remove(lent);
-				BEING_DAMAGED.remove(lent);
-				// A refused or event-less hit must not change the armor handling of the next hit.
-				ARMOR_PERCENTAGE_BY_ENTITY_ID.remove(lent.getEntityId());
-			}
-			final double nextHealth = lent.getHealth();
-			TetherHealthListener.committedDamage(lent, links, prevHealth - nextHealth);
-			if (lent instanceof Player victim && nextHealth < prevHealth) {
-				com.projectsevenhavens.spirit.listeners.SpiritReactions.committed(victim, prevHealth - nextHealth);
-			}
-			final boolean confirmed = confirmHit && nextHealth + lent.getAbsorptionAmount() < prevHealth + prevAbsorption;
-
-			if (nextHealth < prevHealth && source != null && ProjectSevenHavens.isStatisticsEnabled()) {
+		}
+		if (!accepted) return false;
+		double loss = prevHealth - nextHealth;
+		if (loss > 0) {
+			TetherHealthListener.committedDamage(lent, links, loss);
+			if (lent instanceof Player victim) com.projectsevenhavens.spirit.listeners.SpiritReactions.committed(victim, loss);
+			if (source != null && ProjectSevenHavens.isStatisticsEnabled()) {
 				CoreAbility definition = CoreAbility.getAbility(ability.getName());
-				long dealt = (long) (prevHealth - nextHealth);
+				long dealt = (long) loss;
 				if (definition != null && dealt > 0) {
 					if (entity instanceof Player) StatisticsMethods.addStatisticAbility(source.getUniqueId(), definition, Statistic.PLAYER_DAMAGE, dealt);
 					StatisticsMethods.addStatisticAbility(source.getUniqueId(), definition, Statistic.TOTAL_DAMAGE, dealt);
 				}
 			}
-
-			return confirmed;
 		}
-
-		return false;
+		return true;
 	}
 	
 	public static void damageEntity(final Entity entity, final Player source, final double damage, final Ability ability, final boolean ignoreArmor) {

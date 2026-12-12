@@ -12,7 +12,6 @@ import com.projectsevenhavens.util.LightManager;
 import com.projectsevenhavens.util.TempBlock;
 import org.bukkit.Location;
 import com.projectsevenhavens.util.BlockSource;
-import com.projectsevenhavens.util.ClickType;
 import com.projectsevenhavens.waterbending.util.WaterSourceVolume;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Entity;
@@ -51,6 +50,7 @@ public class HealingWaters extends HealingAbility {
 	private long lastHealTick;
 	private long channelStartTick;
 	private boolean closing;
+	private static final java.util.Set<java.util.UUID> STARTING = new java.util.HashSet<>();
 	private Block supply;
 	private Location gatheredWater;
 	private int startingSlot;
@@ -69,7 +69,7 @@ public class HealingWaters extends HealingAbility {
 	public HealingWaters(final Player player) {
 		super(player);
 
-		if (this.bPlayer == null || hasAbility(player, HealingWaters.class)) return;
+		if (this.bPlayer == null || STARTING.contains(player.getUniqueId()) || hasAbility(player, HealingWaters.class)) return;
 		if (!this.bPlayer.canBend(this)) {
 			this.remove();
 			return;
@@ -93,7 +93,16 @@ public class HealingWaters extends HealingAbility {
 			WaterSourceVolume.shortDraw(this, null);
 			return;
 		}
-		this.start(false);
+		if (!STARTING.add(player.getUniqueId())) {
+			WaterSourceVolume.releasePortable(this);
+			return;
+		}
+		try {
+			this.start(false);
+		} finally {
+			STARTING.remove(player.getUniqueId());
+			if (!isStarted()) WaterSourceVolume.releasePortable(this);
+		}
 	}
 
 	public void setFields() {
@@ -115,6 +124,7 @@ public class HealingWaters extends HealingAbility {
 	@Override
 	public void progress() {
 
+		if (closing || isRemoved()) return;
 		if (!this.origin.getWorld().equals(this.player.getWorld())) {
 			this.finish(this.charged);
 			return;
@@ -146,8 +156,13 @@ public class HealingWaters extends HealingAbility {
         boolean gathered = charged || supply == null || gatherWater();
         if (isRemoved()) return;
 		if (target != null && !eligible(target)) { releaseRecipient(); target = null; hasReached = false; }
+		if (closing || isRemoved()) return;
+		if (enableParticles) {
+			if (target == null) displayHealingParticlesSelf();
+			else displayHealingParticlesOther();
+		}
 
-		// If ability is is charged, set charged = true. If not, play charging particles.
+		// Both the charge and the visible draw must complete before the one-time payment.
 		if (gathered && tick >= this.intervalTicks(this.chargeTime)) {
 			if (!this.charged) {
 				boolean paid = supply != null
@@ -161,8 +176,7 @@ public class HealingWaters extends HealingAbility {
 				this.lastHealTick = tick - this.intervalTicks(this.interval);
 			}
 		} else {
-			GeneralMethods.displayColoredParticle(this.hex, this.origin);
-			emitLight(this.origin);
+			if (enableParticles && !gathered) emitLight(gatheredWater);
 		}
 
 		// If the ability is charged, try healing.
@@ -180,14 +194,6 @@ public class HealingWaters extends HealingAbility {
 				if (this.closing || this.isRemoved()) return;
 			}
 
-			// Display healing particles.
-			if (this.enableParticles) {
-				if (this.target == null) {
-					this.displayHealingParticlesSelf();
-				} else {
-					this.displayHealingParticlesOther();
-				}
-			}
 		}
 	}
 
@@ -220,7 +226,7 @@ public class HealingWaters extends HealingAbility {
 			if (!(entity instanceof LivingEntity candidate) || !eligible(candidate)) continue;
 			Vector delta = candidate.getLocation().add(0, candidate.getHeight() / 2, 0).toVector().subtract(eye.toVector());
 			double distance = delta.lengthSquared();
-			if (distance < nearest && distance > .0001 && delta.normalize().dot(eye.getDirection()) >= .9) {
+			if (distance <= nearest && distance > .0001 && delta.normalize().dot(eye.getDirection()) >= .9) {
 				selected = candidate;
 				nearest = distance;
 			}
@@ -232,8 +238,16 @@ public class HealingWaters extends HealingAbility {
     private boolean gatherWater() {
         Location eye = player.getEyeLocation();
         Location end = eye.clone().add(eye.getDirection().multiply(.8));
-        Vector offset = end.toVector().subtract(gatheredWater.toVector());
-        if (offset.lengthSquared() <= .16) return true;
+        Location goal = end.clone();
+        if (gatheredWater.getBlockX() == supply.getX() && gatheredWater.getBlockZ() == supply.getZ()) {
+            goal.setY(Math.max(goal.getY(), supply.getY() + 1.1));
+        }
+        Vector offset = goal.toVector().subtract(gatheredWater.toVector());
+        if (gatheredWater.distanceSquared(end) <= .16) return true;
+        if (offset.lengthSquared() < .000001) {
+            remove();
+            return false;
+        }
         double step = Math.min(.55, offset.length());
         Vector direction = offset.normalize();
         Location next = gatheredWater.clone().add(direction.clone().multiply(step));
@@ -272,7 +286,7 @@ public class HealingWaters extends HealingAbility {
 	}
 
 	private boolean validSupply(Block block) {
-		if (!isSource(player, block) || RegionProtection.isRegionProtected(this, block.getLocation())) return false;
+		if (!BlockSource.loaded(block.getLocation()) || !isSource(player, block) || RegionProtection.isRegionProtected(this, block.getLocation())) return false;
 		var feet = player.getLocation();
 		int x = feet.getBlockX() - block.getX(), y = feet.getBlockY() - block.getY(), z = feet.getBlockZ() - block.getZ();
 		return Math.abs((long) x) <= 5 && Math.abs(y) <= 5 && Math.abs((long) z) <= 5 && x*x + y*y + z*z <= 25;
@@ -297,8 +311,10 @@ public class HealingWaters extends HealingAbility {
 	}
 
 	private Block locateSupply() {
-		Block preferred = BlockSource.getWaterSourceBlock(player, 5, ClickType.SHIFT_DOWN, true, true, bPlayer.canPlantbend());
-		if (preferred != null && validSupply(preferred) && WaterSourceVolume.canDraw(this, preferred, 2)) return preferred;
+		Block preferred = BlockSource.recentWater(player, 5, bPlayer.canPlantbend());
+		if (preferred != null && validSupply(preferred)
+				&& clearPath(preferred.getLocation().add(.5, 1.1, .5), player.getEyeLocation())
+				&& WaterSourceVolume.canDraw(this, preferred, 2)) return preferred;
 		Block feet = player.getLocation().getBlock();
 		Location eye = player.getEyeLocation();
 		for (Offset offset : NEARBY) {
@@ -320,7 +336,8 @@ public class HealingWaters extends HealingAbility {
 		// Maintain the channel even at full health; a healing recipient can take damage between pulses.
 		applyHealing(recipient);
 		for (PotionEffect effect : recipient.getActivePotionEffects()) {
-			if (this.closing || this.isRemoved()) break;
+			if (this.closing || this.isRemoved() || recipient != (target == null ? caster : target)
+					|| recipient != caster && !eligible(recipient)) break;
 			if (!ElementalAbility.isNegativeEffect(effect.getType())) continue;
 			if (PotionEffectType.BLINDNESS.equals(effect.getType()) && recipient instanceof Player affected
 					&& Smokescreen.getBlindedTimes().containsKey(affected.getName())) continue;
@@ -335,6 +352,7 @@ public class HealingWaters extends HealingAbility {
 		final LivingEntity recipient;
 		final java.util.Map<HealingWaters, Integer> sources = new HashMap<>();
 		boolean applying;
+		boolean refreshPending;
 		PotionEffect owned;
 
 		Regeneration(LivingEntity recipient) {
@@ -342,6 +360,20 @@ public class HealingWaters extends HealingAbility {
 		}
 
 		void refresh() {
+			if (applying) {
+				refreshPending = true;
+				return;
+			}
+			// A potion callback may end or retarget this very channel before addPotionEffect returns.
+			for (int pass = 0; pass < 4; pass++) {
+				refreshPending = false;
+				refreshOnce();
+				if (!refreshPending) break;
+			}
+			if (sources.isEmpty()) channels.remove(recipient.getUniqueId(), this);
+		}
+
+		private void refreshOnce() {
 			PotionEffect current = recipient.getPotionEffect(PotionEffectType.REGENERATION);
 			if (current != null && !current.equals(owned)) {
 				owned = null;
@@ -353,7 +385,7 @@ public class HealingWaters extends HealingAbility {
 			try {
 				if (current != null) recipient.removePotionEffect(PotionEffectType.REGENERATION);
 				owned = null;
-				if (strength >= 0 && recipient.isValid() && !recipient.isDead() && !recipient.hasPotionEffect(PotionEffectType.REGENERATION)) {
+				if (!refreshPending && strength >= 0 && recipient.isValid() && !recipient.isDead() && !recipient.hasPotionEffect(PotionEffectType.REGENERATION)) {
 					PotionEffect next = new PotionEffect(PotionEffectType.REGENERATION, PotionEffect.INFINITE_DURATION, strength);
 					if (recipient.addPotionEffect(next)) owned = next;
 				}
@@ -375,17 +407,18 @@ public class HealingWaters extends HealingAbility {
 		channel = null;
 		previous.sources.remove(this);
 		previous.refresh();
-		if (previous.sources.isEmpty()) channels.remove(previous.recipient.getUniqueId(), previous);
 	}
 
 	private void applyHealing(final LivingEntity livingEntity) {
 		if (RegionProtection.isRegionProtected(this, livingEntity.getLocation())) return;
 		if (channel == null || channel.recipient != livingEntity) {
 			releaseRecipient();
+			if (closing || isRemoved()) return;
 			channel = channels.computeIfAbsent(livingEntity.getUniqueId(), id -> new Regeneration(livingEntity));
 		}
 		channel.sources.put(this, Math.clamp(potionPotency, 0, 15));
 		channel.refresh();
+		if (closing || isRemoved() || channel == null || channel.recipient != livingEntity) return;
 		AirAbility.breakBreathbendingHold(livingEntity);
 		healing = true;
 		healingSelf = livingEntity == player;
@@ -450,23 +483,12 @@ public class HealingWaters extends HealingAbility {
 	}
 
 	public void displayHealingWater(final LivingEntity target) {
-		final double factor = 0.2;
-
-		final Location targetLoc = target.getLocation().clone().add(0, 1, 0);
-		double distance = 0;
-		if (this.location.getWorld().equals(targetLoc.getWorld())) {
-			distance = this.location.distance(targetLoc);
-		}
-		final Vector vec = new Vector(targetLoc.getX() - this.location.getX(), targetLoc.getY() - this.location.getY(), targetLoc.getZ() - this.location.getZ()).normalize();
-
-		if (this.location.getWorld().equals(targetLoc.getWorld()) && this.location.distance(targetLoc) <= distance) {
-			this.location = this.location.clone().add(vec.clone().multiply(factor));
-			if (this.location.distance(targetLoc) <= 0.5) {
-				this.hasReached = true;
-			} else {
-				this.hasReached = false;
-			}
-		}
+		final Location targetLoc = target.getBoundingBox().getCenter().toLocation(target.getWorld());
+		if (location.getWorld() != targetLoc.getWorld()) return;
+		Vector delta = targetLoc.toVector().subtract(location.toVector());
+		double distance = delta.length();
+		if (distance > .001) location.add(delta.multiply(Math.min(.2, distance) / distance));
+		hasReached = location.distanceSquared(targetLoc) <= .25;
 
 		GeneralMethods.displayColoredParticle(this.hex, this.location);
 		emitLight(this.location);

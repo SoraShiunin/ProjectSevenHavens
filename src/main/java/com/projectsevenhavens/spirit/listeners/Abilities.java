@@ -249,9 +249,9 @@ public class Abilities implements Listener {
             case "shelter" -> { if (!CoreAbility.hasAbility(player, Shelter.class)) new Shelter(player, ShelterType.SHIFT); }
             case "vanish" -> new Vanish(player);
             case "orb" -> new Orb(player);
-            case "wish" -> { if (profile.canBend(selected) && !CoreAbility.hasAbility(player, Wish.class)) new Wish(player); }
+            case "wish" -> { if (profile.canBend(selected)) new Wish(player); }
             case "enlightenment" -> { if (profile.canBend(selected) && !CoreAbility.hasAbility(player, Enlightenment.class)) new Enlightenment(player); }
-            case "corruption" -> { if (!CoreAbility.hasAbility(player, Corruption.class)) new Corruption(player); }
+            case "corruption" -> new Corruption(player);
             case "safeguard" -> { if (profile.canBend(selected) && !CoreAbility.hasAbility(player, Safeguard.class)) new Safeguard(player); }
             case "shadow" -> { if (profile.canBend(selected) && !CoreAbility.hasAbility(player, Shadow.class)) new Shadow(player); }
             case "lightbeam", "darkbeam" -> {

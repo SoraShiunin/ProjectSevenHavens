@@ -16,7 +16,6 @@ import org.bukkit.util.Vector;
 
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.AirAbility;
-import com.projectsevenhavens.ability.ElementalAbility;
 import com.projectsevenhavens.attribute.Attribute;
 
 public class AirScooter extends AirAbility {
@@ -34,6 +33,7 @@ public class AirScooter extends AirAbility {
 	private double maxHeightFromGround;
 	private Block floorblock;
 	private int rideTicks;
+	private int preparedSlots;
 	private World ridingWorld;
 	private boolean closing;
 	private ArrayList<Double> angles;
@@ -62,14 +62,15 @@ public class AirScooter extends AirAbility {
 		this.duration = getConfig().getLong("Abilities.Air.AirScooter.Duration");
 		this.maxHeightFromGround = getConfig().getDouble("Abilities.Air.AirScooter.MaxHeightFromGround");
 		this.useslime = getConfig().getBoolean("Abilities.Air.AirScooter.ShowSitting");
+		this.preparedSlots = AirInput.slots(this);
 		this.getFloor();
 		if (this.floorblock == null || !this.bPlayer.canBend(this)) return;
 		this.angles = new ArrayList<>();
 		this.ridingWorld = player.getWorld();
 
 		this.start();
-		if (!isStarted()) return;
-		if (!this.ridingWorld.equals(player.getWorld())) {
+		if (!isStarted() || isRemoved()) return;
+		if (!this.ridingWorld.equals(player.getWorld()) || player.isInsideVehicle() || !AirInput.retains(this, preparedSlots)) {
 			this.remove();
 			return;
 		}
@@ -87,19 +88,22 @@ public class AirScooter extends AirAbility {
 			this.useslime = false;
 		}
 		if (this.useslime) {
-			this.slime = (Slime) player.getWorld().spawnEntity(player.getLocation(), EntityType.SLIME);
-			if (this.slime != null) {
-				this.slime.setPersistent(false);
-				this.slime.setSize(1);
-				this.slime.setSilent(true);
-				this.slime.setInvulnerable(true);
-				this.slime.addPotionEffect(new PotionEffect(PotionEffectType.INVISIBILITY, Integer.MAX_VALUE, 1, true, false));
-				if (!this.slime.addPassenger(player) || player.getVehicle() != slime) {
-					remove();
-					return;
-				}
-			} else {
-				this.useslime = false;
+			var seat = player.getWorld().spawnEntity(player.getLocation(), EntityType.SLIME);
+			if (!(seat instanceof Slime spawned) || !spawned.isValid() || isRemoved()
+					|| player.getWorld() != ridingWorld || player.isInsideVehicle()) {
+				seat.remove();
+				remove();
+				return;
+			}
+			this.slime = spawned;
+			spawned.setPersistent(false);
+			spawned.setSize(1);
+			spawned.setSilent(true);
+			spawned.setInvulnerable(true);
+			spawned.addPotionEffect(new PotionEffect(PotionEffectType.INVISIBILITY, Integer.MAX_VALUE, 1, true, false));
+			if (isRemoved() || !spawned.addPassenger(player) || isRemoved() || player.getVehicle() != spawned) {
+				remove();
+				return;
 			}
 		}
 
@@ -127,7 +131,7 @@ public class AirScooter extends AirAbility {
 	}
 
 	private static boolean supportsScooter(final Block block) {
-		return GeneralMethods.isSolid(block) || ElementalAbility.isWater(block);
+		return GeneralMethods.isSolid(block) || AirSpout.waterLike(block);
 	}
 
 	/*
@@ -153,7 +157,7 @@ public class AirScooter extends AirAbility {
 	@Override
 	public void progress() {
 		if (!this.ridingWorld.equals(this.player.getWorld()) || this.player.isSneaking()
-				|| !this.bPlayer.canBendIgnoreBindsCooldowns(this)
+				|| !AirInput.retains(this, preparedSlots) || !this.bPlayer.canBendIgnoreBindsCooldowns(this)
 				|| (this.duration > 0 && getRunningTicks() > this.duration / 50)) {
 			this.remove();
 			return;
@@ -211,9 +215,9 @@ public class AirScooter extends AirAbility {
 			return;
 		}
 		final Block b = ahead.getBlock();
-		if (!GeneralMethods.isSolid(b) && !ElementalAbility.isWater(b)) {
+		if (!supportsScooter(b)) {
 			velocity.add(new Vector(0, -0.1, 0));
-		} else if (GeneralMethods.isSolid(b.getRelative(BlockFace.UP)) || ElementalAbility.isWater(b.getRelative(BlockFace.UP))) {
+		} else if (supportsScooter(b.getRelative(BlockFace.UP))) {
 			velocity.add(new Vector(0, 0.7, 0));
 		}
 
@@ -230,7 +234,7 @@ public class AirScooter extends AirAbility {
 		if (!GeneralMethods.trySetVelocity(this, vehicle, velocity, (affected, actual) ->
 				affected == vehicle && !closing && !isRemoved() && vehicle.isValid()
 						&& player.isOnline() && player.getWorld() == ridingWorld && !player.isSneaking()
-						&& (!useslime || player.getVehicle() == slime) && bPlayer.canBendIgnoreBindsCooldowns(this)
+						&& AirInput.retains(this, preparedSlots) && (useslime ? player.getVehicle() == slime : !player.isInsideVehicle()) && bPlayer.canBendIgnoreBindsCooldowns(this)
 						&& AirMovementRoute.permitted(this, player.getLocation(), actual)
 						&& AirMovementRoute.clear(this, player.getEyeLocation(), actual, .3))) {
 			remove();

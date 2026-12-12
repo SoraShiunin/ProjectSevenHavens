@@ -4,7 +4,6 @@ import com.projectsevenhavens.airbending.AirShield;
 import com.projectsevenhavens.airbending.AirMovementRoute;
 
 import org.bukkit.Color;
-import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Particle;
 import org.bukkit.Particle.DustOptions;
@@ -46,14 +45,14 @@ public class LightShot extends LightAbility {
         setFields();
 
         if (!player.isSneaking() || !canPay(player.getHealth(), selfDamage) || !allowed(origin)) return;
-        start();
-        if (!isStarted() || isRemoved()) return;
-        if (!canPay(player.getHealth(), selfDamage) || !player.isSneaking() || !allowed(origin)
-                || getAbilities(LightShot.class).size() > 256) { remove(); return; }
+        if (!beginSelection(false)) return;
+        if (!selectedAtOrigin(origin.getWorld()) || !bPlayer.canBend(this) || !canPay(player.getHealth(), selfDamage)
+                || !player.isSneaking() || !allowed(origin) || isRemoved()
+                || !com.projectsevenhavens.ability.util.Stamina.spend(this, false)) { remove(); return; }
         radius = Double.isFinite(radius) ? Math.clamp(radius, 0, 2) : 1;
         player.setHealth(player.getHealth() - selfDamage);
         bPlayer.addCooldown(this);
-        player.getWorld().playSound(location, Sound.ENTITY_EVOKER_CAST_SPELL, 1f, 2);
+        if (!isRemoved() && allowed(location)) player.getWorld().playSound(location, Sound.ENTITY_EVOKER_CAST_SPELL, .5f, 2);
     }
     @Override
     public String getAbilityType() {
@@ -82,6 +81,8 @@ public class LightShot extends LightAbility {
         }
         double remaining = (Double.isFinite(range) ? Math.clamp(range, .1, 64) : 28) - origin.distance(location);
         double step = Math.min(.8, remaining);
+        if (step <= 0) { burst(); return; }
+        Location from = location.clone();
         var world = location.getWorld();
         int samples = Math.max(1, (int) Math.ceil(step / .2));
         Vector motion = direction.clone().multiply(step / samples);
@@ -97,14 +98,15 @@ public class LightShot extends LightAbility {
                 return;
             }
             var hit = world.rayTraceEntities(location, direction, motion.length(), radius,
-                    e -> e instanceof LivingEntity living && !living.equals(player) && canReceive(living));
-            location = next;
+                    e -> e instanceof LivingEntity living && !living.equals(player) && LightRecipients.eligible(player, living));
+            location = hit == null ? next : hit.getHitPosition().toLocation(world);
             if (hit != null) {
+                trail(from);
                 burst();
                 return;
             }
         }
-        drawSpiral();
+        trail(from);
         if (remaining <= .8) burst();
     }
 
@@ -122,30 +124,25 @@ public class LightShot extends LightAbility {
         return true;
     }
 
-    private int spiral;
-    private void drawSpiral() {
+    private void trail(Location from) {
         var world = location.getWorld();
-        for (int i = 0; i < 6; i++) {
-            double angle = -Math.toRadians(spiral++ % 360);
-            double radius = .04 * (3 * Math.PI - angle);
-            Location at = location.clone().add(radius * Math.cos(angle + i), .1, radius * Math.sin(angle + i));
-            if (!allowed(at)) continue;
-            world.spawnParticle(Particle.DUST, at, 5, 0, 0, 0, 0, new DustOptions(Color.WHITE, 1));
-            world.spawnParticle(Particle.ELECTRIC_SPARK, at, 5, 0, .8, 0, 0);
+        Vector step = location.toVector().subtract(from.toVector());
+        int samples = Math.clamp((int) Math.ceil(step.length() / .18), 1, 8);
+        step.multiply(1.0 / samples);
+        var white = new DustOptions(Color.WHITE, 1);
+        for (int i = 0; i < samples; i++) {
+            from.add(step);
+            if (allowed(from)) world.spawnParticle(Particle.DUST, from, 1, 0, 0, 0, 0, white);
         }
+        if (allowed(location)) world.spawnParticle(Particle.ELECTRIC_SPARK, location, 2, .12, .12, .12, 0);
     }
 
     static boolean canPay(double health, double cost) {
         return Double.isFinite(cost) && cost >= 0 && health - cost >= 2;
     }
 
-    private static boolean canReceive(LivingEntity living) {
-        return living.isValid() && !living.isDead()
-                && (!(living instanceof Player recipient) || recipient.getGameMode() != GameMode.SPECTATOR);
-    }
-
     private void bless(LivingEntity recipient, double reach) {
-        if (!canReceive(recipient) || recipient.getWorld() != location.getWorld() || !allowed(recipient.getLocation())) return;
+        if (!LightRecipients.eligible(player, recipient) || recipient.getWorld() != location.getWorld() || !allowed(recipient.getLocation())) return;
         var world = location.getWorld();
         boolean caster = recipient.equals(player);
         Location feet = recipient.getLocation();
@@ -153,15 +150,10 @@ public class LightShot extends LightAbility {
         if ((caster ? feet : end).distanceSquared(location) > reach * reach
                 || !AirMovementRoute.clear(this, location, end.toVector().subtract(location.toVector()), .05)) return;
         for (var effect : new PotionEffectType[]{PotionEffectType.REGENERATION, PotionEffectType.HEALTH_BOOST, PotionEffectType.RESISTANCE}) {
-            if (!canReceive(recipient) || recipient.getWorld() != world || !allowed(recipient.getLocation())
+            if (!LightRecipients.eligible(player, recipient) || recipient.getWorld() != world || !allowed(recipient.getLocation())
                     || recipient.getLocation().distanceSquared(feet) > .01) return;
             recipient.addPotionEffect(new PotionEffect(effect, potionduration, 0));
         }
-        world.spawnParticle(Particle.END_ROD, feet, 20, 0, 0, 0, .3);
-        world.spawnParticle(Particle.ENCHANT, feet, 4, 0, .1, 0, .3);
-        world.spawnParticle(Particle.ELECTRIC_SPARK, feet, 4, 0, 0, .2, .3);
-        world.spawnParticle(Particle.DUST, feet, 8, .2, .2, .2, 0, new DustOptions(Color.WHITE, 1));
-        world.spawnParticle(Particle.DUST, feet, 8, .2, .2, .2, 0, new DustOptions(Color.fromRGB(0x00cfeb), 1));
     }
 
     private void burst() {

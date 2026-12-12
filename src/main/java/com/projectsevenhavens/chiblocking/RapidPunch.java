@@ -44,7 +44,7 @@ public class RapidPunch extends ChiAbility {
 		this.chiChance = getConfig().getDouble("Abilities.Chi.RapidPunch.ChiChance", 100);
 		this.chiDuration = getConfig().getLong("Abilities.Chi.RapidPunch.ChiDuration", 800);
 		if (!Double.isFinite(this.damage) || this.damage <= 0 || !Double.isFinite(this.range)
-				|| !canAffectTarget(targetentity) || !ChiContact.reachable(player, targetentity, range, false)) return;
+				|| !canAffectTarget(targetentity) || !ChiContact.reachable(player, targetentity, meleeRange(range), false)) return;
 		this.target = targetentity;
 		this.contact = (LivingEntity) targetentity;
 		this.castWorld = player.getWorld();
@@ -61,30 +61,23 @@ public class RapidPunch extends ChiAbility {
 		try {
 			if (!ownsContact() || !Double.isFinite(damage) || damage <= 0
 					|| !bPlayer.canBendIgnoreBindsCooldowns(this) || numPunches >= Math.clamp(punches, 1, 32)
-					|| !ChiContact.reachable(player, contact, range, true)) {
+					|| !ChiContact.reachable(player, contact, meleeRange(range), true)) {
 				if (!isRemoved()) remove();
 				return;
 			}
 			if (getRunningTicks() < nextStrike) return;
 			nextStrike = getRunningTicks() + intervalTicks;
 			player.swingMainHand();
-			if (!ownsContact() || !ChiContact.reachable(player, contact, range, true)) {
+			if (!ownsContact() || !ChiContact.reachable(player, contact, meleeRange(range), true)) {
 				if (!isRemoved()) remove();
 				return;
 			}
-			int previousImmunity = contact.getNoDamageTicks();
-			boolean hit;
-			contact.setNoDamageTicks(0);
-			try {
-				hit = DamageHandler.damageEntityConfirmed(contact, damage, this);
-			} finally {
-				if (contact.isValid() && !contact.isDead()) contact.setNoDamageTicks(previousImmunity);
-			}
-			if (!hit || !ownsContact()) {
+			if (!DamageHandler.rapidDamage(contact, damage, this) || !ownsContact()) {
 				if (!isRemoved()) remove();
 				return;
 			}
-			if (contact instanceof Player victim && ChiPassive.willAbilityChiBlock(player, victim, chiChance)) {
+			if (contact instanceof Player victim && ChiPassive.willAbilityChiBlock(player, victim, chiChance, meleeRange(range))
+					&& ownsContact()) {
 				ChiPassive.blockChi(victim, chiDuration);
 			}
 			if (++numPunches >= Math.clamp(punches, 1, 32) && !isRemoved()) remove();

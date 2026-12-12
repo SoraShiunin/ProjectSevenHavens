@@ -43,7 +43,7 @@ public class Intoxicate extends DarkAbility {
 
     public Intoxicate(Player player) {
         super(player);
-        if (bPlayer == null || !bPlayer.canBend(this) || hasAbility(player, Intoxicate.class) || getAbilities(Intoxicate.class).size() >= 256) return;
+        if (bPlayer == null || !bPlayer.canBend(this)) return;
         var config = SpiritModule.getConfig();
         cooldown = Math.max(0, config.getLong(CONFIG + "Cooldown", 2000));
         range = config.getDouble(CONFIG + "Range", 9);
@@ -54,7 +54,7 @@ public class Intoxicate extends DarkAbility {
         hunger = Math.clamp(config.getInt(CONFIG + "Potions.HungerTicks", 1000), 0, 12000);
         nausea = Math.clamp(config.getInt(CONFIG + "Potions.NauseaTicks", 300), 0, 12000);
         if (!canPay() || !Double.isFinite(speed) || !Double.isFinite(range) || speed <= 0 || range <= 0) return;
-        start(false);
+        beginSelection();
     }
 
     private boolean canPay() {
@@ -62,8 +62,8 @@ public class Intoxicate extends DarkAbility {
     }
 
     @Override public void progress() {
-        if (!player.isOnline() || player.isDead() || !binding.valid(this) || !bPlayer.canBend(this)
-                || !player.isSneaking() || getRunningTicks() > 600 || !canPay()) {
+        if (!player.isOnline() || player.isDead() || !binding.valid(this) || !bPlayer.canBendIgnoreBinds(this)
+                || !player.isSneaking() || getRunningTicks() > (committed ? 600 : 200) || !canPay()) {
             remove();
             return;
         }
@@ -83,7 +83,8 @@ public class Intoxicate extends DarkAbility {
         for (double d = 0; d < step;) {
             double length = Math.min(.1, step - d);
             Location sample = location.clone().add(vector.clone().multiply(length));
-            if (GeneralMethods.isRegionProtectedFromBuild(this, sample)
+            if (!world.isChunkLoaded(sample.getBlockX() >> 4, sample.getBlockZ() >> 4)
+                    || GeneralMethods.isRegionProtectedFromBuild(this, sample)
                     || AirShield.blocksAttack(this, location, sample)
                     || world.rayTraceBlocks(location, vector, length, FluidCollisionMode.NEVER, true) != null) {
                 finishPulse();
@@ -92,9 +93,11 @@ public class Intoxicate extends DarkAbility {
             location = sample;
             d += length;
             var at = sample.toVector();
-            LivingEntity target = world.getNearbyEntities(sample, .7, .7, .7,
+            LivingEntity target = world.getNearbyEntities(sample, 1, 1, 1,
                     entity -> entity instanceof LivingEntity living && living != player && !living.isDead()
-                            && living.getBoundingBox().expand(.25).contains(at))
+                            && !(living instanceof Player p && (!p.isOnline() || !player.canSee(p)
+                                || p.getGameMode() == org.bukkit.GameMode.SPECTATOR || p.getGameMode() == org.bukkit.GameMode.CREATIVE))
+                            && touches(living, at))
                     .stream().map(LivingEntity.class::cast)
                     .min(Comparator.comparingDouble(e -> e.getBoundingBox().getCenter().distanceSquared(at)))
                     .orElse(null);
@@ -108,6 +111,14 @@ public class Intoxicate extends DarkAbility {
         world.spawnParticle(Particle.DUST, location, 2, .03, .03, .03, 0, DUST);
         drawShards();
         if (traveled >= Math.min(32, range)) finishPulse();
+    }
+
+    // Measure against the vertical body segment, including the rounded end caps.
+    private static boolean touches(LivingEntity living, Vector at) {
+        var feet = living.getLocation();
+        double dy = Math.clamp(at.getY() - feet.getY(), 0, living.getHeight());
+        double radius = living.getWidth() * .5 + .25;
+        return feet.add(0, dy, 0).toVector().distanceSquared(at) < radius * radius;
     }
 
     private void impact(LivingEntity target) {
@@ -179,7 +190,7 @@ public class Intoxicate extends DarkAbility {
 
     @Override public long getCooldown() { return cooldown; }
     @Override public Location getLocation() { return location == null ? player.getLocation() : location; }
-    @Override public boolean isCollidable() { return location != null; }
+    @Override public boolean isCollidable() { return !closing && isStarted() && !isRemoved() && location != null; }
     @Override public double getCollisionRadius() { return .25; }
     @Override public String getName() { return "Intoxicate"; }
     @Override public String getAbilityType() { return OFFENSE; }

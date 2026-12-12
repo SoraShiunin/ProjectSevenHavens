@@ -18,6 +18,7 @@ import java.util.concurrent.ThreadLocalRandom;
 public final class Mend extends HealingAbility {
     private static final String CONFIG = "Abilities.Water.Mend.";
 
+    private static final java.util.Set<java.util.UUID> STARTING = new java.util.HashSet<>();
     private final long chargeTicks;
     private final int durationTicks;
     private final int healingAmplifier;
@@ -39,8 +40,12 @@ public final class Mend extends HealingAbility {
         this.healingAmplifier = Math.clamp(getConfig().getInt(CONFIG + "HealingAmplifier", 0), 0, 4);
         this.hungerAmplifier = Math.clamp(getConfig().getInt(CONFIG + "HungerAmplifier", 1), 0, 4);
         this.cooldown = Math.max(0, getConfig().getLong(CONFIG + "Cooldown", 2000));
-        if (player != null && this.canContinue(false) && !CoreAbility.hasAbility(player, Mend.class)) {
-            this.start(false);
+        if (player != null && !CoreAbility.hasAbility(player, Mend.class) && STARTING.add(player.getUniqueId())) {
+            try {
+                if (this.canContinue(false)) this.start(false);
+            } finally {
+                STARTING.remove(player.getUniqueId());
+            }
         }
     }
 
@@ -76,7 +81,7 @@ public final class Mend extends HealingAbility {
 
     @Override
     public void progress() {
-        if (!this.player.isSneaking() || !this.canContinue(false)) {
+        if (!this.player.isSneaking() || !this.canContinue(false) || getRunningTicks() > Math.max(2400, chargeTicks + 20)) {
             this.remove();
             return;
         }
@@ -138,8 +143,9 @@ public final class Mend extends HealingAbility {
         this.bPlayer.addCooldown(this);
         if (!this.effectCasterLive()) return;
 
-        if (!this.player.addPotionEffect(new PotionEffect(PotionEffectType.HUNGER,
-                this.durationTicks, this.hungerAmplifier))) return;
+        // An existing Hunger effect of equal or greater strength can already satisfy the cost.
+        this.player.addPotionEffect(new PotionEffect(PotionEffectType.HUNGER,
+                this.durationTicks, this.hungerAmplifier));
         final PotionEffect hunger = this.player.getPotionEffect(PotionEffectType.HUNGER);
         if (hunger == null || hunger.getDuration() <= 0 || hunger.getAmplifier() < this.hungerAmplifier
                 || !this.effectCasterLive()) {

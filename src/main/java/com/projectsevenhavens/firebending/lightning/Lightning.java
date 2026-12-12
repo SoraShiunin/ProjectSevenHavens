@@ -187,7 +187,11 @@ public class Lightning extends LightningAbility {
 		double before = target.getHealth() + target.getAbsorptionAmount();
 		DamageHandler.damageEntity(target, damage, this);
 		if (!target.isDead() && target.getHealth() + target.getAbsorptionAmount() >= before) return false;
+		if (isRemoved() || target.getWorld() != castWorld || !allowed(target.getLocation())) return false;
 		if (target.isDead()) return true;
+		// Conducted and close-range backlash is a hazard, never a control hit.
+		if (target.equals(player)) return true;
+		if (!opponent(target)) return false;
 		if (target instanceof Player victim) {
 			BendingPlayer bending = BendingPlayer.getBendingPlayer(victim);
 			if (bending != null && bending.isAvatarState()) return true;
@@ -195,8 +199,11 @@ public class Lightning extends LightningAbility {
 		long ticks = Math.clamp((long) stunDuration, 0, 200);
 		if (ticks > 0 && !target.hasMetadata("BendingImmunity")
 				&& ThreadLocalRandom.current().nextDouble() < Math.clamp(stunChance, 0, 1)) {
-			FootRestraint hold = FootRestraint.apply(target, () -> {});
-			if (hold != null) holds.add(new TimedHold(target, hold, getCurrentTick() + ticks));
+			FootRestraint hold = FootRestraint.apply(target, this, () -> {});
+			if (hold != null) {
+				if (isRemoved() || !opponent(target)) hold.close();
+				else holds.add(new TimedHold(target, hold, getCurrentTick() + ticks));
+			}
 		}
 		return true;
 	}
@@ -229,6 +236,8 @@ public class Lightning extends LightningAbility {
 		if (!allowed(player.getLocation()) || !allowed(eye) || eye.distanceSquared(at) > 2.5 * 2.5
 				|| !loadedCatchPath(at, eye) || blockedLine(at, eye) || !commit()) return false;
 		charged = true;
+		Location spark = eye.clone().add(eye.getDirection().multiply(1.2)).add(0, .3, 0);
+		if (allowed(spark)) visual.spark(spark, getCurrentTick());
 		return true;
 	}
 
@@ -437,6 +446,7 @@ public class Lightning extends LightningAbility {
 		Map<Arc, Location> strokeEnds = new HashMap<>();
 		Set<Arc> activeFronts = new HashSet<>();
 		for (Sample sample : List.copyOf(samples)) {
+			if (isRemoved()) return;
 			if (sample.arc().cancelled || sample.due() > now || now >= sample.due() + VISUAL_FRAMES) continue;
 			Location at = sample.at();
 			Location previousContact = strokeEnds.get(sample.arc());
@@ -448,6 +458,7 @@ public class Lightning extends LightningAbility {
 			Location previous = strokeStarts.putIfAbsent(sample.arc(), at);
 			if (previous != null && previous.distanceSquared(at) >= .55 * .55) {
 				visual.line(previous, at, now);
+				if (isRemoved()) return;
 				strokeStarts.put(sample.arc(), at);
 			}
 			strokeEnds.put(sample.arc(), at);
@@ -507,16 +518,17 @@ public class Lightning extends LightningAbility {
 		}
 
 		for (Entity entity : at.getWorld().getNearbyEntities(at, 2.5, 2.5, 2.5)) {
+			if (isRemoved() || player.getWorld() != castWorld) return;
 			if (!(entity instanceof LivingEntity target) || !opponent(target)
 					|| target.getBoundingBox().getCenter().distanceSquared(at.toVector()) > 2.5 * 2.5
 					|| affectedEntities.contains(target) || !struck.add(target.getUniqueId())) continue;
 			affectedEntities.add(target);
 			if (damageTarget(target)) {
 				if (!target.isDead()) transformMobs(target);
-				chainFrom(target);
+				if (!isRemoved() && target.getWorld() == castWorld && allowed(target.getLocation())) chainFrom(target);
 			}
 		}
-		checkConductedSelfHit(at);
+		if (!isRemoved() && player.getWorld() == castWorld) checkConductedSelfHit(at);
 	}
 
 	private void checkConductedSelfHit(Location at) {
@@ -610,10 +622,15 @@ public class Lightning extends LightningAbility {
 
 	private void powerRods(Block block) {
 		for (int index = 0; index < (chainLightningRods ? 64 : 1); index++) {
+			if (isRemoved() || block.getY() - index < castWorld.getMinHeight()) return;
 			Block next = block.getRelative(0, -index, 0);
 			Location center = center(next);
 			if (!allowed(center) || !isLightningRod(next)) return;
 			if (!rods.containsKey(next) && LightningRodPulses.acquire(this, next)) {
+				if (isRemoved()) {
+					LightningRodPulses.release(this, next);
+					return;
+				}
 				rods.put(next, getCurrentTick() + ROD_TICKS);
 				next.getWorld().spawnParticle(Particle.ELECTRIC_SPARK, center, 6, .125, .125, .125, .05);
 			}

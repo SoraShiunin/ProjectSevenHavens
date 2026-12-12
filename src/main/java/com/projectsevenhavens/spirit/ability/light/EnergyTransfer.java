@@ -83,14 +83,13 @@ public final class EnergyTransfer extends LightAbility {
         }
         if (getRunningTicks() % 5 != 0) return;
         double offered = Math.min(rate / 4, maximum - donated);
+        if (offered <= .0001) { remove(); return; }
         double gained = Stamina.transfer(player, target, offered, efficiency, reserve, donated == 0 ? this : null);
-        if (gained <= 1e-9) {
+        if (!Double.isFinite(gained) || gained <= .0001) {
             remove();
             return;
         }
-        boolean first = donated == 0;
         donated += gained / efficiency;
-        if (first) bPlayer.addCooldown(this);
         if (isRemoved() || !selectedAtOrigin(world) || target.getWorld() != world) { remove(); return; }
         Location from = player.getLocation().add(0, 1, 0);
         var delta = target.getLocation().add(0, 1, 0).toVector().subtract(from.toVector());
@@ -98,7 +97,14 @@ public final class EnergyTransfer extends LightAbility {
             Location point = from.clone().add(delta.clone().multiply(step / 6.0));
             if (SpiritRelocation.allowed(this, point)) point.getWorld().spawnParticle(Particle.END_ROD, point, 1, 0, 0, 0, 0);
         }
-        if (donated >= maximum - 1e-9) remove();
+        if (donated >= maximum - .0001) remove();
+    }
+
+    @Override public void remove() {
+        if (isRemoved()) return;
+        boolean paid = donated > 0;
+        super.remove();
+        if (paid) bPlayer.addCooldown(this);
     }
 
     @Override public String getName() { return "EnergyTransfer"; }

@@ -40,10 +40,20 @@ public class Shockwave extends EarthAbility {
 	private double threshold;
 	@Attribute(Attribute.RANGE)
 	private double range;
+	@Attribute(Attribute.DAMAGE)
+	private double damage;
+	@Attribute(Attribute.KNOCKBACK)
+	private double knockback;
+	final int castSlot;
+
+	boolean charging() { return !released; }
 
 	public Shockwave(final Player player, final boolean fall) {
 		super(player);
 
+		castSlot = bPlayer == null ? 0 : bPlayer.getCurrentSlot() + 1;
+		damage = getConfig().getDouble("Abilities.Earth.Shockwave.Damage");
+		knockback = getConfig().getDouble("Abilities.Earth.Shockwave.Knockback");
 		this.angle = Math.toRadians(Math.clamp(getConfig().getDouble("Abilities.Earth.Shockwave.Angle"), 0, 90));
 		this.cooldown = getConfig().getLong("Abilities.Earth.Shockwave.Cooldown");
 		this.chargeTime = getConfig().getLong("Abilities.Earth.Shockwave.ChargeTime");
@@ -81,7 +91,7 @@ public class Shockwave extends EarthAbility {
 			advance();
 			return;
 		}
-		if (!this.bPlayer.canBendIgnoreCooldowns(this)) {
+		if (!EarthInput.bound(player, castSlot, getName()) || !this.bPlayer.canBendIgnoreBindsCooldowns(this)) {
 			this.remove();
 			return;
 		}
@@ -114,13 +124,15 @@ public class Shockwave extends EarthAbility {
 
 	void releaseInput() {
 		if (released || isRemoved()) return;
-		if (bPlayer.canBendIgnoreCooldowns(this) && (charged || chargeReady())) areaShockwave();
+		if (EarthInput.bound(player, castSlot, getName()) && bPlayer.canBendIgnoreCooldowns(this) && (charged || chargeReady())) areaShockwave();
 		else remove();
 	}
 
 	public static void coneShockwave(final Player player) {
 		Shockwave wave = getAbility(player, Shockwave.class);
-		if (wave != null && !wave.released && (wave.charged || wave.chargeReady())) wave.launch(true);
+		if (wave == null || wave.released) return;
+		if (wave.charged || wave.chargeReady()) wave.launch(true);
+		else wave.remove();
 	}
 
 	private boolean chargeReady() {
@@ -176,6 +188,10 @@ public class Shockwave extends EarthAbility {
 	}
 
 	private void advance() {
+		if (waveTick >= 100 || !rays.isEmpty() && rays.getFirst().position().getWorld() != player.getWorld()) {
+			remove();
+			return;
+		}
 		waveTick++;
 		crests.removeIf(crest -> {
 			int age = waveTick - crest.born();
@@ -191,7 +207,7 @@ public class Shockwave extends EarthAbility {
 	}
 
 	private boolean advanceRay(Ray ray) {
-		if (waveTick * .5 > Math.min(32, range)) return false;
+		if (isRemoved() || waveTick * .5 > Math.min(32, range)) return false;
 		Location at = ray.position();
 		Location next = at.clone().add(ray.heading().clone().multiply(.5));
 		Block ground = earthSupport(next);
@@ -202,8 +218,9 @@ public class Shockwave extends EarthAbility {
 		if (at.getWorld().rayTraceBlocks(at.clone().add(0, .2, 0), step.clone().normalize(), step.length(), org.bukkit.FluidCollisionMode.NEVER, true) != null) return false;
 		at.add(step);
 		if (waveTick % 2 == 0) {
-			if (getConfig().getBoolean("Abilities.Earth.Shockwave.BlockDisplays", true) && org.bukkit.entity.EntityType.fromName("block_display") != null) {
+			if (getConfig().getBoolean("Abilities.Earth.Shockwave.BlockDisplays", true)) {
 				BlockDisplay display = at.getWorld().spawn(at.clone().subtract(.325, 0, .325), BlockDisplay.class);
+				if (isRemoved() || !display.isValid()) { display.remove(); return false; }
 				display.setPersistent(false);
 				display.setBlock(ground.getBlockData());
 				var transform = display.getTransformation();
@@ -218,18 +235,21 @@ public class Shockwave extends EarthAbility {
 					|| Math.abs(entity.getLocation().getY() - at.getY()) >= 1.2
 					|| GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation())
 					|| com.projectsevenhavens.airbending.AirShield.blocksAttack(this, entity.getLocation())) continue;
-			if (entity instanceof Player && (!player.getWorld().getPVP() || com.projectsevenhavens.command.Commands.invincible.contains(entity.getName()))) continue;
+			if (!victim.isValid() || victim.isDead() || victim.isInvulnerable() || victim.hasMetadata("BendingImmunity")
+					|| entity instanceof Player other && (!player.getWorld().getPVP() || !player.canSee(other)
+					|| other.getGameMode() == org.bukkit.GameMode.CREATIVE || other.getGameMode() == org.bukkit.GameMode.SPECTATOR
+					|| com.projectsevenhavens.command.Commands.invincible.contains(entity.getName()))) continue;
 			if (BendingBoardManager.isTeammate(player, entity)) continue;
 			Vector line = victim.getLocation().add(0, victim.getHeight() / 2, 0).toVector().subtract(at.clone().add(0,.3,0).toVector());
 			if (line.lengthSquared() > .001 && at.getWorld().rayTraceBlocks(at.clone().add(0,.3,0), line.clone().normalize(), line.length(), org.bukkit.FluidCollisionMode.NEVER, true) != null) continue;
 			final Player caster = player;
 			final Location struckAt = victim.getLocation();
 			double health = victim.getHealth() + victim.getAbsorptionAmount();
-			DamageHandler.damageEntity(victim, getConfig().getDouble("Abilities.Earth.Shockwave.Damage"), this);
-			if (victim.getHealth() + victim.getAbsorptionAmount() >= health) continue;
+			if (!DamageHandler.damageEntityConfirmed(victim, damage, this)
+					|| victim.getHealth() + victim.getAbsorptionAmount() >= health || isRemoved()) continue;
 			hit.add(victim.getUniqueId());
 			applyHitImpulse(this, caster, at.getWorld(), victim, struckAt,
-					ray.heading().clone().multiply(getConfig().getDouble("Abilities.Earth.Shockwave.Knockback")).setY(.3));
+					ray.heading().clone().multiply(knockback).setY(.3));
 			com.projectsevenhavens.ability.AirAbility.breakBreathbendingHold(victim);
 		}
 		return true;

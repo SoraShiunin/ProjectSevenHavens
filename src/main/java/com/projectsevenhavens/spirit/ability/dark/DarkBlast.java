@@ -31,7 +31,7 @@ public class DarkBlast extends DarkAbility {
     private Location blast, location, origin;
     private Vector direction, vector;
 
-    private boolean burst = true, canDamage, controllable, hasReached = false;
+    private boolean burst = true, canDamage, controllable, hasReached, homingLaunched;
     @Attribute(Attribute.RADIUS)
     private double blastRadius;
     @Attribute(Attribute.DAMAGE)
@@ -69,8 +69,7 @@ public class DarkBlast extends DarkAbility {
             setFields();
             if (!Double.isFinite(range) || !Double.isFinite(blastRadius) || !Double.isFinite(initialBlastSpeed)
                     || range <= 0 || blastRadius <= 0 || initialBlastSpeed <= 0) return;
-            start();
-            if (isStarted() && !isRemoved()) bPlayer.addCooldown(this);
+            if (DarkInputs.begin(this, 256)) bPlayer.addCooldown(this);
         }
     }
 
@@ -171,6 +170,7 @@ public class DarkBlast extends DarkAbility {
     private void shootHomingBlast() {
         if (!hasReached) {
             this.blast = Methods.advanceLocationToPoint(vector, location, target.getEyeLocation(), this.finalBlastSpeed);
+            homingLaunched = true;
 
             if (blocked(blast)) { remove(); return; }
             player.getWorld().spawnParticle(Particle.DUST, location, 2, 0.1, 0.1, 0.1, 0, purple);
@@ -203,7 +203,8 @@ public class DarkBlast extends DarkAbility {
     }
 
     private void genericBlast(Location location, boolean healing) {
-        player.getWorld().spawnParticle(Particle.BLOCK_CRUMBLE, location, 10, 0.1, 0.1, 0.1, 1);
+        player.getWorld().spawnParticle(Particle.BLOCK_CRUMBLE, location, 10, 0.1, 0.1, 0.1, 1,
+                org.bukkit.Material.OBSIDIAN.createBlockData());
         player.getWorld().spawnParticle(Particle.DUST, location, 2, 0.2, 0.2, 0.2, 0, black);
         if (healing) player.getWorld().spawnParticle(Particle.DUST, location, 2, 0.2, 0.2, 0.2, 0, purple);
         if (burst) {
@@ -216,7 +217,7 @@ public class DarkBlast extends DarkAbility {
         if (target != null)
             player.getWorld().spawnParticle(
                     Particle.BLOCK_CRUMBLE, target.getLocation().add(0, 1, 0),
-                    10, 0.5, 1, 0.5, 0);
+                    10, 0.5, 1, 0.5, 0, org.bukkit.Material.CRYING_OBSIDIAN.createBlockData());
     }
 
     @Override
@@ -260,7 +261,13 @@ public class DarkBlast extends DarkAbility {
     }
 
     @Override
+    public boolean isCollidable() {
+        return isStarted() && !isRemoved() && blast != null && !hasReached
+                && (type == DarkBlastType.CLICK || homingLaunched);
+    }
+
+    @Override
     public Location getLocation() {
-        return blast != null ? blast : player.getLocation();
+        return isCollidable() ? blast.clone() : null;
     }
 }

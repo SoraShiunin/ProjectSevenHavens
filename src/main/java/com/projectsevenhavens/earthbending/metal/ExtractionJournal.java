@@ -134,6 +134,11 @@ final class ExtractionJournal implements Listener {
 		return golem.getPersistentDataContainer().getOrDefault(receiptKey, PersistentDataType.STRING, "");
 	}
 
+	/** Inventory users must not attempt a reconciliation from inside a debit callback. */
+	boolean hasPending(UUID player) {
+		return pending.containsKey(player) || inFlight.contains(player);
+	}
+
 	boolean ready(Player player) {
 		if (inFlight.contains(player.getUniqueId())) return false;
 		recover(player);
@@ -580,12 +585,15 @@ final class ExtractionJournal implements Listener {
 		if (pending.containsKey(event.getPlayer().getUniqueId())) event.setCancelled(true);
 	}
 
-	@EventHandler(priority = EventPriority.HIGHEST)
+	// Decide before either inactive receipts or live armor turn a borrowed piece into a drop.
+	@EventHandler(priority = EventPriority.LOWEST)
 	public void onDeath(org.bukkit.event.entity.PlayerDeathEvent event) {
-		if (pending.containsKey(event.getEntity().getUniqueId())) {
-			event.setKeepInventory(true);
-			event.getDrops().clear();
-		}
+		if (hasPending(event.getEntity().getUniqueId())) event.setKeepInventory(true);
+	}
+
+	@EventHandler(priority = EventPriority.HIGHEST)
+	public void clearRetainedDrops(org.bukkit.event.entity.PlayerDeathEvent event) {
+		if (event.getKeepInventory() && hasPending(event.getEntity().getUniqueId())) event.getDrops().clear();
 	}
 
 	@EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)

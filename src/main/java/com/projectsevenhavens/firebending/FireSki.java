@@ -35,7 +35,6 @@ public final class FireSki extends FireAbility {
     private double hoverHeight;
     private boolean flying;
     private boolean ignite;
-    private int age;
 
     public FireSki(Player player) {
         super(player);
@@ -66,7 +65,7 @@ public final class FireSki extends FireAbility {
         // The regular activation cost deliberately skips hidden children.
         if (!GeneralMethods.trySetVelocity(this, player, velocity(feet), (affected, applied) ->
 				affected == player && !isRemoved() && player.getWorld() == flightWorld && player.isOnline()
-				&& !player.isDead() && !player.isOnGround() && player.isSneaking()
+				&& !player.isDead() && !player.isOnGround() && player.isSneaking() && player.getLocation().distanceSquared(feet) < .000001
 				&& player.hasPermission("bending.ability.FireSki") && bPlayer.canBend(jetAbility)
 				&& !bPlayer.isOnCooldown(this) && activeJet == getAbility(player, FireJet.class)
 				&& (activeJet == null || activeJet.canYieldToSki()) && !getFloorHit(player.getLocation(), clearance)
@@ -78,18 +77,35 @@ public final class FireSki extends FireAbility {
         AirSpout spout = getAbility(player, AirSpout.class);
         if (spout != null) spout.remove();
         if (activeJet != null) activeJet.remove();
-		if (isRemoved() || !player.isOnline() || player.getWorld() != flightWorld) return;
+        if (isRemoved() || !player.isOnline() || player.isDead() || player.getWorld() != flightWorld) {
+            remove();
+            return;
+        }
         flightHandler.createInstance(player, getName());
         flying = true;
         player.setAllowFlight(true);
         player.setFlying(false);
+        player.setFallDistance(0);
         bPlayer.addCooldown(this);
     }
 
+    public boolean isFlying() {
+        return flying && !isRemoved() && player.getWorld() == flightWorld;
+    }
+
     private boolean applyMotion(Vector motion) {
+        final Location start = player.getLocation();
         return GeneralMethods.trySetVelocity(this, player, motion, (affected, applied) ->
                 affected == player && flying && !isRemoved() && player.getWorld() == flightWorld
-                        && player.isOnline() && !player.isDead() && FireJet.canTravel(this, player, applied));
+                        && player.isOnline() && !player.isDead() && !player.isOnGround()
+                        && player.getLocation().distanceSquared(start) < .000001
+                        && player.hasPermission("bending.ability.FireSki") && validJet()
+                        && FireJet.canTravel(this, player, applied));
+    }
+
+    private boolean validJet() {
+        var jet = getAbility(FireJet.class);
+        return jet != null && bPlayer.canBendIgnoreBindsCooldowns(jet);
     }
 
     /** Returns true when the click canceled or started the ski; false falls back to FireJet. */
@@ -125,7 +141,7 @@ public final class FireSki extends FireAbility {
         if (!flying || player.isDead() || !player.isOnline() || player.getWorld() != flightWorld
                 || player.isOnGround() || jetAbility == null || !bPlayer.canBendIgnoreBindsCooldowns(jetAbility)
                 || !player.hasPermission("bending.ability.FireSki")
-                || ++age >= CastTiming.ticksFromMillis(duration)) {
+                || getRunningTicks() > CastTiming.ticksFromMillis(duration)) {
             remove();
             return;
         }
@@ -140,7 +156,8 @@ public final class FireSki extends FireAbility {
         player.setAllowFlight(true);
         player.setFlying(false);
         player.setFallDistance(0);
-        if (age % 8 == 0) playFirebendingSound(feet);
+        if (getConfig().getBoolean("Properties.Fire.PlaySound"))
+            flightWorld.playSound(feet, org.bukkit.Sound.BLOCK_FIRE_AMBIENT, .35F, 1F);
         handJets();
         if (ignite && fireTicks > 0) igniteBelow(feet);
     }
@@ -158,6 +175,7 @@ public final class FireSki extends FireAbility {
             Vector span = end.toVector().subtract(start.toVector());
             for (int i = 0; i < 6; i++) {
                 Location at = start.clone().add(span.clone().multiply(i / 5.0));
+                if (!FireBlast.hasLoadedPath(eye, at) || GeneralMethods.isRegionProtectedFromBuild(this, at)) break;
                 double size = (i + 1) * .05;
                 double x = .01 + random.nextDouble() * size;
                 double y = .01 + random.nextDouble() * size;
@@ -172,15 +190,13 @@ public final class FireSki extends FireAbility {
     private void igniteBelow(Location feet) {
         Location center = feet.clone().add(0, -1, 0);
         for (var entity : flightWorld.getNearbyEntities(center, 2, 2, 2)) {
+            if (!isFlying()) return;
             if (!(entity instanceof LivingEntity target) || !canAffectTarget(this, target)
                     || !target.isValid() || target.isDead()
                     || target.getLocation().distanceSquared(center) > 4
                     || !player.hasLineOfSight(target)
                     || GeneralMethods.isRegionProtectedFromBuild(this, target.getLocation())) continue;
-            int ticks = Math.clamp(fireTicks, 0, 1200);
-            if (target.getFireTicks() >= ticks) continue;
-            target.setFireTicks(ticks);
-            new FireDamageTimer(target, player, this);
+            FireDamageTimer.ignite(this, target, fireTicks);
         }
     }
 

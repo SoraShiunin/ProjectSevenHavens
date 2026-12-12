@@ -94,7 +94,7 @@ public final class FireShots extends FireAbility {
     }
 
     private boolean isFireShotsSlot(final int slot) {
-        return this.getName().equals(this.bPlayer.getAbilities().get(slot + 1));
+        return this.getName().equalsIgnoreCase(this.bPlayer.getAbilities().get(slot + 1));
     }
 
     private boolean canPrepare() {
@@ -123,7 +123,7 @@ public final class FireShots extends FireAbility {
 
     @Override
     public void progress() {
-        if (getRunningTicks() > MAX_VOLLEY_TICKS || player.getWorld() != castingWorld
+        if (player.getWorld() != castingWorld
                 || !player.isOnline() || player.isDead() || !bPlayer.canBendIgnoreBindsCooldowns(this)
                 || !allowed(player.getLocation())) {
             remove();
@@ -163,6 +163,7 @@ public final class FireShots extends FireAbility {
             return;
         }
 
+        if (isRemoved() || !canPrepare() || !allowed(from)) return;
         this.committed = true;
         this.remaining--;
         if (this.range > 0) {
@@ -175,6 +176,12 @@ public final class FireShots extends FireAbility {
         remaining = 0;
         recover();
         if (!isRemoved() && flying.isEmpty()) remove();
+    }
+
+    public static void bindingChanged(Player player, int slot, String replacement) {
+        if (slot != player.getInventory().getHeldItemSlot() + 1 || "FireShots".equalsIgnoreCase(replacement)) return;
+        FireShots loaded = preparing(player);
+        if (loaded != null) loaded.dismiss();
     }
 
     private void recover() {
@@ -194,7 +201,7 @@ public final class FireShots extends FireAbility {
     }
 
     private void visual(final Location at) {
-        this.playFirebendingParticles(at, 5, 0, 0, 0);
+        this.playFirebendingParticles(at, 5, 0, 0, 0, .02);
         at.getWorld().spawnParticle(Particle.SMOKE, at, 2, 0, 0, 0, .01);
     }
 
@@ -242,7 +249,8 @@ public final class FireShots extends FireAbility {
                 LivingEntity target = null;
                 double best = Double.POSITIVE_INFINITY;
                 for (LivingEntity candidate : candidates) {
-                    if (!candidate.isValid() || candidate.isDead() || candidate.getWorld() != world) continue;
+                    if (!candidate.isValid() || candidate.isDead() || candidate.getWorld() != world
+                            || !allowed(candidate.getLocation()) || !canAffectTarget(FireShots.this, candidate)) continue;
                     BoundingBox box = candidate.getBoundingBox();
                     double x = sample.getX(), y = sample.getY(), z = sample.getZ();
                     double dx = x - Math.clamp(x, box.getMinX(), box.getMaxX());
@@ -276,6 +284,7 @@ public final class FireShots extends FireAbility {
                         return;
                     }
 
+                    final Location struckAt = target.getLocation();
                     final double health = target.getHealth();
                     final double absorption = target.getAbsorptionAmount();
                     if (damage > 0) {
@@ -285,11 +294,11 @@ public final class FireShots extends FireAbility {
                         }
                     }
                     if (isRemoved() || player.getWorld() != world || !allowed(sample)
-                            || !allowed(target.getLocation()) || !canAffectTarget(FireShots.this, target)) return;
+                            || !allowed(target.getLocation()) || target.getLocation().distanceSquared(struckAt) > .000001
+                            || !canAffectTarget(FireShots.this, target)) return;
                     visual(sample);
                     if (fireDuration > 0 && !target.isDead()) {
-                        target.setFireTicks(Math.max(target.getFireTicks(), fireDuration));
-                        new FireDamageTimer(target, player, FireShots.this);
+                        FireDamageTimer.ignite(FireShots.this, target, fireDuration);
                     }
                     return;
                 }
@@ -313,8 +322,33 @@ public final class FireShots extends FireAbility {
         return BendingBoardManager.blocksFriendlyFire(this.player, other);
     }
 
+    @Override public boolean isCollidable() { return flying != null && !isRemoved() && !flying.isEmpty(); }
+    @Override public double getCollisionRadius() { return radius; }
+
+    @Override
+    public List<Location> getLocations() {
+        if (!isCollidable()) return List.of();
+        List<Location> points = new ArrayList<>(flying.size());
+        for (Shot shot : flying) points.add(shot.point.clone());
+        return points;
+    }
+
+    @Override
+    public void handleCollision(com.projectsevenhavens.ability.util.Collision collision) {
+        Location contact = collision.getLocationFirst();
+        if (!collision.isRemovingFirst() || contact == null || contact.getWorld() != castingWorld) return;
+        for (Shot shot : List.copyOf(flying)) {
+            if (shot.point.distanceSquared(contact) > 1e-8) continue;
+            shot.cancel();
+            if (remaining == 0 && flying.isEmpty()) remove();
+            return;
+        }
+    }
+
     @Override public String getName() { return "FireShots"; }
-    @Override public Location getLocation() { return this.location; }
+    @Override public Location getLocation() {
+        return flying == null || flying.isEmpty() ? location : flying.getFirst().point.clone();
+    }
     @Override public long getCooldown() { return this.cooldown; }
     @Override public boolean isSneakAbility() { return true; }
     @Override public boolean isHarmlessAbility() { return false; }

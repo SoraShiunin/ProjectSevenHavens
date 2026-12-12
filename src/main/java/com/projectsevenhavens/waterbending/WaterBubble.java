@@ -30,7 +30,9 @@ public class WaterBubble extends WaterAbility {
 	private boolean isShift;
     private boolean committed;
 	private double radius;
-	private boolean removing = false; // Is true when the radius is shrinking.
+	private boolean removing;
+	private boolean detached;
+	private static final int MAX_SHRINKING = 32;
 	private final Map<Block, TempBlock> waterOrigins = new ConcurrentHashMap<>();
 	private Location location;
 	private int preparedSlot;
@@ -45,17 +47,17 @@ public class WaterBubble extends WaterAbility {
 			return;
 		}
 
-		final WaterBubble bubble = CoreAbility.getAbility(player, WaterBubble.class);
-		if (bubble != null) {
-			if (bubble.location.getWorld().equals(player.getWorld())) {
-				bubble.removing = false;
-				bubble.isShift = isShift;
-				bubble.lastActivationTick = bubble.getRunningTicks();
-				bubble.preparedSlot = player.getInventory().getHeldItemSlot() + 1;
-				return;
-			}
-			bubble.remove();
+		// A paid, shrinking pocket finishes on its own. Only the live pocket accepts a refresh.
+		WaterBubble bubble = active(player);
+		if (bubble != null && bubble.location.getWorld() == player.getWorld()) {
+			bubble.removing = false;
+			bubble.isShift = isShift;
+			bubble.lastActivationTick = bubble.getRunningTicks();
+			bubble.preparedSlot = player.getInventory().getHeldItemSlot() + 1;
+			return;
 		}
+		if (bubble != null) bubble.remove();
+		if (active(player) != null || getAbilities(player, WaterBubble.class).size() >= MAX_SHRINKING) return;
 
 		if (this.requireAir) {
 			final Location eyeLocation = player.getEyeLocation();
@@ -72,10 +74,25 @@ public class WaterBubble extends WaterAbility {
 		this.preparedSlot = player.getInventory().getHeldItemSlot() + 1;
 
 		this.start(false);
+		// AbilityStartEvent can have opened a pocket already.
+		if (isStarted() && !isRemoved() && getAbilities(player, WaterBubble.class).stream()
+				.anyMatch(other -> other != this && !other.isRemoved() && !other.detached)) remove();
+	}
+
+	private static WaterBubble active(Player player) {
+		for (WaterBubble bubble : getAbilities(player, WaterBubble.class)) {
+			if (!bubble.isRemoved() && !bubble.detached) return bubble;
+		}
+		return null;
+	}
+
+	static void release(Player player) {
+		WaterBubble bubble = active(player);
+		if (bubble != null && bubble.isShift) bubble.removing = true;
 	}
 
 	static void bindingChanged(Player player, int slot) {
-		WaterBubble bubble = getAbility(player, WaterBubble.class);
+		WaterBubble bubble = active(player);
 		if (bubble != null && bubble.preparedSlot == slot) bubble.remove();
 	}
 
@@ -94,8 +111,9 @@ public class WaterBubble extends WaterAbility {
 	@Override
 	public void progress() {
 		if (!player.isOnline() || player.isDead() || this.location.getWorld() != player.getWorld()
-				|| !getName().equalsIgnoreCase(bPlayer.getAbilities().get(preparedSlot))
-				|| !this.bPlayer.canBendIgnoreBindsCooldowns(this)
+				|| !detached && !getName().equalsIgnoreCase(bPlayer.getAbilities().get(preparedSlot))
+				|| !committed && getRunningTicks() > 2400
+				|| !this.bPlayer.canBendIgnoreBindsCooldowns(this) || isRemoved()
 				|| !Double.isFinite(this.maxRadius) || !Double.isFinite(this.speed)) {
 			remove();
 			return;
@@ -108,6 +126,7 @@ public class WaterBubble extends WaterAbility {
 		}
 
 		if (this.removing) {
+			if (committed) detached = true;
 			this.radius -= this.speed;
 
 			if (this.radius <= 0.1) {
@@ -139,9 +158,11 @@ public class WaterBubble extends WaterAbility {
 			for (int z = -extent; z <= extent; z++) {
 				if (!center.getWorld().isChunkLoaded((center.getBlockX() + x) >> 4, (center.getBlockZ() + z) >> 4)) continue;
 				for (int y = -extent; y <= extent; y++) {
+					int height = center.getBlockY() + y;
+					if (height < center.getWorld().getMinHeight() || height >= center.getWorld().getMaxHeight()) continue;
 					Block block = center.getBlock().getRelative(x, y, z);
-					if (block.getY() < center.getWorld().getMinHeight() || block.getY() >= center.getWorld().getMaxHeight()
-							|| waterOrigins.containsKey(block) || block.getLocation().add(.5, .5, .5).distanceSquared(center) > squared
+					if (isRemoved() || center.getWorld() != player.getWorld()) return;
+					if (waterOrigins.containsKey(block) || block.getLocation().add(.5, .5, .5).distanceSquared(center) > squared
 							|| !isWater(block) || TempBlock.isTempBlock(block) || block.getState() instanceof org.bukkit.block.TileState
 							|| com.projectsevenhavens.region.RegionProtection.isRegionProtected(this, block.getLocation())) continue;
 					var data = block.getBlockData();
@@ -157,10 +178,16 @@ public class WaterBubble extends WaterAbility {
                             remove();
                             return;
                         }
-                        committed = true;
+						if (isRemoved() || center.getWorld() != player.getWorld()) return;
+						committed = true;
+						if (removing) detached = true;
                     }
                     final TempBlock displacement = new TempBlock(block, data, this).setBendableSource(false);
-                    if (ownsDisplacement(block, displacement) && !displacement.forgetIfExternallyChanged()) {
+					if (isRemoved() || center.getWorld() != player.getWorld()) {
+						com.projectsevenhavens.waterbending.util.WaterSourceVolume.releaseLayer(displacement);
+						return;
+					}
+					if (ownsDisplacement(block, displacement) && !displacement.forgetIfExternallyChanged()) {
                         waterOrigins.put(block, displacement);
                     }
 				}
@@ -190,6 +217,7 @@ public class WaterBubble extends WaterAbility {
 
 	@Override
 	public void remove() {
+		if (isRemoved()) return;
 		super.remove();
 
 		this.waterOrigins.forEach((block, displacement) -> {

@@ -139,7 +139,8 @@ public final class Scale extends SpiritAbility {
     @Override public boolean isExplosiveAbility() { return false; }
 
     public static final class Controls implements Listener {
-        private record Pending(Mob mob, boolean shrink, boolean contact) {}
+        // A contact without a mob claims the matching swing but cannot change a target.
+        private record Pending(BendingPlayer owner, long tick, Mob mob, boolean shrink, boolean contact) {}
         private final Map<UUID, Pending> pending = new HashMap<>();
 
         private boolean bound(Player player) {
@@ -153,18 +154,35 @@ public final class Scale extends SpiritAbility {
         }
 
         private void queue(Player player, Mob mob, boolean contact) {
+            var owner = BendingPlayer.getBendingPlayer(player);
+            if (owner == null || owner.getPlayer() != player) return;
             var key = player.getUniqueId();
+            long tick = getCurrentTick();
             var prior = pending.get(key);
-            if (prior != null) {
-                if (contact && !prior.contact) pending.put(key, new Pending(mob, player.isSneaking(), true));
+            if (prior != null && prior.owner == owner && prior.tick == tick) {
+                if (contact && (!prior.contact || prior.mob == null && mob != null))
+                    pending.put(key, new Pending(owner, tick, mob, player.isSneaking(), true));
                 return;
             }
-            pending.put(key, new Pending(mob, player.isSneaking(), contact));
+            pending.put(key, new Pending(owner, tick, mob, player.isSneaking(), contact));
             Bukkit.getScheduler().runTask(SpiritModule.plugin, () -> {
-                var cast = pending.remove(key);
-                if (cast != null && player.isOnline() && bound(player)
+                var cast = pending.get(key);
+                if (cast == null || cast.owner != owner || cast.tick != tick) return;
+                pending.remove(key);
+                if (cast.mob != null && player.isOnline() && BendingPlayer.getBendingPlayer(player) == owner && bound(player)
                         && (cast.contact || aimed(player) == cast.mob)) new Scale(player, cast.mob, cast.shrink);
             });
+        }
+
+        // Observe even a vetoed attack. Only the uncancelled HIGHEST handler can supply a real mob.
+        @EventHandler(priority = EventPriority.LOWEST)
+        public void observeContact(EntityDamageByEntityEvent event) {
+            if (event.getCause() != EntityDamageEvent.DamageCause.ENTITY_ATTACK || !(event.getDamager() instanceof Player p)
+                    || event.getEntity() instanceof LivingEntity victim && DamageHandler.isReceivingDamage(victim)
+                    || GeneralMethods.isFakeEvent(event)) return;
+            var profile = BendingPlayer.getBendingPlayer(p);
+            if (profile != null && ("Scale".equalsIgnoreCase(profile.getBoundAbilityName()) || pending.containsKey(p.getUniqueId())))
+                queue(p, null, true);
         }
 
         @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)

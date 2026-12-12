@@ -1,6 +1,8 @@
 package com.projectsevenhavens.waterbending.ice;
 
 import com.projectsevenhavens.board.BendingBoardManager;
+import com.projectsevenhavens.airbending.AirShield;
+import com.projectsevenhavens.waterbending.util.WaterSourceVolume;
 
 import java.util.ArrayList;
 import java.util.Random;
@@ -35,7 +37,9 @@ public class IceBlast extends IceAbility {
 
 	private boolean prepared;
 	private int preparedSlot;
-	private org.bukkit.block.data.BlockData selectedData;
+	private WaterSourceVolume.Selection selection;
+	private boolean launching;
+	private static final java.util.Set<java.util.UUID> STARTING = new java.util.HashSet<>();
 	private boolean settingUp;
 	private boolean progressing;
 	private boolean lifting;
@@ -75,7 +79,7 @@ public class IceBlast extends IceAbility {
 		this.slowCooldown = getConfig().getLong("Abilities.Water.IceBlast.SlowCooldown");
 		this.allowSnow = getConfig().getBoolean("Abilities.Water.IceBlast.AllowSnow");
 
-		if (!this.bPlayer.canBend(this) || !this.bPlayer.canIcebend()) {
+		if (bPlayer == null || !this.bPlayer.canBend(this) || !this.bPlayer.canIcebend()) {
 			return;
 		}
 
@@ -85,7 +89,7 @@ public class IceBlast extends IceAbility {
 		if (oldAbil != null) {
 			if (oldAbil.prepared && sourceBlock != null && !GeneralMethods.isRegionProtectedFromBuild(this, sourceBlock.getLocation())) {
 				oldAbil.sourceBlock = sourceBlock;
-				oldAbil.selectedData = sourceBlock.getBlockData();
+				oldAbil.selection = WaterSourceVolume.Selection.capture(sourceBlock);
 				oldAbil.preparedSlot = player.getInventory().getHeldItemSlot();
 				oldAbil.location = sourceBlock.getLocation();
 			}
@@ -93,6 +97,7 @@ public class IceBlast extends IceAbility {
 		}
 
 		if (sourceBlock == null) {
+			WaterSourceVolume.shortDraw(this, null);
 			return;
 		} else if (GeneralMethods.isRegionProtectedFromBuild(this, sourceBlock.getLocation())) {
 			return;
@@ -109,13 +114,17 @@ public class IceBlast extends IceAbility {
 		}
 
 		this.sourceBlock = block;
-		this.selectedData = block.getBlockData();
+		this.selection = WaterSourceVolume.Selection.capture(block);
 		this.preparedSlot = player.getInventory().getHeldItemSlot();
 		this.location = this.sourceBlock.getLocation();
 		this.prepared = true;
 
-		if (getAbilities(this.player, IceBlast.class).isEmpty()) {
-			this.start(false);
+		if (getAbilities(this.player, IceBlast.class).isEmpty() && STARTING.add(player.getUniqueId())) {
+			try {
+				this.start(false);
+			} finally {
+				STARTING.remove(player.getUniqueId());
+			}
 		}
 	}
 
@@ -127,7 +136,9 @@ public class IceBlast extends IceAbility {
 				continue;
 			} else if (iceBlast.getPlayer().equals(player)) {
 				continue;
-			} else if (GeneralMethods.isRegionProtectedFromBuild(iceBlast, iceBlast.location)) {
+			} else if (!isLoaded(iceBlast.location) || GeneralMethods.isRegionProtectedFromBuild(iceBlast, iceBlast.location)
+					|| com.projectsevenhavens.region.RegionProtection.isRegionProtected(player, iceBlast.location, iceBlast)
+					|| !player.getWorld().getPVP() || BendingBoardManager.isTeammate(player, iceBlast.player)) {
 				continue;
 			}
 
@@ -136,14 +147,17 @@ public class IceBlast extends IceAbility {
 			final Location mloc = iceBlast.location;
 
 			if (mloc.distanceSquared(location) <= iceBlast.range * iceBlast.range && GeneralMethods.getDistanceFromLine(vector, location, iceBlast.location) < iceBlast.deflectRange && mloc.distanceSquared(location.clone().add(vector)) < mloc.distanceSquared(location.clone().add(vector.clone().multiply(-1)))) {
-				iceBlast.remove();
+				Vector path = mloc.toVector().subtract(location.toVector());
+				if (path.lengthSquared() > .001 && location.getWorld().rayTraceBlocks(location, path.clone().normalize(),
+						path.length(), org.bukkit.FluidCollisionMode.NEVER, true) == null) iceBlast.remove();
 			}
 		}
 	}
 
 	public static void activate(final Player player) {
 		final IceBlast ice = getAbility(player, IceBlast.class);
-		if (ice == null) return;
+		if (ice == null || ice.isRemoved() || ice.player.getWorld() != ice.location.getWorld()
+				|| !ice.bPlayer.canBendIgnoreCooldowns(ice)) return;
 		if (ice.progressing) {
 			final Location steerFrom = ice.lifting ? ice.firstDestination : ice.location;
 			ice.destination = steerFrom.clone().add(player.getEyeLocation().getDirection().multiply(ice.range));
@@ -155,7 +169,7 @@ public class IceBlast extends IceAbility {
 	public void remove() {
 		super.remove();
 		if (display != null) { display.remove(); display = null; }
-		if (source != null) { source.revertBlock(); source = null; }
+		if (source != null) { WaterSourceVolume.releaseLayer(source); source = null; }
 		progressing = false;
 		lifting = false;
 	}
@@ -164,13 +178,25 @@ public class IceBlast extends IceAbility {
 		new WaterReturn(this.player, this.sourceBlock);
 	}
 
-	private void affect(final LivingEntity entity) {
-		DamageHandler.damageEntity(entity, this.damage, this);
-		if (entity instanceof Player) {
-			if (this.bPlayer.canBeSlowed()) {
+	private boolean hostile(LivingEntity target) {
+		if (isRemoved() || target == player || !target.isValid() || target.isDead() || target.isInvulnerable()
+				|| target.getWorld() != location.getWorld() || target instanceof org.bukkit.entity.ArmorStand
+				|| target.hasMetadata("BendingImmunity") || BendingBoardManager.isTeammate(player, target)
+				|| GeneralMethods.isRegionProtectedFromBuild(this, target.getLocation())) return false;
+		return !(target instanceof Player other) || other.isOnline() && other.getWorld().getPVP() && player.canSee(other)
+				&& other.getGameMode() != org.bukkit.GameMode.CREATIVE && other.getGameMode() != org.bukkit.GameMode.SPECTATOR
+				&& !com.projectsevenhavens.command.Commands.invincible.contains(other.getName());
+	}
+
+	private boolean affect(final LivingEntity entity) {
+		if (!DamageHandler.damageEntityConfirmed(entity, this.damage, this)) return false;
+		if (!hostile(entity)) return true;
+		if (entity instanceof Player recipient) {
+			BendingPlayer victim = BendingPlayer.getBendingPlayer(recipient);
+			if (victim != null && victim.canBeSlowed()) {
 				final PotionEffect effect = new PotionEffect(PotionEffectType.SLOWNESS, 70, 2);
 				new TempPotionEffect(entity, effect);
-				this.bPlayer.slow(this.slowCooldown);
+				victim.slow(this.slowCooldown);
 			}
 		} else {
 			final PotionEffect effect = new PotionEffect(PotionEffectType.SLOWNESS, 70, 2);
@@ -181,6 +207,7 @@ public class IceBlast extends IceAbility {
         location.getWorld().spawnParticle(Particle.SNOWFLAKE, location, 8, .25, .25, .25, 0);
         location.getWorld().spawnParticle(Particle.BLOCK, location, 8, .25, .25, .25, 0,
                 Material.BLUE_ICE.createBlockData());
+		return true;
     }
 	public static void slotChanged(Player player, int slot) {
 		IceBlast cast = getAbility(player, IceBlast.class);
@@ -196,13 +223,23 @@ public class IceBlast extends IceAbility {
 		return sourceBlock != null && sourceBlock.getWorld() == player.getWorld()
 				&& player.getInventory().getHeldItemSlot() == preparedSlot
 				&& getName().equalsIgnoreCase(bPlayer.getBoundAbilityName())
-				&& isLoaded(sourceBlock.getLocation()) && sourceBlock.getBlockData().equals(selectedData)
+				&& isLoaded(sourceBlock.getLocation()) && selection != null && selection.matches(sourceBlock)
+				&& isSource(player, sourceBlock)
 				&& (isIce(sourceBlock) || allowSnow && isSnow(sourceBlock))
 				&& !GeneralMethods.isRegionProtectedFromBuild(this, sourceBlock.getLocation());
 	}
 
 	private void throwIce() {
-		if (!this.prepared) return;
+		if (!prepared || launching || isRemoved()) return;
+		launching = true;
+		try {
+			launchPrepared();
+		} finally {
+			launching = false;
+		}
+	}
+
+	private void launchPrepared() {
 		if (!readySource() || !this.bPlayer.canBendIgnoreBindsCooldowns(this)) {
 			remove();
 			return;
@@ -227,16 +264,23 @@ public class IceBlast extends IceAbility {
 		this.firstDestination = sourceCenter.add(0, rise, 0);
 		if (this.destination.distanceSquared(this.firstDestination) < .001
 				|| GeneralMethods.isRegionProtectedFromBuild(this, this.location) || !this.canLiftThrough(start, this.firstDestination)
-				|| !com.projectsevenhavens.ability.util.Stamina.spend(this, false)) { remove(); return; }
+				|| !WaterSourceVolume.draw(this, sourceBlock, 2, () -> !isRemoved() && prepared
+						&& com.projectsevenhavens.ability.util.Stamina.spend(this, false)) || isRemoved()) { remove(); return; }
 		this.destination = GeneralMethods.getPointOnLine(this.firstDestination, this.destination, this.range);
 		this.progressing = true;
 		this.lifting = true;
 		this.settingUp = false;
 		this.prepared = false;
-		bPlayer.addCooldown(this);
 		this.location = start;
+		bPlayer.addCooldown(this);
+		if (isRemoved() || player.getWorld() != start.getWorld() || !isLoaded(start)) return;
 		if (org.bukkit.entity.EntityType.fromName("block_display") != null && getConfig().getBoolean("Abilities.Water.IceBlast.BlockDisplays", true)) {
 			display = location.getWorld().spawn(location.clone().subtract(.325,.325,.325), org.bukkit.entity.BlockDisplay.class);
+			if (isRemoved() || !display.isValid()) {
+				display.remove();
+				display = null;
+				return;
+			}
 			display.setPersistent(false);
 			display.setBlock(Material.BLUE_ICE.createBlockData());
 			var transform = display.getTransformation();
@@ -298,7 +342,7 @@ public class IceBlast extends IceAbility {
 			return;
 		}
 
-		if (this.prepared && !readySource()) {
+		if (this.prepared && (!readySource() || getRunningTicks() > 1200)) {
 			this.remove();
 			return;
 		}
@@ -308,11 +352,11 @@ public class IceBlast extends IceAbility {
 			return;
 		}
 
-		if (System.currentTimeMillis() < this.time + this.interval) {
+		if (getCurrentTick() * 50L < this.time + this.interval) {
 			return;
 		}
 
-		this.time = System.currentTimeMillis();
+		this.time = getCurrentTick() * 50L;
 		if (this.progressing) {
 			Vector direction = destination.toVector().subtract(location.toVector());
 			if (direction.lengthSquared() < .001 || traveled >= range) { remove(); return; }
@@ -320,22 +364,27 @@ public class IceBlast extends IceAbility {
 			direction.normalize();
 			for (int i = 0, samples = (int)Math.ceil(step / .2); i < samples; i++) {
 				Location next = location.clone().add(direction.clone().multiply(step / samples));
-				if (GeneralMethods.isRegionProtectedFromBuild(this, next)
+				if (!isLoaded(next) || !next.getWorld().getWorldBorder().isInside(next)
+						|| GeneralMethods.isRegionProtectedFromBuild(this, next) || AirShield.blocksAttack(this, location, next)
 						|| location.getWorld().rayTraceBlocks(location, direction, step / samples, org.bukkit.FluidCollisionMode.NEVER, true) != null) {
 					breakParticles(4); remove(); return;
 				}
 				location = next;
 				for (Entity entity : GeneralMethods.getEntitiesAroundPoint(location, collisionRadius)) {
-					if (!(entity instanceof LivingEntity living) || living == player || living.isDead()
-                            || GeneralMethods.isRegionProtectedFromBuild(this, living.getLocation())) continue;
-                    if (living instanceof Player recipient) {
-                        if (!recipient.getWorld().getPVP() || BendingBoardManager.isTeammate(player, recipient)
-                                || com.projectsevenhavens.command.Commands.invincible.contains(recipient.getName())) continue;
-                    }
+					if (!(entity instanceof LivingEntity living) || !hostile(living)) continue;
 					Vector line = living.getEyeLocation().toVector().subtract(location.toVector());
 					if (line.lengthSquared() > .001 && location.getWorld().rayTraceBlocks(location, line.clone().normalize(), line.length(), org.bukkit.FluidCollisionMode.NEVER, true) != null) continue;
-					affect(living);
-					GeneralMethods.setVelocity(this, living, direction.clone().multiply(getConfig().getDouble("Abilities.Water.IceBlast.Push", .1)));
+					if (!affect(living)) {
+						remove();
+						return;
+					}
+					if (hostile(living)) {
+						Vector push = direction.clone().multiply(getConfig().getDouble("Abilities.Water.IceBlast.Push", .1));
+						GeneralMethods.trySetVelocity(this, living, push, (victim, applied) ->
+								victim == living && hostile(living) && !living.hasMetadata("BendingMovementImmunity")
+										&& Double.isFinite(applied.lengthSquared()) && isLoaded(living.getLocation().add(applied))
+										&& !GeneralMethods.isRegionProtectedFromBuild(this, living.getLocation().add(applied)));
+					}
 					remove(); return;
 				}
 			}

@@ -79,6 +79,7 @@ public class SurgeWall extends WaterAbility {
 
     private SurgeWall(final Player player, Block portableOrigin) {
 		super(player);
+		ownerSlot = player.getInventory().getHeldItemSlot() + 1;
 
 		this.interval = getConfig().getLong("Abilities.Water.Surge.Wall.Interval");
 		this.cooldown = getConfig().getLong("Abilities.Water.Surge.Wall.Cooldown");
@@ -163,6 +164,7 @@ public class SurgeWall extends WaterAbility {
         if (oldMaterial != Material.WATER && oldMaterial != Material.ICE) return;
         final Material wanted = this.frozen ? Material.ICE : Material.WATER;
         if (oldMaterial == wanted) return;
+		if (this.frozen && occupied(block)) return;
 
         // Change the visible owned lease without discarding its original terrain snapshot.
         owned.setCanSuffocate(false);
@@ -197,17 +199,23 @@ public class SurgeWall extends WaterAbility {
 		}
 	}
 
-	private org.bukkit.block.data.BlockData selectedData;
+	private int ownerSlot;
+	private long lastFrame;
+
+	int ownerSlot() {
+		return ownerSlot;
+	}
+	private WaterSourceVolume.Selection selected;
 
 	private void focusBlock() {
-		this.selectedData = this.sourceBlock.getBlockData();
+		this.selected = WaterSourceVolume.Selection.capture(sourceBlock);
 		this.location = this.sourceBlock.getLocation();
 	}
 
 	private boolean sourceAvailable() {
 		return sourceBlock != null && sourceBlock.getWorld() == player.getWorld()
 				&& sourceBlock.getWorld().isChunkLoaded(sourceBlock.getX() >> 4, sourceBlock.getZ() >> 4)
-				&& sourceBlock.getBlockData().equals(selectedData)
+				&& selected != null && selected.matches(sourceBlock) && getRunningTicks() < 1200
 				&& !RegionProtection.isRegionProtected(this, sourceBlock.getLocation())
 				&& (portable ? WaterSourceVolume.available(this)
 					: WaterSourceVolume.canDraw(this, sourceBlock, WaterSourceVolume.RING_UNITS));
@@ -224,10 +232,11 @@ public class SurgeWall extends WaterAbility {
         } else {
             paid = WaterSourceVolume.usePortable(this, () -> Stamina.spend(this, false));
         }
-        if (!paid) { remove(); return; }
+		if (!paid || isRemoved()) { if (!isRemoved()) remove(); return; }
         returnableWater = portable;
-        bPlayer.addCooldown("SurgeWall", cooldown);
-        progressing = true;
+		progressing = true;
+		bPlayer.addCooldown("SurgeWall", cooldown);
+		if (isRemoved()) return;
         activatedAt = getCurrentTick();
         settingUp = true;
         gatheringOrigin = sourceBlock;
@@ -278,7 +287,8 @@ public class SurgeWall extends WaterAbility {
 		if (location == null || location.getWorld() != player.getWorld()) { remove(); return; }
         this.locations.clear();
 
-		if (System.currentTimeMillis() - this.time >= this.interval) {
+		if (getRunningTicks() - lastFrame >= Math.max(1L, (long) Math.ceil(interval / 50d))) {
+			lastFrame = getRunningTicks();
 			this.time = System.currentTimeMillis();
 			final boolean matchesName = this.bPlayer.getBoundAbilityName().equals(this.getName());
 
@@ -304,7 +314,7 @@ public class SurgeWall extends WaterAbility {
 				final Vector eyeDir = this.player.getEyeLocation().getDirection();
 				Vector vector;
 				Block block;
-				for (double i = 0; i <= this.radius; i += 0.5) {
+				for (double i = 0; i <= Math.min(6, this.radius); i += 0.5) {
 					for (double angle = 0; angle < 360; angle += 10) {
 						vector = GeneralMethods.getOrthogonalVector(eyeDir.clone(), angle, i);
 						block = targetLoc.clone().add(vector).getBlock();
@@ -328,27 +338,13 @@ public class SurgeWall extends WaterAbility {
 					}
 				}
 
-				for (final Block blocki : WALL_BLOCKS.keySet()) {
-					if (WALL_BLOCKS.get(blocki) == this.player && !blocks.contains(blocki)) {
-						this.finalRemoveWater(blocki);
-					}
-
-					if (solidifyLava) {
-						for (BlockFace relative : BlockFace.values()) {
-							Block blockRelative = blocki.getRelative(relative);
-							if (blockRelative.getType() == Material.LAVA) {
-								Levelled levelled = (Levelled)blockRelative.getBlockData();
-								TempBlock tempBlock;
-
-								if (levelled.getLevel() == 0)
-									tempBlock = new TempBlock(blockRelative, Material.OBSIDIAN);
-								else
-									tempBlock = new TempBlock(blockRelative, Material.COBBLESTONE);
-
-								tempBlock.setRevertTime(obsidianDuration);
-								tempBlock.getBlock().getWorld().playSound(tempBlock.getLocation(), Sound.BLOCK_LAVA_EXTINGUISH, 0.2F, 1);
-							}
-						}
+				for (Block previous : List.copyOf(tempBlocks.keySet())) {
+					if (!blocks.contains(previous)) finalRemoveWater(previous);
+				}
+				if (solidifyLava) {
+					for (Block current : blocks) {
+						if (isRemoved()) return;
+						coolAdjacent(this, current, obsidianDuration);
 					}
 				}
 
@@ -362,8 +358,9 @@ public class SurgeWall extends WaterAbility {
             Location next = location.clone().add(step);
             for (int i = 0; i <= 10; i++) {
                 Location cell = location.clone().add(step.clone().multiply(i / 10d));
-                if (RegionProtection.isRegionProtected(this, cell)
-                        || !cell.getBlock().isPassable() && !cell.getBlock().equals(gatheringOrigin)) {
+				if (!mayEditWallCell(cell.getBlock()) || RegionProtection.isRegionProtected(this, cell)
+                        || !cell.getBlock().isPassable() && !com.projectsevenhavens.waterbending.plant.PlantRegrowth.extracted(this, cell.getBlock())
+                        && (!cell.getBlock().equals(gatheringOrigin) || selected == null || !selected.matches(gatheringOrigin))) {
                     remove();
                     return;
                 }
@@ -374,26 +371,53 @@ public class SurgeWall extends WaterAbility {
         }
     }
 
-    private boolean addWallBlock(final Block block) {
+	static boolean occupied(Block block) {
+		var bounds = org.bukkit.util.BoundingBox.of(block);
+		return !block.getWorld().getNearbyEntities(bounds, entity -> entity instanceof org.bukkit.entity.LivingEntity
+				&& entity.getBoundingBox().overlaps(bounds)).isEmpty();
+	}
+
+	private static final List<BlockFace> CONTACT_FACES = List.of(BlockFace.NORTH, BlockFace.SOUTH,
+			BlockFace.EAST, BlockFace.WEST, BlockFace.UP, BlockFace.DOWN);
+
+	static void coolAdjacent(WaterAbility owner, Block cell, long duration) {
+		var world = cell.getWorld();
+		for (BlockFace face : CONTACT_FACES) {
+			if (owner.isRemoved() || owner.getPlayer().getWorld() != world) return;
+			Block lava = cell.getRelative(face);
+			if (lava.getY() < world.getMinHeight() || lava.getY() >= world.getMaxHeight()
+					|| !world.isChunkLoaded(lava.getX() >> 4, lava.getZ() >> 4) || TempBlock.isTempBlock(lava)
+					|| lava.getType() != Material.LAVA || RegionProtection.isRegionProtected(owner, lava.getLocation())) continue;
+			Material solid = ((Levelled) lava.getBlockData()).getLevel() == 0 ? Material.OBSIDIAN : Material.COBBLESTONE;
+			TempBlock cooled = new TempBlock(lava, solid.createBlockData(), owner).setBendableSource(false);
+			if (!cooled.isExposed() || owner.isRemoved()) {
+				WaterSourceVolume.releaseLayer(cooled);
+				continue;
+			}
+			cooled.setRevertTime(duration);
+			world.playSound(lava.getLocation(), Sound.BLOCK_LAVA_EXTINGUISH, .2f, 1);
+		}
+	}
+
+	private boolean addWallBlock(final Block block) {
         if (isRemoved() || !mayEditWallCell(block) || TempBlock.isTempBlock(block)) return false;
         final Material wanted = this.frozen ? Material.ICE : Material.WATER;
-        final TempBlock wall = new TempBlock(block, wanted.createBlockData(), this).setCanSuffocate(false);
-        if (TempBlock.get(block) != wall || !block.getBlockData().equals(wall.getBlockData())) return false;
+		if (block.getState() instanceof org.bukkit.block.TileState || frozen && occupied(block)) return false;
+		final TempBlock wall = new TempBlock(block, wanted.createBlockData(), this).setCanSuffocate(false).setBendableSource(false);
+		if (isRemoved() || !wall.isExposed()) {
+			WaterSourceVolume.releaseLayer(wall);
+			return false;
+		}
         this.tempBlocks.put(block, wall);
         return true;
     }
 
 	@Override
 	public void remove() {
+		if (isRemoved()) return;
 		WaterSourceVolume.releasePortable(this);
 		super.remove();
-		this.finalRemoveWater(this.sourceBlock);
-
-		for (final Block block : WALL_BLOCKS.keySet()) {
-			if (WALL_BLOCKS.get(block) == this.player) {
-				this.finalRemoveWater(block);
-			}
-		}
+		for (Block block : List.copyOf(tempBlocks.keySet())) finalRemoveWater(block);
 
 	    returnWater();
     }
@@ -413,24 +437,11 @@ public class SurgeWall extends WaterAbility {
 	}
 
 	private void finalRemoveWater(final Block block) {
-		if (block != null) {
-			if (AFFECTED_BLOCKS.containsKey(block)) {
-
-				TempBlock tb = tempBlocks.get(block);
-				if (tb != null) {
-					tb.revertBlock();
-				}
-
-				AFFECTED_BLOCKS.remove(block);
-			}
-			if (WALL_BLOCKS.get(block) == player) {
-				TempBlock tb = tempBlocks.get(block);
-				if (tb != null) {
-					tb.revertBlock();
-				}
-				WALL_BLOCKS.remove(block);
-			}
-		}
+		TempBlock owned = tempBlocks.remove(block);
+		if (owned == null) return;
+		WALL_BLOCKS.remove(block, player);
+		AFFECTED_BLOCKS.remove(block, block);
+		WaterSourceVolume.releaseLayer(owned);
 	}
 
 	private void addWater(final Block block) {

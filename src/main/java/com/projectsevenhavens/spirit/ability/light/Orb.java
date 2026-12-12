@@ -182,7 +182,7 @@ public class Orb extends LightAbility {
                 return;
             }
             // The first planted tick may trigger if configured with a zero warmup.
-            clearDisplays();
+            if (!pieces.isEmpty()) pieces.remove(0).remove();
             if (closing) return;
             burstAge = 0;
             targetLoc.getWorld().playSound(targetLoc, Sound.BLOCK_AMETHYST_BLOCK_CHIME, 1, 1.4f);
@@ -204,7 +204,7 @@ public class Orb extends LightAbility {
                 double y = 1 - 2 * (i + .5) / 32, angle = i * 2.3999632297, r = Math.sqrt(1-y*y);
                 Location at = targetLoc.clone().add(radius*r*Math.cos(angle),radius*y,radius*r*Math.sin(angle));
                 if (!closing && loaded(at) && !GeneralMethods.isRegionProtectedFromBuild(this, at))
-                    at.getWorld().spawnParticle(Particle.END_ROD, at, 1, .03,.03,.03,0);
+                    LightMotes.glow(at, tick, 1, .03);
             }
         }
         if (++burstAge >= Math.max(16, expansion)) remove();
@@ -263,7 +263,9 @@ public class Orb extends LightAbility {
             double angle = (getRunningTicks() - Math.max(0, burstAge)) * .065 + (i - 1) * Math.PI / 3;
             double radius = burstAge < 0 ? .9 - .48 * charge : .42 + burstAge * .12;
             Location at = center.clone();
-            if (i != 0) at.add(radius*Math.cos(angle), radius*.55*Math.sin(angle*2+i-1), radius*Math.sin(angle));
+            Vector direction = new Vector(Math.cos(angle), .55 * Math.sin(angle * 2 + i - 1), Math.sin(angle));
+            if (burstAge >= 0) direction.normalize();
+            if (i != 0) at.add(direction.clone().multiply(radius));
             at.setYaw(0); at.setPitch(0);
             if (closing || !loaded(at) || GeneralMethods.isRegionProtectedFromBuild(this, at)) { clearDisplays(); return; }
             if (pieces.size() <= i - first) {
@@ -276,16 +278,20 @@ public class Orb extends LightAbility {
             float size = (float)(i == 0 ? .18 + charge*.16 : .14*Math.max(0,1-Math.max(0,burstAge+1)/16.0));
             var piece = pieces.get(i - first);
             if (!piece.teleport(at) || closing) { clearDisplays(); return; }
-            var rotation = new org.joml.Quaternionf().rotateZ((float)(getRunningTicks()*.035 + (i == 0 ? 0 : .35)));
+            var rotation = burstAge < 0
+                    ? new org.joml.Quaternionf().rotateZ((float)(getRunningTicks()*.035 + (i == 0 ? 0 : .35)))
+                    : new org.joml.Quaternionf().rotationYXZ((float) Math.atan2(direction.getX(), direction.getZ()),
+                            (float) -Math.asin(direction.getY()), (float) (burstAge * .09));
             piece.setTransformation(new org.bukkit.util.Transformation(rotation.transform(new org.joml.Vector3f(-size/2)),
                     rotation, new org.joml.Vector3f(size), new org.joml.Quaternionf()));
         }
-        if (burstAge < 0 && getRunningTicks()%6 == 0) center.getWorld().spawnParticle(Particle.END_ROD, center, 2,.16,.16,.16,0);
+        if (burstAge < 0 && getRunningTicks() % 6 == 0) LightMotes.glow(center, getRunningTicks(), 2, .16);
     }
 
     private void clearDisplays() {
-        pieces.forEach(Entity::remove);
+        var owned = List.copyOf(pieces);
         pieces.clear();
+        owned.forEach(Entity::remove);
     }
 
     @Override

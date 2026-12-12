@@ -71,18 +71,25 @@ public class FrostBreath extends IceAbility implements SubAbility {
     private int age;
     private final World castWorld;
     private int lastSnow;
+    private final int startingSlot;
+    private static final java.util.Set<java.util.UUID> STARTING = new java.util.HashSet<>();
     HashMap<Entity, Long> breathTime = new HashMap<Entity, Long>();
 
     public FrostBreath(Player player) {
         super(player);
         castWorld = player == null ? null : player.getWorld();
+        startingSlot = player == null ? -1 : player.getInventory().getHeldItemSlot();
 
         if (bPlayer != null && bPlayer.canBend(this) && !hasAbility(player, FrostBreath.class)) {
             setFields();
             final Location eye = player.getEyeLocation();
-            if (loaded(eye.getBlock()) && !biomeList.contains(eye.getBlock().getBiome().toString().toUpperCase())) {
-
-                start();
+            if (loaded(eye.getBlock()) && !biomeList.contains(eye.getBlock().getBiome().toString().toUpperCase())
+                    && STARTING.add(player.getUniqueId())) {
+                try {
+                    start();
+                } finally {
+                    STARTING.remove(player.getUniqueId());
+                }
             }
         }
     }
@@ -169,9 +176,12 @@ public class FrostBreath extends IceAbility implements SubAbility {
             if (liveIce(block, old) && old.getRevertTime() - now < lifetime) old.setRevertTime(lifetime);
             return;
         }
-        if (frozen.size() >= 512 || TempBlock.isTempBlock(block) || !block.isPassable()) return;
+        if (frozen.size() >= 512 || TempBlock.isTempBlock(block) || !block.isPassable() || occupied(block)) return;
         final TempBlock ice = new TempBlock(block, Material.ICE.createBlockData(), lifetime, this);
-        if (!liveIce(block, ice)) return;
+        if (isRemoved() || !liveIce(block, ice)) {
+            com.projectsevenhavens.waterbending.util.WaterSourceVolume.releaseLayer(ice);
+            return;
+        }
         ice.setCanSuffocate(!water && iceDamage);
         ice.setBendableSource(water);
         frozen.put(block, ice);
@@ -183,7 +193,10 @@ public class FrostBreath extends IceAbility implements SubAbility {
         for (int x = -1; x <= 1; x++) for (int y = -1; y <= 2; y++) for (int z = -1; z <= 1; z++) {
             if (y == 2 ? x != 0 || z != 0 : x != 0 && y != 0 && z != 0) continue;
             Block block = feet.getRelative(x,y,z);
-            if (loaded(block) && !occupied(block)) freeze(block, iceDuration, false);
+            if (loaded(block) && !occupied(block)) {
+                boolean water = block.getType() == Material.WATER || frozenWater.contains(block);
+                freeze(block, water ? snowDuration : iceDuration, water);
+            }
         }
     }
 
@@ -215,9 +228,12 @@ public class FrostBreath extends IceAbility implements SubAbility {
     }
 
     private boolean hostile(LivingEntity target) {
-        if (target == player || !target.isValid() || target.isDead()) return false;
+        if (target == player || !target.isValid() || target.isDead() || target.getWorld() != castWorld
+                || target.isInvulnerable() || BendingBoardManager.isTeammate(player, target)
+                || target.hasMetadata("BendingImmunity") || target instanceof org.bukkit.entity.ArmorStand) return false;
         if (!(target instanceof Player other)) return true;
-        return other.getWorld().getPVP() && !BendingBoardManager.isTeammate(player, other)
+        return other.isOnline() && other.getWorld().getPVP() && player.canSee(other)
+                && other.getGameMode() != GameMode.CREATIVE && other.getGameMode() != GameMode.SPECTATOR
                 && !com.projectsevenhavens.command.Commands.invincible.contains(other.getName());
     }
     private void breathe() {
@@ -239,7 +255,7 @@ public class FrostBreath extends IceAbility implements SubAbility {
                     living.addPotionEffect(new org.bukkit.potion.PotionEffect(org.bukkit.potion.PotionEffectType.SLOWNESS,
                             Math.clamp(getConfig().getInt("Abilities.Water.FrostBreath.SlowTicks", 80), 1, 12000), 5));
                     if (isRemoved()) return;
-                    if (breathTime.getOrDefault(living, -10L) + 10 <= age) {
+                    if (breathTime.size() < 128 && !breathTime.containsKey(living)) {
                         living.setFreezeTicks(Math.max(139, living.getFreezeTicks()));
                         breathTime.put(living, (long) age);
                         if (frostDamage > 0) DamageHandler.damageEntity(living, frostDamage, this);
@@ -262,7 +278,13 @@ public class FrostBreath extends IceAbility implements SubAbility {
         if (breath != null && !breath.isRemoved()) breath.endBreath();
     }
 
+    public static void bindingChanged(Player player, int editedSlot) {
+        FrostBreath breath = getAbility(player, FrostBreath.class);
+        if (breath != null && editedSlot == breath.startingSlot + 1) breath.endBreath();
+    }
+
     private void endBreath() {
+        if (isRemoved()) return;
         remove();
         if (player.isOnline()) bPlayer.addCooldown(this);
     }
@@ -270,13 +292,22 @@ public class FrostBreath extends IceAbility implements SubAbility {
     @Override
     public void progress() {
         if (!player.isSneaking() || !player.isOnline() || player.getWorld() != castWorld || !bPlayer.canBendIgnoreBindsCooldowns(this)
-                || getRunningTicks() >= Math.max(1, Math.round(breathDuration / 50.0))) {
+                || !getName().equalsIgnoreCase(bPlayer.getAbilities().get(startingSlot + 1))
+                || getRunningTicks() >= Math.max(1, Math.round(breathDuration / 50.0))
+                || isRemoved() || !com.projectsevenhavens.ability.util.Stamina.spendForAction(this, "BreathTick")) {
             endBreath();
             return;
         }
 
         age++;
-        frozen.entrySet().removeIf(entry -> TempBlock.get(entry.getKey()) != entry.getValue());
+        breathTime.entrySet().removeIf(entry -> entry.getValue() + 10 <= age);
+        frozen.entrySet().removeIf(entry -> {
+            Block block = entry.getKey();
+            TempBlock ice = entry.getValue();
+            if (loaded(block) && liveIce(block, ice)) return false;
+            com.projectsevenhavens.waterbending.util.WaterSourceVolume.releaseLayer(ice);
+            return true;
+        });
         frozenWater.retainAll(frozen.keySet());
         breathe();
     }

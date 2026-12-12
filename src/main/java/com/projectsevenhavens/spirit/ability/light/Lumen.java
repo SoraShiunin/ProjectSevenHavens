@@ -31,6 +31,12 @@ public final class Lumen extends LightAbility {
     private UUID selected;
     private boolean explicit;
 
+    /** Contact, even when denied, supersedes any provisional aim from this same swing. */
+    public static void discardAim(Player caster) {
+        Lumen pending = getAbility(caster, Lumen.class);
+        if (pending != null && !pending.explicit && pending.getStartTick() == getCurrentTick()) pending.remove();
+    }
+
     /** Pass the exact entity for a Bukkit melee event, or null for a generic swing. */
     public static boolean punch(Player caster, LivingEntity actual) {
         Lumen pending = getAbility(caster, Lumen.class);
@@ -62,7 +68,7 @@ public final class Lumen extends LightAbility {
         explicit = actual != null;
         if (!valid(target, explicit)) return;
         selected = target.getUniqueId();
-        start(false);
+        beginSelection();
     }
 
     private LivingEntity aim() {
@@ -103,7 +109,7 @@ public final class Lumen extends LightAbility {
                 Math.clamp(eye.getY(), box.getMinY(), box.getMaxY()), Math.clamp(eye.getZ(), box.getMinZ(), box.getMaxZ()));
         Vector ray = point.clone().subtract(eye.toVector());
         double length = ray.length();
-        return length <= range && Methods.canTargetOpponent(player, target, this)
+        return length <= range && Methods.canHarm(this, target)
                 && !GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())
                 && !GeneralMethods.isRegionProtectedFromBuild(this, eye)
                 && AirMovementRoute.clear(this, eye, ray, .04);
@@ -112,6 +118,7 @@ public final class Lumen extends LightAbility {
     @Override public void progress() {
         var entity = selected == null ? null : Bukkit.getEntity(selected);
         if (!(entity instanceof LivingEntity target) || !bPlayer.canBend(this) || !valid(target, explicit)
+                || target instanceof Player p && !validSaturation(p)
                 || !com.projectsevenhavens.ability.util.Stamina.spend(this, false)) {
             remove();
             return;
@@ -121,18 +128,15 @@ public final class Lumen extends LightAbility {
         var config = SpiritModule.getConfig();
         double damage = finite(config.getDouble(PATH + "MobDamage", 10), 0, 200, 10);
         if (target instanceof Player recipient) {
+            if (!validSaturation(recipient)) { remove(); return; }
             float saturation = recipient.getSaturation();
-            saturation = Float.isFinite(saturation) ? Math.clamp(saturation, 0f, 20f) : 0;
             recipient.setSaturation(0);
             recipient.addPotionEffect(new PotionEffect(PotionEffectType.HUNGER, 160, 0));
             damage = finite(config.getDouble(PATH + "PlayerDamage", 3), 0, 200, 3)
                     + saturation * finite(config.getDouble(PATH + "SaturationMultiplier", .5), 0, 2, .5);
         }
         if (!valid(target, explicit)) { remove(); return; }
-        double health = target.getHealth();
-        double absorption = target.getAbsorptionAmount();
-        if (damage > 0) DamageHandler.damageEntity(target, damage, this);
-        boolean accepted = damage <= 0 || target.getHealth() + target.getAbsorptionAmount() < health + absorption;
+        boolean accepted = damage <= 0 || DamageHandler.damageEntityConfirmed(target, damage, this);
         if (accepted && !target.isDead() && valid(target, explicit)) {
             int converted = 0;
             PotionEffectType[] types = {PotionEffectType.REGENERATION, PotionEffectType.HEALTH_BOOST, PotionEffectType.ABSORPTION};
@@ -152,6 +156,11 @@ public final class Lumen extends LightAbility {
             center.getWorld().playSound(center, Sound.ENTITY_ALLAY_HURT, 1, 2);
         }
         remove();
+    }
+
+    private static boolean validSaturation(Player target) {
+        float saturation = target.getSaturation();
+        return Float.isFinite(saturation) && saturation >= 0 && saturation <= 20;
     }
 
     private static double finite(double value, double minimum, double maximum, double fallback) {

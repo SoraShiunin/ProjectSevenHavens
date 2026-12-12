@@ -97,13 +97,10 @@ public final class BendingBoardManager {
 			}
 		}
         scoreboardPlayers.forEach((player, board) -> {
-            if (!player.isOnline() || BendingPlayer.getBendingPlayer(player) != board.bendingPlayer
-                    || !player.hasPermission("bending.command.board") || isDisabled(player)
-                    || disabledWorlds.contains(player.getWorld().getName())) {
+            if (!eligible(player) || BendingPlayer.getBendingPlayer(player) != board.bendingPlayer) {
                 if (scoreboardPlayers.remove(player, board)) board.destroy();
             } else {
-                board.showInitially();
-                board.refreshStatus();
+                board.refreshVisibility();
             }
         });
 	}
@@ -135,17 +132,20 @@ public final class BendingBoardManager {
 	 * @return true if player has the BendingBoard toggled off
 	 */
 	public static boolean isDisabled(Player player) {
-		Byte preference = player.getPersistentDataContainer().get(BOARD_PREFERENCE, PersistentDataType.BYTE);
-		return preference == null ? disabledPlayers.contains(player.getUniqueId()) : preference == 0;
+		var data = player.getPersistentDataContainer();
+		if (data.has(BOARD_PREFERENCE, PersistentDataType.BYTE)) {
+			byte preference = data.get(BOARD_PREFERENCE, PersistentDataType.BYTE);
+			if (preference == 0 || preference == 1) return preference == 0;
+		}
+		return disabledPlayers.contains(player.getUniqueId());
 	}
 
 	public static void changeWorld(Player player) {
-        if (disabledWorlds.contains(player.getWorld().getName())) {
-            var old = scoreboardPlayers.remove(player);
-            if (old != null) old.destroy();
-            return;
-        }
-        getBoard(player).ifPresent(BendingBoard::showInitially);
+        getBoard(player).ifPresentOrElse(BendingBoard::refreshVisibility, () -> {
+            // A world change can also revoke the board permission for this player.
+            BendingBoard current = scoreboardPlayers.get(player);
+            if (current != null && current.player == player && scoreboardPlayers.remove(player, current)) current.destroy();
+        });
 	}
 
 	/**
@@ -163,12 +163,21 @@ public final class BendingBoardManager {
         player.getPersistentDataContainer().set(BOARD_PREFERENCE, PersistentDataType.BYTE, (byte) (show ? 1 : 0));
         if (show) {
             changeWorld(player);
-            ChatUtil.sendBrandingMessage(player, ChatColor.GREEN + ConfigManager.languageConfig.get().getString("Commands.Board.ToggledOn"));
+            var board = scoreboardPlayers.get(player);
+            var language = ConfigManager.languageConfig.get();
+            ChatUtil.sendBrandingMessage(player, ChatColor.GREEN + (board != null && board.isVisible()
+                    ? language.getString("Commands.Board.ToggledOn")
+                    : language.getString("Commands.Board.Pending", "Bending board enabled. It will appear when the sidebar is available.")));
         } else {
             var board = scoreboardPlayers.remove(player);
             if (board != null) board.destroy();
             ChatUtil.sendBrandingMessage(player, ChatColor.RED + ConfigManager.languageConfig.get().getString("Commands.Board.ToggledOff"));
         }
+	}
+
+	private static boolean eligible(Player player) {
+		return enabled && player.isOnline() && !disabledWorlds.contains(player.getWorld().getName())
+				&& !isDisabled(player) && player.hasPermission("bending.command.board");
 	}
 
 	/**
@@ -178,14 +187,7 @@ public final class BendingBoardManager {
 	 * @return empty if the board is disabled
 	 */
 	public static Optional<BendingBoard> getBoard(Player player) {
-		if (!enabled || isDisabled(player) || !player.hasPermission("bending.command.board")
-                || disabledWorlds.contains(player.getWorld().getName())) {
-			return Optional.empty();
-		}
-
-		if (!player.isOnline()) {
-			return Optional.empty();
-		}
+		if (!eligible(player)) return Optional.empty();
 
 		BendingPlayer profile = BendingPlayer.getBendingPlayer(player);
 		BendingBoard current = scoreboardPlayers.get(player);
@@ -204,10 +206,18 @@ public final class BendingBoardManager {
 		getBoard(player).ifPresent(BendingBoard::updateAll);
 	}
 
+	/** Repaint an existing sidebar when a form changes controls, without creating or showing a board. */
+	public static void updateModeSlots(Player player) {
+		BendingBoard board = scoreboardPlayers.get(player);
+		if (board != null && board.player == player && eligible(player)) {
+			board.updateModeSlots();
+		}
+	}
+
 	/**
 	 * Update the player's bendingboard based on the given information.
 	 * <ul>
-	 * <li>If the player has a multiability bound, all slots will be updated
+	 * <li>Slot edits during a multiability redraw the active controls
 	 * <li>If the name is null or empty, the given slot is cleared
 	 * <li>Combos or names without an ability are updated on the extras portion
 	 * <li>The specific slot is updated if is in bounds [1, 9]
@@ -221,9 +231,9 @@ public final class BendingBoardManager {
 	 */
 	public static void updateBoard(Player player, String name, boolean forceCooldown, int slot) {
 		getBoard(player).ifPresent((board) -> {
-			if (MultiAbilityManager.hasMultiAbilityBound(player)) {
-				board.updateAll();
-				if (scoreboardPlayers.get(player) != board) return;
+			if (slot > 0 && MultiAbilityManager.hasMultiAbilityBound(player)) {
+				board.updateModeSlots();
+				return;
 			}
 			
 			if (name == null || name.isEmpty()) {
@@ -251,7 +261,10 @@ public final class BendingBoardManager {
 	 * @param newSlot New slot to be set as the active one
 	 */
 	public static void changeActiveSlot(Player player, int newSlot) {
-		getBoard(player).ifPresent((board) -> board.setActiveSlot(newSlot));
+		getBoard(player).ifPresent(board -> {
+			board.setActiveSlot(newSlot);
+			board.confirmSelection();
+		});
 	}
 	
 

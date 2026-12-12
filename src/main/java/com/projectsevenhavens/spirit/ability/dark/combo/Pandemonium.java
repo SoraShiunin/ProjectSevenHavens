@@ -43,6 +43,7 @@ public class Pandemonium extends DarkAbility implements ComboAbility {
 	private int rotation;
 	
 	private Location origin;
+	private boolean closing;
 	
 	private final ArrayList<org.bukkit.entity.BlockDisplay> shards = new ArrayList<>();
 	Random rand = new Random();
@@ -121,11 +122,14 @@ public class Pandemonium extends DarkAbility implements ComboAbility {
                 Vector inward = origin.toVector().subtract(living.getLocation().toVector());
                 if (inward.lengthSquared() < 1e-14) continue;
                 Vector velocity = inward.multiply(Math.clamp(pull, 0, 1));
-                Location destination = living.getLocation().add(velocity);
-                if (destination.getWorld().isChunkLoaded(destination.getBlockX() >> 4, destination.getBlockZ() >> 4)
-                        && !GeneralMethods.isRegionProtectedFromBuild(this, destination))
-                    GeneralMethods.setVelocity(this, living, velocity);
-                if (isRemoved()) return;
+                GeneralMethods.trySetVelocity(this, living, velocity, (affected, actual) ->
+                        affected == living && !closing && player.getWorld() == origin.getWorld()
+                                && com.projectsevenhavens.spirit.ability.dark.DarkInputs.opponent(this, living)
+                                && !com.projectsevenhavens.util.MovementHandler.isStopped(living)
+                                && com.projectsevenhavens.airbending.AirMovementRoute.permitted(this,
+                                        living instanceof Player rider ? rider : null, living.getLocation(), actual) && !closing);
+                if (closing) return;
+                if (!com.projectsevenhavens.spirit.ability.dark.DarkInputs.opponent(this, living)) continue;
                 living.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, slowDuration, slowPower));
             }
         }
@@ -142,14 +146,14 @@ public class Pandemonium extends DarkAbility implements ComboAbility {
         for (int degrees = -180; degrees < 180; degrees += 90) {
             double angle = Math.toRadians(degrees) + rotation;
             Location at = origin.clone().add(size * Math.cos(angle), 0, size * Math.sin(angle));
-            if (!GeneralMethods.isRegionProtectedFromBuild(this, at))
+            if (SpiritFieldTargets.allowed(this, at))
                 Methods.spawnParticle(Particle.SMOKE, at, 3, .2F, .2F, .2F, 0);
         }
         var marked = new java.util.HashSet<java.util.UUID>();
         for (int degrees = -180; degrees < 180; degrees += 20) {
             double angle = Math.toRadians(degrees) + rotation;
             Location at = origin.clone().add(size * Math.cos(angle), 0, size * Math.sin(angle));
-            if (GeneralMethods.isRegionProtectedFromBuild(this, at)) continue;
+            if (!SpiritFieldTargets.allowed(this, at)) continue;
 
             Methods.spawnParticle(Particle.WITCH, at, 1, .1F, .1F, .1F, .1F);
             if (marked.size() >= 128) continue;
@@ -168,6 +172,10 @@ public class Pandemonium extends DarkAbility implements ComboAbility {
             double angle = i * Math.PI / 4 + rotation * .075;
             Vector radial = new Vector(Math.cos(angle), 0, Math.sin(angle));
             Location at = origin.clone().add(radial.clone().multiply(Math.max(0, size))).add(0, .28, 0);
+            if (!SpiritFieldTargets.allowed(this, at)) {
+                while (shards.size() > i) shards.removeLast().remove();
+                return;
+            }
             at.setDirection(radial);
             if (shards.size() <= i) {
                 var shard = at.getWorld().spawn(at, org.bukkit.entity.BlockDisplay.class);
@@ -189,6 +197,8 @@ public class Pandemonium extends DarkAbility implements ComboAbility {
 
     @Override
     public void remove() {
+        if (closing || isRemoved()) return;
+        closing = true;
         shards.forEach(Entity::remove);
         shards.clear();
         super.remove();

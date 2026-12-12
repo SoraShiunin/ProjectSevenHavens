@@ -221,6 +221,15 @@ public class AvatarState extends AvatarAbility {
 		}
 	}
 
+	/** Resolve an unmodified, unannotated value once at the point of use. */
+	public static double referenceValue(BendingPlayer owner, String attribute, double base) {
+		if (owner == null) return base;
+		AvatarState state = getAbility(owner.getPlayer(), AvatarState.class);
+		if (state == null || state.bPlayer != owner || state.closing || state.isRemoved() || !state.inCastWorld()
+				|| !ConfigManager.avatarStateConfig.get().getBoolean("AvatarState.ReferenceAttributeScaling", true)) return base;
+		return base * AttributeCache.referenceAvatarFactor(attribute);
+	}
+
 	/**
 	 * Deprecated for removal. Use {@link #getValue(double, CoreAbility, String)} instead
 	 */
@@ -253,7 +262,7 @@ public class AvatarState extends AvatarAbility {
 
 		if (!(mod.getModification() instanceof Number)) return initialValue;
 
-		return (double) mod.getModifier().performModification(initialValue, (Number) mod.getModification());
+		return mod.getModifier().performModification(initialValue, (Number) mod.getModification()).doubleValue();
 	}
 
 	/**
@@ -271,7 +280,7 @@ public class AvatarState extends AvatarAbility {
 
 		if (!(mod.getModification() instanceof Number)) return initialValue;
 
-		return (int) mod.getModifier().performModification(initialValue, (Number) mod.getModification());
+		return mod.getModifier().performModification(initialValue, (Number) mod.getModification()).intValue();
 	}
 
 	@Override

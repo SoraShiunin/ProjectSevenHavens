@@ -32,7 +32,7 @@ public class WaterArmsFreeze extends IceAbility {
 	private double iceRange;
 	private double distanceTravelled;
 	private ArmShot shot;
-	private TempBlock trail;
+	
 	@Attribute(Attribute.DAMAGE) @DayNightFactor
 	private double iceDamage;
 	@Attribute(Attribute.COOLDOWN) @DayNightFactor(invert = true)
@@ -83,6 +83,7 @@ public class WaterArmsFreeze extends IceAbility {
 
 		this.shot = new ArmShot(waterArms, this, direction, "Freeze", 2.5);
 		this.committed = true;
+		waterArms.reserveShot(arm);
 		this.waterArms.setActiveArm(this.arm);
 		this.waterArms.setMaxIceBlasts(this.waterArms.getMaxIceBlasts() - 1);
 		if (this.usageCooldownEnabled) this.bPlayer.addCooldown(this.arm == Arm.LEFT ? "WaterArms_LEFT" : "WaterArms_RIGHT", this.usageCooldown);
@@ -92,10 +93,9 @@ public class WaterArmsFreeze extends IceAbility {
 	private boolean chooseOrigin(final Arm side) {
 		if (side == null) return false;
 		final boolean left = side == Arm.LEFT;
-		if (left ? this.waterArms.getLeftArmConsumed() || this.waterArms.isLeftArmCooldown() || this.bPlayer.isOnCooldown("WaterArms_LEFT")
-				: this.waterArms.getRightArmConsumed() || this.waterArms.isRightArmCooldown() || this.bPlayer.isOnCooldown("WaterArms_RIGHT")) return false;
-		final Location origin = (left ? this.waterArms.getLeftArmEnd() : this.waterArms.getRightArmEnd())
-				.add(this.player.getLocation().getDirection());
+		if (!waterArms.free(side)) return false;
+		final Location origin = left ? waterArms.getLeftArmEnd() : waterArms.getRightArmEnd();
+		if (!ArmAnchor.clear(waterArms, waterArms.shoulder(side), origin)) return false;
 		if (!waterArms.loaded(origin) || !this.canPlaceBlock(origin.getBlock()) || AirShield.blocksAttack(this, origin)) return false;
 		final Vector aim = this.player.getEyeLocation().getDirection();
 		if (!Double.isFinite(aim.lengthSquared()) || aim.lengthSquared() < 1e-8) return false;
@@ -104,6 +104,8 @@ public class WaterArmsFreeze extends IceAbility {
 		this.direction = aim.normalize();
 		return true;
 	}
+
+	boolean belongsTo(WaterArms owner) { return owner == waterArms; }
 
 	private boolean ownsArms() {
 		return this.waterArms != null && !this.waterArms.isRemoved() && this.waterArms.hasFormedFreezeArms()
@@ -139,10 +141,6 @@ public class WaterArmsFreeze extends IceAbility {
 
 		if (this.getRunningTicks() >= 4) this.releaseArm();
 
-		if (trail != null) {
-			trail.revertBlock();
-			trail = null;
-		}
 		var step = shot.advance(location, Math.min(64, iceRange) - distanceTravelled);
 		if (step.blocked() || step.terrain() || isRemoved()) {
 			remove();
@@ -161,10 +159,7 @@ public class WaterArmsFreeze extends IceAbility {
 			return;
 		}
 		location.getWorld().spawnParticle(Particle.ITEM_SNOWBALL, location, 5, .15, .15, .15, .05);
-		if (location.getBlock().isEmpty() && !TempBlock.isTempBlock(location.getBlock())) {
-			trail = new TempBlock(location.getBlock(), Material.ICE.createBlockData(), this).setCanSuffocate(false);
-			trail.setRevertTime(10);
-		}
+		shot.display(location, false, true);
 	}
 
 	private boolean canPlaceBlock(final Block block) {
@@ -183,6 +178,7 @@ public class WaterArmsFreeze extends IceAbility {
 	public void remove() {
 		if (this.isRemoved()) return;
 		this.releaseArm();
+		if (shot != null) shot.clear();
 		super.remove();
 	}
 

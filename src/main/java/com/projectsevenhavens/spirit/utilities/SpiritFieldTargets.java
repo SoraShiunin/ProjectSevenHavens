@@ -14,7 +14,7 @@ import org.bukkit.GameMode;
 import org.bukkit.entity.ArmorStand;
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.CoreAbility;
-import org.bukkit.FluidCollisionMode;
+import com.projectsevenhavens.airbending.AirMovementRoute;
 import org.bukkit.Location;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
@@ -80,7 +80,7 @@ public final class SpiritFieldTargets {
         return center.getWorld().getNearbyEntities(center, radius, radius, radius).stream()
                 .filter(LivingEntity.class::isInstance).map(LivingEntity.class::cast)
                 .filter(e -> e != owner && e.isValid() && !e.isDead() && !(e instanceof ArmorStand)
-                        && !(e instanceof Player p && p.getGameMode() == GameMode.SPECTATOR))
+                        && !(e instanceof Player p && (!p.isOnline() || p.getGameMode() == GameMode.SPECTATOR || p.getGameMode() == GameMode.CREATIVE)))
                 .sorted(Comparator.comparingDouble(e -> e.getBoundingBox().getCenter().distanceSquared(origin)))
                 .limit(128).toList();
     }
@@ -109,13 +109,12 @@ public final class SpiritFieldTargets {
         if (allowed(source, at)) at.getWorld().spawnParticle(particle, at, 1, 0, 0, 0, 0);
     }
 
-    /** The native fields draw every second tick. Expansion and target rolls still run every tick. */
+    /** Six advancing spokes per tick, with a second layer over the radiant field. */
     public static void lightRing(CoreAbility source, Location center, double radius, boolean radiant) {
         long age = source.getRunningTicks();
-        if (age % 2 != 0) return;
         for (int i = 0; i < 8; i++) point(source, ring(center, i * Math.PI / 4, radius, .2), Particle.ENCHANT);
         for (int i = 0; i < 6; i++) {
-            double angle = Math.toRadians(age * 6 + i + (radiant ? age * .05 : 0));
+            double angle = Math.toRadians((Math.max(0, age - 1) * 6 + i + 1) % 361 + (radiant ? age * .05 : 0));
             point(source, ring(center, angle, radius, 0), Particle.END_ROD);
             point(source, ring(center, Math.PI / 2 - angle, radius, 0), Particle.END_ROD);
             if (radiant) {
@@ -139,7 +138,7 @@ public final class SpiritFieldTargets {
     public static boolean within(CoreAbility source, Location center, double radius, LivingEntity target, boolean self) {
         if (source.isRemoved() || !target.isValid() || target.isDead() || target.getWorld() != center.getWorld()
                 || target instanceof Player p && (!p.isOnline() || p.hasMetadata("NPC")
-                    || p.getGameMode() == org.bukkit.GameMode.SPECTATOR)) return false;
+                    || p.getGameMode() == GameMode.SPECTATOR || !self && p.getGameMode() == GameMode.CREATIVE)) return false;
         BoundingBox box = target.getBoundingBox();
         if (box.getMaxX() < center.getX()-radius || box.getMinX() > center.getX()+radius
                 || box.getMaxY() < center.getY()-radius || box.getMinY() > center.getY()+radius
@@ -148,7 +147,6 @@ public final class SpiritFieldTargets {
         if (!allowed(source, point) || !allowed(source, target.getLocation())) return false;
         Location eye = center.clone().add(0, 1, 0);
         var ray = point.toVector().subtract(eye.toVector());
-        return self || ray.lengthSquared() < .000001 || center.getWorld().rayTraceBlocks(eye, ray, ray.length(),
-                FluidCollisionMode.NEVER, true) == null;
+        return self || ray.lengthSquared() < .000001 || AirMovementRoute.clear(source, eye, ray, .05);
     }
 }

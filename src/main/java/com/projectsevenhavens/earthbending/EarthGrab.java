@@ -80,7 +80,7 @@ public class EarthGrab extends EarthAbility {
 			return;
 		}
 
-		if (bPlayer != null && this.bPlayer.isOnCooldown(this)) { //bPlayer can be null if the ability is disabled. If it is, it just won't start()
+		if (bPlayer == null || !bPlayer.canBend(this)) {
 			return;
 		}
 
@@ -116,6 +116,11 @@ public class EarthGrab extends EarthAbility {
 		final var saved = MultiAbilityManager.playerAbilities.get(player);
 		final var binds = saved != null ? saved : bPlayer.getAbilities();
 		return getName().equalsIgnoreCase(binds.get(castSlot));
+	}
+
+	@Override
+	public boolean consumesSustainedStamina() {
+		return committed && (mode == GrabMode.PROJECTING || mode == GrabMode.DRAG);
 	}
 
 	@Override
@@ -205,7 +210,8 @@ public class EarthGrab extends EarthAbility {
 			final var extinguish = new org.bukkit.event.block.BlockBreakEvent(top, player);
 			extinguish.setDropItems(false);
 			org.bukkit.Bukkit.getPluginManager().callEvent(extinguish);
-			if (extinguish.isCancelled() || TempBlock.isTempBlock(top) || !ownsCastBinding()) {
+			if (extinguish.isCancelled() || !ownsCastBinding() || loadedBlock(top.getLocation()) == null
+					|| TempBlock.isTempBlock(top) || GeneralMethods.isRegionProtectedFromBuild(this, top.getLocation())) {
 				if (!isRemoved()) remove();
 				return;
 			}
@@ -245,7 +251,9 @@ public class EarthGrab extends EarthAbility {
 					}
 				}
 				if (GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation()) || entity.hasMetadata("BendingImmunity")
-						|| entity instanceof Player && (!player.getWorld().getPVP()
+						|| entity.isDead() || entity.isInvulnerable() || entity.hasMetadata("BendingMovementImmunity")
+						|| entity instanceof Player other && (!player.getWorld().getPVP() || !player.canSee(other)
+							|| other.getGameMode() == org.bukkit.GameMode.CREATIVE || other.getGameMode() == org.bukkit.GameMode.SPECTATOR
 							|| com.projectsevenhavens.command.Commands.invincible.contains(entity.getName()))) continue;
 				if (BendingBoardManager.isTeammate(player, entity)) continue;
 				this.target = (LivingEntity) entity;
@@ -264,7 +272,13 @@ public class EarthGrab extends EarthAbility {
 	}
 
 	public void trap() {
-		if (target == null || !target.isValid() || target.getWorld() != player.getWorld()
+		if (target == null || !target.isValid() || target.isDead() || target.getWorld() != player.getWorld()
+				|| target.hasMetadata("BendingImmunity") || target.hasMetadata("BendingMovementImmunity")
+				|| target.isInvulnerable() || BendingBoardManager.isTeammate(player, target)
+				|| target instanceof Player other && (!other.isOnline() || !player.canSee(other)
+				|| !player.getWorld().getPVP() || other.getGameMode() == org.bukkit.GameMode.CREATIVE
+				|| other.getGameMode() == org.bukkit.GameMode.SPECTATOR || CoreAbility.hasAbility(other, AvatarState.class)
+				|| com.projectsevenhavens.command.Commands.invincible.contains(other.getName()))
 				|| GeneralMethods.isRegionProtectedFromBuild(this, target.getLocation())
 				|| initiated && (trapFloor == null || !trapFloor.isExposed())) {
 			remove();
@@ -297,7 +311,9 @@ public class EarthGrab extends EarthAbility {
 			this.trap.setMetadata("earthgrab:trap", new FixedMetadataValue(ProjectSevenHavens.plugin, this));
 
 			this.mHandler = new MovementHandler(this.target, this);
+			this.mHandler.setResetTask(this::remove);
 			this.mHandler.stop(Element.EARTH.getColor() + "* Trapped *");
+			if (isRemoved()) return;
 
 			if (this.target instanceof Player || this.target instanceof Zombie || this.target instanceof Skeleton) {
 				final ItemStack legs = new ItemStack(Material.LEATHER_LEGGINGS);
@@ -430,7 +446,10 @@ public class EarthGrab extends EarthAbility {
 				entity = drop;
 			} else if (!commitDrag()) return;
 
-			GeneralMethods.setVelocity(this, entity, motion);
+			final Entity pulled = entity;
+			if (!GeneralMethods.trySetVelocity(this, pulled, motion, (affected, actual) ->
+					affected == pulled && pulled.isValid() && ownsCastBinding() && samePoint(at, pulled.getLocation())
+					&& mayPullAcross(at, actual))) continue;
 			entity.getWorld().spawnParticle(Particle.BLOCK, at, 2, 0, 0, 0, 0, ground.getBlockData(), true);
 			playEarthbendingSound(at);
 		}
@@ -441,9 +460,14 @@ public class EarthGrab extends EarthAbility {
 	}
 
 	private boolean mayPullAcross(Location at, Vector motion) {
-		final Location end = at.clone().add(motion);
-		return loadedBlock(at) != null && loadedBlock(end) != null
-				&& !GeneralMethods.isRegionProtectedFromBuild(this, at) && !GeneralMethods.isRegionProtectedFromBuild(this, end);
+		if (!Double.isFinite(motion.lengthSquared()) || motion.lengthSquared() > 9.000001) return false;
+		int steps = Math.max(1, (int) Math.ceil(motion.length() / .2));
+		for (int step = 0; step <= steps; step++) {
+			Location sample = at.clone().add(motion.clone().multiply(step / (double) steps));
+			if (loadedBlock(sample) == null || !sample.getWorld().getWorldBorder().isInside(sample)
+					|| GeneralMethods.isRegionProtectedFromBuild(this, sample)) return false;
+		}
+		return ownsCastBinding();
 	}
 
 	private boolean harvestCrop(Block crop) {

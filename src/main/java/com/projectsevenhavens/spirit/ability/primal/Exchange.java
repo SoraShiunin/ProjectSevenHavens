@@ -48,10 +48,12 @@ public class Exchange extends SpiritAbility {
         cooldown = Math.max(0, SpiritModule.getConfig().getLong("Abilities.Spirits.Primal.Exchange.Cooldown", 1000));
         if (!beginSelection()) return;
         try {
-            if (!inventoryReady() || !bPlayer.canBend(this) || !selectedAtOrigin(world)
+            if (!bPlayer.canBend(this) || !inventoryReady() || !selectedAtOrigin(world)
                     || inventory.getHeldItemSlot() != slot || !held.equals(inventory.getItemInMainHand())
                     || !offhand.equals(inventory.getItemInOffHand()) || !Arrays.equals(before, inventory.getStorageContents())
-                    || !Stamina.spend(this, false)) return;
+                    || !Stamina.spend(this, false) || !selectedAtOrigin(world)
+                    || !held.equals(inventory.getItemInMainHand()) || !offhand.equals(inventory.getItemInOffHand())
+                    || !Arrays.equals(before, inventory.getStorageContents())) return;
             inventory.setItem(slot, result);
             if (result.equals(inventory.getItem(slot))) bPlayer.addCooldown(this);
         } finally {

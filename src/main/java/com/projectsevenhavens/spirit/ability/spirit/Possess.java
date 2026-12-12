@@ -4,11 +4,9 @@ import com.projectsevenhavens.airbending.AirShield;
 
 import java.util.List;
 
-import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
-import org.bukkit.entity.ArmorStand;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
@@ -84,7 +82,8 @@ public class Possess extends SpiritAbility {
         castWorld = player.getWorld();
         projection = player.getEyeLocation();
         setFields();
-        if (ownsBind() && Double.isFinite(speed) && speed > 0 && Double.isFinite(range) && range > 0) start(false);
+        if (ownsBind() && Double.isFinite(speed) && speed > 0 && Double.isFinite(range) && range > 0
+                && beginSelection() && !live()) remove();
     }
 
     private boolean ownsBind() {
@@ -161,8 +160,8 @@ public class Possess extends SpiritAbility {
      */
     private void chargeDisplay() {
         long charge = getRunningTicks() * 50L;
-        if (!player.isSneaking()) launch();
-        else if (getRunningTicks() > 200) remove();
+        // Only the accepted sneak-up input may launch the projection and pay for it.
+        if (!player.isSneaking() || getRunningTicks() >= 200) remove();
         else player.getWorld().spawnParticle(charge >= chargeTime ? Particle.FIREWORK : Particle.SMOKE, player.getEyeLocation(), 2,.1,.1,.1,0);
     }
 
@@ -183,11 +182,9 @@ public class Possess extends SpiritAbility {
     }
 
     private boolean eligible(LivingEntity victim) {
-        if (victim == null || victim instanceof ArmorStand || victim.isInvulnerable()
-                || victim.hasMetadata("BendingImmunity") || victim.getWorld() != castWorld || player.getWorld() != castWorld
-                || victim instanceof Player p && (!p.isOnline() || p.getGameMode() == GameMode.SPECTATOR || p.getGameMode() == GameMode.CREATIVE)
+        if (victim == null || victim.getWorld() != castWorld || player.getWorld() != castWorld
                 || com.projectsevenhavens.util.MovementHandler.isStopped(victim)
-                || !Methods.canTargetOpponent(player, victim, this)) return false;
+                || !Methods.canHarm(this, victim)) return false;
         Location eye = player.getEyeLocation();
         Vector delta = victim.getBoundingBox().getCenter().subtract(eye.toVector());
         return delta.lengthSquared() <= Math.pow(Math.min(32, range) + 1, 2)
@@ -221,7 +218,8 @@ public class Possess extends SpiritAbility {
     }
     private void possessionTick() {
         if (!eligible(target)) { remove(); return; }
-        if (player.isSneaking() || getRunningTicks() - possessStartTime >= durationTicks()) { finalBlow(); return; }
+        if (getRunningTicks() - possessStartTime >= durationTicks()) { finalBlow(); return; }
+        if (player.isSneaking()) { remove(); return; }
         projection = target.getBoundingBox().getCenter().toLocation(castWorld);
         if (target instanceof org.bukkit.entity.Enemy) {
             var maximum = target.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH);
@@ -323,7 +321,10 @@ public class Possess extends SpiritAbility {
         try {
             if (Double.isFinite(selfDamage) && selfDamage > 0 && !GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation()))
                 DamageHandler.damageEntity(player, player, selfDamage, new PossessRecoil(this), true);
-            if (target.getWorld() == castWorld) castWorld.playSound(target.getEyeLocation(), Sound.ENTITY_VEX_DEATH, 1F, 1.5F);
+            if (target.getWorld() == castWorld) {
+                castWorld.playSound(target.getEyeLocation(), Sound.ENTITY_VEX_DEATH, 1F, 1.5F);
+                castWorld.spawnParticle(Particle.END_ROD, target.getBoundingBox().getCenter().toLocation(castWorld), 16, .4, .4, .4, 0);
+            }
             return true;
         } finally {
             remove();

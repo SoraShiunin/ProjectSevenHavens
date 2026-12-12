@@ -34,7 +34,7 @@ public class Soar extends SpiritAbility {
         castSlot = bPlayer == null ? 0 : bPlayer.getCurrentSlot() + 1;
         castWorld = player == null ? null : player.getWorld();
 
-        if (bPlayer == null || !bPlayer.canBend(this) || CoreAbility.hasAbility(player, Levitation.class)) {
+        if (bPlayer == null || !bPlayer.canBend(this) || bPlayer.isOnCooldown("Soar") || CoreAbility.hasAbility(player, Levitation.class)) {
             return;
         }
         setFields();
@@ -70,11 +70,14 @@ public class Soar extends SpiritAbility {
                 remove();
             } else {
                 var velocity = player.getLocation().getDirection().multiply(Math.clamp(speed, 0, 3));
-                if (!Dash.clearRoute(this, player, velocity)) {
+                if (!Dash.clearRoute(this, player, velocity)
+                        || !GeneralMethods.trySetVelocity(this, player, velocity, (affected, actual) ->
+                            affected == player && !isRemoved() && player.isOnline() && !player.isDead()
+                                    && player.isSneaking() && ownsSelectedCast()
+                                    && Dash.clearRoute(this, player, actual) && !isRemoved())) {
                     remove();
                     return;
                 }
-                GeneralMethods.setVelocity(this, player, velocity);
                 if (getRunningTicks() % 5 == 0) {
                     player.getWorld().playSound(player.getLocation(), Sound.ENTITY_ELDER_GUARDIAN_AMBIENT, 0.3F, 5F);
                 }
@@ -85,8 +88,9 @@ public class Soar extends SpiritAbility {
 
     @Override
     public void remove() {
-        if (isStarted() && !isRemoved()) bPlayer.addCooldown("Soar", cooldown);
+        if (isRemoved()) return;
         super.remove();
+        if (isStarted()) bPlayer.addCooldown("Soar", cooldown);
     }
 
     @Override

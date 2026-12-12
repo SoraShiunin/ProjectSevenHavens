@@ -37,13 +37,45 @@ public class BlockSource {
 
 	private static HashMap<Player, HashMap<BlockSourceType, HashMap<ClickType, BlockSourceInformation>>> playerSources = new HashMap<Player, HashMap<BlockSourceType, HashMap<ClickType, BlockSourceInformation>>>();
 	private static final double MAX_RANGE = 32;
+	private record Selection(Block block, long tick) {}
+	private static final HashMap<java.util.UUID, Selection> MINING = new HashMap<>();
+
+	/** Only gestures that can actually pick up a source own the mining click. */
+	public static boolean selectsOnPunch(Player player, Block block) {
+		BendingPlayer profile = BendingPlayer.getBendingPlayer(player);
+		if (profile == null || block == null || !profile.canBendInWorld() || !profile.isToggled()
+				|| com.projectsevenhavens.command.Commands.isToggledForAll || player.isDead()
+				|| player.getGameMode() == org.bukkit.GameMode.SPECTATOR) return false;
+		CoreAbility bound = profile.getBoundAbility();
+		if (!(bound instanceof WaterAbility) || bound instanceof com.projectsevenhavens.ability.AddonAbility) return false;
+		return switch (bound.getName()) {
+			case "WaterArms", "HealingWaters", "Surge", "Torrent", "IceSpike", "OctopusForm", "WaterSpout" ->
+					profile.isElementToggled(bound.getElement()) && profile.canCurrentlyBendWithWeapons()
+					&& !com.projectsevenhavens.BendingListener.spiritInputReserved(player, bound.getName())
+					&& permitted(player, block) && WaterAbility.isSource(player, block)
+					&& profile.canBindPreview(bound) && BendingPlayer.getBendingPlayer(player) == profile
+					&& profile.getBoundAbility() == bound;
+			default -> false;
+		};
+	}
+
+	public static void reserveMiningClick(Player player, Block block) {
+		MINING.put(player.getUniqueId(), new Selection(block, CoreAbility.getCurrentTick()));
+	}
+
+	public static boolean reservedMiningClick(Player player, Block block) {
+		var choice = MINING.get(player.getUniqueId());
+		return choice != null && choice.tick() == CoreAbility.getCurrentTick() && choice.block().equals(block);
+	}
 
 	public static void forget(Player player) {
 		playerSources.remove(player);
+		MINING.remove(player.getUniqueId());
 	}
 
 	public static void clear() {
 		playerSources.clear();
+		MINING.clear();
 	}
 
 	public static boolean loaded(Location at) {
@@ -112,9 +144,9 @@ public class BlockSource {
 				putSource(player, null, BlockSourceType.EARTH, clickType);
 				putSource(player, block, BlockSourceType.LAVA, clickType);
 			} else if (EarthAbility.isEarthbendable(player, coreAbil.getName(), block)) {
+				// Mud belongs to EARTH here. MUD remembers a water gesture only.
 				putSource(player, block, BlockSourceType.EARTH, clickType);
 				if (ElementalAbility.isMetal(block)) putSource(player, block, BlockSourceType.METAL, clickType);
-				if (ElementalAbility.isMud(block)) putSource(player, block, BlockSourceType.MUD, clickType);
 			}
 		}
 	}
@@ -285,9 +317,28 @@ public class BlockSource {
 			var choice = getValidBlockSourceInformation(player, range, family, clickType);
 			if (choice == null || !allowedFamily(choice.getBlock(), allowWater, allowIce, allowPlant, allowSnow)
 					|| !WaterAbility.isSource(player, choice.getBlock())) continue;
-			if (recent == null || choice.getCreationTime() > recent.getCreationTime()) recent = choice;
+			if (recent == null || choice.moreRecentThan(recent)) recent = choice;
 		}
 		return recent == null ? aimed : recent.getBlock();
+	}
+
+	/** Resolve RECENT gestures across both click and sneak without mixing them into fixed-gesture moves. */
+	public static Block recentWater(Player player, double range, boolean plants) {
+		Block aimed = WaterAbility.getWaterSourceBlock(player, range, plants);
+		if (aimed != null || !ConfigManager.getConfig().getBoolean("Properties.Water.DynamicSourcing")) return aimed;
+		BlockSourceInformation selected = null;
+		var families = playerSources.get(player);
+		if (families == null) return null;
+		for (BlockSourceType family : new BlockSourceType[]{BlockSourceType.WATER, BlockSourceType.ICE,
+				BlockSourceType.SNOW, BlockSourceType.PLANT, BlockSourceType.MUD}) {
+			if (!families.containsKey(family) || family == BlockSourceType.PLANT && !plants) continue;
+			for (ClickType gesture : new ClickType[]{ClickType.SHIFT_DOWN, ClickType.LEFT_CLICK}) {
+				var choice = getValidBlockSourceInformation(player, range, family, gesture);
+				if (choice == null || !WaterAbility.isSource(player, choice.getBlock())) continue;
+				if (selected == null || choice.moreRecentThan(selected)) selected = choice;
+			}
+		}
+		return selected == null ? null : selected.getBlock();
 	}
 
 	private static boolean allowedFamily(Block block, boolean water, boolean ice, boolean plant, boolean allowSnow) {
@@ -325,28 +376,30 @@ public class BlockSource {
 	 * @return a valid Earth bendable block, or null if none was found.
 	 */
 	public static Block getEarthSourceBlock(final Player player, final double range, final ClickType clickType, final boolean allowNearbySubstitute) {
-		Block sourceBlock = getSourceBlock(player, range, BlockSourceType.EARTH, clickType);
-		final boolean dynamic = ConfigManager.getConfig().getBoolean("Properties.Earth.DynamicSourcing");
-		if (dynamic && sourceBlock == null && allowNearbySubstitute) {
-			final BlockSourceInformation blockInfo = getBlockSourceInformation(player, BlockSourceType.EARTH, clickType);
-
-			if (blockInfo == null) {
-				return null;
-			}
-			final Block tempBlock = blockInfo.getBlock();
-			if (tempBlock == null || tempBlock.getWorld() != player.getWorld() || !loaded(tempBlock.getLocation())) {
-				return null;
-			}
-
-			final Location loc = tempBlock.getLocation();
-			sourceBlock = EarthAbility.getNearbyEarthBlock(loc, 3, 1);
-			if (sourceBlock == null || !sourceBlock.getLocation().getWorld().equals(player.getWorld()) || Math.abs(sourceBlock.getLocation().distance(player.getEyeLocation())) > range || !EarthAbility.isEarthbendable(player, sourceBlock)) {
-				return null;
-			}
+		if (!Double.isFinite(range) || range <= 0) return null;
+		final Block source;
+		if (!ConfigManager.getConfig().getBoolean("Properties.Earth.DynamicSourcing")) {
+			// A miss must never reuse the previous punch or sneak when sourcing is disabled.
+			final BendingPlayer profile = BendingPlayer.getBendingPlayer(player);
+			if (profile == null || !(profile.getBoundAbility() instanceof EarthAbility)) return null;
+			source = aimed(player, range);
 		} else {
-			sourceBlock = getSourceBlock(player, range, BlockSourceType.EARTH, clickType);
+			final Block remembered = getSourceBlock(player, range, BlockSourceType.EARTH, clickType);
+			if (remembered != null || !allowNearbySubstitute) return remembered;
+			final BlockSourceInformation info = getBlockSourceInformation(player, BlockSourceType.EARTH, clickType);
+			if (info == null || !permittedEarthPosition(player, info.getBlock(), range)) return null;
+			source = EarthAbility.getNearbyEarthBlock(info.getBlock().getLocation(), 3, 1);
 		}
-		return sourceBlock;
+		// Live and substitute cells must pass the same checks as a remembered EARTH source.
+		if (!permittedEarthPosition(player, source, range) || EarthAbility.isLavabendable(player, source)
+				|| !EarthAbility.isEarthbendable(player, source)
+				|| TempBlock.isTempBlock(source) && !EarthAbility.isBendableEarthTempBlock(source)) return null;
+		return source;
+	}
+
+	private static boolean permittedEarthPosition(Player player, Block block, double range) {
+		return permitted(player, block) && block.getWorld() == player.getWorld() && loaded(block.getLocation())
+				&& player.getEyeLocation().distanceSquared(block.getLocation().add(.5, .5, .5)) <= range * range;
 	}
 
 	/**
@@ -424,7 +477,7 @@ public class BlockSource {
 		} else if (info.getSourceType() == BlockSourceType.LAVA && (!ElementalAbility.isLava(info.getBlock()) || !EarthAbility.isLavabendable(info.getPlayer(), info.getBlock()))) {
 			return false;
 		} else if (info.getSourceType() == BlockSourceType.MUD && (!ElementalAbility.isMud(info.getBlock())
-				|| !EarthAbility.isEarthbendable(info.getPlayer(), info.getBlock()) && !WaterAbility.isSource(info.getPlayer(), info.getBlock()))) {
+				|| !WaterAbility.isSource(info.getPlayer(), info.getBlock()))) {
 			return false;
 		}
 		return true;

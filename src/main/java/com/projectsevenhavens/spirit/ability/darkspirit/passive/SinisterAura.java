@@ -19,6 +19,7 @@ import com.projectsevenhavens.spirit.utilities.Methods;
 import com.projectsevenhavens.spirit.SpiritElement;
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.DarkAbility;
+import com.projectsevenhavens.spirit.ability.dark.DarkInputs;
 import com.projectsevenhavens.spirit.ability.api.SpiritAbility;
 
 public class SinisterAura extends DarkAbility implements PassiveAbility {
@@ -125,7 +126,8 @@ public class SinisterAura extends DarkAbility implements PassiveAbility {
         double extent = Math.min(48, center.distance(origin) + range + 3);
         int checked = 0;
         for (Entity entity : origin.getWorld().getNearbyEntities(origin, extent, extent, extent)) {
-            if (!(entity instanceof LivingEntity target) || !Methods.canHarm(this, target)) continue;
+            if (isRemoved()) return;
+            if (!(entity instanceof LivingEntity target) || !DarkInputs.opponent(this, target)) continue;
             if (++checked > 128) break;
             Location contact = null;
             double closest = 4;
@@ -145,7 +147,7 @@ public class SinisterAura extends DarkAbility implements PassiveAbility {
             for (PotionEffectType effect : new PotionEffectType[]{PotionEffectType.SLOWNESS,
                     PotionEffectType.MINING_FATIGUE, PotionEffectType.WEAKNESS,
                     PotionEffectType.BLINDNESS, PotionEffectType.NAUSEA}) {
-                if (isRemoved() || !Methods.canHarm(this, target)) break;
+                if (player.getWorld() != origin.getWorld() || !DarkInputs.opponent(this, target)) break;
                 target.addPotionEffect(new PotionEffect(effect, duration, power));
             }
         }

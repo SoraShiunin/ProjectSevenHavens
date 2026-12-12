@@ -15,11 +15,20 @@ import org.bukkit.command.TabCompleter;
  * @author StrangeOne101
  */
 public class BendingTabComplete implements TabCompleter {
+	private static final java.util.Set<String> SHORTCUTS = java.util.Set.of(
+			"h", "b", "c", "d", "t", "p", "pa", "s", "cr", "w", "rm");
 
 	@Override
 	public List<String> onTabComplete(final CommandSender sender, final Command command, final String alias, final String[] args) {
 		if (args.length == 0 || args.length == 1) {
-			return getPossibleCompletions(args, getCommandsForUser(sender));
+			var completions = new java.util.TreeSet<>(getCommandsForUser(sender));
+			for (BendingCommand cmd : BendingCommand.instances.values()) {
+				if (!cmd.visibleTo(sender)) continue;
+				for (String shortcut : cmd.getAliases()) {
+					if (SHORTCUTS.contains(shortcut)) completions.add(shortcut);
+				}
+			}
+			return getPossibleCompletions(args, new ArrayList<>(completions));
 		} else {
 			for (final BendingCommand cmd : BendingCommand.instances.values()) {
 				if (Arrays.asList(cmd.getAliases()).contains(args[0].toLowerCase(java.util.Locale.ROOT)) && cmd.visibleTo(sender)) {

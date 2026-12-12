@@ -179,10 +179,12 @@ public class BendingPlayer extends OfflineBendingPlayer {
 		} else if (Commands.isToggledForAll || !this.isToggled() || !this.isElementToggled(ability.getElement())) {
 			return false;
 		} else if (!this.canBind(ability)) {
+			ChatUtil.castUnavailable(player, ability);
 			return false;
 		} else if (ability.getPlayer() != null && ability.getLocation() != null && !this.player.getWorld().equals(ability.getLocation().getWorld())) {
 			return false;
 		} else if (!ignoreCooldowns && this.isOnCooldown(ability.getName())) {
+			ChatUtil.castOnCooldown(player, ability);
 			return false;
 		} else if (!ignoreBinds && (!ability.getName().equals(this.getBoundAbilityName()))) {
 			return false;
@@ -201,7 +203,11 @@ public class BendingPlayer extends OfflineBendingPlayer {
 		if (this.isChiBlocked() || this.isParalyzed() || (this.isBloodbent() && !ability.getName().equalsIgnoreCase("AvatarState")) || this.isControlledByMetalClips()) {
 			return false;
 		}
-		return !RegionProtection.isRegionProtected(this.player, player.getLocation(), ability);
+		if (RegionProtection.isRegionProtected(this.player, player.getLocation(), ability)) {
+			ChatUtil.castProtected(player, ability);
+			return false;
+		}
+		return true;
     }
 
 	public boolean canBendIgnoreBinds(final CoreAbility ability) {
@@ -216,6 +222,27 @@ public class BendingPlayer extends OfflineBendingPlayer {
 		return this.canBend(ability, false, true);
 	}
 
+	private boolean passivesDisabledByToggle() {
+		return (Commands.isToggledForAll || !isToggled())
+				&& ConfigManager.defaultConfig.get().getBoolean("Properties.TogglePassivesWithAllBending");
+	}
+
+	private void refreshToggles() {
+		// A toggle suspends matching effects without erasing any of the player's saved binds.
+		for (CoreAbility active : java.util.List.copyOf(CoreAbility.getAbilitiesByInstances())) {
+			if (!ownsProfile()) return;
+			if (active.getPlayer() != player || active.isRemoved()
+					|| active instanceof com.projectsevenhavens.ability.AddonAbility) continue;
+			Element element = active.getElement();
+			if (element == null) continue;
+			boolean disabled = active instanceof PassiveAbility
+					? passivesDisabledByToggle() || !isToggledPassives() || !isPassiveToggled(element)
+					: !isToggled();
+			if (disabled || !isElementToggled(element)) active.remove();
+		}
+		if (ownsProfile()) PassiveManager.registerPassives(this.player);
+	}
+
 	public boolean canBendPassive(final CoreAbility ability) {
         if (isPermaRemoved()) return false;
         if (com.projectsevenhavens.spirit.utilities.PrimalConnectionLease.controlsCaster(player)) return false;
@@ -224,7 +251,7 @@ public class BendingPlayer extends OfflineBendingPlayer {
 			return false; // If the passive is disabled.
 		}
 		final Element element = ability.getElement();
-		if (Commands.isToggledForAll && ConfigManager.defaultConfig.get().getBoolean("Properties.TogglePassivesWithAllBending")) {
+		if (element == null || !isElementToggled(element) || passivesDisabledByToggle()) {
 			return false;
 		}
 
@@ -268,7 +295,7 @@ public class BendingPlayer extends OfflineBendingPlayer {
 			return false;
 		}
 		final Element element = ability.getElement();
-		if ((!this.isToggled() && ConfigManager.defaultConfig.get().getBoolean("Properties.TogglePassivesWithAllBending")) || !this.isElementToggled(element) || !this.isPassiveToggled(element) || !this.isToggledPassives()) {
+		if (passivesDisabledByToggle() || !this.isElementToggled(element) || !this.isPassiveToggled(element) || !this.isToggledPassives()) {
 			return false;
 		} else if (this.isChiBlocked() || this.isParalyzed() || this.isBloodbent()) {
 			return false;
@@ -554,7 +581,7 @@ public class BendingPlayer extends OfflineBendingPlayer {
 	}
 
 	public boolean isControlledByMetalClips() {
-		return MetalClips.isControlled(this.player);
+		return MetalClips.isActivelyControlled(this.player);
 	}
 
 	/**
@@ -736,26 +763,26 @@ public class BendingPlayer extends OfflineBendingPlayer {
 	 */
 	@Override
 	public void toggleBending() {
-		this.toggled = !this.toggled;
-		PassiveManager.registerPassives(this.player);
+		super.toggleBending();
+		refreshToggles();
 	}
 
 	@Override
 	public void toggleAllPassives() {
-		this.allPassivesToggled = !this.allPassivesToggled;
-		PassiveManager.registerPassives(this.player);
+		super.toggleAllPassives();
+		refreshToggles();
 	}
 
 	@Override
 	public void toggleElement(@NotNull final Element element) {
 		super.toggleElement(element);
-		PassiveManager.registerPassives(this.player);
+		refreshToggles();
 	}
 
 	@Override
 	public void togglePassive(@NotNull final Element element) {
 		super.togglePassive(element);
-		PassiveManager.registerPassives(this.player);
+		refreshToggles();
 	}
 
 	/**
@@ -865,8 +892,9 @@ public class BendingPlayer extends OfflineBendingPlayer {
 	 * Do all the stuff we need to after the BendingPlayer instance is loaded
 	 */
 	protected void postLoad() {
+		restoreTogglePreferences();
 		if (!this.toggled) {
-			ChatUtil.sendBrandingMessage(this.player, ChatColor.YELLOW + ConfigManager.languageConfig.get().getString("Command.Toggle.Reminder"));
+			ChatUtil.sendBrandingMessage(this.player, ChatColor.YELLOW + ConfigManager.languageConfig.get().getString("Commands.Toggle.Reminder", "Bending is disabled. Use /b toggle to enable it."));
 		}
 
 		Preset.loadPresets(this.player);

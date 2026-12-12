@@ -132,21 +132,23 @@ public class WallOfFire extends FireAbility {
 	private void affect(final LivingEntity target) {
 		final Location eyes = target.getEyeLocation();
 		if (!loadedWallPoint(eyes)) return;
+		final Location contact = target.getLocation();
 		final Block block = eyes.getBlock();
 		if (TempBlock.isTempBlock(block) && isIce(block)) return;
 		final double healthBefore = target.getHealth() + target.getAbsorptionAmount();
 		DamageHandler.damageEntity(target, damage, this);
 		if (isRemoved() || !loadedWallPoint(origin) || target.getHealth() + target.getAbsorptionAmount() >= healthBefore
-				|| !canAffectTarget(this, target)) return;
+				|| !canAffectTarget(this, target) || target.getLocation().distanceSquared(contact) > .000001) return;
 		if (!target.hasMetadata("BendingImmunity")) {
 			GeneralMethods.trySetVelocity(this, target, new Vector(), (affected, applied) ->
 					affected == target && !isRemoved() && loadedWallPoint(origin) && canAffectTarget(this, target)
-							&& allowedWallPoint(target.getLocation().add(applied)));
+							&& target.getLocation().distanceSquared(contact) < .000001
+							&& com.projectsevenhavens.airbending.AirMovementRoute.permitsImpulse(this, target, applied));
 		}
-		if (isRemoved() || !loadedWallPoint(origin) || !canAffectTarget(this, target)) return;
+		if (isRemoved() || !loadedWallPoint(origin) || !canAffectTarget(this, target)
+				|| target.getLocation().distanceSquared(contact) > .000001) return;
 		AirAbility.breakBreathbendingHold(target);
-		target.setFireTicks(Math.max(target.getFireTicks(), Math.clamp((int) (fireTicks * 20), 1, 1200)));
-		new FireDamageTimer(target, player, this);
+		FireDamageTimer.ignite(this, target, Math.clamp((int) (fireTicks * 20), 1, 1200));
 	}
 
 	private void damage(final List<Block> active) {
@@ -171,7 +173,7 @@ public class WallOfFire extends FireAbility {
 		for (final Block block : active) {
 			if (isRemoved()) return;
 			if (!availableCell(block)) continue;
-			if (!this.isTransparent(block)) {
+			if (!block.isPassable()) {
 				dryContactedBlock(block, origin, this);
 				continue;
 			}

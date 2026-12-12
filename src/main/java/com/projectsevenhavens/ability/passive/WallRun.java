@@ -7,6 +7,7 @@ import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.PassiveAbility;
 import com.projectsevenhavens.ability.util.PassiveManager;
 import com.projectsevenhavens.airbending.Suffocate;
+import com.projectsevenhavens.avatar.AvatarState;
 import com.projectsevenhavens.configuration.ConfigManager;
 import com.projectsevenhavens.region.RegionProtection;
 import com.projectsevenhavens.util.MovementHandler;
@@ -77,7 +78,7 @@ public final class WallRun extends CoreAbility implements PassiveAbility {
             remove();
             return;
         }
-        final double configuredSpeed = getConfig().getDouble(CONFIG + "Speed", 1.15);
+        final double configuredSpeed = AvatarState.referenceValue(bPlayer, "Speed", getConfig().getDouble(CONFIG + "Speed", 1.15));
         final double speed = Double.isFinite(configuredSpeed) ? Math.clamp(configuredSpeed, 0, 4) : 1.15;
         final Vector velocity = at.getDirection().multiply(speed);
         if (age > 1) bPlayer.addCooldown("WallRun", getCooldown());

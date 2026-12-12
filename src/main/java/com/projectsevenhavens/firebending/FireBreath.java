@@ -111,7 +111,8 @@ public final class FireBreath extends FireAbility {
                 world.spawnParticle(Particle.SMOKE, cell.getLocation().add(.5, .5, .5), 2, .1, .1, .1, 0);
                 contact = trace(world, previous, point);
             }
-            if (contact != null) {
+            if (contact != null || !com.projectsevenhavens.airbending.AirMovementRoute.clear(this, previous,
+                    point.toVector().subtract(previous.toVector()), .1)) {
                 break;
             }
             previous = point;
@@ -138,7 +139,9 @@ public final class FireBreath extends FireAbility {
                         || RegionProtection.isRegionProtected(this, target.getLocation())
                         || RegionProtection.isRegionProtected(this, center)
                         || target instanceof Player targetPlayer && (!world.getPVP() || targetPlayer.getGameMode() == GameMode.CREATIVE || targetPlayer.getGameMode() == GameMode.SPECTATOR)
-                        || trace(world, point, center) != null) {
+                        || trace(world, point, center) != null
+                        || !com.projectsevenhavens.airbending.AirMovementRoute.clear(this, point,
+                                center.toVector().subtract(point.toVector()), .1)) {
                     continue;
                 }
 
@@ -149,15 +152,16 @@ public final class FireBreath extends FireAbility {
                 final double health = target.getHealth();
                 final double absorption = target.getAbsorptionAmount();
                 DamageHandler.damageEntity(target, contactDamage, this);
-                if (this.isRemoved()) return;
+                if (this.isRemoved() || player.getWorld() != castWorld || !this.loaded(point)) return;
                 if (target.getHealth() + target.getAbsorptionAmount() >= health + absorption
-                        || target.getWorld() != castWorld || !canAffectTarget(this, target)) {
+                        || target.getWorld() != castWorld || !canAffectTarget(this, target)
+                        || target.getBoundingBox().getCenter().distanceSquared(center.toVector()) > .000001) {
                     continue;
                 }
                 this.hits.put(target.getUniqueId(), tick);
-                if (!target.isDead()) {
-                    target.setFireTicks(Math.max(target.getFireTicks(), FIRE_TICKS));
-                    new FireDamageTimer(target, this.player, this);
+                if (!target.isDead() && this.loaded(target.getLocation())
+                        && !RegionProtection.isRegionProtected(this, target.getLocation())) {
+                    FireDamageTimer.ignite(this, target, FIRE_TICKS);
                 }
             }
         }
@@ -190,7 +194,7 @@ public final class FireBreath extends FireAbility {
             return false;
         }
         final TempBlock active = TempBlock.get(cell);
-        if (active == null || !PhaseChange.getFrozenBlocksMap().containsKey(active)) {
+        if (active == null || !active.isExposed() || !PhaseChange.getFrozenBlocksMap().containsKey(active)) {
             return false;
         }
         final BlockState state = cell.getState();

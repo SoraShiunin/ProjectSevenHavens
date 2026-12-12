@@ -194,7 +194,7 @@ avatar-defaults:
 earth-chi-defaults:
   # Existing earth and chi abilities from the independent-platform modules.
   # Runtime paths use ProjectSevenHavens units, with reference ticks converted to milliseconds
-  # for time-based getters. Stamina remains in stamina.yml.
+  # for time-based getters. Stamina is configured separately under Stamina in config.yml.
 
   Abilities.Earth.Catapult.Cooldown: 800
   Abilities.Earth.Catapult.StageTimeMult: 5
@@ -206,6 +206,7 @@ earth-chi-defaults:
   Abilities.Earth.Collapse.SelectRange: 20
   Abilities.Earth.Collapse.Radius: 3.5
   Abilities.Earth.Collapse.Speed: 8
+  Abilities.Earth.Collapse.Duration: 6000
   Abilities.Earth.Collapse.Column.Height: 6
   Abilities.Earth.Collapse.Column.Cooldown: 500
   Abilities.Earth.Collapse.Wall.Height: 2
@@ -243,6 +244,7 @@ earth-chi-defaults:
   Abilities.Earth.EarthDome.Height: 5
   Abilities.Earth.EarthDome.Range: 14
   Abilities.Earth.EarthDome.Speed: 10
+  Abilities.Earth.EarthDome.Duration: 6000
   Abilities.Earth.EarthDome.Cooldown: 1500
   Abilities.Earth.EarthDome.Combination.Self: ["RaiseEarth:RIGHT_CLICK_BLOCK","Shockwave:RIGHT_CLICK_BLOCK"]
   Abilities.Earth.EarthDome.Combination.Others: ["RaiseEarth:RIGHT_CLICK_BLOCK","Shockwave:LEFT_CLICK"]
@@ -256,6 +258,7 @@ earth-chi-defaults:
   Abilities.Earth.EarthGrab.SlowTicks: 60
   Abilities.Earth.EarthGrab.UseMovementTrap: false
 
+  Abilities.Earth.EarthPillars.MoveTerrain: false
   Abilities.Earth.EarthPillars.Radius: 9
   Abilities.Earth.EarthPillars.Damage.Enabled: true
   Abilities.Earth.EarthPillars.Damage.Value: 4
@@ -348,6 +351,7 @@ earth-chi-defaults:
   Abilities.Earth.MetalClips.Magnet.Speed: 0.6
 
   Abilities.Earth.RaiseEarth.Speed: 10
+  Abilities.Earth.RaiseEarth.Duration: 6000
   Abilities.Earth.RaiseEarth.Column.SelectRange: 20
   Abilities.Earth.RaiseEarth.Column.Height: 8
   Abilities.Earth.RaiseEarth.Column.Cooldown: 1000
@@ -362,7 +366,7 @@ earth-chi-defaults:
   Abilities.Earth.Shockwave.ChargeTime: 800
   Abilities.Earth.Shockwave.FallThreshold: 6
   Abilities.Earth.Shockwave.Cooldown: 800
-  Abilities.Earth.Shockwave.MoveTerrain: true
+  Abilities.Earth.Shockwave.MoveTerrain: false
 
   Abilities.Chi.Passive.Acrobatics.FallReductionFactor: 0.55
 
@@ -1638,6 +1642,8 @@ water-defaults:
   Abilities.Water.WaterArms.Arms.Cooldowns.UsageCooldown.Spear: 200
   Abilities.Water.WaterArms.Whip.MaxLength: 12
   Abilities.Water.WaterArms.Whip.MaxLengthWeak: 8
+  Abilities.Water.WaterArms.Whip.Speed: 1
+  Abilities.Water.WaterArms.Whip.Punch.Push: 0.15
   Abilities.Water.WaterArms.Whip.Pull.Multiplier: 0.15
   Abilities.Water.WaterArms.Whip.Punch.Damage: 2.0
   Abilities.Water.WaterArms.Whip.Punch.MaxLength: 8
@@ -1681,6 +1687,41 @@ water-defaults:
   Abilities.Water.WaterSpout.Wave.Speed: 2.0
   Abilities.Water.WaterSpout.Wave.TrailRevertTime: 1000
 
+# Earlier generated values for the one-time November stamina migration.
+historical-stamina-defaults:
+  Abilities.Agility2.Activation: 4.0
+  Abilities.Agility2.PerSecond: 2.0
+  Abilities.CallingRift2.Activation: 12.0
+  Abilities.EarthArmor.Wall: 64.0
+  Abilities.EarthSmash.Throw: 80.0
+  Abilities.HighJump.FollowUp: 60.0
+  Abilities.HuntStance.Activation: 4.0
+  Abilities.HuntStance.PerSecond: 1.0
+  Abilities.LightBarrier.Activation: 10.0
+  Abilities.LightDome.Activation: 12.0
+  Abilities.LightDome.PerSecond: 8.0
+  Abilities.LightForm.Activation: 8.0
+  Abilities.LightForm.PerSecond: 2.0
+  Abilities.LightForm.Float: 4.0
+  Abilities.Lumen.Activation: 5.0
+  Abilities.MaliceStance.Activation: 20.0
+  Abilities.MaliceStance.PerSecond: 1.0
+  Abilities.MetalClips.Shot: 8.0
+  Abilities.MetalClips.Crush: 8.0
+  Abilities.MetalClips.ControlTick: 0.32
+  Abilities.Overtake.Activation: 8.0
+  Abilities.PredatorStance.Activation: 4.0
+  Abilities.PrimalLink2.Activation: 15.0
+  Abilities.PrimalLink2.PerSecond: 0.3
+  Abilities.Sap.Activation: 4.0
+  Abilities.Sap.PerSecond: 4.0
+  Abilities.Scale.Activation: 20.0
+  Abilities.SelfScale.Activation: 8.0
+  Abilities.SelfScale.PerSecond: 2.0
+  Abilities.SelfScale.Break: 10.0
+  Abilities.SelfScale.Synergize: 4.0
+  Abilities.Wish2.Activation: 8.0
+
 stamina:
   # Stamina values use a 1,000-point pool. Regeneration is points per second.
   # Activation is charged once. PerSecond applies only while a cast is sustained.
@@ -1706,8 +1747,8 @@ stamina:
       Activation: 20.0
       PerSecond: 10.0
     Agility2:
-      Activation: 4.0
-      PerSecond: 2.0
+      Activation: 20.0
+      PerSecond: 10.0
     AirBlast:
       Activation: 16.0
       PerSecond: 0.0
@@ -1764,11 +1805,17 @@ stamina:
     Calling:
       Activation: 32.0
       PerSecond: 0.0
+    PrimalLightTether:
+      Activation: 60.0
+      PerSecond: 3.0
+    PrimalDarkTether:
+      Activation: 80.0
+      PerSecond: 4.0
     PrimalLink2:
-      Activation: 15.0
-      PerSecond: 0.3
+      Activation: 45.0
+      PerSecond: 0.9
     CallingRift2:
-      Activation: 12.0
+      Activation: 48.0
       PerSecond: 0.0
     CallingRift:
       Activation: 80.0
@@ -1791,6 +1838,9 @@ stamina:
     DarkAgility:
       Activation: 20.0
       PerSecond: 10.0
+    DarkTether:
+      Activation: 60.0
+      PerSecond: 3.0
     DarkBeam:
       Activation: 32.0
       PerSecond: 16.0
@@ -1798,7 +1848,7 @@ stamina:
       Activation: 0.0
       PerSecond: 0.0
     EarthArmor:
-      Wall: 64.0
+      Wall: 16.0
       Activation: 40.0
       PerSecond: 0.0
     EarthBlast:
@@ -1817,7 +1867,7 @@ stamina:
       Activation: 24.0
       PerSecond: 0.0
     EarthSmash:
-      Throw: 80.0
+      Throw: 20.0
       Activation: 50.0
       PerSecond: 2.0
     EarthTunnel:
@@ -1879,33 +1929,33 @@ stamina:
       Activation: 25.0
       PerSecond: 40.0
     HuntStance:
-      Activation: 4.0
-      PerSecond: 1.0
+      Activation: 16.0
+      PerSecond: 4.0
     PredatorStance:
-      Activation: 4.0
+      Activation: 12.0
       PerSecond: 0.0
     LightForm:
-      Activation: 8.0
-      PerSecond: 2.0
-      Float: 4.0
+      Activation: 32.0
+      PerSecond: 8.0
+      Float: 16.0
     LightBarrier:
-      Activation: 10.0
+      Activation: 40.0
       PerSecond: 0.0
     Mend:
       Activation: 20.0
       PerSecond: 0.0
     Overtake:
-      Activation: 8.0
+      Activation: 24.0
       PerSecond: 0.0
       PerMobPerTick: 0.0075
     Wish2:
-      Activation: 8.0
+      Activation: 24.0
       PerSecond: 0.0
     EnergyScreech:
       Activation: 16.0
       PerSecond: 16.0
     Lumen:
-      Activation: 5.0
+      Activation: 20.0
       PerSecond: 0.0
     MomentumExchange:
       Activation: 80.0
@@ -1921,20 +1971,21 @@ stamina:
       Activation: 15.0
       PerSecond: 5.0
     MaliceStance:
-      Activation: 20.0
-      PerSecond: 1.0
-    Sap:
-      Activation: 4.0
+      Activation: 80.0
       PerSecond: 4.0
+    Sap:
+      Activation: 16.0
+      PerSecond: 16.0
     LightDome:
-      Activation: 12.0
-      PerSecond: 8.0
+      Activation: 36.0
+      PerSecond: 24.0
     Float:
       Activation: 15.0
       PerSecond: 5.0
     FrostBreath:
       Activation: 16.0
       PerSecond: 0.0
+      BreathTick: 0.4
     GracefulDescent:
       Activation: 0.0
       PerSecond: 0.0
@@ -1947,7 +1998,7 @@ stamina:
       PerSecond: 0.0
     HighJump:
       Activation: 20.0
-      FollowUp: 60.0
+      FollowUp: 15.0
       PerSecond: 0.0
     HydroSink:
       Activation: 0.0
@@ -1998,13 +2049,16 @@ stamina:
     Lightning:
       Activation: 48.0
       PerSecond: 0.0
+    LightTether:
+      Activation: 60.0
+      PerSecond: 3.0
     LightShot:
       Activation: 24.0
       PerSecond: 0.0
     MetalClips:
-      Shot: 8.0
-      Crush: 8.0
-      ControlTick: 0.32
+      Shot: 2.0
+      Crush: 2.0
+      ControlTick: 0.08
       Activation: 16.0
       PerSecond: 0.0
     Nightmare:
@@ -2077,17 +2131,20 @@ stamina:
       Activation: 0.0
       PerSecond: 0.0
     Scale:
-      Activation: 20.0
+      Activation: 80.0
       PerSecond: 0.0
     SelfScale:
-      Activation: 8.0
-      PerSecond: 2.0
+      Activation: 40.0
+      PerSecond: 10.0
       Jump: 30.0
-      Break: 10.0
-      Synergize: 4.0
+      Break: 50.0
+      Synergize: 20.0
     Skyrocket:
       Activation: 24.0
       PerSecond: 6.0
+    SpiritTether:
+      Activation: 60.0
+      PerSecond: 3.0
     SpiritStruck:
       Activation: 80.0
       PerSecond: 0.0
@@ -2153,9 +2210,14 @@ server-owner:
   # ProjectSevenHavens | Server settings
   # Edit this file, then run /b reload. These keys take priority over config.yml.
   # Remove a key to use its value from config.yml. On first startup, existing values are imported.
-  # Ability tuning: config.yml and spirits.yml. Stamina costs and recovery: stamina.yml.
+  # Tune abilities, spirit settings and stamina in config.yml.
 
   Properties:
+    # Element prompts for new players. Set RemindersPerSession to 0 to turn them off.
+    Elements:
+      ReminderDelaySeconds: 30
+      ReminderIntervalSeconds: 300
+      RemindersPerSession: 3
     # Exact world folder names where bending is disabled. Use [] to allow all worlds.
     DisabledWorlds: []
 

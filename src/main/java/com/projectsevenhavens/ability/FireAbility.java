@@ -36,6 +36,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public abstract class FireAbility extends ElementalAbility {
 
 	private static final Map<Block, Player> SOURCE_PLAYERS = new ConcurrentHashMap<>();
+	private static final Map<Block, TempBlock> SOURCE_FLAMES = new ConcurrentHashMap<>();
 	private static final Set<BlockFace> IGNITE_FACES = new HashSet<>(Arrays.asList(BlockFace.EAST, BlockFace.WEST, BlockFace.NORTH, BlockFace.SOUTH, BlockFace.UP));
 
 	public FireAbility(final Player player) {
@@ -89,10 +90,22 @@ public abstract class FireAbility extends ElementalAbility {
 	}
 
 	public void createTempFire(final Location loc, final long time) {
-		if(isIgnitable(loc.getBlock())) {
-			new TempBlock(loc.getBlock(), createFireState(loc.getBlock(), getFireType() == Material.SOUL_FIRE), time);
-			SOURCE_PLAYERS.put(loc.getBlock(), this.getPlayer());
-		}
+		World world = loc.getWorld();
+		if (world == null || world != player.getWorld() || loc.getBlockY() <= world.getMinHeight()
+				|| loc.getBlockY() >= world.getMaxHeight() || !world.isChunkLoaded(loc.getBlockX() >> 4, loc.getBlockZ() >> 4)
+				|| GeneralMethods.isRegionProtectedFromBuild(this, loc)) return;
+		Block cell = loc.getBlock();
+		if (TempBlock.isTempBlock(cell) || isFire(cell.getType()) || !cell.isPassable()
+				|| cell.getState() instanceof org.bukkit.block.TileState || !isIgnitable(cell)) return;
+		TempBlock flame = new TempBlock(cell, createFireState(cell, getFireType() == Material.SOUL_FIRE),
+				Math.max(1L, time), this);
+		if (!flame.isExposed()) return;
+		SOURCE_FLAMES.put(cell, flame);
+		SOURCE_PLAYERS.put(cell, player);
+		// Expiring one flame must not clear a newer caster's attribution at this cell.
+		flame.setRevertTask((Runnable) () -> {
+			if (SOURCE_FLAMES.remove(cell, flame)) SOURCE_PLAYERS.remove(cell);
+		});
 	}
 
 	public double getDayFactor(final double value) {
@@ -196,10 +209,11 @@ public abstract class FireAbility extends ElementalAbility {
 	}
 
 	protected void revertProjectileDrying(java.util.Map<Block, TempBlock> drying) {
-		for (var entry : drying.entrySet()) {
-			if (TempBlock.get(entry.getKey()) == entry.getValue()) entry.getValue().revertBlock();
-		}
+		var layers = List.copyOf(drying.values());
 		drying.clear();
+		for (TempBlock layer : layers) {
+			if (!layer.isReverted()) layer.revertBlock();
+		}
 	}
 	public static void dryContactedBlock(Block block, Location source, CoreAbility ability) {
 		Material type = block.getType();
@@ -325,6 +339,10 @@ public abstract class FireAbility extends ElementalAbility {
 	}
 
 	public void playFirebendingParticles(final Location loc, final int amount, final double xOffset, final double yOffset, final double zOffset) {
+		playFirebendingParticles(loc, amount, xOffset, yOffset, zOffset, 0);
+	}
+
+	protected void playFirebendingParticles(Location loc, int amount, double xOffset, double yOffset, double zOffset, double speed) {
 		final String style = resolveParticleColor(player.getPersistentDataContainer().getOrDefault(new org.bukkit.NamespacedKey("projectsevenhavens", "fire_color"), org.bukkit.persistence.PersistentDataType.STRING, getConfig().getString("Properties.Fire.ParticleColors." + getName(), "")));
 		if (style.equalsIgnoreCase("rainbow") || style.matches("#[0-9a-fA-F]{6}")) {
 			int rgb = style.equalsIgnoreCase("rainbow")
@@ -335,9 +353,9 @@ public abstract class FireAbility extends ElementalAbility {
 			return;
 		}
 		if (this.getBendingPlayer().canUseSubElement(SubElement.BLUE_FIRE)) {
-			loc.getWorld().spawnParticle(Particle.SOUL_FIRE_FLAME, loc, amount, xOffset, yOffset, zOffset, 0, null, true);
+			loc.getWorld().spawnParticle(Particle.SOUL_FIRE_FLAME, loc, amount, xOffset, yOffset, zOffset, speed, null, true);
 		} else {
-			loc.getWorld().spawnParticle(Particle.FLAME, loc, amount, xOffset, yOffset, zOffset, 0, null, true);
+			loc.getWorld().spawnParticle(Particle.FLAME, loc, amount, xOffset, yOffset, zOffset, speed, null, true);
 		}
 	}
 
@@ -465,7 +483,23 @@ public abstract class FireAbility extends ElementalAbility {
 	}
 
 	public static void stopBending() {
+		SOURCE_FLAMES.clear();
 		SOURCE_PLAYERS.clear();
+	}
+
+	protected static boolean sameFlame(Block cell, TempBlock layer) {
+		if (layer == null || TempBlock.get(cell) != layer || layer.isReverted()
+				|| !cell.getWorld().isChunkLoaded(cell.getX() >> 4, cell.getZ() >> 4)
+				|| !isFire(cell.getType()) || cell.getType() != layer.getBlockData().getMaterial()) return false;
+		BlockData actual = cell.getBlockData();
+		if (actual instanceof Fire fire && layer.getBlockData() instanceof Fire installed) fire.setAge(installed.getAge());
+		return actual.equals(layer.getBlockData());
+	}
+
+	public static FireAbility getFlameSource(Block cell) {
+		TempBlock layer = SOURCE_FLAMES.get(cell);
+		if (!sameFlame(cell, layer)) return null;
+		return layer.getAbility().orElse(null) instanceof FireAbility source ? source : null;
 	}
 
 	public static Map<Block, Player> getSourcePlayers() {

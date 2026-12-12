@@ -6,34 +6,54 @@ import org.bukkit.entity.Player;
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.util.MultiAbilityManager;
+import com.projectsevenhavens.airbending.combo.AirStream;
 import com.projectsevenhavens.airbending.combo.AirSweep;
+import com.projectsevenhavens.airbending.flight.FlightMultiAbility;
 
 /** Tracks held Air gestures separately from launched projectiles and temporary mode overlays. */
 public final class AirInput {
     private AirInput() {}
 
+    /** A selection or controlled move is active. Detached gusts and waves are not. */
+    public static boolean active(Player player, String name) {
+        if (player == null || name == null) return false;
+        return switch (name.toLowerCase(java.util.Locale.ROOT)) {
+            case "airblast" -> AirBlast.hasOrigin(player);
+            case "airsuction" -> CoreAbility.getAbilities(player, AirSuction.class).stream()
+                    .anyMatch(suction -> !suction.isRemoved() && !suction.isProgressing());
+            case "airburst" -> CoreAbility.getAbilities(player, AirBurst.class).stream().anyMatch(AirBurst::pendingCharge);
+            case "airswipe" -> CoreAbility.getAbilities(player, AirSwipe.class).stream()
+                    .anyMatch(swipe -> !swipe.isRemoved() && swipe.isCharging());
+            case "airshield" -> CoreAbility.hasAbility(player, AirShield.class);
+            case "airbreath" -> CoreAbility.hasAbility(player, AirBreath.class);
+            case "airscooter" -> CoreAbility.hasAbility(player, AirScooter.class);
+            case "airspout" -> CoreAbility.hasAbility(player, AirSpout.class);
+            case "airstream" -> CoreAbility.hasAbility(player, AirStream.class);
+            case "airsweep" -> CoreAbility.getAbilities(player, AirSweep.class).stream()
+                    .anyMatch(sweep -> !sweep.isRemoved() && sweep.getRunningTicks() < 8);
+            case "suffocate" -> CoreAbility.hasAbility(player, Suffocate.class);
+            case "tornado" -> CoreAbility.hasAbility(player, Tornado.class);
+            case "flight" -> FlightMultiAbility.getFlyingPlayers().contains(player.getUniqueId());
+            default -> false;
+        };
+    }
+
     public static boolean reserves(Player player, String boundName) {
         return reserves(player, boundName, false);
     }
 
-    public static boolean reserves(Player player, String boundName, boolean twisterFinish) {
-        if (CoreAbility.hasAbility(player, AirBreath.class)) return true;
-        for (var sweep : CoreAbility.getAbilities(player, AirSweep.class)) {
-            if (!sweep.isRemoved() && sweep.getRunningTicks() < 8) return true;
-        }
-        if (!twisterFinish && !"Tornado".equalsIgnoreCase(boundName) && CoreAbility.hasAbility(player, Tornado.class)) return true;
+    public static boolean heldShield(Player player) {
+        AirShield shield = CoreAbility.getAbility(player, AirShield.class);
+        return shield != null && !shield.isRemoved() && !shield.hasAvatarProjection();
+    }
+
+    public static boolean reserves(Player player, String boundName, boolean airComboGesture) {
+        if (active(player, "AirBreath") || active(player, "AirSweep")) return true;
+        if (!airComboGesture && heldShield(player)) return true;
+        if (!airComboGesture && !"Tornado".equalsIgnoreCase(boundName) && CoreAbility.hasAbility(player, Tornado.class)) return true;
         if (!"Suffocate".equalsIgnoreCase(boundName) && CoreAbility.hasAbility(player, Suffocate.class)) return true;
-        if (!"AirSwipe".equalsIgnoreCase(boundName)) {
-            for (var swipe : CoreAbility.getAbilities(player, AirSwipe.class)) {
-                if (swipe.isCharging() && !swipe.isRemoved()) return true;
-            }
-        }
-        if (!"AirBurst".equalsIgnoreCase(boundName)) {
-            for (var burst : CoreAbility.getAbilities(player, AirBurst.class)) {
-                if (burst.pendingCharge()) return true;
-            }
-        }
-        return false;
+        return !"AirSwipe".equalsIgnoreCase(boundName) && active(player, "AirSwipe")
+                || !"AirBurst".equalsIgnoreCase(boundName) && active(player, "AirBurst");
     }
 
     static boolean gustLimitReached() {
@@ -53,6 +73,9 @@ public final class AirInput {
 		else if ("AirBurst".equalsIgnoreCase(previous)) AirBurst.discardCharge(player);
 		else if ("AirSwipe".equalsIgnoreCase(previous)) AirSwipe.releaseCharge(player);
 		else if ("AirShield".equalsIgnoreCase(previous)) AirShield.release(player);
+		else if ("AirBreath".equalsIgnoreCase(previous)) AirBreath.release(player);
+		else if ("AirScooter".equalsIgnoreCase(previous)) AirScooter.check(player);
+		else if ("Tornado".equalsIgnoreCase(previous)) Tornado.release(player);
 		else if ("AirSpout".equalsIgnoreCase(previous)) {
 			var spout = CoreAbility.getAbility(player, AirSpout.class);
 			if (spout != null) spout.remove();

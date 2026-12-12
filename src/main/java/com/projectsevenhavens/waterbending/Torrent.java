@@ -19,7 +19,6 @@ import org.bukkit.Material;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
 import org.bukkit.block.Block;
-import org.bukkit.block.data.BlockData;
 import org.bukkit.block.data.Levelled;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
@@ -31,7 +30,6 @@ import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.AirAbility;
 import com.projectsevenhavens.ability.WaterAbility;
 import com.projectsevenhavens.attribute.Attribute;
-import com.projectsevenhavens.avatar.AvatarState;
 import com.projectsevenhavens.command.Commands;
 import com.projectsevenhavens.util.BlockSource;
 import com.projectsevenhavens.util.ClickType;
@@ -41,6 +39,7 @@ import com.projectsevenhavens.waterbending.util.WaterReturn;
 
 import com.projectsevenhavens.ability.util.Stamina;
 import com.projectsevenhavens.waterbending.util.WaterSourceVolume;
+import com.projectsevenhavens.waterbending.plant.PlantRegrowth;
 
 public class Torrent extends WaterAbility {
 
@@ -60,7 +59,17 @@ public class Torrent extends WaterAbility {
     private boolean recoverOnEnd;
     private long frozenAt;
     private Location gatheringPoint;
-    private BlockData selectedData;
+	private WaterSourceVolume.Selection selected;
+	private int ownerSlot;
+	private long lastFrame;
+
+	int ownerSlot() {
+		return ownerSlot;
+	}
+
+	boolean followsSlot() {
+		return reservesInput() && !launch && !launching;
+	}
 	private boolean revert;
 	private int layer;
 	@Attribute("FreezeRadius")
@@ -103,6 +112,7 @@ public class Torrent extends WaterAbility {
 
 	public Torrent(final Player player) {
 		super(player);
+		ownerSlot = player.getInventory().getHeldItemSlot() + 1;
 
 		this.layer = 0;
 		this.startAngle = 0;
@@ -151,8 +161,8 @@ public class Torrent extends WaterAbility {
                 WaterSourceVolume.shortDraw(this, sourceBlock);
                 return;
             }
-            selectedData = sourceBlock.getBlockData();
-            gatheringPoint = sourceBlock.getLocation().add(.5, .5, .5);
+			selected = WaterSourceVolume.Selection.capture(sourceBlock);
+			gatheringPoint = sourceBlock.getLocation().add(.5, 1.1, .5);
         } else if (WaterSourceVolume.selectPortable(this)) {
             sourceBlock = null;
             portable = true;
@@ -165,15 +175,17 @@ public class Torrent extends WaterAbility {
     }
 
     private boolean sourceAvailable() {
+		if (supplied) return true;
         if (portable) return WaterSourceVolume.available(this);
         return sourceBlock != null && sourceBlock.getWorld().equals(player.getWorld())
                 && sourceBlock.getWorld().isChunkLoaded(sourceBlock.getX() >> 4, sourceBlock.getZ() >> 4)
-                && sourceBlock.getBlockData().equals(selectedData)
+				&& selected != null && selected.matches(sourceBlock)
                 && sourceBlock.getLocation().distanceSquared(player.getLocation()) <= selectRange * selectRange
                 && WaterSourceVolume.canDraw(this, sourceBlock, WaterSourceVolume.RING_UNITS);
     }
 
     private boolean commitSource() {
+		if (supplied) return true;
         if (!sourceAvailable()) return false;
         if (!portable) {
             TempBlock selected = TempBlock.get(sourceBlock);
@@ -189,7 +201,7 @@ public class Torrent extends WaterAbility {
         if (layer >= maxLayer) return;
         int radius = ++layer;
         for (Block block : GeneralMethods.getBlocksAroundPoint(location, radius)) {
-            if (block.getType() == Material.ICE || TempBlock.isTempBlock(block) || !block.isPassable()
+			if (!loaded(block.getLocation()) || block.getType() == Material.ICE || TempBlock.isTempBlock(block) || !block.isPassable()
                     || block.getState() instanceof org.bukkit.block.TileState
                     || block.getLocation().add(.5, .5, .5).distanceSquared(player.getLocation()) < 2.25
                     || GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())) continue;
@@ -205,12 +217,12 @@ public class Torrent extends WaterAbility {
     private boolean detachFreeze(Location impact) {
         var phase = getAbility("PhaseChange");
         if (phase == null || !bPlayer.canBendIgnoreBindsCooldowns(phase)) return false;
-        launchedBlocks.forEach(TempBlock::revertBlock);
+		launchedBlocks.forEach(WaterSourceVolume::releaseLayer);
         launchedBlocks.clear();
         clearRing();
         launching = false;
         location = impact;
-        frozenAt = System.currentTimeMillis();
+		frozenAt = getRunningTicks() + 1L;
         growFreeze();
         playIcebendingSound(impact);
         return true;
@@ -222,8 +234,9 @@ public class Torrent extends WaterAbility {
 
     static void release(Player player) {
         for (Torrent cast : java.util.List.copyOf(getAbilities(player, Torrent.class))) {
-            if (!cast.reservesInput() || cast.launch || !cast.forming && !cast.formed) continue;
-            cast.releaseArc();
+			if (!cast.reservesInput() || cast.sourceSelected) continue;
+			if (cast.launch || cast.launching || cast.settingUp) cast.remove();
+			else cast.releaseArc();
         }
     }
 
@@ -250,18 +263,19 @@ public class Torrent extends WaterAbility {
     public void progress() {
         if (frozenAt != 0) {
             if (location.getWorld() != player.getWorld() || !bPlayer.canBendIgnoreBindsCooldowns(this)
-                    || revert && System.currentTimeMillis() - frozenAt >= Math.max(50, revertTime)) {
+					|| revert && (getRunningTicks() + 1L - frozenAt) * 50L >= Math.max(50, revertTime)) {
                 remove();
                 return;
             }
-            if (layer < maxLayer && getRunningTicks() % 2 == 0) growFreeze();
+			if (layer < maxLayer) growFreeze();
             FROZEN_BLOCKS.entrySet().stream().filter(entry -> entry.getValue().getRight() == getId()
                     && GeneralMethods.isRegionProtectedFromBuild(this, entry.getKey().getLocation()))
                     .map(Map.Entry::getKey).toList().forEach(Torrent::thaw);
             if (layer == maxLayer && FROZEN_BLOCKS.values().stream().noneMatch(entry -> entry.getRight() == getId())) remove();
             return;
         }
-        if (!this.bPlayer.canBendIgnoreCooldowns(this)) {
+		if (gatheringPoint == null || gatheringPoint.getWorld() != player.getWorld()
+				|| !(launch || launching ? bPlayer.canBendIgnoreBindsCooldowns(this) : bPlayer.canBendIgnoreCooldowns(this))) {
 			this.remove();
 			return;
 		}
@@ -271,7 +285,8 @@ public class Torrent extends WaterAbility {
 			return;
 		}
 
-		if (System.currentTimeMillis() > this.time + this.interval) {
+		if (getRunningTicks() - lastFrame >= Math.max(1L, (long) Math.ceil(interval / 50d))) {
+			lastFrame = getRunningTicks();
 			this.time = System.currentTimeMillis();
 
 			if (sourceSelected) {
@@ -283,6 +298,12 @@ public class Torrent extends WaterAbility {
                 sourceSelected = false;
                 settingUp = true;
                 location = gatheringPoint;
+				// Finite sources are paid at first pull. A bottle is still spent only at arrival.
+				if (!portable && WaterSourceVolume.isFinite(this, sourceBlock)) {
+					if (!commitSource() || isRemoved()) { if (!isRemoved()) remove(); return; }
+					supplied = true;
+					if (PlantRegrowth.drying(this)) return;
+				}
             }
 
             if (settingUp) {
@@ -303,8 +324,9 @@ public class Torrent extends WaterAbility {
                 int samples = Math.max(1, (int) Math.ceil(step.length() / .1));
                 for (int i = 0; i <= samples; i++) {
                     Location point = gatheringPoint.clone().add(step.clone().multiply((double) i / samples));
-                    if (GeneralMethods.isRegionProtectedFromBuild(this, point)
-                            || !point.getBlock().equals(sourceBlock) && !point.getBlock().isPassable()) {
+					if (!loaded(point) || GeneralMethods.isRegionProtectedFromBuild(this, point)
+							|| !point.getBlock().isPassable() && !PlantRegrowth.extracted(this, point.getBlock())
+							&& (supplied || !point.getBlock().equals(sourceBlock))) {
                         remove();
                         return;
                     }
@@ -313,12 +335,13 @@ public class Torrent extends WaterAbility {
                 location = next;
                 next.getWorld().spawnParticle(Particle.SPLASH, next, 4, .16, .16, .16, 0);
                 if (next.distanceSquared(setup) <= 1) {
-                    if (!commitSource()) { remove(); return; }
+					if (!commitSource() || isRemoved()) { if (!isRemoved()) remove(); return; }
                     supplied = true;
                     settingUp = false;
                     forming = true;
-                }
-            }
+				}
+				return;
+			}
 
             if (this.forming && !this.player.isSneaking()) {
 				this.location = this.player.getEyeLocation().add(this.radius, 0, 0);
@@ -337,7 +360,7 @@ public class Torrent extends WaterAbility {
 					final double dy = 0;
 					final double dz = Math.sin(phi) * this.radius;
 					loc.add(dx, dy, dz);
-					if (isWater(loc.getBlock()) && GeneralMethods.isAdjacentToThreeOrMoreSources(loc.getBlock())) {
+					if (loaded(loc) && isWater(loc.getBlock()) && GeneralMethods.isAdjacentToThreeOrMoreSources(loc.getBlock())) {
 						loc.getWorld().spawnParticle(Particle.BUBBLE, loc.getBlock().getLocation().clone().add(.5, .5, .5), 5, Math.random(), Math.random(), Math.random(), 0, null, true);
 					}
 					loc.subtract(dx, dy, dz);
@@ -403,6 +426,7 @@ public class Torrent extends WaterAbility {
 				final double dz = Math.sin(phi) * this.radius;
 				final Location blockloc = loc.clone().add(dx, dy, dz);
 
+				if (!loaded(blockloc)) break;
 				if (Math.abs(theta - this.startAngle) < 10) {
 					this.location = blockloc.clone();
 				}
@@ -410,7 +434,7 @@ public class Torrent extends WaterAbility {
 				final Block block = blockloc.getBlock();
 				if (!doneBlocks.contains(block) && !GeneralMethods.isRegionProtectedFromBuild(this, blockloc)) {
 					if (isTransparent(this.player, block) && !TempBlock.isTempBlock(block)) {
-						this.launchedBlocks.add(new TempBlock(block, Material.WATER));
+						this.launchedBlocks.add(new TempBlock(block, Material.WATER.createBlockData(), this).setBendableSource(false));
 						doneBlocks.add(block);
 					} else if (!isTransparent(this.player, block)) {
 						break;
@@ -430,7 +454,7 @@ public class Torrent extends WaterAbility {
         Vector step = aim.toVector().subtract(location.toVector());
         if (step.lengthSquared() > 0) step.normalize();
         Location next = location.clone().add(step);
-        if (GeneralMethods.isRegionProtectedFromBuild(this, next) || AirShield.blocksAttack(this, location, next)) return false;
+		if (!loaded(next) || GeneralMethods.isRegionProtectedFromBuild(this, next) || AirShield.blocksAttack(this, location, next)) return false;
         boolean impact = location.distanceSquared(player.getLocation()) >= range * range
                 || location.distanceSquared(aim) <= 1 || !WaterSpout.clearTravelPath(location, step, .1);
         if (impact && freeze && detachFreeze(location)) return true;
@@ -440,7 +464,8 @@ public class Torrent extends WaterAbility {
             Block head = next.getBlock();
             Block previous = launchedBlocks.getFirst().getBlock();
             if (head.equals(previous)) {
-                next.add(step);
+				next.add(step);
+				if (!loaded(next)) return false;
                 head = next.getBlock();
                 if (GeneralMethods.isRegionProtectedFromBuild(this, next) || AirShield.blocksAttack(this, location, next)
                         || !WaterSpout.clearTravelPath(location, next.toVector().subtract(location.toVector()), .1)) return false;
@@ -450,7 +475,7 @@ public class Torrent extends WaterAbility {
                 location = next;
             }
         }
-        launchedBlocks.removeLast().revertBlock();
+		WaterSourceVolume.releaseLayer(launchedBlocks.removeLast());
         updated.addAll(launchedBlocks);
         launchedBlocks.clear();
         launchedBlocks.addAll(updated);
@@ -467,18 +492,27 @@ public class Torrent extends WaterAbility {
                 if (!(entity instanceof LivingEntity living) || !opponent(living) || touched.contains(entity.getUniqueId())) continue;
                 if (!WaterSpout.clearTravelPath(center, living.getBoundingBox().getCenter().subtract(center.toVector()), .1)) continue;
                 touched.add(entity.getUniqueId());
-                affect(entity, direction.clone());
+				affect(entity, direction.clone());
+				if (isRemoved()) return false;
             }
         }
         return true;
     }
 
-    private boolean opponent(LivingEntity victim) {
-        if (victim == player || !victim.isValid() || victim.isDead()
-                || GeneralMethods.isRegionProtectedFromBuild(this, victim.getLocation())) return false;
+	private boolean loaded(Location point) {
+		var world = point.getWorld();
+		return world == player.getWorld() && point.getBlockY() >= world.getMinHeight()
+				&& point.getBlockY() < world.getMaxHeight() && world.isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4);
+	}
+
+	private boolean opponent(LivingEntity victim) {
+		if (isRemoved() || victim == player || !victim.isValid() || victim.isDead() || victim.isInvulnerable()
+				|| victim instanceof org.bukkit.entity.ArmorStand || victim.hasMetadata("BendingImmunity")
+				|| BendingBoardManager.isTeammate(player, victim)
+				|| !loaded(victim.getLocation()) || GeneralMethods.isRegionProtectedFromBuild(this, victim.getLocation())) return false;
         if (!(victim instanceof Player target)) return true;
-        return player.getWorld().getPVP() && !Commands.invincible.contains(target.getName())
-                && !BendingBoardManager.isTeammate(player, target);
+		return target.isOnline() && player.canSee(target) && target.getGameMode() != org.bukkit.GameMode.CREATIVE
+				&& target.getGameMode() != org.bukkit.GameMode.SPECTATOR && player.getWorld().getPVP() && !Commands.invincible.contains(target.getName());
     }
 
     private void formRing() {
@@ -496,17 +530,22 @@ public class Torrent extends WaterAbility {
 			final double dy = 0;
 			final double dz = Math.sin(phi) * this.radius;
 			final Location blockLoc = loc.clone().add(dx, dy, dz);
+			if (!loaded(blockLoc)) continue;
 			final Block block = blockLoc.getBlock();
 			if (!doneBlocks.contains(block)) {
 				if (isTransparent(this.player, block) && !TempBlock.isTempBlock(block) && !GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())) {
-					this.blocks.add(new TempBlock(block, Material.WATER));
+					this.blocks.add(new TempBlock(block, Material.WATER.createBlockData(), this).setBendableSource(false));
 					doneBlocks.add(block);
 					for (final Entity entity : entities) {
 						if (entity.getWorld() != blockLoc.getWorld()) {
 							continue;
 						}
-						if (!affectedEntities.contains(entity) && entity.getLocation().distanceSquared(blockLoc) <= 1.5 * 1.5) {
+						if (entity instanceof LivingEntity living && !affectedEntities.contains(entity)
+								&& entity.getLocation().distanceSquared(blockLoc) <= 1.5 * 1.5
+								&& WaterSpout.clearTravelPath(blockLoc, living.getBoundingBox().getCenter().subtract(blockLoc.toVector()), .1)) {
+							affectedEntities.add(entity);
 							this.deflect(entity);
+							if (isRemoved()) return;
 						}
 					}
 				}
@@ -516,18 +555,19 @@ public class Torrent extends WaterAbility {
 
 	private void clearRing() {
 		for (final TempBlock block : this.blocks) {
-			block.revertBlock();
+			WaterSourceVolume.releaseLayer(block);
 		}
 		this.blocks.clear();
 	}
 
 	@Override
 	public void remove() {
+		if (isRemoved()) return;
 		WaterSourceVolume.releasePortable(this);
 		super.remove();
 		this.clearRing();
 		for (final TempBlock block : this.launchedBlocks) {
-			block.revertBlock();
+			WaterSourceVolume.releaseLayer(block);
 		}
 
 		this.launchedBlocks.clear();
@@ -562,17 +602,14 @@ public class Torrent extends WaterAbility {
     }
 
     private void use() {
-		this.launch = true;
-		if (this.launching) {
-			this.freeze = true;
-		}
+		if (launching || launch) {
+			if (bPlayer.canIcebend()) freeze = true;
+		} else launch = true;
 	}
 
 	private void deflect(final Entity entity) {
 		if (!(entity instanceof LivingEntity living) || !opponent(living)) return;
-		double health = living.getHealth() + living.getAbsorptionAmount();
-		DamageHandler.damageEntity(living, this.deflectDamage, this);
-		if (!living.isValid() || living.isDead() || living.getHealth() + living.getAbsorptionAmount() >= health) return;
+		if (!DamageHandler.damageEntityConfirmed(living, this.deflectDamage, this) || !opponent(living)) return;
 
 		var delta = living.getLocation().toVector().subtract(this.player.getLocation().toVector()).setY(0);
 		if (delta.lengthSquared() > 1e-8) {
@@ -581,12 +618,18 @@ public class Torrent extends WaterAbility {
 			Vector push = new Vector(x * Math.cos(angle) - z * Math.sin(angle), 0,
 					x * Math.sin(angle) + z * Math.cos(angle)).normalize().multiply(this.knockback);
 			Vector motion = living.getVelocity();
-			motion.setX(this.bPlayer.isAvatarState() ? AvatarState.getValue(push.getX()) : push.getX());
-			motion.setZ(this.bPlayer.isAvatarState() ? AvatarState.getValue(push.getZ()) : push.getZ());
-			GeneralMethods.setVelocity(this, living, motion);
-			living.setFallDistance(0);
+			motion.setX(push.getX());
+			motion.setZ(push.getZ());
+			if (moveTarget(living, motion)) living.setFallDistance(0);
 		}
 		AirAbility.breakBreathbendingHold(living);
+	}
+
+	private boolean moveTarget(LivingEntity victim, Vector motion) {
+		return GeneralMethods.trySetVelocity(this, victim, motion, (target, actual) ->
+				target == victim && opponent(victim) && Double.isFinite(actual.lengthSquared())
+				&& loaded(victim.getLocation().add(actual))
+				&& !GeneralMethods.isRegionProtectedFromBuild(this, victim.getLocation().add(actual)));
 	}
 
 	private void affect(final Entity entity, final Vector direction) {
@@ -599,24 +642,18 @@ public class Torrent extends WaterAbility {
 		if (direction.getY() > this.knockup) {
 			direction.setY(this.knockup);
 		}
+		if (!(entity instanceof LivingEntity living) || !opponent(living)) return;
 		if (!this.freeze) {
-			GeneralMethods.setVelocity(this, entity, direction.multiply(this.knockback));
+			moveTarget(living, direction.multiply(this.knockback));
+			if (!opponent(living)) return;
 		}
-        if (!(entity instanceof LivingEntity living)) return;
         long now = getRunningTicks();
         TorrentHit previous = trainHits.get(entity.getUniqueId());
         int count = previous == null ? 0 : previous.count();
         long hitInterval = Math.max(50, getConfig().getLong("Abilities.Water.Torrent.HitInterval", 1000));
         if (count >= this.maxHits || previous != null && (now - previous.time()) * 50L < hitInterval) return;
-        double health = living.getHealth() + living.getAbsorptionAmount();
-        int previousImmunity = living.getNoDamageTicks();
-        living.setNoDamageTicks(0);
-        try {
-            DamageHandler.damageEntity(entity, count == 0 ? this.damage : this.successiveDamage, this);
-        } finally {
-            if (living.isValid() && !living.isDead()) living.setNoDamageTicks(previousImmunity);
-        }
-        if (living.getHealth() + living.getAbsorptionAmount() >= health) return;
+		boolean confirmed = DamageHandler.rapidDamage(living, count == 0 ? this.damage : this.successiveDamage, this);
+		if (!confirmed || isRemoved()) return;
         trainHits.put(entity.getUniqueId(), new TorrentHit(now, count + 1));
         AirAbility.breakBreathbendingHold(entity);
     }
@@ -625,11 +662,8 @@ public class Torrent extends WaterAbility {
 		for (final TempBlock block : FROZEN_BLOCKS.keySet()) {
 			final Player player = FROZEN_BLOCKS.get(block).getLeft();
 			final BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(player);
-			if (bPlayer == null) {
-				FROZEN_BLOCKS.remove(block);
-				continue;
-			} else if (block.getBlock().getType() != Material.ICE) {
-				FROZEN_BLOCKS.remove(block);
+			if (bPlayer == null || !block.isExposed() || block.getBlock().getType() != Material.ICE) {
+				thaw(block);
 				continue;
 			} else if (!player.isOnline()) {
 				thaw(block);
@@ -653,8 +687,7 @@ public class Torrent extends WaterAbility {
 	}
 
 	public static void thaw(final TempBlock block) {
-		block.revertBlock();
-		FROZEN_BLOCKS.remove(block);
+		if (FROZEN_BLOCKS.remove(block) != null) WaterSourceVolume.releaseLayer(block);
 	}
 
 	/**

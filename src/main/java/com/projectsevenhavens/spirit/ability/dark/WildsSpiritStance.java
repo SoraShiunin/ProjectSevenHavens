@@ -28,8 +28,7 @@ abstract class WildsSpiritStance extends DarkAbility implements StanceAbility {
         }
         if (!bPlayer.canBend(this) || GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation()))
             return false;
-        start(false);
-        if (!isStarted() || isRemoved()) return false;
+        if (!beginSelection()) return false;
         if (player.getWorld() == castWorld) bPlayer.enterStance(previous, this);
         if (bPlayer.getStance() != this) { remove(); return false; }
         wasSelected = true;

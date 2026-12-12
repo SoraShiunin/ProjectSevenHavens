@@ -2,7 +2,20 @@ package com.projectsevenhavens.util;
 
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.ability.CoreAbility;
+import com.projectsevenhavens.ability.PassiveAbility;
+import com.projectsevenhavens.ability.util.MultiAbilityManager;
+import com.projectsevenhavens.ability.util.Stamina;
+import com.projectsevenhavens.airbending.Suffocate;
+import com.projectsevenhavens.board.BendingBoard;
 import com.projectsevenhavens.configuration.ConfigManager;
+import com.projectsevenhavens.earthbending.metal.MetalClips;
+import com.projectsevenhavens.spirit.ability.light.LightForm;
+import com.projectsevenhavens.spirit.ability.spirit.SelfScale;
+import com.projectsevenhavens.spirit.utilities.PrimalConnectionLease;
+import com.projectsevenhavens.waterbending.OctopusForm;
+import com.projectsevenhavens.waterbending.SurgeWall;
+import com.projectsevenhavens.waterbending.SurgeWave;
+import com.projectsevenhavens.waterbending.ice.IceSpikeBlast;
 import net.md_5.bungee.api.ChatColor;
 import net.md_5.bungee.api.ChatMessageType;
 import net.md_5.bungee.api.chat.BaseComponent;
@@ -22,11 +35,39 @@ public class ChatUtil {
     private static final java.util.Map<java.util.UUID, Feedback> FEEDBACK = new java.util.HashMap<>();
 
     private static final class Feedback {
-        long generation;
         long nextMessage;
-        boolean pending;
-        boolean cancelled;
-        String requested;
+        Attempt pending;
+    }
+
+    private enum Denial { CANCELLED, PROTECTED, COOLDOWN, UNAVAILABLE }
+
+    private static final class Attempt {
+        final BendingPlayer profile;
+        final CoreAbility selected;
+        final org.bukkit.World world;
+        final int slot;
+        final long tick = CoreAbility.getCurrentTick();
+        Denial denial;
+
+        Attempt(Player player, BendingPlayer profile, CoreAbility selected) {
+            this.profile = profile;
+            this.selected = selected;
+            this.world = player.getWorld();
+            this.slot = player.getInventory().getHeldItemSlot();
+        }
+
+        boolean matches(Player player, CoreAbility ability) {
+            return profile.getPlayer() == player && selected.getName().equalsIgnoreCase(ability.getName());
+        }
+
+        boolean current(Player player) {
+            return player.isOnline() && !player.isDead() && player.getWorld() == world
+                    && BendingPlayer.getBendingPlayer(player) == profile && player.hasPermission("bending.command.status");
+        }
+
+        boolean stillSelected(Player player) {
+            return player.getInventory().getHeldItemSlot() == slot && profile.getBoundAbility() == selected;
+        }
     }
 
     public static boolean toggleFeedback(Player player) {
@@ -43,57 +84,161 @@ public class ChatUtil {
         FEEDBACK.clear();
     }
 
-    // Report observable gates only. Replaying canBend or canBind can change the player's state.
-    private static String restriction(Player player, BendingPlayer bp, CoreAbility ability) {
-        return restriction(player, bp, ability, null);
+    /** A reserved gesture or a completed combo consumed this input instead of the selected move. */
+    public static void discardInput(Player player) {
+        Feedback state = FEEDBACK.get(player.getUniqueId());
+        if (state != null && state.pending != null && state.pending.profile.getPlayer() == player) state.pending = null;
     }
 
+    // Never replay admission or protection callbacks for an input. A null gesture is an explicit /b status query.
     private static String restriction(Player player, BendingPlayer bp, CoreAbility ability, Boolean sneak) {
         if (!ability.isEnabled()) return "ability disabled";
         if (bp.isPermaRemoved()) return "bending removed";
         if (com.projectsevenhavens.command.Commands.isToggledForAll) return "bending disabled globally";
-        if (!bp.isToggled()) return "bending toggled off";
+        if (!bp.isToggled()) return "bending toggled off · /b toggle";
         if (!bp.isElementToggled(ability.getElement())) return "element toggled off";
         if (!bp.canBendInWorld()) return "bending disabled in this world";
-        if (!player.hasPermission("bending.ability." + ability.getName())) return "ability permission missing";
         if (player.getGameMode() == org.bukkit.GameMode.SPECTATOR) return "spectator mode";
+        if (PrimalConnectionLease.controlsCaster(player)) return "primal connection active";
         if (bp.isChiBlocked()) return "chi blocked";
         if (bp.isParalyzed()) return "paralyzed";
         if (bp.isBloodbent() && !ability.getName().equalsIgnoreCase("AvatarState")) return "bloodbent";
         if (bp.isControlledByMetalClips()) return "held by metal clips";
-        if (com.projectsevenhavens.ability.util.Stamina.exhausted(player)) return "exhausted";
-        if (!bp.canBendWithWeapons(ability.getElement())) return "weapon in main hand";
+        if (Stamina.exhausted(player)) return "exhausted · wait for stamina to recover";
+        if (!bp.canBendWithWeapons(ability.getElement())) return "put away your main-hand weapon";
+        if (sneak != null) {
+            if (Suffocate.isBreathbent(player) && (!sneak || !List.of("AirSwipe", "FireBlast", "EarthBlast",
+                    "WaterManipulation").contains(ability.getName()))) return "breathbent";
+            return sneak ? null : punchRequirement(player, ability.getName());
+        }
+        if (!bp.canBindPreview(ability)) return unavailable(player, ability.getName());
         if (com.projectsevenhavens.region.RegionProtection.isRegionProtected(player, player.getLocation(), ability)) return "protected here";
         if (bp.isOnCooldown(ability.getName())) return "on cooldown";
-        if (sneak != null) {
-            String lane = sneak ? "Soar" : "Dash";
-            String key = switch (ability.getName()) {
-                case "Agility" -> lane;
-                case "Agility2" -> "Agility2" + lane;
-                case "LightAgility" -> "Light" + lane;
-                case "DarkAgility" -> "Dark" + lane;
-                default -> null;
-            };
-            if (key != null && bp.isOnCooldown(key)) return lane + " on cooldown";
-        }
         if (bp.getCooldowns().entrySet().stream().anyMatch(e -> e.getKey().equalsIgnoreCase(ability.getName() + ":source")
                 && e.getValue().getCooldown() > System.currentTimeMillis())) return "source on cooldown";
-        if (!com.projectsevenhavens.ability.util.Stamina.canAffordActivation(player, ability)) return "not enough stamina";
+        // A free preparation can succeed below the activation cost. Actual exhaustion has its own message.
+        if (!Stamina.canAffordActivation(player, ability)) return "not enough stamina to activate";
         return null;
     }
 
+    private static String unavailable(Player player, String name) {
+        return player.hasPermission("bending.ability." + name)
+                ? "binding unavailable · check your element and access" : "ability permission missing";
+    }
+
+    private static String punchRequirement(Player player, String name) {
+        switch (name) {
+            case "AirScooter" -> {
+                if (player.isInsideVehicle()) return "dismount first";
+                if (player.isOnGround() || !player.isSprinting()) return "sprint, jump and punch while airborne";
+            }
+            case "Flight" -> {
+                if (!player.hasPermission("bending.ability.Flight.Soar")) return "Soar permission missing";
+                if (player.isInsideVehicle() || !player.getPassengers().isEmpty()) return "dismount and release passengers first";
+                if (player.isGliding()) return "stop gliding first";
+                if (player.isOnGround()) return "jump and punch while airborne";
+            }
+            case "MetalClips" -> {
+                if (!CoreAbility.hasAbility(player, MetalClips.class)
+                        && !player.getInventory().containsAtLeast(new org.bukkit.inventory.ItemStack(org.bukkit.Material.IRON_INGOT), 1))
+                    return "carry an iron ingot to shoot";
+            }
+            default -> {}
+        }
+        return null;
+    }
+
+    // Only identify an action when this gesture unambiguously selects it. Alternate paths such as
+    // FireSki -> FireJet or WaterSpout wave -> flight can still succeed while a child timer is running.
+    private static String actionKey(Player player, String name, boolean sneak, CoreAbility active) {
+        return switch (name) {
+            // These constructors check their own primary recovery before reaching canBend.
+            case "FireBlast", "Vortex", "Flight", "AirScooter", "Torrent" -> !sneak && active == null ? name : null;
+            case "AirBurst" -> sneak && active == null ? name : null;
+            case "AirSwipe", "LavaFlow" -> active == null ? name : null;
+            case "Illumination" -> !sneak && active == null
+                    && !ConfigManager.defaultConfig.get().getBoolean("Abilities.Fire.Illumination.Passive") ? name : null;
+            case "Agility" -> sneak ? "Soar" : "Dash";
+            case "Agility2" -> sneak ? "Agility2Soar" : "Agility2Dash";
+            case "LightAgility" -> sneak ? "LightSoar" : "LightDash";
+            case "DarkAgility" -> sneak ? "DarkSoar" : "DarkDash";
+            case "Blaze" -> sneak ? "BlazeRing" : "BlazeArc";
+            case "RaiseEarth", "Collapse" -> name + (sneak ? "Wall" : "Pillar");
+            case "PhaseChange" -> sneak ? "PhaseChangeMelt" : "PhaseChangeFreeze";
+            case "EarthTunnel" -> sneak ? null : "EarthTunnel Burst";
+            case "HighJump" -> {
+                var config = CoreAbility.getConfig();
+                if (config.getBoolean("Abilities.Chi.HighJump.SharedCooldown", true) || !sneak && !player.isOnGround()) yield null;
+                String key = sneak ? (player.isOnGround() ? "HighJump.Evade" : "HighJump.AirJump")
+                        : (player.isSprinting() ? "HighJump.Lunge" : "HighJump.Jump");
+                yield config.getBoolean("Abilities.Chi." + key + ".Enabled", true) ? key : null;
+            }
+            case "MetalClips" -> {
+                MetalClips clips = CoreAbility.getAbility(player, MetalClips.class);
+                if (sneak) yield clips == null ? "MetalClips Magnet" : null;
+                if (clips != null && player.isSneaking() && clips.isControlling())
+                    yield clips.fullyWrapped() ? "MetalClips Crush" : null;
+                yield "MetalClips Shoot";
+            }
+            case "OctopusForm" -> {
+                OctopusForm form = CoreAbility.getAbility(player, OctopusForm.class);
+                yield !sneak && player.isSneaking() && form != null && form.isFormed() ? "OctopusAttack" : null;
+            }
+            case "Surge" -> {
+                SurgeWave wave = CoreAbility.getAbility(player, SurgeWave.class);
+                if (wave != null) yield !sneak && !wave.isProgressing() ? "SurgeWave" : null;
+                if (CoreAbility.hasAbility(player, SurgeWall.class)) yield null;
+                yield sneak ? "SurgeWave" : "SurgeWall";
+            }
+            case "IceSpike" -> !sneak && CoreAbility.getAbilities(player, IceSpikeBlast.class).stream()
+                    .anyMatch(IceSpikeBlast::isPrepared) ? "IceSpikeBlast" : null;
+            default -> null;
+        };
+    }
+
     private static boolean mode(Player player) {
-        return com.projectsevenhavens.ability.util.MultiAbilityManager.hasMultiAbilityBound(player)
-                || com.projectsevenhavens.spirit.ability.spirit.SelfScale.ownsModeInput(player)
-                || com.projectsevenhavens.spirit.ability.light.LightForm.ownsModeInput(player);
+        return MultiAbilityManager.hasMultiAbilityBound(player) || SelfScale.ownsModeInput(player) || LightForm.ownsModeInput(player);
+    }
+
+    private static String modeStatus(String owner, String label) {
+        return owner + " · " + (label == null || label.isBlank() ? "no action in this slot" : label);
+    }
+
+    /** A chat wrapper can receive messages and answer permission checks, but never owns a hotbar. */
+    public static BendingPlayer viewerProfile(Player viewer) {
+        if (viewer == null || !viewer.isOnline()) return null;
+        Player session = org.bukkit.Bukkit.getPlayer(viewer.getUniqueId());
+        if (session == null || !session.isOnline()) return null;
+        BendingPlayer profile = BendingPlayer.getBendingPlayer(session);
+        return profile != null && profile.getPlayer() == session ? profile : null;
+    }
+
+    /** Read the live requirements without attempting a cast or changing the temporary bar. */
+    public static String modeRestriction(Player player, BendingPlayer profile, String owner, String mode) {
+        if (mode == null || mode.isBlank()) return null;
+        if (!player.hasPermission("bending.ability." + owner + "." + mode)) return "mode permission missing";
+        // Spear also works without icebending. Only Freeze requires the subelement.
+        if ("WaterArms".equalsIgnoreCase(owner) && "Freeze".equalsIgnoreCase(mode)
+                && (profile == null || !player.isOnline() || profile.getPlayer() != org.bukkit.Bukkit.getPlayer(player.getUniqueId())
+				|| !profile.canIcebend())) return "icebending required";
+        return null;
     }
 
     public static String selectedStatus(Player player, BendingPlayer bp) {
-        String slot = "Slot " + (player.getInventory().getHeldItemSlot() + 1) + " · ";
-        if (mode(player)) return slot + "mode controls";
+        Player session = bp.getPlayer();
+        int held = session.getInventory().getHeldItemSlot();
+        String slot = "Slot " + (held + 1) + " · ";
+        String owner = MultiAbilityManager.getBoundMultiAbility(session);
+        if (owner != null) {
+            String label = ChatColor.stripColor(bp.getAbilities().getOrDefault(held + 1, ""));
+            String restriction = modeRestriction(player, bp, owner, label);
+            return slot + modeStatus(owner, label) + (restriction == null ? "" : " · " + restriction);
+        }
+        if (SelfScale.ownsModeInput(session)) return slot + modeStatus("SelfScale", SelfScale.modeName(held));
+        if (LightForm.ownsModeInput(session)) return slot + modeStatus("LightForm", LightForm.modeName(held));
         CoreAbility selected = bp.getBoundAbility();
         if (selected == null) return slot + "unbound";
-        String reason = restriction(player, bp, selected);
+        String reason = restriction(player, bp, selected, null);
         return slot + selected.getName() + (reason == null ? "" : " · " + reason);
     }
 
@@ -105,48 +250,94 @@ public class ChatUtil {
     public static void castInput(Player player, boolean sneak) {
         Feedback state = FEEDBACK.get(player.getUniqueId());
         if (state == null) return;
-        long ticket = ++state.generation;
-        state.pending = false;
+        state.pending = null;
         if (!player.hasPermission("bending.command.status") || !player.isOnline()
                 || state.nextMessage > System.currentTimeMillis() || mode(player)) return;
         BendingPlayer bp = BendingPlayer.getBendingPlayer(player);
         CoreAbility ability = bp == null ? null : bp.getBoundAbility();
-        if (ability == null || ability instanceof com.projectsevenhavens.ability.PassiveAbility
-                || ability.isHiddenAbility() || CoreAbility.hasAbility(player, ability.getClass())) return;
-        int slot = player.getInventory().getHeldItemSlot();
-        var world = player.getWorld();
-        String reason = restriction(player, bp, ability, sneak);
-        state.requested = ability.getName();
-        state.cancelled = false;
-        state.pending = true;
+        if (ability == null || ability instanceof PassiveAbility || ability.isHiddenAbility()) return;
+        String name = ability.getName();
+        CoreAbility active = CoreAbility.getAbility(player, ability.getClass());
+        String action = actionKey(player, name, sneak, active);
+        long actionEnd = action == null ? -1 : bp.getCooldown(action);
+        long primaryEnd = bp.getCooldown(name);
+        long now = System.currentTimeMillis();
+        if (active != null && actionEnd <= now && primaryEnd <= now) return;
+        Attempt attempt = new Attempt(player, bp, ability);
+        state.pending = attempt;
+        String reason = active == null ? restriction(player, bp, ability, sneak) : null;
         org.bukkit.Bukkit.getScheduler().runTaskLater(com.projectsevenhavens.ProjectSevenHavens.plugin, () -> {
-            if (state != FEEDBACK.get(player.getUniqueId()) || ticket != state.generation || !state.pending) return;
-            state.pending = false;
-            if (!player.isOnline() || !player.hasPermission("bending.command.status")
-                    || player.getWorld() != world || player.isDead() || mode(player)
-                    || player.getInventory().getHeldItemSlot() != slot || BendingPlayer.getBendingPlayer(player) != bp
-                    || bp.getBoundAbility() != ability || CoreAbility.hasAbility(player, ability.getClass())
-                    || !state.cancelled && (reason == null || !reason.equals(restriction(player, bp, ability, sneak)))) return;
-            state.nextMessage = System.currentTimeMillis() + 1500L;
-            player.sendMessage(ChatColor.YELLOW + ability.getName() + " · " + (state.cancelled ? "cast cancelled" : reason));
-        }, 2L);
+            if (state != FEEDBACK.get(player.getUniqueId()) || state.pending != attempt) return;
+            state.pending = null;
+            if (!attempt.current(player) || !attempt.stillSelected(player) || mode(player)
+                    || CoreAbility.getAbility(player, ability.getClass()) != active) return;
+            String message;
+            if (attempt.denial == Denial.CANCELLED) message = name + " · cast cancelled";
+            else if (attempt.denial == Denial.PROTECTED) message = name + " · protected here";
+            else if (attempt.denial == Denial.UNAVAILABLE) message = name + " · " + unavailable(player, name);
+            else if (attempt.denial == Denial.COOLDOWN) message = cooldownMessage(bp, name, primaryEnd);
+            else if (reason != null && reason.equals(restriction(player, bp, ability, sneak))) message = name + " · " + reason;
+            else if (action != null && actionEnd > now && action.equals(actionKey(player, name, sneak, active)))
+                message = cooldownMessage(bp, action, actionEnd);
+            else return;
+            sendFeedback(player, state, ChatColor.YELLOW, message);
+        }, actionEnd > now ? 1L : 2L);
+    }
+
+    private static void sendFeedback(Player player, Feedback state, ChatColor color, String message) {
+        long now = System.currentTimeMillis();
+        if (message == null || state != FEEDBACK.get(player.getUniqueId()) || state.pending != null || state.nextMessage > now) return;
+        state.nextMessage = now + 1500L;
+        player.sendMessage(color + message);
+    }
+
+    /** Round upward so an unexpired short timer never reads as 0.0 seconds. */
+    public static String cooldownSeconds(long millis) {
+        return String.format(java.util.Locale.ROOT, "%.1f", Math.ceil(millis / 100.0) / 10.0);
+    }
+
+    private static String cooldownMessage(BendingPlayer profile, String key, long observedEnd) {
+        long remaining = observedEnd - System.currentTimeMillis();
+        if (remaining <= 0 || profile.getCooldown(key) != observedEnd) return null;
+        return BendingBoard.cooldownLabel(key) + " on cooldown (" + cooldownSeconds(remaining) + "s)";
+    }
+
+    // Only the matching input may consume a synchronous gate. Maintenance checks on a later tick
+    // must not explain a different cast, even if they refer to the same ability.
+    private static void denied(Player player, CoreAbility ability, Denial reason) {
+        if (player == null || ability instanceof PassiveAbility) return;
+        Feedback state = FEEDBACK.get(player.getUniqueId());
+        Attempt attempt = state == null ? null : state.pending;
+        if (attempt == null || !attempt.matches(player, ability) || attempt.tick != CoreAbility.getCurrentTick()) return;
+        if (attempt.denial == null || reason == Denial.CANCELLED) attempt.denial = reason;
+    }
+
+    public static void castProtected(Player player, CoreAbility ability) {
+        denied(player, ability, Denial.PROTECTED);
+    }
+
+    public static void castOnCooldown(Player player, CoreAbility ability) {
+        denied(player, ability, Denial.COOLDOWN);
+    }
+
+    public static void castUnavailable(Player player, CoreAbility ability) {
+        denied(player, ability, Denial.UNAVAILABLE);
     }
 
     public static void castCancelled(CoreAbility ability) {
-        Feedback state = FEEDBACK.get(ability.getPlayer().getUniqueId());
-        if (state != null && state.pending && ability.getName().equalsIgnoreCase(state.requested)) state.cancelled = true;
+        denied(ability.getPlayer(), ability, Denial.CANCELLED);
     }
 
     public static void castStarted(CoreAbility ability) {
-        if (ability instanceof com.projectsevenhavens.ability.PassiveAbility || ability.getPlayer() == null) return;
+        if (ability instanceof PassiveAbility || ability.getPlayer() == null) return;
         Player player = ability.getPlayer();
         Feedback state = FEEDBACK.get(player.getUniqueId());
-        if (state == null || !state.pending || !ability.getName().equalsIgnoreCase(state.requested)) return;
-        state.pending = false;
-        if (!player.isOnline() || !player.hasPermission("bending.command.status")
-                || ability.isHiddenAbility()) return;
-        state.nextMessage = System.currentTimeMillis() + 1500L;
-        player.sendMessage(ChatColor.GREEN + ability.getName() + " · started");
+        Attempt attempt = state == null ? null : state.pending;
+        if (attempt == null || !attempt.matches(player, ability)) return;
+        state.pending = null;
+        if (ability.isHiddenAbility() || !attempt.current(player)
+                || !attempt.stillSelected(player) && !MultiAbilityManager.hasMultiAbilityBound(player, ability.getName())) return;
+        sendFeedback(player, state, ChatColor.GREEN, ability.getName() + " · started");
     }
 
     /**

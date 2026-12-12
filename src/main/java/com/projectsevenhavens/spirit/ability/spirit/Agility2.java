@@ -60,10 +60,19 @@ public final class Agility2 extends SpiritAbility {
         return getName().equalsIgnoreCase(binds.get(castSlot)) && bPlayer.canBendIgnoreBinds(this);
     }
 
+    private boolean controlsMotion() {
+        return committed && !isRemoved() && player.isOnline() && !player.isDead() && player.getWorld() == castWorld
+                && (soaring ? ownsSoar() && player.isSneaking() && getRunningTicks() <= duration
+                            : selectedAtOrigin(castWorld) && bPlayer.canBend(this));
+    }
+
+    private boolean move(Vector velocity) {
+        return !isRemoved() && GeneralMethods.trySetVelocity(this, player, velocity,
+                (affected, actual) -> affected == player && controlsMotion() && validRoute(actual) && !isRemoved());
+    }
+
     @Override public void progress() {
-        if (!committed || !player.isOnline() || player.isDead() || player.getWorld() != castWorld
-                || (soaring ? !ownsSoar() : !bPlayer.canBend(this))
-                || (soaring && (!player.isSneaking() || getRunningTicks() > duration))) {
+        if (!controlsMotion()) {
             remove();
             return;
         }
@@ -75,13 +84,16 @@ public final class Agility2 extends SpiritAbility {
         if (!soaring) {
             try {
                 bPlayer.addCooldown(DASH_RECOVERY, cooldown, false);
-                GeneralMethods.setVelocity(this, player, velocity);
+                move(velocity);
             } finally {
                 remove();
             }
             return;
         }
-        GeneralMethods.setVelocity(this, player, velocity);
+        if (!move(velocity)) {
+            remove();
+            return;
+        }
         if (getRunningTicks() % 5 == 0) {
             player.getWorld().playSound(player.getLocation(), Sound.ENTITY_ELDER_GUARDIAN_AMBIENT, .3f, 2f);
         }

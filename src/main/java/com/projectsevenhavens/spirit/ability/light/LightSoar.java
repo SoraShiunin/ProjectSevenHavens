@@ -22,7 +22,7 @@ public class LightSoar extends LightAbility {
     private final int castSlot;
     private final World castWorld;
 
-    //TODO: Update sounds.
+    private boolean closing;
 
     @Attribute(Attribute.SPEED)
     private double speed;
@@ -36,7 +36,8 @@ public class LightSoar extends LightAbility {
         castSlot = bPlayer == null ? 0 : bPlayer.getCurrentSlot() + 1;
         castWorld = player == null ? null : player.getWorld();
 
-        if (bPlayer == null || !bPlayer.canBend(this) || CoreAbility.hasAbility(player, Levitation.class)) {
+        if (bPlayer == null || bPlayer.isOnCooldown("LightSoar") || !bPlayer.canBend(this)
+                || CoreAbility.hasAbility(player, Levitation.class)) {
             return;
         }
         setFields();
@@ -76,7 +77,14 @@ public class LightSoar extends LightAbility {
                     remove();
                     return;
                 }
-                GeneralMethods.setVelocity(this, player, velocity);
+                if (!GeneralMethods.trySetVelocity(this, player, velocity, (affected, actual) ->
+                        affected == player && !closing && player.isOnline() && !player.isDead() && player.isSneaking()
+                                && ownsSoar() && !CoreAbility.hasAbility(player, Levitation.class)
+                                && com.projectsevenhavens.airbending.AirMovementRoute.permitted(this, player.getLocation(), actual)
+                                && com.projectsevenhavens.spirit.ability.spirit.Dash.clearRoute(this, player, actual))) {
+                    remove();
+                    return;
+                }
                 if (getRunningTicks() % 5 == 0) {
                     player.getWorld().playSound(player.getLocation(), Sound.ENTITY_ELDER_GUARDIAN_AMBIENT, 0.3F, 2F);
                 }
@@ -88,9 +96,14 @@ public class LightSoar extends LightAbility {
 
     @Override
     public void remove() {
-        if (player != null) SpiritBuffs.release(player, this, PotionEffectType.RESISTANCE);
-        if (isStarted() && !isRemoved()) bPlayer.addCooldown("LightSoar", cooldown);
-        super.remove();
+        if (closing || isRemoved()) return;
+        closing = true;
+        try {
+            if (player != null) SpiritBuffs.release(player, this, PotionEffectType.RESISTANCE);
+            if (isStarted()) bPlayer.addCooldown("LightSoar", cooldown);
+        } finally {
+            super.remove();
+        }
     }
 
     @Override

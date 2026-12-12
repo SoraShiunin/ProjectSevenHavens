@@ -23,7 +23,7 @@ import org.bukkit.Sound;
 import org.bukkit.World;
 import org.bukkit.entity.AbstractArrow;
 import org.bukkit.entity.ArmorStand;
-import org.bukkit.entity.Enemy;
+import com.projectsevenhavens.spirit.utilities.SpiritFieldTargets;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.EntityType;
 import org.bukkit.entity.LivingEntity;
@@ -43,9 +43,10 @@ public final class Shelter extends LightAbility {
     public enum ShelterType { CLICK, SHIFT }
 
     private final Map<UUID,Long> lifted = new HashMap<>(), struck = new HashMap<>();
+    private final java.util.Set<UUID> intercepted = new java.util.HashSet<>();
     private final World castWorld;
     private final int castSlot;
-    private boolean self, committed, knockedOut, blockArrows, removeIfFar, removeOnDamage;
+    private boolean self, committed, knockedOut, blockArrows, removeIfFar, removeOnDamage, retargeting;
     private UUID recipient;
     private Location center;
     private double push, removeRange, hostileDamage, darkDamage, allDamage;
@@ -141,9 +142,7 @@ public final class Shelter extends LightAbility {
     private static boolean npc(Entity entity) { return entity.hasMetadata("NPC") || entity.hasMetadata("citizens_npc"); }
 
     private boolean locate(LivingEntity target) {
-        if (!target.isValid() || target.isDead() || target.getWorld() != player.getWorld()
-                || target instanceof Player other && (!other.isOnline() || !player.canSee(other)
-                        || other.getGameMode() == org.bukkit.GameMode.SPECTATOR)
+        if (!LightRecipients.eligible(player, target) || !allowed(target.getLocation())
                 || target.getLocation().distanceSquared(player.getLocation()) > 64 * 64) return false;
         Location at = self ? player.getLocation().add(0, 1, 0)
                 : target.getBoundingBox().getCenter().toLocation(target.getWorld());
@@ -171,9 +170,8 @@ public final class Shelter extends LightAbility {
         int scanned = 0;
         for (var candidate : player.getWorld().getNearbyEntities(eye, range, range, range, e -> e instanceof LivingEntity)) {
             if (++scanned > CAP) break;
-            if (!(candidate instanceof LivingEntity living) || living == player || living.isDead()
-                    || living instanceof ArmorStand || npc(living)) continue;
-            if (living instanceof Player other && (!other.isOnline() || !player.canSee(other) || other.getGameMode() == org.bukkit.GameMode.SPECTATOR)) continue;
+            if (!(candidate instanceof LivingEntity living) || living == player || !LightRecipients.eligible(player, living)
+                    || !allowed(living.getLocation())) continue;
             Vector spot = living.getBoundingBox().getCenter();
             double d = spot.distanceSquared(start);
             double precision = Math.max(.8, living.getBoundingBox().getWidthX() / 2);
@@ -200,13 +198,20 @@ public final class Shelter extends LightAbility {
     }
 
     private void retarget() {
-        if (self || !committed || knockedOut || getRunningTicks() < retargetAt || retargets >= 16
-                || !ownsCast() || !bPlayer.canBendIgnoreBindsCooldowns(this)) return;
-        var target = aim();
-        if (target == null || target.getUniqueId().equals(recipient) || !locate(target)) return;
-        recipient = target.getUniqueId();
-        retargetAt = getRunningTicks() + retargetDelay;
-        retargets++;
+        if (retargeting || self || !committed || knockedOut || getRunningTicks() < retargetAt || retargets >= 16
+                || getRunningTicks() >= Math.clamp(duration, 50, 60_000) / 50) return;
+        retargeting = true;
+        try {
+            if (!ownsCast() || !bPlayer.canBendIgnoreBindsCooldowns(this)) return;
+            var target = aim();
+            if (target == null || target.getUniqueId().equals(recipient) || !locate(target)
+                    || !committed || knockedOut || !ownsCast()) return;
+            recipient = target.getUniqueId();
+            retargetAt = getRunningTicks() + retargetDelay;
+            retargets++;
+        } finally {
+            retargeting = false;
+        }
     }
 
     @Override public void progress() {
@@ -245,19 +250,21 @@ public final class Shelter extends LightAbility {
         for (Entity near : center.getWorld().getNearbyEntities(center, extent, extent, extent,
                 entity -> entity instanceof AbstractArrow
                         && (entity.getType() == EntityType.ARROW || entity.getType() == EntityType.SPECTRAL_ARROW))) {
-            if (++scanned > CAP) break;
+            if (++scanned > CAP || isRemoved()) break;
             if (near instanceof AbstractArrow arrow) intercept(arrow, target, size);
         }
     }
 
     private void intercept(AbstractArrow arrow, Entity target, double size) {
-        if (!arrow.isValid() || arrow.isDead() || arrow.isInBlock()) return;
+        if (intercepted.size() >= CAP || intercepted.contains(arrow.getUniqueId())
+                || !arrow.isValid() || arrow.isDead() || arrow.isInBlock()) return;
         Location at = arrow.getLocation();
         if (!allowed(at) || arrow.getShooter() == player || arrow.getShooter() == target
                 || !approaching(at.toVector(), arrow.getVelocity(), center.toVector(), size)) return;
         if (arrow.getShooter() instanceof Player shooter) {
             if (!player.getWorld().getPVP() || BendingBoardManager.isTeammate(player, shooter)) return;
         }
+        if (!committed || !ownsCast() || !intercepted.add(arrow.getUniqueId())) return;
         at.getWorld().spawnParticle(Particle.FIREWORK, at, 8, .1, .1, .1, .1);
         arrow.remove();
     }
@@ -280,7 +287,7 @@ public final class Shelter extends LightAbility {
             if (moved && due(lifted, target.getUniqueId(), tick)) target.addPotionEffect(new PotionEffect(PotionEffectType.LEVITATION, 60, 1));
         }
         if (!committed || !ownsCast() || !Methods.canTargetOpponent(player, target, this)) return;
-        double damage = allDamage + (target instanceof Enemy ? hostileDamage : 0);
+        double damage = allDamage + (SpiritFieldTargets.monster(target) ? hostileDamage : 0);
         if (target instanceof Player other) {
             var profile = BendingPlayer.getBendingPlayer(other);
             if (profile != null && profile.hasElement(SpiritElement.DARK)) damage += darkDamage;

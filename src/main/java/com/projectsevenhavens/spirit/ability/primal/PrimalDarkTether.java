@@ -35,6 +35,11 @@ extends TetherAbility {
     }
 
     @Override
+    public boolean isHarmlessAbility() {
+        return false;
+    }
+
+    @Override
     protected PotionEffectType intrinsicEffect() {
         return PotionEffectType.WITHER;
     }

@@ -29,6 +29,7 @@ import com.projectsevenhavens.ability.util.Stamina;
 import com.projectsevenhavens.airbending.AirBlast;
 import com.projectsevenhavens.airbending.AirSuction;
 import com.projectsevenhavens.airbending.flight.FlightMultiAbility;
+import com.projectsevenhavens.board.BendingBoardManager;
 import com.projectsevenhavens.chiblocking.AcrobatStance;
 import com.projectsevenhavens.chiblocking.HighJump;
 import com.projectsevenhavens.chiblocking.WarriorStance;
@@ -39,6 +40,8 @@ import com.projectsevenhavens.event.PlayerStanceChangeEvent;
 import com.projectsevenhavens.event.PlayerSwingEvent;
 import com.projectsevenhavens.firebending.FireJet;
 import com.projectsevenhavens.firebending.FireShots;
+import com.projectsevenhavens.firebending.combo.JetBlast;
+import com.projectsevenhavens.firebending.combo.JetBlaze;
 import com.projectsevenhavens.util.Cooldown;
 
 /** Disposable server only. No block edits. The client must acknowledge the two positions and report ground state. */
@@ -46,7 +49,8 @@ public final class MobilityCheck extends JavaPlugin implements Listener {
     private static final Map<Integer,String> SLOTS = Map.of(1, "AirBlast", 2, "AirSuction", 3, "WarriorStance",
             4, "AcrobatStance", 5, "HighJump", 6, "FireJet", 7, "FireShots", 8, "Flight");
     private static final List<Class<? extends CoreAbility>> TYPES = List.of(AirBlast.class, AirSuction.class,
-            WarriorStance.class, AcrobatStance.class, HighJump.class, FireJet.class, FireShots.class, FlightMultiAbility.class);
+            WarriorStance.class, AcrobatStance.class, HighJump.class, FireJet.class, JetBlast.class, JetBlaze.class,
+            FireShots.class, FlightMultiAbility.class);
     private final List<Element> granted = new ArrayList<>();
     private final Map<String,Cooldown> previous = new HashMap<>();
     private final List<String> skips = new ArrayList<>();
@@ -129,9 +133,11 @@ public final class MobilityCheck extends JavaPlugin implements Listener {
         for (var name : SLOTS.values()) remember(name);
         remember("HighJump.Jump");
         remember("HighJump.AirJump");
+        remember("JetBlast");
+        remember("JetBlaze");
         permissions = player.addAttachment(this);
-        for (String key : List.of("command.add", "command.remove", "command.bind", "command.add.air",
-                "command.add.chi", "command.add.fire", "command.add.flight", "air.flight",
+        for (String key : List.of("command.add", "command.remove", "command.bind", "command.board", "command.add.air",
+                "command.add.chi", "command.add.fire", "command.add.flight", "air.flight", "ability.JetBlast", "ability.JetBlaze",
                 "ability.Flight.Soar", "ability.Flight.Glide", "ability.Flight.Levitate", "ability.Flight.Ending")) {
             permissions.setPermission("bending." + key, true);
         }
@@ -277,7 +283,25 @@ public final class MobilityCheck extends JavaPlugin implements Listener {
         swing();
         check(active(FireJet.class) == jet, "duplicate jet input changed carrier");
         cost(before, "FireJet", "Activation");
+        before = stamina();
+        var blast = new JetBlast(player);
+        check(active(JetBlast.class) == blast && active(FireJet.class) == jet && jet.hasCombo(blast),
+                "JetBlast did not upgrade the existing carrier");
+        cost(before, "JetBlast", "Activation");
+        before = stamina();
+        vetoJet = true;
+        vetoes = 0;
+        var refused = new JetBlaze(player);
+        vetoJet = false;
+        check(vetoes == 1 && refused.isRemoved() && active(FireJet.class) == jet
+                && jet.hasCombo(blast) && !bp.isOnCooldown("JetBlaze"), "vetoed boost displaced JetBlast");
+        unchanged(before, "vetoed JetBlaze");
+        var blaze = new JetBlaze(player);
+        check(blast.isRemoved() && active(FireJet.class) == jet && jet.hasCombo(blaze),
+                "JetBlaze did not replace JetBlast on the same carrier");
+        cost(before, "JetBlaze", "Activation");
         jet.remove();
+        check(blaze.isRemoved(), "jet left an orphaned wake");
         player.setVelocity(new Vector());
         check(player.getAllowFlight() == allowFlight && player.isFlying() == flying, "jet flight state cleanup");
         mark("JET_PASS");
@@ -288,9 +312,17 @@ public final class MobilityCheck extends JavaPlugin implements Listener {
         unchanged(before, "preparation");
         swing();
         cost(before, "FireShots", "Activation");
+        Location firstHand = volley.getLocations().getFirst();
         before = stamina();
+        sneak();
+        unchanged(before, "FireShots hand swap");
         swing();
         cost(before, "FireShots", "AdditionalShot");
+        check(volley.getLocations().size() == 2 && Math.abs(firstHand.distance(volley.getLocations().getLast()) - 1.1) < .001,
+                "FireShots did not launch from opposite hands");
+        FireShots.slotChanged(player, 4);
+        check(!volley.isRemoved() && volley.getLocations().size() == 2 && bp.isOnCooldown("FireShots"),
+                "dismissing unused ammo removed launched shots");
         // Remove before progression. No entity is used for impact or damage checks.
         volley.remove();
         check(bp.isOnCooldown("FireShots"), "committed volley cooldown");
@@ -330,6 +362,8 @@ public final class MobilityCheck extends JavaPlugin implements Listener {
             return;
         }
         select(8);
+        BendingBoardManager.changeWorld(player);
+        check(BendingBoardManager.getBoard(player).orElseThrow().isVisible(), "Flight fixture needs visible board");
         var original = Map.copyOf(bp.getAbilities());
         double before = stamina();
         vetoFlight = true;
@@ -338,6 +372,7 @@ public final class MobilityCheck extends JavaPlugin implements Listener {
         vetoFlight = false;
         check(vetoes == 1 && CoreAbility.getAbility(player, FlightMultiAbility.class) == null
                 && !bp.isOnCooldown("Flight") && restored(original), "Flight overlay veto and cleanup");
+        check(boardLabel(8).contains("Flight") && boardLabel(1).contains("AirBlast"), "veto left Flight controls");
         unchanged(before, "vetoed flight");
         swing();
         var flight = active(FlightMultiAbility.class);
@@ -345,16 +380,62 @@ public final class MobilityCheck extends JavaPlugin implements Listener {
                 && FlightMultiAbility.getFlyingPlayers().contains(player.getUniqueId())
                 && player.getInventory().getHeldItemSlot() == 0, "Flight opened from slot eight");
         cost(before, "Flight", "Activation");
+        double afterOpening = stamina();
+        int speed = flight.getSpeedLevel();
+        swing();
+        check(flight.getSpeedLevel() == speed % Math.clamp(ConfigManager.getConfig()
+                .getInt("Abilities.Air.Flight.SpeedLevels", 3), 1, 5) + 1, "Soar speed input");
+        unchanged(afterOpening, "Soar speed input");
         player.getInventory().setHeldItemSlot(2);
+        // The player has selected Levitate, but Flight has not yet accepted the switch.
+        checkFlightBoard(1);
         // Progress the real mode once before any automatic tick can bill sustained costs.
         flight.progress();
         check(FlightMultiAbility.isLevitating(player) && player.getAllowFlight() && player.isFlying(), "levitation mode");
+        checkFlightBoard(3);
         player.getInventory().setHeldItemSlot(3);
+        // The Flight parent in the setup attachment also grants Ending. Apply the
+        // denial in a later attachment so recalculating the parent cannot undo it.
+        String ending = "bending.ability.Flight.Ending";
+        PermissionAttachment denial = player.addAttachment(this);
+        try {
+            denial.setPermission(ending, false);
+            check(!player.hasPermission(ending) && player.hasPermission("bending.ability.Flight.Levitate"),
+                    "fixture must deny Ending while retaining Levitate");
+            swing();
+            check(!flight.isRemoved() && FlightMultiAbility.isLevitating(player), "denied Ending punch closed Flight");
+            flight.progress();
+            check(active(FlightMultiAbility.class) == flight && FlightMultiAbility.isLevitating(player),
+                    "denied Ending mode switch closed Flight");
+        } finally {
+            denial.remove();
+        }
+        check(player.hasPermission(ending), "fixture failed to restore Ending");
         swing();
         check(flight.isRemoved() && restored(original), "Ending failed to restore slot, binds or flight flags");
+        check(boardLabel(8).contains("Flight") && boardLabel(1).contains("AirBlast"), "Ending left Flight controls");
         cost(before, "Flight", "Activation");
         mark("FLIGHT_PASS");
         finish();
+    }
+
+    private String boardLabel(int slot) {
+        return player.getScoreboard().getTeam("slot" + slot).getSuffix();
+    }
+
+    private void checkFlightBoard(int activeSlot) {
+        BendingBoardManager.updateModeSlots(player);
+        var names = List.of("Soar", "Glide", "Levitate", "Ending");
+        for (int slot = 1; slot <= names.size(); slot++) {
+            String label = boardLabel(slot);
+            check(names.get(slot - 1).equals(org.bukkit.ChatColor.stripColor(label)), "Flight label " + slot + ": " + label);
+            check(label.contains(org.bukkit.ChatColor.BOLD.toString()) == (slot == activeSlot)
+                    && label.contains(org.bukkit.ChatColor.UNDERLINE.toString()) == (slot == activeSlot),
+                    "Flight toggle followed selection instead of owned mode " + slot);
+        }
+        check(player.getScoreboard().getTeam("slot3").getPrefix().contains(">")
+                && !player.getScoreboard().getTeam("slot1").getPrefix().contains(">"), "Flight selection marker");
+        check(boardLabel(8).contains("Slot 8"), "saved Flight bind leaked into overlay");
     }
 
     private boolean restored(Map<Integer,String> original) {
@@ -420,6 +501,8 @@ public final class MobilityCheck extends JavaPlugin implements Listener {
             for (String name : SLOTS.values()) bp.removeCooldown(name);
             bp.removeCooldown("HighJump.Jump");
             bp.removeCooldown("HighJump.AirJump");
+            bp.removeCooldown("JetBlast");
+            bp.removeCooldown("JetBlaze");
             previous.forEach((key, cooldown) -> {
                 if (cooldown.getCooldown() > System.currentTimeMillis()) bp.getCooldowns().put(key, cooldown);
             });

@@ -147,8 +147,8 @@ public class FireWheel extends FireAbility implements ComboAbility {
 			affectedEntities.add(living);
 			if (isRemoved() || !allowedWheelPoint(location)) return;
 			if (fireTicks <= 0 || !loadedWheelPoint(living.getLocation()) || !canAffectTarget(this, living)) continue;
-			living.setFireTicks(Math.max(living.getFireTicks(), Math.clamp((int) (fireTicks * 20), 1, 1200)));
-			new FireDamageTimer(living, player, this);
+			if (living.getBoundingBox().getCenter().distanceSquared(center.toVector()) < .000001)
+				FireDamageTimer.ignite(this, living, Math.clamp((int) (fireTicks * 20), 1, 1200));
 		}
 	}
 

@@ -25,11 +25,13 @@ public class PrimalLink extends PrimalAbility implements ComboAbility {
     public PrimalLink(Player player) { super(player); }
     protected String path() { return "Abilities.Spirits.Primal." + getName() + "."; }
     protected final boolean begin(Player recipient, boolean passenger) {
-        if (bPlayer == null || !bPlayer.canBendIgnoreBinds(this) || PrimalLink2.awaiting(player)
+        if (bPlayer == null || !PrimalConnectionLease.authorizedCaster(player, this)
+                || !bPlayer.canBendIgnoreBinds(this) || PrimalLink2.awaiting(player)
                 || PrimalLink2.awaiting(recipient) || !PrimalConnectionLease.available(player, recipient, passenger)
                 || !TetherAbility.tripleTargets(player).contains(recipient) || !beginSelection()) return false;
         int duration = Math.clamp(SpiritModule.getConfig().getInt(path() + "DurationTicks", 18000), 1, 18000);
-        if (!bPlayer.canBendIgnoreBinds(this) || PrimalLink2.awaiting(player) || PrimalLink2.awaiting(recipient)
+        if (!PrimalConnectionLease.authorizedCaster(player, this) || !bPlayer.canBendIgnoreBinds(this)
+                || PrimalLink2.awaiting(player) || PrimalLink2.awaiting(recipient)
                 || !TetherAbility.tripleTargets(player).contains(recipient) || isRemoved()) { remove(); return false; }
         var pending = PrimalConnectionLease.open(player, recipient, this, passenger, duration);
         if (pending == null) { remove(); return false; }

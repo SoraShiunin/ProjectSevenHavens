@@ -14,6 +14,7 @@ import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 
 import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.spirit.ability.dark.DarkInputs;
 import com.projectsevenhavens.ability.ComboAbility;
 import com.projectsevenhavens.ability.util.ComboManager.AbilityInformation;
 import com.projectsevenhavens.command.Commands;
@@ -43,25 +44,22 @@ public class Nightmare extends DarkAbility implements ComboAbility {
 	private int effectPower;
 	private int potionDuration;
 	private double damage;
-	private boolean enabled;
-	
-	private int count;
-	private int releaseAge = -1;
+	private long releasedAt = -1;
     private org.bukkit.World castWorld;
-    private boolean released, closing;
-    public boolean holding() { return !released && !closing && !isRemoved(); }
-    public void release() { released = true; }
+    private boolean closing;
+    public boolean holding() { return isStarted() && releasedAt < 0 && !closing && !isRemoved(); }
+    public void release() {
+        if (!holding()) return;
+        releasedAt = getRunningTicks();
+        bPlayer.addCooldown(this);
+    }
 	private double size;
 	private int rotation;
-	private long time;
-	private boolean charged;
-	
-	Random rand = new Random();
 
 	public Nightmare(Player player) {
 		super(player);
 
-		if (bPlayer == null || !bPlayer.canBendIgnoreBinds(this) || hasAbility(player, Nightmare.class)
+		if (bPlayer == null || !bPlayer.canBendIgnoreBinds(this) || !com.projectsevenhavens.spirit.ability.dark.DarkInputs.canHoldField(player)
                 || getAbilities(Nightmare.class).size() >= 256 || GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) {
 			return;
 		}
@@ -76,11 +74,15 @@ public class Nightmare extends DarkAbility implements ComboAbility {
 		
         castWorld = player.getWorld();
         if (!Double.isFinite(radius)) return;
-		start();
-		if (!isStarted() || isRemoved()) return;
+		if (!com.projectsevenhavens.spirit.ability.dark.DarkInputs.begin(this, 256)) return;
 		player.getWorld().playSound(player.getLocation(), Sound.ENTITY_ELDER_GUARDIAN_AMBIENT, 2F, .5F);
 		double reach = Math.clamp(radius, 0, 16);
-        for (Entity entity : player.getWorld().getNearbyEntities(player.getLocation(), reach, reach, reach)) {
+        Location center = player.getLocation();
+        var candidates = castWorld.getNearbyEntities(center, reach, reach, reach).stream()
+                .filter(LivingEntity.class::isInstance)
+                .sorted(java.util.Comparator.comparingDouble(e -> e.getBoundingBox().getCenter().distanceSquared(center.toVector())))
+                .toList();
+        for (Entity entity : candidates) {
 			if (isRemoved() || entities.size() == 64) break;
 			if (entity instanceof LivingEntity living && eligible(living)) {
 				double health = living.getHealth() + living.getAbsorptionAmount();
@@ -91,7 +93,8 @@ public class Nightmare extends DarkAbility implements ComboAbility {
 	}
 
 	private boolean eligible(LivingEntity victim) {
-		return com.projectsevenhavens.spirit.ability.dark.DarkInputs.opponent(this, victim) && player.hasLineOfSight(victim);
+		return victim.getWorld() == castWorld && player.getWorld() == castWorld
+				&& DarkInputs.visibleOpponent(this, victim, player.getEyeLocation());
 	}
 	@Override
 	public long getCooldown() {
@@ -128,22 +131,30 @@ public class Nightmare extends DarkAbility implements ComboAbility {
 			return;
 		}
 		release();
-		releaseAge++;
+		if (closing) return;
+		long releaseAge = getRunningTicks() - releasedAt;
 		if (releaseAge >= Math.clamp(config.getLong(path + "CurseDuration", effectDuration) / 50, 1L, 1200L)) { remove(); return; }
 		for (Entity entity : entities) {
 			LivingEntity victim = (LivingEntity) entity;
-			if (!eligible(victim) || victim.getLocation().distanceSquared(player.getLocation()) > 128 * 128) continue;
+			if (closing) return;
+			if (victim.getWorld() != castWorld || player.getWorld() != castWorld
+					|| victim.getLocation().distanceSquared(player.getLocation()) > 128 * 128
+					|| !DarkInputs.visibleOpponent(this, victim, player.getLocation().add(0, 1, 0))) continue;
 			Methods.spawnParticle(Particle.WITCH, victim.getEyeLocation(), 5, .2F, .2F, .2F, .1F);
 			GeneralMethods.displayColoredParticle("48217A", victim.getEyeLocation(), 3, .2F, .2F, .2F);
 			if (releaseAge % 2 == 0) {
-				for (PotionEffectType effect : negativeEffects) victim.addPotionEffect(new PotionEffect(effect, potionDuration, effectPower));
+				for (PotionEffectType effect : negativeEffects) {
+					if (closing || player.getWorld() != castWorld
+							|| !DarkInputs.opponent(this, victim)) break;
+					victim.addPotionEffect(new PotionEffect(effect, potionDuration, effectPower));
+				}
 			}
 		}
 	}
 	@Override public void remove() {
         if (closing || isRemoved()) return;
         closing = true;
-        if (isStarted()) bPlayer.addCooldown(this);
+        if (isStarted() && releasedAt < 0) bPlayer.addCooldown(this);
         super.remove();
     }
     private void animateNightmare() {

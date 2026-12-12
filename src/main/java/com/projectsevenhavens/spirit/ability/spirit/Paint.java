@@ -31,8 +31,10 @@ public class Paint extends SpiritAbility {
         if (bPlayer == null || !bPlayer.canBend(this)) return;
         cooldown = SpiritModule.getConfig().getLong(PATH + "Cooldown", 50);
         duration = Math.clamp(SpiritModule.getConfig().getLong(PATH + "Duration", 30000), 50, 60000);
-        start();
-        if (punch && isStarted() && !isRemoved()) punch();
+        if (!beginSelection()) return;
+        if (!selectedAtOrigin(castWorld) || !bPlayer.canBend(this) || isRemoved()
+                || !com.projectsevenhavens.ability.util.Stamina.spend(this, false)) { remove(); return; }
+        if (punch) punch();
     }
 
     public static void input(Player player, boolean punch) {
@@ -40,6 +42,12 @@ public class Paint extends SpiritAbility {
         if (cast != null && cast.castWorld != player.getWorld()) { cast.remove(); cast = null; }
         if (cast == null) new Paint(player, punch);
         else if (punch && cast.bPlayer.canBend(cast)) cast.punch();
+    }
+
+    /** A quick release and re-press may arrive between two progress ticks. */
+    public static void release(Player player) {
+        Paint cast = getAbility(player, Paint.class);
+        if (cast != null && !cast.isRemoved()) cast.suppressed = false;
     }
 
     private void punch() {
@@ -59,9 +67,11 @@ public class Paint extends SpiritAbility {
                 || !profile.canBend(registered) || !loaded(block.getLocation())) return false;
         Location eye = player.getEyeLocation();
         double reach = range() + 1;
+        Location center = block.getLocation().add(.5, .5, .5);
+        if (eye.distanceSquared(center) > reach * reach || !loadedRay(eye, reach)) return false;
         var ray = eye.getWorld().rayTraceBlocks(eye, eye.getDirection(), reach, org.bukkit.FluidCollisionMode.NEVER, false);
         if (ray == null || !block.equals(ray.getHitBlock())
-                || com.projectsevenhavens.GeneralMethods.isRegionProtectedFromBuild(player, "Paint", block.getLocation().add(.5, .5, .5))) return false;
+                || com.projectsevenhavens.GeneralMethods.isRegionProtectedFromBuild(player, "Paint", center)) return false;
         selectColor(player, block.getBlockData().getMapColor().asRGB());
         return true;
     }
@@ -77,6 +87,14 @@ public class Paint extends SpiritAbility {
                 && world.getWorldBorder().isInside(at) && world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4);
     }
 
+    // Bukkit block rays can load chunks. A four-block ray spans at most four chunks.
+    private static boolean loadedRay(Location eye, double distance) {
+        Location end = eye.clone().add(eye.getDirection().multiply(distance));
+        if (!loaded(eye) || !loaded(end)) return false;
+        return eye.getWorld().isChunkLoaded(eye.getBlockX() >> 4, end.getBlockZ() >> 4)
+                && eye.getWorld().isChunkLoaded(end.getBlockX() >> 4, eye.getBlockZ() >> 4);
+    }
+
     public static void selectColor(Player player, int rgb) {
         rgb &= 0xffffff;
         player.getPersistentDataContainer().set(new org.bukkit.NamespacedKey(SpiritModule.plugin, "paint_color"), org.bukkit.persistence.PersistentDataType.INTEGER, rgb);
@@ -87,6 +105,7 @@ public class Paint extends SpiritAbility {
         Location eye = player.getEyeLocation();
         Vector direction = eye.getDirection();
         double range = range();
+        if (!loadedRay(eye, range)) return;
         var trace = eye.getWorld().rayTraceBlocks(eye, direction, range, org.bukkit.FluidCollisionMode.NEVER, true);
         Location point = trace == null ? eye.clone().add(direction.multiply(range))
                 : trace.getHitPosition().toLocation(eye.getWorld()).subtract(direction.multiply(.06));
@@ -109,9 +128,7 @@ public class Paint extends SpiritAbility {
     @Override
     public void progress() {
         if (!player.isOnline() || player.isDead() || player.getWorld() != castWorld || !bPlayer.canBendIgnoreBindsCooldowns(this)) { remove(); return; }
-        boolean drawing = player.isSneaking() && "Paint".equalsIgnoreCase(bPlayer.getBoundAbilityName())
-                && !SelfScale.ownsModeInput(player) && !com.projectsevenhavens.spirit.ability.light.LightForm.ownsModeInput(player)
-                && !com.projectsevenhavens.BendingListener.spiritInputReserved(player, getName());
+        boolean drawing = drawing();
         if (!player.isSneaking()) suppressed = false;
         int drawInterval = Math.max(1, SpiritModule.getConfig().getInt(PATH + "DrawInterval", 1));
         if (drawing && !suppressed && getRunningTicks() % drawInterval == 0) add(false);
@@ -129,8 +146,14 @@ public class Paint extends SpiritAbility {
         if (!drawing && marks.isEmpty()) remove();
     }
 
+    private boolean drawing() {
+        return player.isSneaking() && "Paint".equalsIgnoreCase(bPlayer.getBoundAbilityName())
+                && !SelfScale.ownsModeInput(player) && !com.projectsevenhavens.spirit.ability.light.LightForm.ownsModeInput(player)
+                && !com.projectsevenhavens.BendingListener.spiritInputReserved(player, getName());
+    }
+
     @Override public boolean consumesSustainedStamina() {
-        return player.isSneaking() && !suppressed && "Paint".equalsIgnoreCase(bPlayer.getBoundAbilityName());
+        return !suppressed && drawing();
     }
 
     @Override public long getCooldown() {

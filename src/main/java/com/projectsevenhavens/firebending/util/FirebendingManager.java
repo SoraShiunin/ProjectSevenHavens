@@ -66,6 +66,12 @@ public class FirebendingManager implements Runnable {
 	}
 
 	public static void bindingChanged(Player player, int oneBasedSlot, String replacement) {
+		FireShots.bindingChanged(player, oneBasedSlot, replacement);
+		if (oneBasedSlot == player.getInventory().getHeldItemSlot() + 1) {
+			if (!"FireBlast".equalsIgnoreCase(replacement)) FireBlastCharged.slotChanged(player, -1);
+			FireManipulation draw = CoreAbility.getAbility(player, FireManipulation.class);
+			if (draw != null && !"FireManipulation".equalsIgnoreCase(replacement)) draw.remove();
+		}
 		Combustion charge = CoreAbility.getAbility(player, Combustion.class);
 		if (charge != null) charge.bindingChanged(oneBasedSlot, replacement);
 	}

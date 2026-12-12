@@ -46,16 +46,29 @@ public abstract class SpiritAbility extends ElementalAbility implements AddonAbi
     }
 
     protected final boolean beginChannel(java.util.function.BooleanSupplier preflight) {
+        return beginChannel(preflight, () -> true);
+    }
+
+    protected final boolean beginChannel(java.util.function.BooleanSupplier preflight,
+                                         java.util.function.BooleanSupplier ready) {
         var id = player.getUniqueId();
         if (!STARTING_CHANNELS.add(id)) return false;
+        boolean paid = false;
         try {
             if (hasAbility(player, com.projectsevenhavens.spirit.ability.dark.Sap.class)
                     || hasAbility(player, com.projectsevenhavens.spirit.ability.spirit.EnergyScreech.class)) return false;
-            if (!preflight.getAsBoolean()) return false;
-            start();
-            return isStarted() && !isRemoved();
+            if (!preflight.getAsBoolean() || !beginSelection()) return false;
+            // A start listener can change the selected slot or invalidate a reserved food payment.
+            if (!ready.getAsBoolean() || isRemoved() || !com.projectsevenhavens.ability.util.Stamina.spend(this, false)) return false;
+            paid = true;
+            com.projectsevenhavens.util.ChatUtil.castStarted(this);
+            return !isRemoved();
         } finally {
-            STARTING_CHANNELS.remove(id);
+            try {
+                if (!paid && isStarted() && !isRemoved()) remove();
+            } finally {
+                STARTING_CHANNELS.remove(id);
+            }
         }
     }
 

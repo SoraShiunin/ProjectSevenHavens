@@ -9,6 +9,7 @@ import com.projectsevenhavens.spirit.ability.api.PrimalAbility;
 import com.projectsevenhavens.util.DamageHandler;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
+import org.bukkit.Material;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
 import org.bukkit.entity.LivingEntity;
@@ -28,10 +29,11 @@ public final class CallingRift2 extends PrimalAbility {
     private boolean large;
     private Location origin;
     private Mob terror;
+    private final SpiritSummons.Portal portal = new SpiritSummons.Portal();
 
     public CallingRift2(Player player, boolean large) {
         super(player);
-        if (bPlayer == null || !bPlayer.canBend(this) || hasAbility(player, CallingRift2.class)) return;
+        if (bPlayer == null || !bPlayer.canBend(this)) return;
         this.large = large;
         var cfg = SpiritModule.getConfig();
         this.cooldown = Math.clamp(cfg.getLong(PATH + "Cooldown", 100), 0, 120000);
@@ -39,32 +41,38 @@ public final class CallingRift2 extends PrimalAbility {
         this.charge = Math.clamp(cfg.getInt(PATH + "PortalChargeTicks", 0), 0, 1200);
         this.range = Math.clamp(cfg.getDouble(PATH + "Range", 22), 2, 32);
         if (!Double.isFinite(range)) return;
-        var max = player.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH);
-        if (max == null) return;
-        double health = player.getHealth();
         double configured = cfg.getDouble(PATH + "HealthCost", 10);
-        double cost = large ? Math.max(configured, health * .6) : configured;
-        if (!Double.isFinite(cost) || cost < 0 || health - cost < 2 || large && health < max.getValue() * .75) return;
+        if (!Double.isFinite(configured) || configured < 0 || !canPay(configured)) return;
         Location eye = player.getEyeLocation();
         origin = player.getLocation().add(eye.getDirection().multiply(2)).add(0, 1, 0);
         if (GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation()) || !allowed(origin)
                 || !origin.getBlock().isPassable() || origin.getBlock().isLiquid() || !clear(eye, origin)) return;
         Location spawn = origin.clone().add(.6, 0, 0);
         if (!spawnSpace(spawn)) return;
-        start();
-        if (!isStarted() || isRemoved()) return;
-        if (!player.isOnline() || player.isDead() || player.getWorld() != origin.getWorld() || !bPlayer.canBend(this)
-                || player.getHealth() - cost < 2 || large && player.getHealth() < max.getValue() * .75
-                || !spawnSpace(spawn) || isRemoved()) { remove(); return; }
-        if (charge == 0 && !open(spawn)) { remove(); return; }
-        if (isRemoved() || player.getWorld() != origin.getWorld() || player.isDead() || !player.isOnline()
-                || player.getHealth() - cost < 2 || large && player.getHealth() < max.getValue() * .75) { remove(); return; }
-        player.setHealth(player.getHealth() - cost);
+        if (!SpiritSummons.begin(this, 1, () -> beginSelection(false) && canOpen(eye, spawn) && canPay(configured)
+                && (charge != 0 || open(spawn) && canOpen(eye, spawn) && canPay(configured)))) return;
+        player.setHealth(player.getHealth() - healthCost(configured));
         bPlayer.addCooldown(this);
     }
 
+    private double healthCost(double base) {
+        return large ? Math.max(base, player.getHealth() * .6) : base;
+    }
+
+    private boolean canPay(double base) {
+        var max = player.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH);
+        return max != null && player.getHealth() - healthCost(base) >= 2 && (!large || player.getHealth() >= max.getValue() * .75);
+    }
+
+    private boolean canOpen(Location eye, Location spawn) {
+        return selectedAtOrigin(origin.getWorld()) && bPlayer.canBend(this) && allowed(player.getLocation())
+                && allowed(origin) && origin.getBlock().isPassable() && !origin.getBlock().isLiquid()
+                && clear(eye, origin) && spawnSpace(spawn) && clear(origin, spawn)
+                && selectedAtOrigin(origin.getWorld()) && eye.toVector().equals(player.getEyeLocation().toVector());
+    }
+
     private boolean open(Location spawn) {
-        if (!spawnSpace(spawn)) return false;
+        if (!spawnSpace(spawn) || !clear(origin, spawn) || isRemoved()) return false;
         terror = large ? SpiritSummons.spawn(this, spawn, Warden.class, duration, this::eligible, CallingRift2::initialize)
                 : SpiritSummons.spawn(this, spawn, Wither.class, duration, this::eligible, CallingRift2::initialize);
         if (terror == null) return false;
@@ -114,13 +122,7 @@ public final class CallingRift2 extends PrimalAbility {
                 || player.getGameMode() == GameMode.SPECTATOR || !allowed(origin)
                 || !bPlayer.canBendIgnoreBindsCooldowns(this)) { remove(); return; }
         long tick = getRunningTicks();
-        if (tick % 4 == 0) {
-            for (int i = 0; i < 16; i++) {
-                double angle = i * Math.PI / 8 + tick * .06;
-                Location point = origin.clone().add(Math.cos(angle), Math.sin(angle), 0);
-                if (allowed(point)) point.getWorld().spawnParticle(Particle.REVERSE_PORTAL, point, 1, .04, .04, .04, 0);
-            }
-        }
+        if (!portal.draw(this, origin, Material.CRYING_OBSIDIAN, charge)) { remove(); return; }
         if (tick < charge) return;
         if (opened < 0 && !open(origin.clone().add(.6, 0, 0))) { remove(); return; }
         if (terror == null || !terror.isValid() || terror.isDead() || tick - opened >= duration
@@ -165,11 +167,12 @@ public final class CallingRift2 extends PrimalAbility {
     }
 
     @Override public void remove() {
-        if (terror != null) {
-            SpiritSummons.release(terror);
-            terror = null;
-        }
+        if (isRemoved()) return;
+        SpiritSummons.releaseReservation(this);
         super.remove();
+        portal.close();
+        if (terror != null) SpiritSummons.dismiss(this, terror);
+        terror = null;
     }
     @Override public String getName() { return "CallingRift2"; }
     @Override public String getAbilityType() { return OFFENSE; }

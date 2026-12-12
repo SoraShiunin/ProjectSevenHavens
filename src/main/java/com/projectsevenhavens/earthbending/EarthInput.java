@@ -18,6 +18,8 @@ public final class EarthInput {
 
 	public static boolean reserves(Player player, String selected) {
 		if (reservesRelease(player, selected)) return true;
+		Shockwave wave = CoreAbility.getAbility(player, Shockwave.class);
+		if (wave != null && wave.charging() && !"Shockwave".equalsIgnoreCase(selected)) return true;
 		EarthGrab grab = CoreAbility.getAbility(player, EarthGrab.class);
 		if (grab != null && grab.getMode() == EarthGrab.GrabMode.DRAG && !"EarthGrab".equalsIgnoreCase(selected)) return true;
 		if (!"EarthTunnel".equalsIgnoreCase(selected) && CoreAbility.hasAbility(player, EarthTunnel.class)) return true;
@@ -64,24 +66,26 @@ public final class EarthInput {
 	}
 
 	public static void originalBindingChanged(Player player, int slot, String old, String replacement) {
+		Shockwave wave = CoreAbility.getAbility(player, Shockwave.class);
+		if (wave != null && wave.charging() && wave.castSlot == slot && !"Shockwave".equalsIgnoreCase(replacement)) wave.remove();
 		Catapult pending = Catapult.pending(player);
 		if (pending != null && pending.castSlot == slot && !"Catapult".equalsIgnoreCase(replacement)) pending.remove();
 		for (EarthGrab grab : CoreAbility.getAbilities(player, EarthGrab.class))
 			if (grab.castSlot == slot && grab.getMode() != EarthGrab.GrabMode.TRAP && !"EarthGrab".equalsIgnoreCase(replacement)) grab.remove();
 		if ("EarthArmor".equalsIgnoreCase(old) && !"EarthArmor".equalsIgnoreCase(replacement)) {
 			EarthArmor armor = CoreAbility.getAbility(player, EarthArmor.class);
-			if (armor != null) armor.remove();
+			if (armor != null && armor.castSlot == slot) armor.remove();
 		}
 		if ("EarthTunnel".equalsIgnoreCase(old) && !"EarthTunnel".equalsIgnoreCase(replacement)) {
 			EarthTunnel tunnel = CoreAbility.getAbility(player, EarthTunnel.class);
-			if (tunnel != null) tunnel.finishDrill();
+			if (tunnel != null && tunnel.castSlot == slot) tunnel.finishDrill();
 		}
 		if (!"EarthBlast".equalsIgnoreCase(replacement))
 			for (EarthBlast blast : CoreAbility.getAbilities(player, EarthBlast.class))
 				if (!blast.isProgressing() && blast.castSlot == slot) blast.remove();
 		if (!"EarthSmash".equalsIgnoreCase(replacement))
 			for (EarthSmash smash : CoreAbility.getAbilities(player, EarthSmash.class))
-				if (smash.tiedToSlot() && smash.castSlot == slot) smash.remove();
+				if ((smash.tiedToSlot() || smash.getState() == EarthSmash.State.FLYING) && smash.castSlot == slot) smash.remove();
 	}
 
 	public static void slotChanged(Player player, int selected) {

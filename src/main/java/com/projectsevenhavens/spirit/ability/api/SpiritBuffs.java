@@ -15,10 +15,29 @@ public final class SpiritBuffs {
     private SpiritBuffs() {}
 
     public static void maintain(LivingEntity target, Object owner, PotionEffectType type, int amplifier) {
+        maintain(target, owner, type, amplifier, 20);
+    }
+
+    // Tether effects last long enough for periodic effects such as Wither to tick between refreshes.
+    static void maintainTether(LivingEntity target, Object owner, PotionEffectType type, int amplifier) {
+        maintain(target, owner, type, amplifier, 60);
+    }
+
+    private record Request(int amplifier, int duration) {}
+
+    private static void maintain(LivingEntity target, Object owner, PotionEffectType type, int amplifier, int duration) {
         Slot slot = ACTIVE.computeIfAbsent(target, ignored -> new HashMap<>())
                 .computeIfAbsent(type, ignored -> new Slot());
-        Integer previous = slot.requests.put(owner, amplifier);
-        if (!slot.updating || previous == null || previous != amplifier) slot.refresh(target, type);
+        Request request = new Request(amplifier, type.equals(PotionEffectType.REGENERATION) ? 100 : duration);
+        Request previous = slot.requests.put(owner, request);
+        if (!slot.updating || !request.equals(previous)) slot.refresh(target, type);
+    }
+
+    static boolean suppliedBy(LivingEntity target, Object owner, PotionEffect effect) {
+        var slots = ACTIVE.get(target);
+        Slot slot = slots == null ? null : slots.get(effect.getType());
+        Request request = slot == null ? null : slot.requests.get(owner);
+        return request != null && request.amplifier() == effect.getAmplifier() && slot.matches(target, effect);
     }
 
     public static void release(LivingEntity target, Object owner, PotionEffectType type) {
@@ -45,7 +64,7 @@ public final class SpiritBuffs {
     }
 
     private static final class Slot {
-        final Map<Object, Integer> requests = new IdentityHashMap<>();
+        final Map<Object, Request> requests = new IdentityHashMap<>();
         PotionEffect owned, pending;
         int appliedAt;
         boolean updating, observed, interrupted, changed;
@@ -78,7 +97,15 @@ public final class SpiritBuffs {
         }
 
         void reconcile(LivingEntity target, PotionEffectType type) {
-            int desired = requests.values().stream().mapToInt(Integer::intValue).max().orElse(-1);
+            int desired = -1, duration = 0;
+            for (Request request : requests.values()) {
+                if (request.amplifier() > desired) {
+                    desired = request.amplifier();
+                    duration = request.duration();
+                } else if (request.amplifier() == desired) {
+                    duration = Math.max(duration, request.duration());
+                }
+            }
             PotionEffect current = target.getPotionEffect(type);
             if (!matches(target, current)) {
                 owned = null;
@@ -92,8 +119,8 @@ public final class SpiritBuffs {
                 return;
             }
             if (desired < 0 || !target.isValid() || target.isDead()) return;
-            int duration = type.equals(PotionEffectType.REGENERATION) ? 100 : 20;
-            pending = new PotionEffect(type, duration, desired, false, false, !type.equals(PotionEffectType.BLINDNESS));
+            // CraftBukkit snapshots use the five-argument constructor, including for the add event.
+            pending = new PotionEffect(type, duration, desired, false, false);
             interrupted = false;
             observed = false;
             if (target.addPotionEffect(pending) && !interrupted && pending.equals(target.getPotionEffect(type))) {

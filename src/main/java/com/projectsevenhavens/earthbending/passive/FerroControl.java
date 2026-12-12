@@ -1,8 +1,8 @@
 package com.projectsevenhavens.earthbending.passive;
 
+import com.projectsevenhavens.util.BlockSource;
 import com.projectsevenhavens.util.TempBlock;
 
-import org.bukkit.FluidCollisionMode;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Sound;
@@ -64,28 +64,19 @@ public class FerroControl extends MetalAbility implements PassiveAbility {
 	}
 
 	private Block aimedLoadedBlock() {
-		final Location eye = this.player.getEyeLocation();
-		if (!loaded(eye.getBlock())) return null;
-		final var direction = eye.getDirection();
-		final double range = Math.clamp(getConfig().getInt("Abilities.Earth.Metal.Passive.FerroControl.Range", 5), 1, 6);
-		double reach = 0;
-		for (double distance = .25; distance <= range; distance += .25) {
-			if (!loaded(eye.clone().add(direction.clone().multiply(distance)).getBlock())) break;
-			reach = distance;
-		}
-		if (reach == 0) return null;
-		final var hit = eye.getWorld().rayTraceBlocks(eye, direction, reach, FluidCollisionMode.NEVER, false);
-		return hit == null ? null : hit.getHitBlock();
+		double range = Math.clamp(getConfig().getInt("Abilities.Earth.Metal.Passive.FerroControl.Range", 5), 1, 6);
+		return BlockSource.aimed(this.player, range);
 	}
 
 	private static boolean loaded(final Block at) {
-		return at != null && at.getY() >= at.getWorld().getMinHeight() && at.getY() < at.getWorld().getMaxHeight()
-				&& at.getWorld().isChunkLoaded(at.getX() >> 4, at.getZ() >> 4);
+		return at != null && BlockSource.loaded(at.getLocation());
 	}
 
 	private boolean editable(final Block at) {
 		return loaded(at) && at.getWorld() == this.player.getWorld() && !TempBlock.isTempBlock(at)
-				&& !GeneralMethods.isRegionProtectedFromBuild(this, at.getLocation());
+				&& !getMovedEarth().containsKey(at) && !GeneralMethods.isRegionProtectedFromBuild(this, at.getLocation())
+				&& !isRemoved() && player.isOnline() && !player.isDead() && player.getWorld() == at.getWorld()
+				&& loaded(at) && !TempBlock.isTempBlock(at);
 	}
 
 	private boolean writeExact(final Block at, final BlockData before, final BlockData after) {

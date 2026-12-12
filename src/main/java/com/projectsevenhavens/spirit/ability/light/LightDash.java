@@ -27,7 +27,8 @@ public class LightDash extends LightAbility {
     public LightDash(Player player) {
         super(player);
 
-        if (bPlayer == null || !bPlayer.canBend(this) || CoreAbility.hasAbility(player, Levitation.class)) {
+        if (bPlayer == null || bPlayer.isOnCooldown("LightDash") || !bPlayer.canBend(this)
+                || CoreAbility.hasAbility(player, Levitation.class)) {
             return;
         }
 
@@ -58,7 +59,11 @@ public class LightDash extends LightAbility {
             Vector motion = velocity();
             if (!Dash.clearRoute(this, player, motion)) return;
             bPlayer.addCooldown("LightDash", cooldown);
-            GeneralMethods.setVelocity(this, player, motion);
+            GeneralMethods.trySetVelocity(this, player, motion, (affected, actual) ->
+                    affected == player && !isRemoved() && player.isOnline() && !player.isDead()
+                            && player.getWorld() == location.getWorld() && !CoreAbility.hasAbility(player, Levitation.class)
+                            && com.projectsevenhavens.airbending.AirMovementRoute.permitted(this, player.getLocation(), actual)
+                            && Dash.clearRoute(this, player, actual));
         } finally {
             remove();
         }

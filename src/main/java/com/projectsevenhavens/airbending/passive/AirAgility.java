@@ -17,6 +17,9 @@ public class AirAgility extends AirAbility implements PassiveAbility {
 	private int jumpPower;
 	@Attribute(Attribute.SPEED)
 	private int speedPower;
+	private long lastSprint = -10;
+	private boolean grantedJump;
+	private boolean grantedSpeed;
 
 	public AirAgility(final Player player) {
 		super(player);
@@ -24,25 +27,34 @@ public class AirAgility extends AirAbility implements PassiveAbility {
 	}
 
 	public void setFields() {
-		this.jumpPower = ConfigManager.getConfig().getInt("Abilities.Air.Passive.AirAgility.JumpPower") - 1;
-		this.speedPower = ConfigManager.getConfig().getInt("Abilities.Air.Passive.AirAgility.SpeedPower") - 1;
+		this.jumpPower = Math.clamp(ConfigManager.getConfig().getInt("Abilities.Air.Passive.AirAgility.JumpPower"), 0, 16) - 1;
+		this.speedPower = Math.clamp(ConfigManager.getConfig().getInt("Abilities.Air.Passive.AirAgility.SpeedPower"), 0, 16) - 1;
 	}
 
 	@Override
 	public void progress() {
-		if (!this.player.isSprinting() || !this.bPlayer.canUsePassive(this) || !this.bPlayer.canBendPassive(this)) {
+		long now = getCurrentTick();
+		boolean sprint = player.isSprinting();
+		if (!sprint && now - lastSprint >= 10) {
+			grantedJump = grantedSpeed = false;
 			return;
 		}
-
-		applySprintBoost(PotionEffectType.JUMP_BOOST, this.jumpPower);
-		applySprintBoost(PotionEffectType.SPEED, this.speedPower);
+		if (!bPlayer.canUsePassive(this) || !bPlayer.canBendPassive(this)) {
+			lastSprint = now - 10;
+			grantedJump = grantedSpeed = false;
+			return;
+		}
+		if (sprint) lastSprint = now;
+		int duration = Math.clamp(10 - (now - lastSprint), 1, 10);
+		grantedJump = applySprintBoost(PotionEffectType.JUMP_BOOST, jumpPower, duration, grantedJump);
+		grantedSpeed = applySprintBoost(PotionEffectType.SPEED, speedPower, duration, grantedSpeed);
 	}
 
-	private void applySprintBoost(final PotionEffectType type, final int amplifier) {
-		// Prefer any active effect, regardless of its strength. Bukkit exposes an
-		// effect snapshot, not an ownership handle, so let our short grant expire.
-		if (amplifier < 0 || this.player.hasPotionEffect(type)) return;
-		this.player.addPotionEffect(new PotionEffect(type, 10, amplifier, true, false));
+	private boolean applySprintBoost(PotionEffectType type, int amplifier, int duration, boolean granted) {
+		// During the ten-tick coast only replace an expired sprint grant. External effects win.
+		if (amplifier < 0 || !player.isSprinting() && !granted || isRemoved()) return false;
+		if (player.hasPotionEffect(type)) return granted;
+		return player.addPotionEffect(new PotionEffect(type, duration, Math.min(15, amplifier), true, false));
 	}
 
 	@Override

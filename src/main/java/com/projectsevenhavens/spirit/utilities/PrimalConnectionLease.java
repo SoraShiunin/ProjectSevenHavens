@@ -6,6 +6,7 @@ import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Predicate;
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.Element;
 import com.projectsevenhavens.ability.CoreAbility;
@@ -46,9 +47,17 @@ public final class PrimalConnectionLease implements AutoCloseable {
 
     private static boolean eligible(Player player, boolean passenger) {
         return player != null && player.isOnline() && player.isValid() && !player.isDead() && !player.hasMetadata("NPC")
+                && Bukkit.getPlayer(player.getUniqueId()) == player
                 && (!passenger || !player.isInvulnerable())
                 && (player.getGameMode() == GameMode.SURVIVAL || player.getGameMode() == GameMode.ADVENTURE)
                 && BendingPlayer.getBendingPlayer(player) != null && !MultiAbilityManager.hasMultiAbilityBound(player);
+    }
+
+    /** A borrowed element or binding override cannot sponsor a second merge. */
+    public static boolean authorizedCaster(Player player, CoreAbility source) {
+        var profile = BendingPlayer.getBendingPlayer(player);
+        return profile != null && profile.hasElement(SpiritElement.PRIMAL)
+                && source.isEnabled() && player.hasPermission("bending.ability." + source.getName());
     }
 
     private static boolean unmounted(Player player) {
@@ -62,6 +71,20 @@ public final class PrimalConnectionLease implements AutoCloseable {
                 && caster.getLocation().distanceSquared(target.getLocation()) <= (passenger ? 16 : 48 * 48);
     }
 
+    /** A pending invitation has no mount, visibility or temporary element ownership. */
+    public static boolean canOffer(Player caster, Player target, CoreAbility source) {
+        if (!Bukkit.isPrimaryThread() || source == null || source.getPlayer() != caster
+                || source.isRemoved() || !available(caster, target, true)) return false;
+        var preview = new PrimalConnectionLease(caster, target, source, true, 1);
+        return preview.authorized(caster.getLocation()) && preview.authorized(target.getLocation())
+                && preview.passengerPath() && available(caster, target, true) && !source.isRemoved();
+    }
+
+    private boolean passengerPath() {
+        Location seat = target.getLocation().add(0, Math.max(1, target.getHeight()), 0);
+        return safePath(caster.getLocation(), seat);
+    }
+
     /** Caller must have checked the same-target tether recipe and consent for passenger mode. */
     public static PrimalConnectionLease open(Player caster, Player target, CoreAbility source, boolean passenger, int ticks) {
         if (!Bukkit.isPrimaryThread() || source == null || source.getPlayer() != caster
@@ -73,11 +96,13 @@ public final class PrimalConnectionLease implements AutoCloseable {
         boolean success = false;
         try {
             caster.closeInventory();
-            if (!lease.permitted() || !unmounted(caster) || !unmounted(target)) return null;
+            if (!lease.permitted() || !unmounted(caster) || !unmounted(target)
+                    || passenger && (caster.isSneaking() || target.isSneaking() || !target.hasLineOfSight(caster)
+                            || caster.getLocation().distanceSquared(target.getLocation()) > 16)) return null;
             if (passenger) {
-                var saddle = target.getLocation().add(0, target.getHeight() * .75, 0);
-                if (!lease.safePath(caster.getLocation(), saddle) || lease.closed
-                        || !unmounted(caster) || !unmounted(target)) return null;
+                if (!lease.passengerPath() || !lease.permitted() || caster.isSneaking() || target.isSneaking()
+                        || !unmounted(caster) || !unmounted(target) || !target.hasLineOfSight(caster)
+                        || caster.getLocation().distanceSquared(target.getLocation()) > 16) return null;
                 lease.mounting = true;
                 try {
                     lease.ownsPassenger = target.addPassenger(caster);
@@ -108,14 +133,18 @@ public final class PrimalConnectionLease implements AutoCloseable {
                 && !RegionProtection.isRegionProtected(target, at, source) && !closed;
     }
 
+    private boolean current() {
+        return !closed && !checking && !source.isRemoved() && source.isEnabled() && CoreAbility.getCurrentTick() < expires
+                && eligible(caster, passenger) && eligible(target, passenger)
+                && caster.getWorld() == world && target.getWorld() == world;
+    }
+
     private boolean permitted() {
-        if (closed || checking || source.isRemoved() || !source.isEnabled() || CoreAbility.getCurrentTick() >= expires
-                || !eligible(caster, passenger) || !eligible(target, passenger)
-                || caster.getWorld() != world || target.getWorld() != world) return false;
+        if (!current()) return false;
         checking = true;
         try {
             var profile = BendingPlayer.getBendingPlayer(caster);
-            return profile != null && profile.canBendIgnoreBindsCooldowns(source)
+            return profile != null && authorizedCaster(caster, source) && profile.canBendIgnoreBindsCooldowns(source)
                     && authorized(caster.getLocation()) && authorized(target.getLocation()) && !source.isRemoved();
         } finally {
             checking = false;
@@ -123,7 +152,10 @@ public final class PrimalConnectionLease implements AutoCloseable {
     }
 
     private boolean valid() {
-        if (!permitted()) return false;
+        return permitted() && validMount();
+    }
+
+    private boolean validMount() {
         if (!passenger) return unmounted(caster) && unmounted(target);
         var riders = target.getPassengers();
         return caster.getVehicle() == target && caster.getPassengers().isEmpty() && !target.isInsideVehicle()
@@ -158,11 +190,28 @@ public final class PrimalConnectionLease implements AutoCloseable {
     public static boolean lendsElement(Player recipient, CoreAbility ability) {
         if (!Bukkit.isPrimaryThread() || ability == null || ability instanceof PassiveAbility || !received(recipient)) return false;
         var lease = RECIPIENTS.get(recipient.getUniqueId());
-        if (lease == null || !lease.active) return false;
+        return lease != null && lease.active && lends(ability, lease.passenger);
+    }
+
+    /** Snapshot the active loan for a menu, without re-running caster hooks or protected-area checks. */
+    public static Predicate<CoreAbility> displayedLoans(Player recipient) {
+        if (recipient == null || !Bukkit.isPrimaryThread()) return ability -> false;
+        var lease = RECIPIENTS.get(recipient.getUniqueId());
+        if (lease == null || lease.target != recipient || !lease.active || !lease.current() || !lease.validMount()
+                || !authorizedCaster(lease.caster, lease.source)) return ability -> false;
+        var profile = lease.source.getBendingPlayer();
+        if (profile == null || profile.getPlayer() != lease.caster || BendingPlayer.getBendingPlayer(lease.caster) != profile
+                || profile.isPermaRemoved() || !profile.canBendInWorld() || !profile.isToggled()
+                || !profile.isElementToggled(lease.source.getElement())) return ability -> false;
+        boolean passenger = lease.passenger;
+        return ability -> ability != null && !(ability instanceof PassiveAbility) && lends(ability, passenger);
+    }
+
+    private static boolean lends(CoreAbility ability, boolean passenger) {
         String name = ability.getName().toLowerCase(Locale.ROOT);
         if (name.equals("avatarstate") || name.equals("spiritavatar")) return true;
         Element element = ability.getElement();
-        if (lease.passenger) return element == SpiritElement.PRIMAL
+        if (passenger) return element == SpiritElement.PRIMAL
                 && !name.equals("primallink") && !name.equals("primallink2");
         return element == Element.AIR || element == Element.WATER || element == Element.EARTH || element == Element.FIRE;
     }
@@ -232,12 +281,21 @@ public final class PrimalConnectionLease implements AutoCloseable {
         return !closed;
     }
 
-    public static void checkHostMove(Player host, Location from, Location to) {
-        var lease = RECIPIENTS.get(host.getUniqueId());
-        if (lease == null || lease.target != host || !lease.passenger || !lease.active || to == null || samePoint(from, to)) return;
+    public static boolean checkHostMove(Player moving, Location from, Location to) {
+        var lease = RECIPIENTS.get(moving.getUniqueId());
+        if (lease == null) lease = OWNERS.get(moving.getUniqueId());
+        if (lease == null || !lease.passenger || !lease.active || to == null || samePoint(from, to)
+                || moving != lease.caster && moving != lease.target) return true;
         Location rider = lease.caster.getLocation();
-        if (!lease.authorized(to) || !lease.safePath(rider, rider.clone().add(to.toVector().subtract(from.toVector()))))
-            lease.close();
+        Location destination = moving == lease.caster ? to : rider.clone().add(to.toVector().subtract(from.toVector()));
+        if (lease.valid() && lease.authorized(to) && lease.safePath(rider, destination)) return true;
+        lease.close();
+        // A vetoed dismount must not carry a concealed body into an unsafe cell.
+        return moving != lease.caster && lease.caster.getVehicle() != lease.target;
+    }
+
+    public static void unload(World world) {
+        for (var lease : new ArrayList<>(OWNERS.values())) if (lease.world == world) lease.close();
     }
 
     public static void teleported(PlayerTeleportEvent event) {

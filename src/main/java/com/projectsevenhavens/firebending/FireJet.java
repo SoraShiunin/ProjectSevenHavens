@@ -35,6 +35,7 @@ public class FireJet extends FireAbility {
 	private double boostSpeed;
 	private Runnable wakeAfterBoostMove;
 	private long boostUntilTick;
+	private boolean changingBoost;
 
 	public FireJet(final Player player) {
 		this(player, false);
@@ -78,7 +79,11 @@ public class FireJet extends FireAbility {
 		return !comboCarrier;
 	}
 
-	boolean canYieldToSki() { return flightStarted && boostOwner == null; }
+	public boolean isFlying() {
+		return flightStarted && !isRemoved() && player.getWorld() == flightWorld;
+	}
+
+	boolean canYieldToSki() { return carrierEligible() && !changingBoost; }
 
     public static FireJet claimCombo(FireAbility combo, double speed, long duration) {
         return claimCombo(combo, speed, duration, null);
@@ -89,7 +94,7 @@ public class FireJet extends FireAbility {
 		Player player = combo.getPlayer();
         if (hasAbility(player, FireSki.class)) return null;
 		FireJet carrier = getAbility(player, FireJet.class);
-		if (carrier != null && (carrier.boostOwner != null || !carrier.carrierEligible())) return null;
+		if (carrier != null && (carrier.changingBoost || !carrier.carrierEligible())) return null;
 		Vector velocity = player.getEyeLocation().getDirection().multiply(Math.clamp(speed, 0, 3));
 		if (!canTravel(combo, player, velocity)) return null;
 
@@ -98,24 +103,39 @@ public class FireJet extends FireAbility {
 			carrier = new FireJet(player, true);
 			if (!carrier.isStarted() || carrier.isRemoved()) return null;
 		}
-		if (combo.isRemoved() || carrier.isRemoved() || !carrier.beginMotion(velocity, combo)) {
-			if (created) carrier.remove();
-			return null;
+		// Transfer the existing flight only after the new boost passes the final velocity and payment gates.
+		FireAbility previous = carrier.boostOwner;
+		carrier.changingBoost = true;
+		try {
+			if (combo.isRemoved() || carrier.isRemoved() || !carrier.beginMotion(velocity, combo)) {
+				if (created && !carrier.isRemoved()) carrier.remove();
+				return null;
+			}
+			carrier.boostOwner = combo;
+			carrier.boostSpeed = speed;
+			carrier.wakeAfterBoostMove = wakeAfterMove;
+			carrier.boostUntilTick = carrier.getRunningTicks() + CastTiming.ticksFromMillis(Math.clamp(duration, 50, 60000));
+			if (created) carrier.launch();
+			if (previous != null && previous != combo && !previous.isRemoved()) previous.remove();
+			if (!carrier.isFlying() || combo.isRemoved() || carrier.boostOwner != combo) {
+				carrier.releaseCombo(combo);
+				return null;
+			}
+			return carrier;
+		} finally {
+			carrier.changingBoost = false;
 		}
-		carrier.boostOwner = combo;
-		carrier.boostSpeed = speed;
-		carrier.wakeAfterBoostMove = wakeAfterMove;
-		carrier.boostUntilTick = carrier.getRunningTicks() + CastTiming.ticksFromMillis(Math.clamp(duration, 50, 60000));
-		if (created) carrier.launch();
-		return carrier.isRemoved() || combo.isRemoved() ? null : carrier;
 	}
 
 	/** Validate the final launch after velocity hooks. A veto must not buy a flight or a boost. */
 	private boolean beginMotion(Vector velocity, FireAbility payer) {
 		var world = player.getWorld();
+		Location start = player.getLocation();
+		FireAbility previous = boostOwner;
 		return GeneralMethods.trySetVelocity(this, player, velocity, (affected, actual) ->
-				affected == player && boostOwner == null && !isRemoved() && !payer.isRemoved()
+				affected == player && boostOwner == previous && !isRemoved() && !payer.isRemoved()
 				&& player.getWorld() == world && player.isOnline() && !player.isDead()
+				&& player.getLocation().distanceSquared(start) < .000001 && getAbility(player, FireJet.class) == this
 				&& !hasAbility(player, FireSki.class) && (!flightStarted || carrierEligible())
 				&& (payer == this ? bPlayer.canBend(this) : bPlayer.canBendIgnoreBinds(payer))
 				&& canTravel(this, player, actual) && (payer == this || canTravel(payer, player, actual))
@@ -123,15 +143,21 @@ public class FireJet extends FireAbility {
 	}
 
 	private void launch() {
+		final var world = player.getWorld();
 		AirSpout spout = getAbility(player, AirSpout.class);
 		if (spout != null) spout.remove();
-		if (isRemoved() || !player.isOnline() || player.isDead()) return;
+		if (isRemoved() || !player.isOnline() || player.isDead() || world != player.getWorld()
+				|| hasAbility(player, FireSki.class)) {
+			remove();
+			return;
+		}
 		time = System.currentTimeMillis();
 		flightStartTick = getRunningTicks();
 		flightWorld = player.getWorld();
 		flightHandler.createInstance(player, getName());
-		player.setAllowFlight(true);
 		flightStarted = true;
+		player.setAllowFlight(true);
+		player.setFallDistance(0);
 		if (showGliding) {
 			previousGlidingState = player.isGliding();
 			player.setGliding(true);
@@ -139,8 +165,10 @@ public class FireJet extends FireAbility {
 	}
 
 	private boolean applyMotion(Vector velocity, FireAbility owner) {
+		Location start = player.getLocation();
 		return GeneralMethods.trySetVelocity(this, player, velocity, (affected, applied) ->
 				affected == player && carrierEligible() && boostOwner == owner
+						&& player.getLocation().distanceSquared(start) < .000001
 						&& canTravel(this, player, applied)
 						&& (owner == null || hasCombo(owner) && canTravel(owner, player, applied)));
 	}
@@ -150,12 +178,12 @@ public class FireJet extends FireAbility {
 	}
 
 	private boolean carrierEligible() {
-		return flightStarted && !isRemoved() && bPlayer != null && player.isOnline() && !player.isDead()
-				&& player.getWorld() == flightWorld && (comboCarrier || bPlayer.canBendIgnoreBindsCooldowns(this));
+		return isFlying() && bPlayer != null && player.isOnline() && !player.isDead()
+				&& (comboCarrier || bPlayer.canBendIgnoreBindsCooldowns(this));
 	}
 
 	private boolean boostEligible() {
-		return boostOwner != null && !boostOwner.isRemoved() && getRunningTicks() < boostUntilTick
+		return boostOwner != null && !boostOwner.isRemoved() && getRunningTicks() <= boostUntilTick
 				&& bPlayer.canBendIgnoreBindsCooldowns(boostOwner);
 	}
 
@@ -178,7 +206,7 @@ public class FireJet extends FireAbility {
 		final long durationTicks = CastTiming.ticksFromMillis(duration);
 		double thrust = boostSpeed;
 		if (boostOwner == null) {
-			if (comboCarrier || elapsed >= durationTicks && (!bPlayer.isAvatarState() || !avatarStateToggled)) {
+			if (comboCarrier || elapsed > durationTicks && (!bPlayer.isAvatarState() || !avatarStateToggled)) {
 				remove();
 				return;
 			}
@@ -221,7 +249,7 @@ public class FireJet extends FireAbility {
 	static boolean canTravel(FireAbility ability, Player player, Vector velocity) {
 		Location feet = player.getLocation();
 		var world = feet.getWorld();
-		if (!Double.isFinite(velocity.lengthSquared()) || velocity.lengthSquared() < .000001
+		if (!Double.isFinite(velocity.lengthSquared()) || velocity.lengthSquared() < .000001 || velocity.lengthSquared() > 25
 				|| world == null || feet.getBlockY() < world.getMinHeight() || feet.getBlockY() >= world.getMaxHeight()
 				|| !world.isChunkLoaded(feet.getBlockX() >> 4, feet.getBlockZ() >> 4)
 				|| isWater(feet.getBlock().getBlockData()) || GeneralMethods.isRegionProtectedFromBuild(ability, feet)) return false;
@@ -250,8 +278,11 @@ public class FireJet extends FireAbility {
 	@Override
 	public void remove() {
 		if (isRemoved()) return;
+		FireAbility owner = boostOwner;
+		boostOwner = null;
 		wakeAfterBoostMove = null;
 		super.remove();
+		if (owner != null && !owner.isRemoved()) owner.remove();
 		if (!flightStarted) return;
 		flightStarted = false;
 		if (previousGlidingState != null) player.setGliding(previousGlidingState);

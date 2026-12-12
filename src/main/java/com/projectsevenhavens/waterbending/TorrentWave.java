@@ -30,6 +30,7 @@ public class TorrentWave extends WaterAbility {
 
 	private long time;
 	private long interval;
+	private long lastFrame;
 	@Attribute(Attribute.COOLDOWN) @DayNightFactor(invert = true)
 	private long cooldown;
 	private double radius;
@@ -79,18 +80,20 @@ public class TorrentWave extends WaterAbility {
 		//this.knockback = this.getNightFactor(this.knockback);
 		//this.maxRadius = this.getNightFactor(this.maxRadius);
 
+		if (!Double.isFinite(radius) || !Double.isFinite(maxRadius) || !Double.isFinite(maxHeight)
+				|| !Double.isFinite(growSpeed) || growSpeed <= 0 || radius < 0 || maxRadius <= 0) return;
 		this.initializeHeightsMap();
 		this.start(false);
 		if (isStarted()) this.bPlayer.addCooldown("TorrentWave", this.cooldown);
 	}
 
 	private void initializeHeightsMap() {
-		for (int i = -1; i <= this.maxHeight; i++) {
+		for (int i = -1; i <= Math.min(8, this.maxHeight); i++) {
 			final ConcurrentHashMap<Integer, Double> angles = new ConcurrentHashMap<>();
 			final double dtheta = Math.toDegrees(1 / (this.maxRadius + 2));
 			int j = 0;
 
-			for (double theta = 0; theta < 360; theta += dtheta) {
+			for (double theta = 0; theta < 360 && j < 256; theta += dtheta) {
 				angles.put(j, theta);
 				j++;
 			}
@@ -99,14 +102,21 @@ public class TorrentWave extends WaterAbility {
 	}
 
 	@Override
+	public boolean consumesSustainedStamina() {
+		// Only the aimed train sustains Torrent. The expanding wave follows a paid release.
+		return false;
+	}
+
+	@Override
 	public void progress() {
-		if (!this.bPlayer.canBendIgnoreBindsCooldowns(this)) {
+		if (!loaded(origin) || !this.bPlayer.canBendIgnoreBindsCooldowns(this)) {
 			this.remove();
 			return;
 
 		}
 
-		if (System.currentTimeMillis() > this.time + this.interval) {
+		if (getRunningTicks() - lastFrame >= Math.max(1L, (long) Math.ceil(interval / 50d))) {
+			lastFrame = getRunningTicks();
 			if (this.radius < this.maxRadius) {
 				this.radius += this.growSpeed;
 			} else {
@@ -119,21 +129,19 @@ public class TorrentWave extends WaterAbility {
 		}
 	}
 
+	private boolean loaded(Location point) {
+		var world = point.getWorld();
+		return world == player.getWorld() && point.getBlockY() >= world.getMinHeight()
+				&& point.getBlockY() < world.getMaxHeight() && world.isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4);
+	}
+
 	private void formBurst() {
-		for (final TempBlock tempBlock : this.blocks) {
-			tempBlock.revertBlock();
-		}
-
-		this.blocks.clear();
+		Map<Block, TempBlock> previous = new java.util.HashMap<>();
+		for (TempBlock lease : blocks) previous.put(lease.getBlock(), lease);
 		this.affectedEntities.clear();
-
-		final ArrayList<Entity> indexList = new ArrayList<Entity>();
-		indexList.addAll(GeneralMethods.getEntitiesAroundPoint(this.origin, this.radius + 2));
-		final ArrayList<Block> torrentBlocks = new ArrayList<Block>();
-
-		if (indexList.contains(this.player)) {
-			indexList.remove(this.player);
-		}
+		final var torrentBlocks = new java.util.HashSet<Block>();
+		final var indexList = origin.getWorld().getNearbyEntities(origin, radius + 2, Math.min(8, maxHeight) + 3,
+				radius + 2, target -> target instanceof org.bukkit.entity.LivingEntity && target != player);
 
 		for (final int id : this.heights.keySet()) {
 			final ConcurrentHashMap<Integer, Double> angles = this.heights.get(id);
@@ -145,40 +153,41 @@ public class TorrentWave extends WaterAbility {
 				final double dz = Math.sin(theta) * this.radius;
 
 				final Location location = this.origin.clone().add(dx, dy, dz);
-				final Block block = location.getBlock();
-
-				if (torrentBlocks.contains(block)) {
+				if (!loaded(location) || RegionProtection.isRegionProtected(this, location)) {
+					angles.remove(index);
 					continue;
 				}
-
-				if (isTransparent(this.player, block) && !TempBlock.isTempBlock(block)
-                        && !RegionProtection.isRegionProtected(this, location)) {
-					final TempBlock tempBlock = new TempBlock(block, Material.WATER);
-					this.blocks.add(tempBlock);
-					torrentBlocks.add(block);
+				final Block block = location.getBlock();
+				if (!torrentBlocks.add(block)) continue;
+				TempBlock retained = previous.get(block);
+				if (retained != null && retained.isExposed()) {
+					previous.remove(block);
+				} else if (block.isPassable() && !TempBlock.isTempBlock(block)
+						&& !(block.getState() instanceof org.bukkit.block.TileState) && blocks.size() < 2048) {
+					TempBlock water = new TempBlock(block, Material.WATER.createBlockData(), this).setBendableSource(false);
+					if (!water.isExposed() || isRemoved()) {
+						WaterSourceVolume.releaseLayer(water);
+						if (isRemoved()) return;
+						continue;
+					}
+					blocks.add(water);
 				} else {
+					torrentBlocks.remove(block);
 					angles.remove(index);
 					continue;
 				}
 
-				if ((index + id + this.getStartTick()) % (int)(this.radius * this.radius) == 0) {
+				if ((index + id + this.getStartTick()) % Math.max(1, (int)(this.radius * this.radius)) == 0) {
 					playWaterbendingSound(location);
 				}
 
 				for (final Entity entity : indexList) {
-					if (!this.affectedEntities.contains(entity)) {
-						if (entity.getLocation().distanceSquared(location) <= 4) {
-							if (RegionProtection.isRegionProtected(this, entity.getLocation()) || ((entity instanceof Player) && Commands.invincible.contains(((Player) entity).getName()))) {
-								continue;
-							}
-							if (GeneralMethods.isObstructed(this.origin, entity.getLocation())) continue;
-                            if (entity instanceof Player target) {
-                                if (!player.getWorld().getPVP() || BendingBoardManager.isTeammate(player, target)) continue;
-                            }
-							this.affectedEntities.add(entity);
-							this.affect(entity);
-						}
-					}
+					if (affectedEntities.contains(entity) || entity.getWorld() != origin.getWorld()
+							|| entity.getLocation().distanceSquared(location) > 4 || !mayMove(entity)
+							|| !WaterSpout.clearTravelPath(origin, entity.getBoundingBox().getCenter().subtract(origin.toVector()), .1)) continue;
+					affectedEntities.add(entity);
+					affect(entity);
+					if (isRemoved()) return;
 				}
 
 			}
@@ -186,24 +195,40 @@ public class TorrentWave extends WaterAbility {
 				this.heights.remove(id);
 			}
 		}
-		if (this.heights.isEmpty()) {
+		for (TempBlock expired : previous.values()) WaterSourceVolume.releaseLayer(expired);
+		blocks.removeIf(lease -> previous.get(lease.getBlock()) == lease);
+		if (this.heights.isEmpty() || blocks.isEmpty()) {
 			this.remove();
 		}
+	}
+
+	private boolean mayMove(Entity entity) {
+		if (isRemoved() || entity == player || !entity.isValid() || entity.isDead() || entity.isInvulnerable()
+				|| entity instanceof org.bukkit.entity.ArmorStand || entity.hasMetadata("BendingImmunity")
+				|| entity.hasMetadata("BendingMovementImmunity") || entity.getWorld() != origin.getWorld()
+				|| BendingBoardManager.isTeammate(player, entity) || RegionProtection.isRegionProtected(this, entity.getLocation())) return false;
+		return !(entity instanceof Player target) || target.isOnline() && player.canSee(target) && player.getWorld().getPVP()
+				&& target.getGameMode() != org.bukkit.GameMode.CREATIVE && target.getGameMode() != org.bukkit.GameMode.SPECTATOR
+				&& !Commands.invincible.contains(target.getName());
 	}
 
 	private void affect(final Entity entity) {
 		final Vector direction = GeneralMethods.getDirection(this.origin, entity.getLocation());
 		direction.setY(0);
-		direction.normalize();
-		GeneralMethods.setVelocity(this, entity, entity.getVelocity().clone().add(direction.multiply(this.knockback)));
+		if (direction.lengthSquared() < 1e-10) return;
+		Vector push = entity.getVelocity().clone().add(direction.normalize().multiply(this.knockback));
+		GeneralMethods.trySetVelocity(this, entity, push, (target, actual) ->
+				target == entity && mayMove(target) && Double.isFinite(actual.lengthSquared())
+				&& loaded(target.getLocation().add(actual))
+				&& !RegionProtection.isRegionProtected(this, target.getLocation().add(actual)));
 	}
 
 	@Override
 	public void remove() {
+		if (isRemoved()) return;
 		super.remove();
-		for (final TempBlock block : this.blocks) {
-			block.revertBlock();
-		}
+		for (final TempBlock block : this.blocks) WaterSourceVolume.releaseLayer(block);
+		blocks.clear();
 	}
 
 	private void returnWater() {

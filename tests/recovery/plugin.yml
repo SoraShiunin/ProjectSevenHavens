@@ -1,0 +1,9 @@
+name: RecoveryChecks
+main: checks.RecoveryCheck
+version: 1
+api-version: 1.21.11
+depend: [ProjectSevenHavens]
+commands:
+  recoverycheck:
+    usage: /recoverycheck start
+    description: Check recovery after restarting an isolated server.

@@ -17,6 +17,7 @@ import com.projectsevenhavens.ability.ComboAbility;
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.PassiveAbility;
 import com.projectsevenhavens.configuration.ConfigManager;
+import com.projectsevenhavens.object.Preset;
 
 /**
  * Executor for /b bind. Extends {@link BendingCommand}.
@@ -88,7 +89,7 @@ public class BindCommand extends BendingCommand {
 		if (bPlayer == null) {
 			ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.loadingInfo);
 			return;
-		} else if (com.projectsevenhavens.ability.util.MultiAbilityManager.hasMultiAbilityBound((Player) sender)) {
+		} else if (Preset.editingMode((Player) sender)) {
 			ChatUtil.sendBrandingMessage(sender, ChatColor.RED + ConfigManager.languageConfig.get().getString("Commands.Bind.CantEditBinds"));
 			return;
 		} else if (coreAbil == null || !bPlayer.canBind(coreAbil)) {
@@ -122,7 +123,7 @@ public class BindCommand extends BendingCommand {
 
 		List<String> abilities = new ArrayList<String>();
 		final BendingPlayer bPlayer = BendingPlayer.getBendingPlayer((Player) sender);
-		if (com.projectsevenhavens.ability.util.MultiAbilityManager.hasMultiAbilityBound((Player) sender)) return List.of();
+		if (Preset.editingMode((Player) sender)) return List.of();
 		if (args.size() == 0) {
 			if (bPlayer != null) {
 				for (final CoreAbility coreAbil : CoreAbility.getAbilitiesByName()) {

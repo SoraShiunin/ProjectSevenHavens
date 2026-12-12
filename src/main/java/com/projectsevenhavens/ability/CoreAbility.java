@@ -280,10 +280,17 @@ public abstract class CoreAbility implements Ability {
 				}
 
 				try {
-					if (!(abil instanceof PassiveAbility) && (Stamina.exhausted(abil.getPlayer())
-							|| abil.consumesSustainedStamina() && !Stamina.spend(abil, true))) {
-						abil.remove();
-						continue;
+					if (!(abil instanceof PassiveAbility)) {
+						if (Stamina.exhausted(abil.getPlayer())) {
+							abil.remove();
+							continue;
+						}
+						// A finite source draw progresses before its owner's sustained cost begins.
+						if (com.projectsevenhavens.waterbending.plant.PlantRegrowth.drying(abil) || abil.isRemoved()) continue;
+						if (abil.consumesSustainedStamina() && !Stamina.spend(abil, true)) {
+							abil.remove();
+							continue;
+						}
 					}
 					/*if (!abil.attributesModified) {
 						abil.modifyAttributes();
@@ -860,7 +867,8 @@ public abstract class CoreAbility implements Ability {
         boolean active = (bPlayer.getStance() != null && name.equals(bPlayer.getStance().getStanceName()))
                 || (name.equals("AvatarState") && bPlayer.isAvatarState())
                 || (name.equals("Illumination") && com.projectsevenhavens.firebending.Illumination.isLit(player))
-                || (name.equals("Tremorsense") && bPlayer.isTremorSensing());
+                || (name.equals("Tremorsense") && bPlayer.isTremorSensing()
+						&& hasAbility(player, com.projectsevenhavens.earthbending.Tremorsense.class));
         boolean cooling = forceCooldown || bPlayer.isOnCooldown(this) || bPlayer.getCooldowns().entrySet().stream()
                 .anyMatch(entry -> entry.getKey().equalsIgnoreCase(name + ":source")
                         && entry.getValue().getCooldown() > System.currentTimeMillis());

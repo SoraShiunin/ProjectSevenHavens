@@ -165,8 +165,7 @@ public class Sanctuary extends LightAbility implements ComboAbility {
             for (var at : contacts) {
                 if (!body.overlaps(org.bukkit.util.BoundingBox.of(at, 2.5, 2.5, 2.5))) continue;
                 Vector ray = body.getCenter().subtract(at.toVector());
-                if (ray.lengthSquared() > .000001 && at.getWorld().rayTraceBlocks(at, ray, ray.length(),
-                        org.bukkit.FluidCollisionMode.NEVER, true) != null) continue;
+                if (!com.projectsevenhavens.airbending.AirMovementRoute.clear(this, at, ray, .05)) continue;
                 applyWave(living, at);
                 applied++;
                 break;
@@ -178,7 +177,8 @@ public class Sanctuary extends LightAbility implements ComboAbility {
         return target != player && !isRemoved() && target.isValid() && !target.isDead()
                 && player.getWorld() == origin.getWorld() && target.getWorld() == origin.getWorld()
                 && !(target instanceof org.bukkit.entity.ArmorStand)
-                && (!(target instanceof Player p) || p.isOnline() && p.getGameMode() != org.bukkit.GameMode.SPECTATOR)
+                && (!(target instanceof Player p) || p.isOnline() && player.canSee(p)
+                    && p.getGameMode() != org.bukkit.GameMode.SPECTATOR && p.getGameMode() != org.bukkit.GameMode.CREATIVE)
                 && SpiritFieldTargets.allowed(this, target.getLocation())
                 && SpiritFieldTargets.allowed(this, target.getBoundingBox().getCenter().toLocation(target.getWorld()));
     }
@@ -198,11 +198,15 @@ public class Sanctuary extends LightAbility implements ComboAbility {
             harmful = bender != null && bender.hasElement(SpiritElement.DARK);
         } else if (!harmful) return;
         if (!SpiritFieldTargets.hostile(this, target)) return;
-        if (!com.projectsevenhavens.util.MovementHandler.isStopped(target) && repelled.add(target.getUniqueId())) {
+        if (!target.hasMetadata("BendingMovementImmunity") && !com.projectsevenhavens.util.MovementHandler.isStopped(target)
+                && repelled.add(target.getUniqueId())) {
             Vector push = target.getLocation().toVector().subtract(contact.toVector()).setY(.5).normalize().multiply(repel);
             Vector motion = target.getVelocity().add(push);
-            if (SpiritFieldTargets.allowed(this, target.getLocation().add(motion)))
-                GeneralMethods.setVelocity(this, target, motion);
+            GeneralMethods.trySetVelocity(this, target, motion, (affected, actual) ->
+                    affected == target && eligible(target) && SpiritFieldTargets.hostile(this, target)
+                            && !target.hasMetadata("BendingMovementImmunity")
+                            && !com.projectsevenhavens.util.MovementHandler.isStopped(target)
+                            && com.projectsevenhavens.airbending.AirMovementRoute.permitted(this, target.getLocation(), actual));
         }
         if (harmful && damage > 0 && eligible(target) && SpiritFieldTargets.hostile(this, target))
             DamageHandler.damageEntity(target, damage, this);

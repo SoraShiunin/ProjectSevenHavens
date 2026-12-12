@@ -23,7 +23,7 @@ import com.projectsevenhavens.board.BendingBoardManager;
 
 /** Only observes actions arriving over the 26.3 protocol. No grants, binds or artificial events. */
 public final class PacketCheck extends JavaPlugin implements Listener {
-    private static final Set<String> WATCH = Set.of("AirBlast", "FireBlast", "Agility2", "Agility", "Float2", "SpiritStruck", "AirShield");
+    private static final Set<String> WATCH = Set.of("AirBlast", "FireBlast", "Agility2", "Agility", "Float2", "SpiritStruck", "AirShield", "AirSuction", "AirStream", "Tornado", "Twister");
     @Override public void onEnable() {
         if (!"127.0.0.1".equals(Bukkit.getIp()) || Bukkit.getOnlineMode()) throw new IllegalStateException("loopback only");
         Bukkit.getPluginManager().registerEvents(this, this);

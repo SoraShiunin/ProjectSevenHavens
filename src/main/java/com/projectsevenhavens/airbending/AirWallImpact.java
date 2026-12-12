@@ -10,6 +10,7 @@ import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
+import org.bukkit.event.player.PlayerVelocityEvent;
 import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.util.Vector;
 
@@ -23,6 +24,38 @@ import com.projectsevenhavens.util.DamageHandler;
 /** Observes the native movement and wall contact following an air impulse. */
 public final class AirWallImpact extends BukkitRunnable {
     private static final Map<UUID, AirWallImpact> ACTIVE = new HashMap<>();
+    private record Observation(AirWallImpact impact, Vector velocity) {}
+    private static final Map<PlayerVelocityEvent, Observation> OBSERVATIONS = new java.util.IdentityHashMap<>();
+
+    /** A later impulse replaces the attribution of the previous push, even if it causes no wall damage. */
+    public static void overwritten(org.bukkit.entity.Entity target) {
+        AirWallImpact previous = ACTIVE.get(target.getUniqueId());
+        if (previous != null) previous.finish();
+    }
+
+    public static void velocityBefore(PlayerVelocityEvent event) {
+        AirWallImpact impact = ACTIVE.get(event.getPlayer().getUniqueId());
+        if (impact == null) return;
+        if (OBSERVATIONS.size() >= 128) {
+            impact.finish();
+            return;
+        }
+        OBSERVATIONS.put(event, new Observation(impact, event.getVelocity().clone()));
+    }
+
+    public static void velocityAfter(PlayerVelocityEvent event) {
+        Observation before = OBSERVATIONS.remove(event);
+        AirWallImpact impact = ACTIVE.get(event.getPlayer().getUniqueId());
+        if (impact == null) return;
+        if (event.isCancelled() || before == null || before.impact() != impact
+                || !Double.isFinite(event.getVelocity().lengthSquared())
+                || before.velocity().distanceSquared(event.getVelocity()) > .000001) impact.finish();
+    }
+
+    public static void clear() {
+        for (var impact : java.util.List.copyOf(ACTIVE.values())) impact.finish();
+        OBSERVATIONS.clear();
+    }
 
     private final CoreAbility ability;
     private final LivingEntity target;
@@ -36,7 +69,8 @@ public final class AirWallImpact extends BukkitRunnable {
     private Location previous;
     private Vector previousVelocity;
     private double distance;
-    private int age;
+    private final long started = CoreAbility.getCurrentTick();
+    private long observed = started;
 
     private AirWallImpact(CoreAbility ability, LivingEntity target, Vector velocity, int delay, String config) {
         this.ability = ability;
@@ -55,21 +89,34 @@ public final class AirWallImpact extends BukkitRunnable {
 
     public static boolean allowed(CoreAbility ability, LivingEntity target) {
         Player caster = ability.getPlayer();
-        if (target.isDead() || target.getWorld() != caster.getWorld()
+        if (caster == null || !caster.isOnline() || caster.isDead()
+                || !target.isValid() || target.isDead() || target.getWorld() != caster.getWorld()
+                || target != caster && (target.hasMetadata("BendingImmunity")
+                || target instanceof org.bukkit.entity.ArmorStand stand && stand.isMarker())
                 || GeneralMethods.isRegionProtectedFromBuild(ability, target.getLocation())) return false;
         if (!(target instanceof Player player) || player == caster) return true;
-        return caster.getWorld().getPVP() && !BendingBoardManager.isTeammate(caster, player)
+        return player.isOnline() && caster.canSee(player) && player.getGameMode() != org.bukkit.GameMode.CREATIVE
+                && player.getGameMode() != org.bukkit.GameMode.SPECTATOR
+                && caster.getWorld().getPVP() && !BendingBoardManager.isTeammate(caster, player)
                 && !Commands.invincible.contains(player.getName());
     }
 
+    public static boolean opposingProjectile(CoreAbility ability, org.bukkit.entity.Projectile projectile) {
+        return projectile.isValid() && !projectile.isDead() && !projectile.hasMetadata("BendingImmunity")
+                && projectile.getShooter() != ability.getPlayer()
+                && (!(projectile.getShooter() instanceof Player shooter) || allowed(ability, shooter));
+    }
+
     public static void track(CoreAbility ability, LivingEntity target, Vector velocity, int delay) {
-        var old = ACTIVE.remove(target.getUniqueId());
-        if (old != null) old.cancel();
+        overwritten(target);
         String config = "Abilities.Air." + ability.getName() + ".";
         var settings = ConfigManager.getConfig();
         if (!settings.getBoolean("Properties.HorizontalCollisionPhysics.Enabled")
                 || !settings.getBoolean(config + "WallDamage", true)
                 || ability.getPlayer() == target || ACTIVE.size() >= 512
+                || delay < 0 || delay > 40 || !Double.isFinite(velocity.lengthSquared())
+                || target.isInsideVehicle() || target instanceof Player player && voluntarilyMoving(player)
+                || !AirMovementRoute.loaded(target.getLocation())
                 || horizontal(velocity).lengthSquared() < .0025
                 || target.getVelocity().distanceSquared(velocity) > .000001
                 || !allowed(ability, target)) return;
@@ -80,9 +127,13 @@ public final class AirWallImpact extends BukkitRunnable {
 
     @Override
     public void run() {
-        age++;
-        if (age > duration || !ability.getPlayer().isOnline() || !target.isValid() || target.isInsideVehicle()
-                || target.getWorld() != previous.getWorld() || !allowed(ability, target)) {
+        long tick = CoreAbility.getCurrentTick();
+        if (tick == observed) return;
+        long age = tick - started;
+        if (tick < observed || tick - observed > 2 || age > duration || ACTIVE.get(target.getUniqueId()) != this
+                || !ability.getPlayer().isOnline() || ability.getPlayer().isDead() || !target.isValid() || target.isInsideVehicle()
+                || target.getWorld() != previous.getWorld() || !AirMovementRoute.loaded(target.getLocation())
+                || !allowed(ability, target)) {
             finish();
             return;
         }
@@ -104,11 +155,16 @@ public final class AirWallImpact extends BukkitRunnable {
             return;
         }
         distance += Math.max(0, along);
+        observed = tick;
+        if (age < delay) {
+            previous = current;
+            return;
+        }
         boolean slowed = velocity.length() < speed * .5 || moved.length() < speed * .4;
-        if (age >= delay && distance >= minimum && slowed && touchingWall()) {
+        if (distance >= minimum && slowed && touchingWall()) {
             double damage = Math.min(cap, Math.max(0, distance - minimum) * rate);
             finish();
-            if (damage > 0) DamageHandler.damageEntity(target, damage, ability);
+            if (damage > 0 && allowed(ability, target)) DamageHandler.damageEntity(target, damage, ability);
             return;
         }
         previous = current;
@@ -120,7 +176,7 @@ public final class AirWallImpact extends BukkitRunnable {
         if (player.isFlying() || player.isGliding() || player.isSwimming()) return true;
         try {
             var input = player.getCurrentInput();
-            return input.isForward() || input.isBackward() || input.isLeft() || input.isRight() || input.isJump();
+            return input == null || input.isForward() || input.isBackward() || input.isLeft() || input.isRight() || input.isJump();
         } catch (LinkageError unavailable) {
             return false;
         }
@@ -138,7 +194,8 @@ public final class AirWallImpact extends BukkitRunnable {
                     if (y < world.getMinHeight() || y >= world.getMaxHeight()) return false;
                     var block = world.getBlockAt(x, y, z);
                     if (!barriers && block.getType() == Material.BARRIER) continue;
-                    if (!block.isPassable() && !block.isLiquid() && block.getBoundingBox().overlaps(box)) return true;
+                    if (!block.isPassable() && !block.isLiquid()
+                            && block.getCollisionShape().overlaps(box.clone().shift(-x, -y, -z))) return true;
                 }
             }
         }

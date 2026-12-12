@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.Element;
@@ -60,6 +61,28 @@ public final class TrueConnections extends SpiritAbility implements ComboAbility
     }
 
     public TrueConnections(Player player) { super(player); }
+
+    /** Presentation reads the current admission without creating or renewing a loan. */
+    public static boolean awakened(Player recipient) {
+        Connection current = JOINED.get(recipient.getUniqueId());
+        return !clearing && current != null && current.target == recipient && !current.light.isRemoved()
+                && !PrimalConnectionLease.occupied(recipient) && getCurrentTick() < current.renewAt;
+    }
+
+    /** Element snapshot for one browser view. Never admit, extend or close a loan here. */
+    public static Set<Element> displayedElements(Player recipient) {
+        if (recipient == null || !Bukkit.isPrimaryThread() || !awakened(recipient)
+                || !recipient.isOnline() || !recipient.isValid() || recipient.isDead() || recipient.hasMetadata("NPC")
+                || Bukkit.getPlayer(recipient.getUniqueId()) != recipient || recipient.getGameMode() == GameMode.SPECTATOR)
+            return Set.of();
+        var current = JOINED.get(recipient.getUniqueId());
+        int mask = enabledElements();
+        if (current == null || !current.current(recipient, TetherAbility.displayedSource("LightTether", recipient), mask)
+                || TetherAbility.displayedSource("DarkTether", recipient) == null) return Set.of();
+        var elements = new java.util.HashSet<Element>();
+        for (int i = 0; i < BASIC.size(); i++) if ((mask & (1 << i)) != 0) elements.add(BASIC.get(i));
+        return Set.copyOf(elements);
+    }
 
     /**
      * This only substitutes for ordinary element membership at bind/cast admission.

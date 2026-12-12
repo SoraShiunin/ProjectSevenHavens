@@ -27,6 +27,7 @@ public class LavaSurgeWall extends LavaAbility {
 
 	private static final Map<Block, Block> AFFECTED_BLOCKS = new ConcurrentHashMap<Block, Block>();
 	private static final Map<Block, Player> WALL_BLOCKS = new ConcurrentHashMap<Block, Player>();
+	private static final Map<Block, TempBlock> LAYERS = new ConcurrentHashMap<>();
 	private static final int SURGE_WAVE_RANGE = 20;
 
 	private boolean progressing;
@@ -112,10 +113,8 @@ public class LavaSurgeWall extends LavaAbility {
 				this.firstDirection = this.getDirection(this.sourceBlock.getLocation(), this.firstDestination);
 				this.targetDirection = this.getDirection(this.firstDestination, this.targetDestination);
 
-				if (!GeneralMethods.isAdjacentToThreeOrMoreSources(this.sourceBlock)) {
-					this.sourceBlock.setType(Material.AIR);
-				}
-				this.addLava(this.sourceBlock);
+				if (!BlockSource.loaded(sourceBlock.getLocation()) || !isLavabendable(sourceBlock)
+						|| !addLava(sourceBlock, false)) remove();
 			}
 		}
 	}
@@ -179,8 +178,7 @@ public class LavaSurgeWall extends LavaAbility {
 						if (WALL_BLOCKS.containsKey(block)) {
 							blocks.add(block);
 						} else if (!blocks.contains(block) && (ElementalAbility.isAir(block.getType()) || block.getType() == Material.FIRE || this.isLavabendable(block))) {
-							WALL_BLOCKS.put(block, this.player);
-							this.addWallBlock(block);
+							if (!addLava(block, true)) continue;
 							blocks.add(block);
 							FireBlast.removeFireBlastsAroundPoint(block.getLocation(), 2);
 						}
@@ -222,7 +220,10 @@ public class LavaSurgeWall extends LavaAbility {
 				return;
 			}
 
-			this.addLava(block);
+			if (!addLava(block, false)) {
+				remove();
+				return;
+			}
 			this.removeLava(this.sourceBlock);
 			this.sourceBlock = block;
 			if (this.location.distanceSquared(this.targetDestination) < 1) {
@@ -233,50 +234,45 @@ public class LavaSurgeWall extends LavaAbility {
 		}
 	}
 
-	private void addWallBlock(final Block block) {
-		new TempBlock(block, Material.LAVA);
-	}
-
 	private void breakBlock() {
-		finalRemoveLava(this.sourceBlock);
-		for (final Block block : WALL_BLOCKS.keySet()) {
-			if (WALL_BLOCKS.get(block) == this.player) {
-				finalRemoveLava(block);
-			}
-		}
 		this.remove();
 	}
 
+	@Override
+	public void remove() {
+		if (isRemoved()) return;
+		super.remove();
+		for (var layer : java.util.List.copyOf(LAYERS.values()))
+			if (layer.getAbility().orElse(null) == this) layer.revertBlock();
+	}
+
 	private void removeLava(final Block block) {
-		if (block != null) {
-			if (AFFECTED_BLOCKS.containsKey(block)) {
-				if (!GeneralMethods.isAdjacentToThreeOrMoreSources(block)) {
-					TempBlock.revertBlock(block, Material.AIR);
-				}
-				AFFECTED_BLOCKS.remove(block);
-			}
-		}
+		if (block != null && AFFECTED_BLOCKS.containsKey(block)) finalRemoveLava(block);
 	}
 
-	private static void finalRemoveLava(final Block block) {
-		if (AFFECTED_BLOCKS.containsKey(block)) {
-			TempBlock.revertBlock(block, Material.AIR);
+	private void finalRemoveLava(final Block block) {
+		TempBlock layer = LAYERS.get(block);
+		if (layer != null && layer.getAbility().orElse(null) == this) layer.revertBlock();
+	}
+
+	private boolean addLava(final Block block, boolean wall) {
+		if (!BlockSource.loaded(block.getLocation()) || RegionProtection.isRegionProtected(player, block.getLocation(), "LavaSurge")
+				|| isRemoved() || TempBlock.isTempBlock(block) || LAYERS.containsKey(block)
+				|| !(block.isEmpty() || block.getType() == Material.FIRE || isLavabendable(block))) return false;
+		TempBlock layer = new TempBlock(block, Material.LAVA.createBlockData(), this);
+		if (isRemoved() || !layer.isExposed()) {
+			layer.revertBlock();
+			return false;
+		}
+		LAYERS.put(block, layer);
+		if (wall) WALL_BLOCKS.put(block, player);
+		else AFFECTED_BLOCKS.put(block, block);
+		layer.setRevertTask((Runnable) () -> {
+			if (!LAYERS.remove(block, layer)) return;
 			AFFECTED_BLOCKS.remove(block);
-		}
-		if (WALL_BLOCKS.containsKey(block)) {
-			TempBlock.revertBlock(block, Material.AIR);
 			WALL_BLOCKS.remove(block);
-		}
-	}
-
-	private void addLava(final Block block) {
-		if (RegionProtection.isRegionProtected(this.player, block.getLocation(), "LavaSurge")) {
-			return;
-		}
-		if (!TempBlock.isTempBlock(block)) {
-			new TempBlock(block, Material.LAVA);
-			AFFECTED_BLOCKS.put(block, block);
-		}
+		});
+		return true;
 	}
 
 	public static void moveLava(final Player player) {
@@ -298,16 +294,7 @@ public class LavaSurgeWall extends LavaAbility {
 	}
 
 	public static void cleanup() {
-		for (final Block block : AFFECTED_BLOCKS.keySet()) {
-			TempBlock.revertBlock(block, Material.AIR);
-			AFFECTED_BLOCKS.remove(block);
-			WALL_BLOCKS.remove(block);
-		}
-		for (final Block block : WALL_BLOCKS.keySet()) {
-			TempBlock.revertBlock(block, Material.AIR);
-			AFFECTED_BLOCKS.remove(block);
-			WALL_BLOCKS.remove(block);
-		}
+		for (var layer : java.util.List.copyOf(LAYERS.values())) layer.revertBlock();
 	}
 
 	public static boolean wasBrokenFor(final Player player, final Block block) {

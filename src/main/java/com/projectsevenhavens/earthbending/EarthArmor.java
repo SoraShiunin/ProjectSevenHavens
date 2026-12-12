@@ -33,6 +33,7 @@ public class EarthArmor extends EarthAbility {
 	private Material legsMaterial;
 	@Attribute(Attribute.COOLDOWN)
 	private long cooldown;
+	final int castSlot;
 	private long interval;
 	@Attribute(Attribute.DURATION)
 	private long maxDuration;
@@ -61,6 +62,7 @@ public class EarthArmor extends EarthAbility {
 
 	public EarthArmor(final Player player) {
 		super(player);
+		castSlot = bPlayer == null ? 0 : bPlayer.getCurrentSlot() + 1;
 		if (bPlayer == null || hasAbility(player, EarthArmor.class) || getAbilities(EarthArmor.class).size() >= 128 || !this.canBend()) {
 			return;
 		}
@@ -84,8 +86,8 @@ public class EarthArmor extends EarthAbility {
 			final var lowerData = legsBlock.getBlockData();
 			this.headMaterial = this.headBlock.getType();
 			this.legsMaterial = this.legsBlock.getType();
-			this.headBlockLocation = this.headBlock.getLocation();
-			this.legsBlockLocation = this.legsBlock.getLocation();
+			this.headBlockLocation = this.headBlock.getLocation().add(.5, .5, .5);
+			this.legsBlockLocation = this.legsBlock.getLocation().add(.5, .5, .5);
 
 			this.start(false);
 			if (!isStarted() || isRemoved()) return;
@@ -128,11 +130,17 @@ public class EarthArmor extends EarthAbility {
 	private void formArmor() {
 		releaseMovingBlocks();
 
-		if (isRemoved() || !canBend() || TempArmor.hasTempArmor(player)
-				|| !com.projectsevenhavens.ability.util.Stamina.spend(this, false) || isRemoved()) { remove(); return; }
+		if (isRemoved() || !canBend() || TempArmor.hasTempArmor(player)) { remove(); return; }
 		final ItemStack[] armors = {piece(legsMaterial, "BOOTS"), piece(legsMaterial, "LEGGINGS"),
 				piece(headMaterial, "CHESTPLATE"), piece(headMaterial, "HELMET")};
 		this.armor = new TempArmor(this.player, 72000000L, this, armors); // Duration of 2 hours.
+		if (isRemoved() || TempArmor.getVisibleTempArmor(player) != armor
+				|| !com.projectsevenhavens.ability.util.Stamina.spend(this, false)
+				|| isRemoved() || TempArmor.getVisibleTempArmor(player) != armor) {
+			armor.revert();
+			remove();
+			return;
+		}
 		this.armor.setRemovesAbilityOnForceRevert(true);
 		this.formed = true;
 
@@ -329,10 +337,10 @@ public class EarthArmor extends EarthAbility {
 	public void remove() {
 		if (isRemoved()) return;
 		super.remove();
-		for (TempBlock wall : java.util.List.copyOf(walls)) wall.revertBlock();
+		for (TempBlock wall : java.util.List.copyOf(walls)) EarthLayers.retire(wall);
 		walls.clear();
 		releaseMovingBlocks();
-		for (TempBlock source : sources.reversed()) source.revertBlock();
+		for (TempBlock source : sources.reversed()) EarthLayers.retire(source);
 		sources.clear();
 		if (armor != null && TempArmor.getTempArmorList(player).contains(armor)) armor.revert();
 
@@ -362,7 +370,8 @@ public class EarthArmor extends EarthAbility {
 		if (player.hasPotionEffect(PotionEffectType.ABSORPTION) || player.getAbsorptionAmount() > 0) return;
 		shieldAmplifier = (int) Math.ceil(goldHearts / 4) - 1;
 		shieldDuration = Math.clamp(ticksForMillis(maxDuration) - getRunningTicks(), 1, Integer.MAX_VALUE - 1);
-		PotionEffect shield = new PotionEffect(PotionEffectType.ABSORPTION, shieldDuration, shieldAmplifier, false, false, true);
+		// Spigot snapshots derive icon visibility from particle visibility.
+		PotionEffect shield = new PotionEffect(PotionEffectType.ABSORPTION, shieldDuration, shieldAmplifier, false, false);
 		if (!player.addPotionEffect(shield) || !shield.equals(player.getPotionEffect(PotionEffectType.ABSORPTION))) return;
 		if (isRemoved()) {
 			player.removePotionEffect(PotionEffectType.ABSORPTION);
@@ -383,7 +392,7 @@ public class EarthArmor extends EarthAbility {
 		if (!installedShield || shieldReplaced) return false;
 		var current = player.getPotionEffect(PotionEffectType.ABSORPTION);
 		return current != null && current.getAmplifier() == shieldAmplifier && !current.isAmbient()
-				&& !current.hasParticles() && current.hasIcon() && !current.isInfinite()
+				&& !current.hasParticles() && !current.hasIcon() && !current.isInfinite()
 				&& current.getDuration() <= shieldDuration && player.getAbsorptionAmount() <= goldHearts + .00001;
 	}
 
@@ -660,9 +669,7 @@ public class EarthArmor extends EarthAbility {
 				&& cell.getType().isAir() && !TempBlock.isTempBlock(cell)
 				&& !GeneralMethods.isRegionProtectedFromBuild(this, cell.getLocation())
 				&& cell.getWorld().getNearbyEntities(formationBounds(cell),
-					entity -> entity instanceof org.bukkit.entity.LivingEntity && entity.isValid() && !entity.isDead()
-						&& (!(entity instanceof Player other) || other.getGameMode() != GameMode.SPECTATOR
-							&& other.getGameMode() != GameMode.CREATIVE)).isEmpty();
+					entity -> entity instanceof org.bukkit.entity.LivingEntity && entity.isValid() && !entity.isDead()).isEmpty();
 	}
 
 	private void raiseWall() {
@@ -703,7 +710,7 @@ public class EarthArmor extends EarthAbility {
             for (TempBlock wall : installed) wall.setRevertTask(() -> walls.remove(wall));
             complete = true;
         } finally {
-            if (!complete) for (TempBlock wall : installed.reversed()) wall.revertBlock();
+            if (!complete) for (TempBlock wall : installed.reversed()) EarthLayers.retire(wall);
         }
         nextWallTick = getRunningTicks() + ticksForMillis(getConfig().getLong("Abilities.Earth.EarthArmor.WallCooldown", 1500));
 		player.getWorld().playSound(player.getLocation(), Sound.BLOCK_STONE_PLACE, .8f, .7f);
@@ -728,7 +735,7 @@ public class EarthArmor extends EarthAbility {
 		if (!this.player.isOnline() || this.player.isDead()) {
 			return false;
 
-		} else if (this.bPlayer.isOnCooldown("EarthArmor")) {
+		} else if (!EarthInput.bound(player, castSlot, getName()) || this.bPlayer.isOnCooldown("EarthArmor")) {
 			return false;
 		} else if (!this.bPlayer.canBind(this)) {
 			return false;

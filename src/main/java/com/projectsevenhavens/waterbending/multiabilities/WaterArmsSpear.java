@@ -31,6 +31,10 @@ public class WaterArmsSpear extends WaterAbility {
 	private static final Map<Block, Long> ICE_BLOCKS = new ConcurrentHashMap<Block, Long>();
 
 	private boolean hitEntity;
+	private org.bukkit.entity.LivingEntity trapped;
+	private com.projectsevenhavens.util.FootRestraint hold;
+	private long expires;
+	private final List<TempBlock> trapLayers = new ArrayList<>();
 	private ArmShot shot;
 	private static final Map<Block, TempBlock> layers = new ConcurrentHashMap<>();
 	private boolean canFreeze;
@@ -61,7 +65,6 @@ public class WaterArmsSpear extends WaterAbility {
 	private Location initLocation;
 	private WaterArms waterArms;
 	private final List<Location> spearLocations;
-	private final List<TempBlock> waterBlocks = new ArrayList<>();
 
 	public WaterArmsSpear(final Player player, final boolean freeze) {
 		super(player);
@@ -119,12 +122,9 @@ public class WaterArmsSpear extends WaterAbility {
 
     private boolean available(Arm side) {
         boolean left = side == Arm.LEFT;
-        if (left ? waterArms.getLeftArmConsumed() || waterArms.isLeftArmCooldown()
-                || bPlayer.isOnCooldown("WaterArms_LEFT") || !waterArms.displayLeftArm()
-                : waterArms.getRightArmConsumed() || waterArms.isRightArmCooldown()
-                || bPlayer.isOnCooldown("WaterArms_RIGHT") || !waterArms.displayRightArm()) return false;
-        Location point = (left ? waterArms.getLeftArmEnd() : waterArms.getRightArmEnd())
-                .add(player.getEyeLocation().getDirection());
+        if (!waterArms.free(side)) return false;
+        Location point = left ? waterArms.getLeftArmEnd() : waterArms.getRightArmEnd();
+        if (!ArmAnchor.clear(waterArms, waterArms.shoulder(side), point)) return false;
         if (!loaded(point) || GeneralMethods.isRegionProtectedFromBuild(this, point)) return false;
         arm = side;
         location = point;
@@ -146,6 +146,10 @@ public class WaterArmsSpear extends WaterAbility {
 
 	@Override
 	public void progress() {
+		if (hold != null) {
+			if (getCurrentTick() >= expires || !validTrap() || !hold.progress()) remove();
+			return;
+		}
 		if (shot == null || !waterArms.hasFormedFreezeArms() || !loaded(location)
 				|| !player.hasPermission("bending.ability.WaterArms.Spear") || distanceTravelled >= Math.min(64, spearRange)) {
 			remove();
@@ -169,7 +173,15 @@ public class WaterArmsSpear extends WaterAbility {
 					|| DamageHandler.damageEntityConfirmed(target, spearDamage, this))
 					&& shot.touches(location, target) && canFreeze && bPlayer.canIcebend()) {
 				location = target.getLocation();
-				createIceBall();
+				trapped = target;
+				if (spearSphereRadius > 0 && validTrap()) {
+					hold = com.projectsevenhavens.util.FootRestraint.apply(target, this, this::remove);
+					if (hold != null) {
+						expires = getCurrentTick() + Math.clamp(Math.round(spearDuration / 50.0), 1L, 1200L);
+						createIceBall();
+						return;
+					}
+				}
 			}
 			remove();
 			return;
@@ -179,13 +191,22 @@ public class WaterArmsSpear extends WaterAbility {
 		int samples = Math.max(1, (int) Math.ceil(travel.length() - .000001));
 		for (int i = 1; i <= samples; ++i) {
 			Location cell = location.clone().add(travel.clone().multiply(i / (double) samples));
-			if (cell.getBlock().isEmpty() && !TempBlock.isTempBlock(cell.getBlock())
-					&& !GeneralMethods.isRegionProtectedFromBuild(this, cell)) {
-				waterBlocks.add(new TempBlock(cell.getBlock(), Material.WATER.createBlockData(), 600L, this));
-			}
 			spearLocations.add(cell);
 		}
 		location = step.end();
+		shot.display(location, true, canFreeze && bPlayer.canIcebend());
+	}
+
+	private boolean validTrap() {
+		if (isRemoved() || trapped == null || !trapped.isValid() || trapped.isDead() || trapped.isInvulnerable() || trapped.hasMetadata("BendingImmunity")
+				|| !waterArms.hasFormedFreezeArms() || !player.hasPermission("bending.ability.WaterArms.Spear")
+				|| !bPlayer.canIcebend() || !loaded(trapped.getLocation()) || trapped.getLocation().distanceSquared(player.getLocation()) > 48 * 48
+				|| GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())
+				|| GeneralMethods.isRegionProtectedFromBuild(this, trapped.getLocation())
+				|| BendingBoardManager.isTeammate(player, trapped)) return false;
+		return !(trapped instanceof Player other) || other.isOnline() && player.canSee(other) && player.getWorld().getPVP()
+				&& other.getGameMode() != org.bukkit.GameMode.CREATIVE && other.getGameMode() != org.bukkit.GameMode.SPECTATOR
+				&& !Commands.invincible.contains(other.getName());
 	}
 
 	private boolean loaded(final Location at) {
@@ -195,9 +216,6 @@ public class WaterArmsSpear extends WaterAbility {
 	}
 
 	private void createSpear() {
-		waterBlocks.forEach(TempBlock::revertBlock);
-		waterBlocks.clear();
-
 		for (int i = Math.max(0, this.spearLocations.size() - this.spearLength); i < this.spearLocations.size(); i++) {
 			if (i >= 0) {
 				final Location point = this.spearLocations.get(i);
@@ -212,17 +230,22 @@ public class WaterArmsSpear extends WaterAbility {
 	}
 
 	private void freeze(Block block) {
-		if (!block.isEmpty() || TempBlock.isTempBlock(block) || isRemoved()
+		if ((!block.isEmpty() && block.getType() != Material.WATER) || TempBlock.isTempBlock(block) || isRemoved()
 				|| !waterArms.hasFormedFreezeArms() || GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())) return;
-		long lifetime = Math.clamp(spearDuration, 1L, Long.MAX_VALUE - System.currentTimeMillis() - 1000L) + (long) (Math.random() * 500);
+		long lifetime = hold == null ? Math.clamp(spearDuration, 1L, Long.MAX_VALUE - System.currentTimeMillis() - 1000L)
+				: Math.max(1L, expires - getCurrentTick()) * 50;
 		TempBlock layer = new TempBlock(block, Material.ICE.createBlockData(), this).setCanSuffocate(false);
-		if (!layer.isExposed()) return;
+		if (!layer.isExposed() || isRemoved()) {
+			layer.revertBlock();
+			return;
+		}
+		if (hold != null) trapLayers.add(layer);
 		layers.put(block, layer);
 		ICE_BLOCKS.put(block, System.currentTimeMillis() + lifetime);
 		layer.setRevertTask((Runnable) () -> {
 			if (layers.remove(block, layer)) ICE_BLOCKS.remove(block);
 		});
-		layer.setRevertTime(Math.max(1L, lifetime));
+		if (hold == null) layer.setRevertTime(Math.max(1L, lifetime));
 	}
 
 	public static boolean canThaw(final Block block) {
@@ -241,44 +264,22 @@ public class WaterArmsSpear extends WaterAbility {
 	}
 
 	private void createIceBall() {
-		if (!this.canFreeze || !this.bPlayer.canIcebend()) return;
-		if (this.spearSphereRadius <= 0) {
-			if (this.canFreeze) {
-				this.createSpear();
+		int radius = Math.clamp(spearSphereRadius, 1, 6);
+		var neighbors = location.getWorld().getNearbyEntities(location, radius + 3, radius + 3, radius + 3,
+				entity -> entity instanceof org.bukkit.entity.LivingEntity);
+		for (Block block : GeneralMethods.getBlocksAroundPoint(location, radius)) {
+			if (!validTrap()) {
+				remove();
+				return;
 			}
-			return;
+			if (!loaded(block.getLocation()) || !block.isEmpty() && block.getType() != Material.WATER
+					|| TempBlock.isTempBlock(block) || GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())) continue;
+			var box = org.bukkit.util.BoundingBox.of(block);
+			if (trapped.getBoundingBox().overlaps(box) || player.getBoundingBox().overlaps(box)
+					|| neighbors.stream().anyMatch(entity -> entity.getBoundingBox().overlaps(box))) continue;
+			freeze(block);
 		}
-		int radius = Math.min(8, spearSphereRadius);
-		final List<Entity> trapped = GeneralMethods.getEntitiesAroundPoint(this.location, radius + 1);
-		ICE_SETTING: for (final Block block : GeneralMethods.getBlocksAroundPoint(this.location, radius)) {
-			if (loaded(block.getLocation()) && isTransparent(this.player, block) && block.getType() != Material.ICE
-					&& !WaterArms.isUnbreakable(block) && !TempBlock.isTempBlock(block)
-					&& !GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())) {
-				for (final Entity entity : trapped) {
-					if (entity instanceof Player) {
-						Player bystander = (Player) entity;
-						if (bystander == player || BendingBoardManager.isTeammate(player, bystander)
-								|| bystander.getGameMode() == org.bukkit.GameMode.CREATIVE
-								|| bystander.getGameMode() == org.bukkit.GameMode.SPECTATOR
-								|| Commands.invincible.contains(bystander.getName())) {
-							if (bystander.getBoundingBox().overlaps(org.bukkit.util.BoundingBox.of(block))) continue ICE_SETTING;
-							continue;
-						}
-						if (GeneralMethods.isRegionProtectedFromBuild(this, bystander.getLocation())) {
-							return;
-						}
-						if (!getConfig().getBoolean("Properties.Water.FreezePlayerHead") && GeneralMethods.playerHeadIsInBlock((Player) entity, block, true)) {
-							continue ICE_SETTING;
-						}
-						if (!getConfig().getBoolean("Properties.Water.FreezePlayerFeet") && GeneralMethods.playerFeetIsInBlock((Player) entity, block, true)) {
-							continue ICE_SETTING;
-						}
-					}
-				}
-				playIcebendingSound(block.getLocation());
-				freeze(block);
-			}
-		}
+		if (!isRemoved()) playIcebendingSound(location);
 	}
 
 	private boolean canPlaceBlock(final Block block) {
@@ -297,6 +298,13 @@ public class WaterArmsSpear extends WaterAbility {
         if (isRemoved()) return;
         releaseArm();
         super.remove();
+		if (shot != null) shot.clear();
+		if (hold != null) {
+			hold.close();
+			hold = null;
+		}
+		for (var layer : List.copyOf(trapLayers)) layer.revertBlock();
+		trapLayers.clear();
     }
 
 	@Override

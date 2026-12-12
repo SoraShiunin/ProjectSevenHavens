@@ -21,7 +21,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Particle;
@@ -333,7 +332,9 @@ public final class SpiritBeam {
             if (!box.contains(start.toVector()) && box.rayTrace(start.toVector(), aim, length) == null) continue;
             Location center = living.getBoundingBox().getCenter().toLocation(living.getWorld());
             if (!visible(start, center, .05) || blocked(center, false)
-                    || !attempted.add(living.getUniqueId()) || !ready()) continue;
+                    || !attempted.add(living.getUniqueId())) continue;
+            if (!readyToResolve()) return;
+            if (!stillAtContact(player, living, center)) continue;
             double healthBefore = living.getHealth() + living.getAbsorptionAmount();
             DamageHandler.damageEntity(living, damage, ability);
             if (!readyToResolve()) return;
@@ -341,21 +342,23 @@ public final class SpiritBeam {
             hits.put(living.getUniqueId(), age + REHIT_TICKS);
             if (dark) {
                 for (var effect : List.copyOf(living.getActivePotionEffects())) {
-                    if (!ready() || !retainsOrigin() || !opponent(player, living)
-                            || living.getBoundingBox().getCenter().distanceSquared(center.toVector()) > .01
-                            || !AirMovementRoute.permitted(ability, living.getLocation(), new Vector())) break;
+                    if (!readyToResolve() || !stillAtContact(player, living, center)) break;
+                    // Potion listeners may replace a different effect while an earlier one is being removed.
+                    if (!effect.equals(living.getPotionEffect(effect.getType()))) continue;
                     living.removePotionEffect(effect.getType());
                 }
             }
         }
     }
 
+    private boolean stillAtContact(Player player, LivingEntity target, Location center) {
+        return opponent(player, target) && AirMovementRoute.permitted(ability, target.getLocation(), new Vector())
+                && ready() && retainsOrigin() && target.getWorld() == center.getWorld()
+                && target.getBoundingBox().getCenter().distanceSquared(center.toVector()) <= .01;
+    }
+
     private boolean opponent(Player player, LivingEntity target) {
-        return !(target instanceof org.bukkit.entity.ArmorStand) && !target.isInvulnerable()
-                && !target.hasMetadata("BendingImmunity")
-                && (!(target instanceof Player other) || other.isOnline() && player.canSee(other)
-                        && other.getGameMode() != GameMode.CREATIVE && other.getGameMode() != GameMode.SPECTATOR)
-                && Methods.canTargetOpponent(player, target, ability)
+        return Methods.canHarm(ability, target)
                 && !GeneralMethods.isRegionProtectedFromBuild(ability, player.getLocation());
     }
 
@@ -442,7 +445,8 @@ public final class SpiritBeam {
             Location anchor = start.clone();
             anchor.setYaw(0);
             anchor.setPitch(0);
-            if (!layer.isValid() || !layer.teleport(anchor) || !ready()) {
+            if (!layer.isValid() || !layer.teleport(anchor) || !ready() || !layer.isValid()
+                    || layer.getWorld() != anchor.getWorld() || layer.getLocation().distanceSquared(anchor) > .01) {
                 if (!ability.isRemoved()) ability.remove();
                 return;
             }

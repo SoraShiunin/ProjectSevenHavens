@@ -59,7 +59,7 @@ public class AirBurst extends AirAbility {
 	private boolean waveCone;
 	private double waveRadius;
 	private final java.util.Set<java.util.UUID> waveHits = new java.util.HashSet<>();
-	private final java.util.Set<org.bukkit.block.Block> cooled = new java.util.HashSet<>();
+	private final java.util.Set<org.bukkit.block.Block> waveCells = new java.util.HashSet<>();
 	private boolean isFallBurst;
 	private int sneakParticles;
 	private float playerFallDistance;
@@ -141,7 +141,8 @@ public class AirBurst extends AirAbility {
 		}
 
 		this.observedSneak = true;
-		if (this.chargeReady()) playAirbendingParticles(this.player.getEyeLocation(), this.sneakParticles);
+		this.chargeReady();
+		if (getRunningTicks() % 3 == 0) playAirbendingParticles(player.getLocation().add(0, 1, 0), Math.clamp(sneakParticles, 0, 64), .3F, .3F, .3F);
 	}
 
 	boolean pendingCharge() {
@@ -198,8 +199,8 @@ public class AirBurst extends AirAbility {
 
 	private void launchWave(boolean cone) {
 		Location origin = player.getLocation().add(0, 1, 0);
-		if (com.projectsevenhavens.region.RegionProtection.isRegionProtected(this, origin)
-				|| !Stamina.spend(this, false)) {
+		if (!AirMovementRoute.loaded(origin) || com.projectsevenhavens.region.RegionProtection.isRegionProtected(this, origin)
+				|| !Stamina.spend(this, false) || isRemoved() || player.getWorld() != castWorld) {
 			remove();
 			return;
 		}
@@ -214,12 +215,12 @@ public class AirBurst extends AirAbility {
 	private boolean reachable(Location point) {
 		Vector offset = point.toVector().subtract(waveOrigin.toVector());
 		double distance = offset.length();
-		if (distance < .001 || waveCone && offset.dot(waveAim) < .5 * distance) return false;
+		if (waveCone && (distance < .001 || offset.dot(waveAim) < .5 * distance)) return false;
 		return AirMovementRoute.clear(this, waveOrigin, offset, .05);
 	}
 
 	private void progressWave() {
-		if (player.getWorld() != waveOrigin.getWorld() || !bPlayer.canBendIgnoreBindsCooldowns(this) || com.projectsevenhavens.region.RegionProtection.isRegionProtected(this, waveOrigin)) {
+		if (!AirMovementRoute.loaded(waveOrigin) || player.getWorld() != waveOrigin.getWorld() || !bPlayer.canBendIgnoreBindsCooldowns(this) || com.projectsevenhavens.region.RegionProtection.isRegionProtected(this, waveOrigin)) {
 			remove();
 			return;
 		}
@@ -233,11 +234,20 @@ public class AirBurst extends AirAbility {
 			Location at = waveOrigin.clone().add(waveRadius * horizontal * Math.cos(theta), waveRadius * y, waveRadius * horizontal * Math.sin(theta));
 			if (!reachable(at)) continue;
 			if ((i & 1) == 0) at.getWorld().spawnParticle(org.bukkit.Particle.CLOUD, at, 1, .06, .06, .06, 0);
+			if (waveCells.size() >= 256) continue;
 			var block = at.getBlock();
-			if (com.projectsevenhavens.ability.FireAbility.isFire(block.getType())) block.setType(org.bukkit.Material.AIR);
-			else if (block.getType() == org.bukkit.Material.LAVA && block.getBlockData() instanceof org.bukkit.block.data.Levelled level
-					&& cooled.size() < 256 && !com.projectsevenhavens.util.TempBlock.isTempBlock(block) && cooled.add(block))
-				new com.projectsevenhavens.util.TempBlock(block, level.getLevel() == 0 ? org.bukkit.Material.OBSIDIAN : org.bukkit.Material.COBBLESTONE).setRevertTime(4000);
+			if (waveCells.contains(block)) continue;
+			if (com.projectsevenhavens.ability.FireAbility.isFire(block.getType())) {
+				waveCells.add(block);
+				AirMechanisms.extinguish(this, block);
+			} else if (block.getType() == org.bukkit.Material.LAVA && block.getBlockData() instanceof org.bukkit.block.data.Levelled level) {
+				waveCells.add(block);
+				if (AirMechanisms.mayBreak(this, block)) {
+					new com.projectsevenhavens.util.TempBlock(block,
+							level.getLevel() == 0 ? org.bukkit.Material.OBSIDIAN : org.bukkit.Material.COBBLESTONE).setRevertTime(4000);
+				}
+			}
+			if (isRemoved() || player.getWorld() != castWorld) return;
 		}
 		for (Entity entity : com.projectsevenhavens.GeneralMethods.getEntitiesAroundPoint(waveOrigin, waveRadius + 2)) {
 			if (!(entity instanceof org.bukkit.entity.LivingEntity living) || entity == player || waveHits.contains(entity.getUniqueId())) continue;
@@ -246,21 +256,24 @@ public class AirBurst extends AirAbility {
 					|| !player.canSee(other))) continue;
 			Location center = entity.getBoundingBox().getCenter().toLocation(waveOrigin.getWorld());
 			double distance = center.distance(waveOrigin);
-			if (distance > waveRadius + entity.getWidth() / 2 || distance < previous - 1.5 || AirShield.blocksAttack(this, center) || !reachable(center)) continue;
+			if (distance > waveRadius + entity.getWidth() / 2 || distance < previous - 1.5 || AirShield.blocksAttack(this, center)
+					|| !reachable(center) || !AirMovementRoute.clear(this, waveOrigin, center.toVector().subtract(waveOrigin.toVector()), .1)) continue;
 			waveHits.add(entity.getUniqueId());
 			if (damage > 0) {
 				double before = living.getHealth() + living.getAbsorptionAmount();
 				com.projectsevenhavens.util.DamageHandler.damageEntity(living, damage, this);
 				if (isRemoved()) return;
-				if (living.isDead() || living.getHealth() + living.getAbsorptionAmount() >= before) continue;
+				if (!AirWallImpact.allowed(this, living) || living.getBoundingBox().getCenter().distanceSquared(center.toVector()) > .000001 || living.getHealth() + living.getAbsorptionAmount() >= before) continue;
 			}
 			Vector push = center.toVector().subtract(waveOrigin.toVector());
             if (push.lengthSquared() < .000001) push.setY(1);
-            push.normalize().multiply(pushFactor);
+            push.normalize().multiply(Math.clamp(pushFactor, 0, 5));
 			com.projectsevenhavens.GeneralMethods.trySetVelocity(this, entity, push, (affected, actual) ->
 					affected == entity && !isRemoved() && living.isValid() && !living.hasMetadata("BendingImmunity")
-							&& AirWallImpact.allowed(this, living) && AirMovementRoute.permitted(this, entity.getLocation(), actual));
-			if (entity.getFireTicks() > 0) entity.setFireTicks(0);
+					&& AirWallImpact.allowed(this, living) && living.getBoundingBox().getCenter().distanceSquared(center.toVector()) < .000001
+					&& AirMovementRoute.permitsImpulse(this, entity, actual));
+			if (isRemoved()) return;
+			if (entity.getFireTicks() > 0 && AirWallImpact.allowed(this, living)) entity.setFireTicks(0);
 		}
 		if (waveRadius >= maximum) remove();
 	}

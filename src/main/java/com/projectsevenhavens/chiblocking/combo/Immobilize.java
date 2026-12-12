@@ -67,7 +67,7 @@ public class Immobilize extends ChiAbility implements ComboAbility {
 		}
 
 		holdTicks = Math.clamp(CastTiming.ticksFromMillis(duration), 1, 600);
-		final FootRestraint acquired = FootRestraint.apply((LivingEntity) target, this::releaseHeldChi);
+		final FootRestraint acquired = FootRestraint.apply((LivingEntity) target, this, this::releaseHeldChi);
 		if (acquired == null || !canMaintain() || this.target != target) {
 			if (acquired != null) acquired.close();
 			remove();
@@ -87,8 +87,8 @@ public class Immobilize extends ChiAbility implements ComboAbility {
 		}
 	}
 
-	private static double getRange() {
-		return Math.clamp(getConfig().getDouble("Abilities.Chi.Immobilize.Range", 5), 0, 8);
+	private double getRange() {
+		return meleeRange(getConfig().getDouble("Abilities.Chi.Immobilize.Range", 5));
 	}
 
 	public static Entity findContact(Player player) {

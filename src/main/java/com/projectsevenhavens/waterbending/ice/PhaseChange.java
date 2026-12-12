@@ -52,6 +52,9 @@ public class PhaseChange extends IceAbility {
 	private static List<Block> BLOCKS = new ArrayList<>();
 	private final CopyOnWriteArrayList<TempBlock> blocks = new CopyOnWriteArrayList<>();
 	private final World castWorld;
+	private final java.util.ArrayDeque<WaterSourceVolume.Selection> freezing = new java.util.ArrayDeque<>();
+	private boolean freezeCommitted;
+	private Location freezeTarget;
 
 	@Attribute(Attribute.SELECT_RANGE)
 	private double sourceRange = 7;
@@ -138,6 +141,7 @@ public class PhaseChange extends IceAbility {
 
 	private void closeIfIdle() {
 		if (closing || updating || isRemoved()) return;
+		if (!freezing.isEmpty()) return;
 		if (blocks.isEmpty()) active_types.remove(PhaseChangeType.FREEZE);
 		if (active_types.isEmpty() && ownedMelt.isEmpty()) remove();
 	}
@@ -168,6 +172,15 @@ public class PhaseChange extends IceAbility {
 		if (updating || closing || isRemoved()) return;
 		if (!live() || !bPlayer.canBendIgnoreBindsCooldowns(this)) { remove(); return; }
 		prune();
+		if (!freezing.isEmpty()) {
+			updating = true;
+			try {
+				freezeStep();
+			} finally {
+				updating = false;
+			}
+			if (!live()) return;
+		}
 		if (active_types.contains(PhaseChangeType.MELT)) {
 			if (!player.isSneaking() || !bPlayer.canBend(this)) {
 				finishMelt();
@@ -300,7 +313,8 @@ public class PhaseChange extends IceAbility {
 					Block neighbor = cell.getRelative(face, i);
 					if (!loadedMeltCell(neighbor)) break;
 					if (neighbor.getType().isAir()) { exposed = true; break; }
-					if (!isWater(neighbor) && neighbor.getType() != Material.BUBBLE_COLUMN && !BLOCKS.contains(neighbor)) break;
+					if (!isWater(neighbor) && neighbor.getType() != Material.BUBBLE_COLUMN
+							&& PLAYER_BY_BLOCK.get(TempBlock.get(neighbor)) != player) break;
 				}
 			}
 			if (exposed) blocks.add(cell);
@@ -315,12 +329,32 @@ public class PhaseChange extends IceAbility {
 	public void freezeArea(final Location center, final double radius, final PhaseChangeType type) {
 		if (!live() || center == null || center.getWorld() != castWorld || !loadedMeltCell(center.getBlock())
 				|| type == PhaseChangeType.FREEZE && isCooling(type)) return;
-		boolean changed = false;
-		for (Block cell : getBlocksToFreeze(center, radius)) {
-			if (!live() || blocks.size() >= MAX_CELLS) break;
-			changed |= freezeCell(cell);
+		if (type != PhaseChangeType.FREEZE) {
+			for (Block cell : getBlocksToFreeze(center, radius)) {
+				if (!live() || blocks.size() >= MAX_CELLS) break;
+				freezeCell(cell);
+			}
+			return;
 		}
-		if (changed && type == PhaseChangeType.FREEZE) bPlayer.addCooldown("PhaseChangeFreeze", freezeCooldown);
+		if (!freezing.isEmpty()) return;
+		freezeCommitted = false;
+		freezeTarget = center.clone().add(.5, .5, .5);
+		for (Block cell : getBlocksToFreeze(center, radius)) {
+			if (freezing.size() + blocks.size() >= MAX_CELLS) break;
+			freezing.addLast(WaterSourceVolume.Selection.capture(cell));
+		}
+		freezeStep();
+	}
+
+	private void freezeStep() {
+		for (int inspected = 0; inspected < 128 && !freezing.isEmpty() && live(); inspected++) {
+			var expected = freezing.removeFirst();
+			if (!expected.matches(expected.source()) || !freezeCell(expected.source())) continue;
+			if (freezeCommitted) continue;
+			freezeCommitted = true;
+			bPlayer.addCooldown("PhaseChangeFreeze", freezeCooldown);
+			if (live() && loadedMeltCell(freezeTarget.getBlock())) playIcebendingSound(freezeTarget);
+		}
 	}
 
 	public void freezeArea(final Location center, final double radius) {
@@ -360,7 +394,6 @@ public class PhaseChange extends IceAbility {
 		blocks.add(layer);
 		PLAYER_BY_BLOCK.put(layer, player);
 		BLOCKS.add(b);
-		playIcebendingSound(b.getLocation());
 		return true;
 	}
 
@@ -534,6 +567,7 @@ public class PhaseChange extends IceAbility {
 		if (closing || isRemoved()) return;
 		closing = true;
 		try {
+			freezing.clear();
 			if (isStarted()) finishMelt();
 		} finally {
 			super.remove();

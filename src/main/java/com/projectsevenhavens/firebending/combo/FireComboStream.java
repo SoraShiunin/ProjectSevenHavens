@@ -235,7 +235,7 @@ public class FireComboStream extends BukkitRunnable {
 					|| entity instanceof Player other && (other.getGameMode() == GameMode.CREATIVE
 						|| other.getGameMode() == GameMode.SPECTATOR)
 					|| fireSpin.getAffectedEntities().contains(entity)) return;
-			final double newKnockback = this.bPlayer.isAvatarState() ? this.knockback + 0.5 : this.knockback;
+			final double newKnockback = this.knockback;
 			double healthBefore = entity.getHealth() + entity.getAbsorptionAmount();
 			DamageHandler.damageEntity(entity, this.damage, fireSpin);
 			if (fireSpin.isRemoved() || this.isCancelled() || entity.getHealth() + entity.getAbsorptionAmount() >= healthBefore) return;
@@ -285,16 +285,11 @@ public class FireComboStream extends BukkitRunnable {
 	}
 
 	private boolean canApplySpinImpulse(final FireSpin spin, final LivingEntity target, final Vector motion) {
-		if (!target.isValid() || target.isDead() || player.getWorld() != initialLocation.getWorld()
+		if (!FireAbility.canAffectTarget(spin, target) || player.getWorld() != initialLocation.getWorld()
 				|| target.getWorld() != initialLocation.getWorld()) return false;
 		final Location from = target.getLocation();
 		if (!isLoadedRibbonSweep(from, from.clone().add(motion), 0)) return false;
-		final int steps = Math.max(1, (int) Math.ceil(motion.length() / .2));
-		for (int i = 0; i <= steps; i++) {
-			Location at = from.clone().add(motion.clone().multiply(i / (double) steps));
-			if (RegionProtection.isRegionProtected(player, at, spin)) return false;
-		}
-		return true;
+		return com.projectsevenhavens.airbending.AirMovementRoute.permitsImpulse(spin, target, motion);
 	}
 
 	@Override

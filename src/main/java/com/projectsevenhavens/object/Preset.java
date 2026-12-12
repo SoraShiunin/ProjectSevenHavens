@@ -535,8 +535,7 @@ public class Preset {
 				ChatUtil.sendBrandingMessage(player, ChatColor.RED + ConfigManager.languageConfig.get().getString("Commands.Preset.ImportExists"));
 				return null;
 			}
-			if (presetName.matches(PresetCommand.INVALID_NAME) || presetName.isBlank() || presetName.length() > 255
-					|| presetName.chars().anyMatch(Character::isISOControl) || OFFHAND_SWAP.equalsIgnoreCase(presetName)) {
+			if (!PresetCommand.validName(presetName)) {
 				return null;
 			}
 

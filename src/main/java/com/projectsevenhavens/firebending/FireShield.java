@@ -47,6 +47,7 @@ public class FireShield extends FireAbility {
 	private World castWorld;
 	private Random random;
 	private int increment = 20;
+	private long lastInterception = Long.MIN_VALUE;
 
 	public FireShield(final Player player) {
 		this(player, false);
@@ -87,7 +88,13 @@ public class FireShield extends FireAbility {
 
 	public static boolean isWithinShield(final Location location, final Player caster) {
 		for (FireShield fireShield : getAbilities(FireShield.class)) {
-			if (!fireShield.player.equals(caster) && fireShield.covers(location)) return true;
+			if (!fireShield.player.equals(caster) && fireShield.covers(location)) {
+				if (caster != null && fireShield.lastInterception != getCurrentTick()) {
+					fireShield.lastInterception = getCurrentTick();
+					fireShield.playFirebendingParticles(location, 3, .1, .1, .1);
+				}
+				return true;
+			}
 		}
 		return false;
 	}
@@ -187,14 +194,14 @@ public class FireShield extends FireAbility {
 		for (int x = originX - bound; x <= originX + bound; x++) {
 			for (int y = Math.max(world.getMinHeight(), originY - bound); y <= Math.min(world.getMaxHeight() - 1, originY + bound); y++) {
 				for (int z = originZ - bound; z <= originZ + bound; z++) {
-					final Location cell = new Location(world, x + .5, y + .5, z + .5);
+					final Location cell = new Location(world, x, y, z);
 					if (location.distanceSquared(cell) > radiusSquared || !loaded(cell)) continue;
 					if (++seen > 512) return;
 					final Block block = cell.getBlock();
 					final var type = block.getType();
 					if (type != org.bukkit.Material.WET_SPONGE && type != org.bukkit.Material.SNOW
 							&& type != org.bukkit.Material.SNOW_BLOCK && type != org.bukkit.Material.POWDER_SNOW) continue;
-					final Vector delta = cell.toVector().subtract(location.toVector());
+					final Vector delta = cell.add(.5, .5, .5).toVector().subtract(location.toVector());
 					if (loadedLine(location, delta)) dryContactedBlock(block, location, this);
 				}
 			}
@@ -234,8 +241,7 @@ public class FireShield extends FireAbility {
 			if (!loadedLine(this.location, line) || !AirMovementRoute.clear(this, this.location, line, .1)) continue;
 			if (line.lengthSquared() > 0.0001 && this.location.getWorld().rayTraceBlocks(this.location,
 					line.clone().normalize(), line.length(), org.bukkit.FluidCollisionMode.NEVER, true) != null) continue;
-			living.setFireTicks(Math.max(living.getFireTicks(), Math.clamp((int) (seconds * 20), 1, 1200)));
-			new FireDamageTimer(living, this.player, this);
+			FireDamageTimer.ignite(this, living, Math.clamp((int) (seconds * 20), 1, 1200));
 		}
 	}
 	@Override

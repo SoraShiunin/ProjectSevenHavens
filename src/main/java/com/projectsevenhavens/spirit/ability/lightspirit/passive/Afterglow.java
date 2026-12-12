@@ -10,7 +10,7 @@ import org.bukkit.GameMode;
 import org.bukkit.event.entity.EntityRegainHealthEvent;
 import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.entity.LivingEntity;
-import org.bukkit.entity.Monster;
+import com.projectsevenhavens.spirit.utilities.SpiritFieldTargets;
 import org.bukkit.entity.Player;
 
 import com.projectsevenhavens.BendingPlayer;
@@ -110,7 +110,7 @@ public class Afterglow extends LightAbility implements PassiveAbility {
             if (!canReachRecipient(living)) continue;
             BendingPlayer spirit = living instanceof Player recipient ? BendingPlayer.getBendingPlayer(recipient) : null;
             boolean restores = spirit != null && spirit.hasElement(SpiritElement.LIGHT);
-            boolean harms = living instanceof Monster || spirit != null && spirit.hasElement(SpiritElement.DARK);
+            boolean harms = SpiritFieldTargets.monster(living) || spirit != null && spirit.hasElement(SpiritElement.DARK);
             if (restores) {
                 recipientNearby = true;
                 if (!heal(living)) {
@@ -123,14 +123,13 @@ public class Afterglow extends LightAbility implements PassiveAbility {
                 Methods.spawnParticle(Particle.HEART, living.getLocation().add(0, 2, 0), 1);
             } else if (harms && Methods.canHarm(this, living)) {
                 recipientNearby = true;
-                double before = living.getHealth() + living.getAbsorptionAmount();
                 if (damage <= 0) continue;
-                DamageHandler.damageEntity(living, damage, this);
+                boolean hit = DamageHandler.damageEntityConfirmed(living, damage, this);
                 if (!hasLiveOrigin()) {
                     remove();
                     return;
                 }
-                if (!living.isDead() && living.getHealth() + living.getAbsorptionAmount() >= before) continue;
+                if (!hit) continue;
             } else continue;
             remove();
             return;

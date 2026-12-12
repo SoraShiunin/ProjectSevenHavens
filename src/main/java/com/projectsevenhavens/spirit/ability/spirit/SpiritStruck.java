@@ -3,8 +3,6 @@ package com.projectsevenhavens.spirit.ability.spirit;
 import org.bukkit.Location;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
-import org.bukkit.entity.ArmorStand;
-import org.bukkit.GameMode;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Mob;
@@ -34,6 +32,7 @@ public class SpiritStruck extends SpiritAbility {
 	private long duration;
 	@Attribute(Attribute.DAMAGE)
 	private long mobDamage;
+	private int effectTicks;
 	private Entity target;
 	private final org.bukkit.World castWorld;
 	private FootRestraint hold;
@@ -45,26 +44,23 @@ public class SpiritStruck extends SpiritAbility {
 		super(sourceplayer);
 		castWorld = player == null ? null : player.getWorld();
 		target = targetentity;
+		var config = SpiritModule.getConfig();
+		double range = Math.clamp(config.getDouble("Abilities.Spirits.Neutral.SpiritStruck.Range", 3), 0, 6);
 		if (bPlayer == null || !bPlayer.canBend(this) || hasAbility(player, SpiritStruck.class)
 				|| !(target instanceof LivingEntity living) || !permitted(living)
-				|| MovementHandler.isStopped(living) || !ChiContact.reachable(player, living, 3, false)) return;
-		var config = SpiritModule.getConfig();
+				|| MovementHandler.isStopped(living) || !ChiContact.reachable(player, living, range, false)) return;
+		effectTicks = Math.clamp(config.getInt("Abilities.Spirits.Neutral.SpiritStruck.EffectDurationTicks", 100), 1, 1200);
 		cooldown = config.getLong("Abilities.Spirits.Neutral.SpiritStruck.Cooldown");
 		duration = config.getLong("Abilities.Spirits.Neutral.SpiritStruck.Duration");
 		mobDamage = config.getLong("Abilities.Spirits.Neutral.SpiritStruck.MobDamage");
-		start(false);
+		beginSelection();
 	}
 
 	private boolean permitted(LivingEntity victim) {
 		if (isRemoved() || closing || !player.isOnline() || player.isDead() || player.getWorld() != castWorld
-				|| victim.getWorld() != castWorld || victim instanceof ArmorStand || victim.isInvulnerable()
-				|| victim.isInsideVehicle() || victim.hasMetadata("BendingImmunity")
-				|| victim instanceof Player other && (!other.isOnline() || !player.canSee(other)
-						|| other.getGameMode() == GameMode.CREATIVE || other.getGameMode() == GameMode.SPECTATOR)
-				|| !Methods.canTargetOpponent(player, victim, this)) return false;
-		Location center = victim.getBoundingBox().getCenter().toLocation(castWorld);
+				|| victim.getWorld() != castWorld || victim.isInsideVehicle() || victim.hasMetadata("BendingMovementImmunity")
+				|| !Methods.canHarm(this, victim)) return false;
 		return player.getLocation().distanceSquared(victim.getLocation()) <= 128 * 128
-				&& !GeneralMethods.isRegionProtectedFromBuild(this, center)
 				&& !GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation());
 	}
 
@@ -81,21 +77,25 @@ public class SpiritStruck extends SpiritAbility {
 		// The confirmed punch already checked melee reach. Follow the same entity after knockback.
 		Location eye = player.getEyeLocation();
 		if (committed || MovementHandler.isStopped(living)
-				|| !AirMovementRoute.permitted(this, eye, living.getBoundingBox().getCenter().subtract(eye.toVector()))
+				|| !AirMovementRoute.clear(this, eye, living.getBoundingBox().getCenter().subtract(eye.toVector()), .05)
 				|| !ChiContact.reachable(player, living, 128, true)
 				|| !Stamina.spend(this, false)) {
 			remove();
 			return;
 		}
+		double ratio = player.getHealth() / Math.max(1, player.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH).getValue());
 		committed = true;
 		if (!permitted(living)) { remove(); return; }
-		hold = FootRestraint.apply(living, () -> {});
+		hold = FootRestraint.apply(living, this, () -> {});
 		if (hold == null) { remove(); return; }
+		if (!permitted(living)) {
+			hold.close();
+			remove();
+			return;
+		}
 		expires = getRunningTicks() + Math.clamp(Math.round(duration / 50.0), 1L, 600L);
 		if (!(living instanceof Player)) {
-			double before = living.getHealth() + living.getAbsorptionAmount();
-			DamageHandler.damageEntity(living, mobDamage, this);
-			if (!permitted(living) || living.getHealth() + living.getAbsorptionAmount() >= before) {
+			if (mobDamage <= 0 || !DamageHandler.damageEntityConfirmed(living, mobDamage, this) || !permitted(living)) {
 				remove();
 				return;
 			}
@@ -103,17 +103,17 @@ public class SpiritStruck extends SpiritAbility {
 		if (living instanceof Mob mob) mob.setTarget(null);
 		if (living instanceof Player victim && Suffocate.isChannelingSphere(victim)) Suffocate.remove(victim);
 		if (!permitted(living)) { remove(); return; }
-		double ratio = player.getHealth() / Math.max(1, player.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH).getValue());
 		boolean high = ratio >= 2.0 / 3;
 		int strength = high ? 3 : 1;
 		if (!affect(living, PotionEffectType.DARKNESS, 20, 1)
-				|| !affect(living, PotionEffectType.SLOWNESS, 100, strength)
-				|| !affect(living, PotionEffectType.MINING_FATIGUE, 100, strength)
-				|| high && !affect(living, PotionEffectType.WEAKNESS, 100, 1)) return;
+				|| !affect(living, PotionEffectType.SLOWNESS, effectTicks, strength)
+				|| !affect(living, PotionEffectType.MINING_FATIGUE, effectTicks, strength)
+				|| high && !affect(living, PotionEffectType.WEAKNESS, effectTicks, 1)) return;
 		if (ratio >= .5) affect(living, PotionEffectType.WITHER, 20, 1);
 		else {
-			player.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 100, 1));
-			player.addPotionEffect(new PotionEffect(PotionEffectType.MINING_FATIGUE, 100, 1));
+			player.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, effectTicks, 1));
+			if (!permitted(living)) { remove(); return; }
+			player.addPotionEffect(new PotionEffect(PotionEffectType.MINING_FATIGUE, effectTicks, 1));
 		}
 		if (!permitted(living)) { remove(); return; }
 		Location center = living.getBoundingBox().getCenter().toLocation(castWorld);

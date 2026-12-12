@@ -15,12 +15,23 @@ import com.projectsevenhavens.util.DamageHandler;
 
 public class FireDamageTimer {
 
-	private static final int MAX_TICKS = 90;
 	private static final Map<Entity, Ability> ABILITIES = new ConcurrentHashMap<>();
 	private static final double DAMAGE = 1;
-	private static final long BUFFER = 30;
 	private static final Map<Entity, Player> INSTANCES = new ConcurrentHashMap<>();
 	private static final Map<Entity, Long> TIMES = new ConcurrentHashMap<>();
+
+	/** A contact may extend a burn. A shorter burn must not steal its remaining damage or attribution. */
+	public static void ignite(CoreAbility cast, LivingEntity target, int ticks) {
+		if (ticks <= 0 || cast.isRemoved() || !cast.isStarted()) return;
+		Player source = cast.getPlayer();
+		int duration = Math.min(ticks, 1200);
+		if (source == null || !source.isOnline() || source.isDead() || target.getFireTicks() >= duration
+				|| !com.projectsevenhavens.ability.FireAbility.canAffectTarget(cast, target)
+				|| cast.isRemoved() || source.getWorld() != target.getWorld() || target.isDead()
+				|| !target.isValid() || target.getFireTicks() >= duration) return;
+		target.setFireTicks(duration);
+		if (target.getFireTicks() >= duration) new FireDamageTimer(target, source, cast);
+	}
 
 	/**
 	 * Deprecated. Use FireDamageTimer#FireDamageTimer(final Entity entity, Final Player source, Ability abil)
@@ -48,18 +59,10 @@ public class FireDamageTimer {
 	}
 
 	public static boolean isEnflamed(final Entity entity) {
-		if (INSTANCES.containsKey(entity)) {
-			if (TIMES.containsKey(entity)) {
-				final long time = TIMES.get(entity);
-				if (System.currentTimeMillis() < time + BUFFER) {
-					return false;
-				}
-			}
-			TIMES.put(entity, System.currentTimeMillis());
-			return true;
-		} else {
-			return false;
-		}
+		if (!INSTANCES.containsKey(entity)) return false;
+		long tick = CoreAbility.getCurrentTick();
+		Long previous = TIMES.put(entity, tick);
+		return previous == null || previous != tick;
 	}
 	
 	public static void dealFlameDamage(final Entity entity, final double damage) {
@@ -75,6 +78,8 @@ public class FireDamageTimer {
 			// Independent burns must never inherit the latest ability used elsewhere.
 			final Ability ability = ABILITIES.get(entity);
 			if (source == null || !source.isOnline() || source.getWorld() != entity.getWorld()) return;
+			if (ability instanceof com.projectsevenhavens.ability.FireAbility fire && !entity.equals(source)
+					&& !com.projectsevenhavens.ability.FireAbility.canAffectTarget(fire, Lentity)) return;
 			if (ability == null) {
 				var fire = CoreAbility.getAbilitiesByElement(Element.FIRE);
 				if (fire.isEmpty()) return;
@@ -83,9 +88,6 @@ public class FireDamageTimer {
 				DamageHandler.damageEntity(Lentity, source, damage, ability, false, true);
 			}
 			
-			if (entity.getFireTicks() > MAX_TICKS) {
-				entity.setFireTicks(MAX_TICKS);
-			}
 		}
 	}
 

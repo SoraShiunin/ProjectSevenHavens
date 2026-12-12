@@ -32,6 +32,7 @@ public class AcrobatStance extends ChiAbility implements StanceAbility {
 	private World castWorld;
 	private boolean ending;
 	private boolean selected;
+	private boolean avatarActive;
 
 	public AcrobatStance(final Player player) {
 		super(player);
@@ -52,6 +53,7 @@ public class AcrobatStance extends ChiAbility implements StanceAbility {
 		this.paralyzeDodgeBoost = getConfig().getDouble("Abilities.Chi.AcrobatStance.ParalyzeChanceDecrease");
 
 		this.castWorld = this.player.getWorld();
+		avatarActive = bPlayer.isAvatarState();
 		this.start(false);
 		if (!isStarted() || isRemoved()) return;
 		if (player.getWorld() != castWorld || !bPlayer.enterStance(stance, this)) { remove(); return; }
@@ -63,6 +65,11 @@ public class AcrobatStance extends ChiAbility implements StanceAbility {
 
 	@Override
 	public void progress() {
+		if (!ending && !isRemoved() && selected && avatarActive != bPlayer.isAvatarState()) {
+			// A stance can outlive Avatar State. Restore its original speed and duration on exit.
+			avatarActive = bPlayer.isAvatarState();
+			recalculateAttributes();
+		}
 		if (!this.canMaintainStance()) {
 			this.remove();
 			return;
@@ -76,7 +83,7 @@ public class AcrobatStance extends ChiAbility implements StanceAbility {
 		return !this.ending && this.isStarted() && !this.isRemoved() && this.player != null && this.bPlayer != null
 				&& this.bPlayer.getStance() == this && this.player.isOnline() && !this.player.isDead()
 				&& this.player.getWorld() == this.castWorld
-				&& (this.duration == 0 || this.getRunningTicks() < CastTiming.ticksFromMillis(this.duration))
+				&& (this.duration <= 0 || this.getRunningTicks() <= CastTiming.ticksFromMillis(this.duration))
 				&& this.bPlayer.hasElement(Element.CHI) && this.bPlayer.canBendIgnoreBinds(this);
 	}
 
@@ -193,7 +200,7 @@ public class AcrobatStance extends ChiAbility implements StanceAbility {
 
 	/** Effective bonus for a combat contact, not just the configured attribute. */
 	public double getActiveChiBlockBoost() {
-		return this.canMaintainStance() && Double.isFinite(this.chiBlockBoost) ? this.chiBlockBoost : 0;
+		return this.canMaintainStance() && Double.isFinite(this.chiBlockBoost) ? Math.clamp(this.chiBlockBoost, 0, 100) : 0;
 	}
 
 	/**

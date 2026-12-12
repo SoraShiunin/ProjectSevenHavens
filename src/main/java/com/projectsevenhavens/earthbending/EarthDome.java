@@ -30,7 +30,7 @@ public class EarthDome extends EarthAbility {
 	private boolean projected;
 
 	@Override
-	public boolean consumesSustainedStamina() { return !projected; }
+	public boolean consumesSustainedStamina() { return false; }
 
 	public EarthDome(final Player player, final Location center) {
 		this(player, center, false);
@@ -76,6 +76,7 @@ public class EarthDome extends EarthAbility {
 			final Block above = floor.getRelative(BlockFace.UP);
 			if (!above.isPassable() || wet(above)) continue;
 			if (floor.getState() instanceof TileState || wet(floor) || com.projectsevenhavens.util.TempBlock.isTempBlock(above)
+					|| com.projectsevenhavens.util.TempBlock.isTempBlock(floor)
 					|| !cast.isEarthbendable(floor)
 					|| GeneralMethods.isRegionProtectedFromBuild(cast, floor.getLocation())
 					|| GeneralMethods.isRegionProtectedFromBuild(cast, above.getLocation())) return null;
@@ -108,7 +109,9 @@ public class EarthDome extends EarthAbility {
 			this.remove();
 			return;
 		}
-		boolean forming = false;
+		// Projected domes paid when the trail launched. A self dome pays once when
+		// its first column is actually ready to lift terrain or a rider.
+		var group = new EarthColumnShift.Cast("EarthDome", getCooldown(), projected, combo);
 		for (int i = 0; i < 2; i++) {
 			for (final Location check : this.getCircle(this.center, Math.clamp(this.radius, 1, 6) + i, 10)) {
 				final Block currBlock = terrainSupport(this, check);
@@ -121,19 +124,16 @@ public class EarthDome extends EarthAbility {
 				final int safeDepth = Math.min(columnHeight,
 						Math.min(currBlock.getY() - world.getMinHeight() + 1, world.getMaxHeight() - currBlock.getY() - 1));
 				if (safeDepth <= 0) continue;
-				int depth = getEarthbendableBlocksLength(currBlock, new org.bukkit.util.Vector(0, -1, 0), safeDepth);
+				int depth = EarthColumnGuard.risingDepth(this, currBlock, safeDepth);
 				if (!EarthColumnGuard.canShift(this, currBlock, BlockFace.UP, depth)) continue;
-				if (!forming && !projected && !com.projectsevenhavens.ability.util.Stamina.spendCombo(player, "EarthDome")) {
+				if (isRemoved() || player.getWorld() != center.getWorld()) {
 					remove();
 					return;
 				}
-				forming = true;
-				new RaiseEarth(player, currBlock.getLocation(), safeDepth, false, getConfig().getDouble("Abilities.Earth.EarthDome.Speed", 10));
+				new RaiseEarth(player, currBlock.getLocation(), safeDepth, false,
+						getConfig().getDouble("Abilities.Earth.EarthDome.Speed", 10), group);
 			}
-
 		}
-
-		if (forming && !projected) this.bPlayer.addCooldown("EarthDome", this.getCooldown());
 		this.remove();
 	}
 

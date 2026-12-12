@@ -102,7 +102,7 @@ public class IceSpikePillar extends IceAbility {
 		this.start();
 		if (this.isStarted() && !this.isRemoved()) {
 			this.armed = true;
-			this.time = System.currentTimeMillis() - this.interval;
+			this.time = getCurrentTick() * 50L - this.interval;
 			this.bPlayer.addCooldown("IceSpikePillar", this.cooldown);
 		}
 	}
@@ -132,7 +132,7 @@ public class IceSpikePillar extends IceAbility {
 	}
 
 	private boolean canAimAt(final LivingEntity target) {
-		if (target.equals(this.player) || !target.isValid() || target.isDead() || target.getWorld() != this.player.getWorld()
+		if (target.equals(this.player) || target instanceof org.bukkit.entity.ArmorStand || !target.isValid() || target.isDead() || target.getWorld() != this.player.getWorld()
 				|| target.hasMetadata("BendingImmunity") || !loaded(target.getLocation())
 				|| RegionProtection.isRegionProtected(this, target.getLocation())) return false;
 		if (target instanceof Player other && (!this.player.getWorld().getPVP()
@@ -191,7 +191,7 @@ public class IceSpikePillar extends IceAbility {
 			return;
 		}
 		this.armed = true;
-		this.time = System.currentTimeMillis() - this.interval;
+		this.time = getCurrentTick() * 50L - this.interval;
 	}
 
 	private void setFields() {
@@ -208,7 +208,7 @@ public class IceSpikePillar extends IceAbility {
 		this.thrownForce = getConfig().getDouble("Abilities.Water.IceSpike.Push");
 		this.damaged = new ArrayList<>();
 
-		this.interval = (long) (1000. / this.speed);
+		this.interval = Math.max(1L, Math.round(20.0 / Math.max(1, this.speed))) * 50;
 	}
 
 	/**
@@ -264,21 +264,17 @@ public class IceSpikePillar extends IceAbility {
 			remove();
 			return;
 		}
-		if (System.currentTimeMillis() - this.time >= this.interval) {
-			this.time = System.currentTimeMillis();
-			if (!retracting && this.progress < this.height) {
-				this.risePillar();
-				this.removeTimestamp = System.currentTimeMillis();
-			} else {
-				// If it's time to remove.
-				if (this.removeTimestamp != 0 && this.removeTimestamp + this.duration <= System.currentTimeMillis()) {
-					retracting = true;
-					if (!this.sinkPillar()) {
-						this.remove();
-						return;
-					}
-				}
-			}
+		long now = getCurrentTick() * 50L;
+		if (now - time < interval) return;
+		time = now;
+		if (!retracting && progress < height) {
+			risePillar();
+			removeTimestamp = now;
+		} else if (!retracting) {
+			// Pause for one step at full height, then sink one layer each step.
+			retracting = true;
+		} else if (now - removeTimestamp >= duration && !sinkPillar()) {
+			remove();
 		}
 	}
 
@@ -295,16 +291,10 @@ public class IceSpikePillar extends IceAbility {
 			return false;
 		}
 
-		for (final Entity en : GeneralMethods.getEntitiesAroundPoint(affectedBlock.getLocation(), 1.4)) {
-			if (en instanceof LivingEntity && en != this.player && !this.damaged.contains((en))) {
-				final LivingEntity le = (LivingEntity) en;
-				if (RegionProtection.isRegionProtected(this, le.getLocation())) continue;
-				if (le instanceof Player other) {
-					if (!player.getWorld().getPVP() || BendingBoardManager.isTeammate(player, other)
-							|| com.projectsevenhavens.command.Commands.invincible.contains(other.getName())) continue;
-				}
-				this.affect(le);
-			}
+		Location base = affectedBlock.getLocation();
+		for (Entity en : base.getWorld().getNearbyEntities(base, 1.4, 1.4, 1.4)) {
+			if (isRemoved()) return false;
+			if (en instanceof LivingEntity living && !damaged.contains(living) && canAimAt(living)) affect(living);
 		}
 
         Location center = affectedBlock.getLocation().add(.5, .5, .5);
@@ -333,9 +323,11 @@ public class IceSpikePillar extends IceAbility {
 	}
 
 	private void affect(final LivingEntity entity) {
-		GeneralMethods.setVelocity(this, entity, new Vector(0, this.thrownForce, 0));
-		DamageHandler.damageEntity(entity, this.damage, this);
+		if (!DamageHandler.damageEntityConfirmed(entity, this.damage, this)) return;
 		this.damaged.add(entity);
+		if (isRemoved() || !canAimAt(entity)) return;
+		GeneralMethods.setVelocity(this, entity, new Vector(0, this.thrownForce, 0));
+		if (isRemoved() || !canAimAt(entity)) return;
 
 		if (entity instanceof Player) {
 			if (this.bPlayer.canBeSlowed()) {

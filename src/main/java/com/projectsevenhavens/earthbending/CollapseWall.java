@@ -39,12 +39,14 @@ public class CollapseWall extends EarthAbility {
 		this.height = getConfig().getInt("Abilities.Earth.Collapse.Wall.Height");
 		this.radius = getConfig().getDouble("Abilities.Earth.Collapse.Radius");
 		this.cooldown = getConfig().getLong("Abilities.Earth.Collapse.Wall.Cooldown");
+		this.recalculateAttributes();
+		if (!Double.isFinite(radius) || radius <= 0) return;
 		this.blocks = new ConcurrentHashMap<>();
 		this.baseBlocks = new ConcurrentHashMap<>();
 
 		final Block sblock = BlockSource.getEarthSourceBlock(player, this.selectRange, ClickType.SHIFT_DOWN);
 		if (sblock == null) {
-			Block selected = this.getTargetEarthBlock(this.selectRange);
+			Block selected = EarthAim.target(player, selectRange);
 			if (selected == null) return;
 			this.location = selected.getLocation();
 		} else {
@@ -70,12 +72,10 @@ public class CollapseWall extends EarthAbility {
 
 		baseBlocks.keySet().removeIf(base -> !EarthColumnGuard.canCollapse(this, base,
 				EarthColumnGuard.collapseDepth(this, base, columnHeight)));
-		if (!this.baseBlocks.isEmpty()) {
-			if (!com.projectsevenhavens.ability.util.Stamina.spendCombo(player, "Collapse")) return;
-			this.bPlayer.addCooldown("CollapseWall", this.cooldown);
-		}
+		var cast = new EarthColumnShift.Cast("CollapseWall", cooldown, false);
 		for (final Block block : this.baseBlocks.keySet()) {
-			new Collapse(player, block.getLocation(), false);
+			if (isRemoved()) break;
+			new Collapse(player, block.getLocation(), false, cast);
 		}
 	}
 

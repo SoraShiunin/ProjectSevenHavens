@@ -4,6 +4,7 @@ import java.util.*;
 import org.bukkit.*;
 import org.bukkit.entity.*;
 import org.bukkit.potion.*;
+import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.airbending.AirMovementRoute;
 import com.projectsevenhavens.spirit.utilities.Methods;
@@ -65,15 +66,18 @@ public abstract class TetherAbility extends SpiritAbility {
     private static final class Link {
         final LivingEntity target;
         final List<BlockDisplay> segments = new ArrayList<>();
-        final Map<PotionEffectType, Integer> granted = new HashMap<>();
+        final Set<PotionEffectType> granted = new HashSet<>();
         final Set<PotionEffectType> instantApplied = new HashSet<>();
+        final Vector lag = new Vector(), swing = new Vector();
+        Vector previousBody, side = new Vector(1, 0, 0);
+        long born = -1;
+        boolean awakened;
         Link(LivingEntity target) { this.target = target; }
-        void releaseRegeneration() {
-            if (granted.remove(PotionEffectType.REGENERATION) != null)
-                SpiritBuffs.release(target, this, PotionEffectType.REGENERATION);
+        void release(PotionEffectType type) {
+            if (granted.remove(type)) SpiritBuffs.release(target, this, type);
         }
         void clear() {
-            releaseRegeneration();
+            for (var type : Set.copyOf(granted)) release(type);
             for (BlockDisplay segment : segments) segment.remove();
             segments.clear();
         }
@@ -120,7 +124,7 @@ public abstract class TetherAbility extends SpiritAbility {
         chargeMillis = Math.clamp(SpiritModule.getConfig().getLong(path + "ChargeTime", 1500), 50, 10000);
         range = Double.isFinite(configured) ? Math.max(1, Math.min(64, configured)) : 16;
         if (old != null && (!old.charged || old.cleaned || getCurrentTick() < old.retargetUntil)) return;
-        if (old != null && (isAreaTether() || (old.castWorld == castWorld && old.retargets >= MAX_RETARGETS))) {
+        if (old != null && isAreaTether()) {
             old.remove();
             return;
         }
@@ -131,8 +135,9 @@ public abstract class TetherAbility extends SpiritAbility {
                 old.retargetUntil = getCurrentTick() + 10;
                 return;
             }
-            retargets = old.retargets + 1;
             old.remove();
+            if (selected.isEmpty() || old.retargets >= MAX_RETARGETS) return;
+            retargets = old.retargets + 1;
         }
         for (LivingEntity recipient : selected) links.add(new Link(recipient));
         if (links.isEmpty()) return;
@@ -245,6 +250,27 @@ public abstract class TetherAbility extends SpiritAbility {
         return sourceOf(name, recipient) != null;
     }
 
+    /** Display only. Read the last accepted links without replaying cast or region callbacks. */
+    public static TetherAbility displayedSource(String name, Player recipient) {
+        if (recipient == null || name == null || !Bukkit.isPrimaryThread()) return null;
+        Set<TetherAbility> incoming = INCOMING.get(recipient);
+        if (incoming == null || recipient.isInvisible()) return null;
+        for (TetherAbility tether : List.copyOf(incoming)) {
+            Player owner = tether.player;
+            var profile = tether.bPlayer;
+            if (name.equals(tether.getName()) && tether.trackedBy(owner) && !tether.isRemoved()
+                    && owner.isOnline() && owner.isValid() && !owner.isDead() && !owner.hasMetadata("NPC")
+                    && owner.getGameMode() != GameMode.SPECTATOR && Bukkit.getPlayer(owner.getUniqueId()) == owner
+                    && owner.getWorld() == tether.castWorld && recipient.getWorld() == tether.castWorld
+                    && owner.canSee(recipient) && owner.getLocation().distanceSquared(recipient.getLocation()) <= tether.range * tether.range
+                    && profile != null && profile.getPlayer() == owner && BendingPlayer.getBendingPlayer(owner) == profile
+                    && !profile.isPermaRemoved() && profile.canBendInWorld() && profile.isToggled()
+                    && profile.isElementToggled(tether.getElement()) && profile.hasElement(tether.getElement())
+                    && tether.isEnabled() && owner.hasPermission("bending.ability." + name)) return tether;
+        }
+        return null;
+    }
+
     public static TetherAbility sourceOf(String name, Player recipient) {
         Set<TetherAbility> incoming = INCOMING.get(recipient);
         if (incoming == null) return null;
@@ -313,13 +339,7 @@ public abstract class TetherAbility extends SpiritAbility {
     public static void suspendPrimalEffects(Player caster, Player target) {
         for (TetherAbility tether : List.copyOf(ACTIVE.values())) for (Link link : List.copyOf(tether.links)) {
             if (!tether.player.equals(caster) && !link.target.equals(caster) && !link.target.equals(target)) continue;
-            link.releaseRegeneration();
-            for (var entry : Map.copyOf(link.granted).entrySet()) {
-                PotionEffect present = link.target.getPotionEffect(entry.getKey());
-                if (present != null && present.getAmplifier() == entry.getValue() && !present.isInfinite()
-                        && present.getDuration() <= 60) link.target.removePotionEffect(entry.getKey());
-            }
-            link.granted.clear(); link.clear();
+            link.clear();
         }
     }
     public static Set<LivingEntity> healthPartners(LivingEntity source) {
@@ -365,13 +385,15 @@ public abstract class TetherAbility extends SpiritAbility {
                 || GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation())) return false;
         if (entity instanceof Player other && (other.getGameMode() == GameMode.SPECTATOR || other.isInvisible()
                 || !other.hasMetadata("NPC") && !other.isOnline())) return false;
-        if (!hasHarmfulEffects() && !sharesHealth()) return true;
+        // A custom effect list must never turn PrimalDarkTether into a friendly target selector.
+        boolean hostile = !sharesHealth() && !isHarmlessAbility();
+        if (!hostile && !sharesHealth()) return true;
         if (entity instanceof Player other && other.getGameMode() == GameMode.CREATIVE
                 || entity.isInvulnerable() || entity.hasMetadata("BendingImmunity")
                 || entity instanceof Tameable tame && tame.getOwner() != null
                 && player.getUniqueId().equals(tame.getOwner().getUniqueId())) return false;
         // A friendly health cord can support a companion without authorizing damage in either direction.
-        if (sharesHealth() && !hasHarmfulEffects()) return !(entity instanceof Player other
+        if (sharesHealth() && !hostile) return !(entity instanceof Player other
                 && com.projectsevenhavens.command.Commands.invincible.contains(other.getName()));
         return Methods.canTargetOpponent(player, entity, this);
     }
@@ -426,7 +448,10 @@ public abstract class TetherAbility extends SpiritAbility {
     }
     protected abstract PotionEffectType intrinsicEffect();
     protected abstract Color tetherColor();
-    @Override public boolean consumesSustainedStamina() { return isChargedAndBound(); }
+    @Override public boolean consumesSustainedStamina() {
+        // A new recipient needs its own charge, but the original paid session still owes upkeep.
+        return (charged || retargets > 0) && !cleaned && hasOriginalBinding();
+    }
 
     @Override public void progress() {
         if (cleaned || links.isEmpty()) return;
@@ -511,9 +536,7 @@ public abstract class TetherAbility extends SpiritAbility {
 
     private void applyEffects(Link link) {
         LivingEntity target = link.target;
-        Map<PotionEffectType, PotionEffect> effects = new HashMap<>();
-        for (var entry : configuredEffects.entrySet())
-            effects.put(entry.getKey(), new PotionEffect(entry.getKey(), entry.getKey().isInstant() ? 1 : 60, entry.getValue(), true, false, true));
+        Map<PotionEffectType, Integer> effects = new HashMap<>(configuredEffects);
         for (PotionEffect source : sharesEffects() ? player.getActivePotionEffects() : Collections.<PotionEffect>emptyList()) {
             var type = source.getType();
             if (type.getCategory() != PotionEffectTypeCategory.BENEFICIAL || type.isInstant()
@@ -521,44 +544,35 @@ public abstract class TetherAbility extends SpiritAbility {
             // Do not feed effects supplied by another tether back into a loop of recipients.
             boolean borrowed = INCOMING.getOrDefault(player, Set.of()).stream()
                     .flatMap(tether -> tether.links.stream()).anyMatch(other -> other.target == player
-                    && Objects.equals(other.granted.get(source.getType()), source.getAmplifier())
-                    && !source.isInfinite() && source.getDuration() <= 100);
+                    && SpiritBuffs.suppliedBy(player, other, source));
             if (borrowed || (!source.isInfinite() && source.getDuration() <= 0)) continue;
-            PotionEffect copy = new PotionEffect(type, 60, source.getAmplifier(),
-                    source.isAmbient(), source.hasParticles(), source.hasIcon());
-            PotionEffect previous = effects.get(source.getType());
-            if (previous == null || copy.getAmplifier() > previous.getAmplifier()) effects.put(source.getType(), copy);
+            effects.merge(type, Math.clamp(source.getAmplifier(), 0, 255), Math::max);
         }
-        if (!effects.containsKey(PotionEffectType.REGENERATION)) link.releaseRegeneration();
-        for (PotionEffect desired : effects.values()) {
-            if (cleaned || !links.contains(link)) return;
-            if (desired.getType().equals(PotionEffectType.REGENERATION)) {
-                link.granted.put(desired.getType(), desired.getAmplifier());
-                SpiritBuffs.maintain(target, link, desired.getType(), desired.getAmplifier());
-                continue;
+        for (var type : Set.copyOf(link.granted)) if (!effects.containsKey(type)) link.release(type);
+        for (var entry : effects.entrySet()) {
+            if (cleaned || !links.contains(link) || !eligible(target)) return;
+            // Protection callbacks may have detached the recipient or changed either world.
+            if (cleaned || target.getWorld() != castWorld || player.getWorld() != castWorld
+                    || target.getLocation().distanceSquared(player.getLocation()) > range * range) return;
+            var type = entry.getKey();
+            if (type.isInstant()) {
+                if (!link.instantApplied.contains(type)
+                        && target.addPotionEffect(new PotionEffect(type, 1, entry.getValue(), true, false, true)))
+                    link.instantApplied.add(type);
+            } else {
+                link.granted.add(type);
+                SpiritBuffs.maintainTether(target, link, type, entry.getValue());
             }
-            if (desired.getType().isInstant()) {
-                if (!link.instantApplied.contains(desired.getType()) && target.addPotionEffect(desired))
-                    link.instantApplied.add(desired.getType());
-                continue;
-            }
-            PotionEffect present = target.getPotionEffect(desired.getType());
-            // Preserve stronger or longer effects the target already has, and avoid resetting tick-based healing constantly.
-            if (present == null || present.getAmplifier() < desired.getAmplifier()
-                    || (present.getAmplifier() == desired.getAmplifier() && !present.isInfinite()
-                        && present.getDuration() <= 10 && desired.getDuration() > present.getDuration()))
-                if (target.addPotionEffect(desired)) link.granted.put(desired.getType(), desired.getAmplifier());
         }
     }
-    private Material tetherMaterial(boolean light, int index) {
-        Material[] materials = sharesHealth()
-                ? new Material[] {Material.PRISMARINE, Material.CYAN_STAINED_GLASS, Material.LIGHT_BLUE_CONCRETE}
-                : isAreaTether()
-                    ? (light ? new Material[] {Material.SEA_LANTERN, Material.CALCITE, Material.WHITE_STAINED_GLASS}
-                             : new Material[] {Material.OBSIDIAN, Material.AMETHYST_BLOCK, Material.PURPLE_STAINED_GLASS})
-                    : (light ? new Material[] {Material.WHITE_CONCRETE, Material.QUARTZ_BLOCK, Material.WHITE_STAINED_GLASS}
-                             : new Material[] {Material.PURPLE_CONCRETE, Material.BLACK_CONCRETE, Material.TINTED_GLASS});
-        return materials[index % materials.length];
+    private Material[] palette(boolean light, boolean awakened) {
+        if (sharesHealth()) return new Material[] {Material.PRISMARINE, Material.CYAN_STAINED_GLASS, Material.LIGHT_BLUE_CONCRETE};
+        if (!light) return isAreaTether() ? new Material[] {Material.OBSIDIAN, Material.CRYING_OBSIDIAN}
+                : new Material[] {Material.CRYING_OBSIDIAN, Material.OBSIDIAN};
+        if (awakened) return new Material[] {Material.ORANGE_CONCRETE, Material.BLUE_CONCRETE,
+                Material.GREEN_CONCRETE, Material.WHITE_CONCRETE};
+        return isAreaTether() ? new Material[] {Material.SEA_LANTERN, Material.CALCITE, Material.WHITE_STAINED_GLASS}
+                : new Material[] {Material.WHITE_CONCRETE, Material.QUARTZ_BLOCK, Material.WHITE_STAINED_GLASS};
     }
     private void updateVisual(Link link) {
         LivingEntity target = link.target;
@@ -566,14 +580,37 @@ public abstract class TetherAbility extends SpiritAbility {
         Location from = player.getLocation().add(0, 1, 0);
         Location end = target.getLocation().add(0, Math.min(1, target.getHeight() / 2), 0);
         boolean light = getName().endsWith("LightTether");
-        int count = Math.min(24, Math.max(1, (int)Math.ceil(from.distance(end) / .6)));
+        boolean awakened = sharesEffects() && !sharesHealth() && target instanceof Player recipient
+                && TrueConnections.awakened(recipient);
+        long now = getCurrentTick();
+        if (link.born < 0 || link.awakened != awakened) {
+            link.born = now;
+            link.awakened = awakened;
+            link.previousBody = null;
+            link.lag.zero();
+            link.swing.zero();
+        }
+        Material[] materials = palette(light, awakened);
+        // Grow the visible strand independently of the established link and its five-tick effect cadence.
+        Vector body = from.toVector(), delta = end.toVector().subtract(body);
+        double budget = (now - link.born + 1) * .45;
+        if (delta.lengthSquared() > budget * budget) delta.normalize().multiply(budget);
+        double length = delta.length();
+        double spacing = Math.max(.6, length / 24);
+        int count = Math.clamp((int) Math.ceil(length / spacing), 1, 24);
+        updateMotion(link, body, delta);
+        double separation = sharesHealth() ? 0 : light ? .14 : -.14;
         while (segments.size() > count) segments.remove(segments.size() - 1).remove();
+        Location start = from;
         for (int i = 0; i < count; i++) {
-            Location start = curvePoint(from, end, i / (double)count, light);
-            Location next = curvePoint(from, end, (i + 1) / (double)count, light);
-            if (!start.getWorld().isChunkLoaded(start.getBlockX() >> 4, start.getBlockZ() >> 4)
-                    || !next.getWorld().isChunkLoaded(next.getBlockX() >> 4, next.getBlockZ() >> 4)) { remove(); return; }
-            Material material = tetherMaterial(light, i);
+            double fraction = i + 1 == count ? 1 : (i + 1) * spacing / length;
+            double envelope = Math.sin(Math.PI * fraction), phase = fraction * 5 - getRunningTicks() * .09;
+            Location next = from.clone().add(delta.clone().multiply(fraction))
+                    .add(link.side.clone().multiply((Math.sin(phase) * Math.min(.08, length * .025) + separation) * envelope))
+                    .add(0, (Math.cos(phase) * .03 - Math.min(.8, length * .085)) * envelope, 0)
+                    .add(link.lag.clone().multiply(envelope));
+            if (!loadedContact(start) || !loadedContact(next)) { remove(); return; }
+            Material material = materials[i % materials.length];
             BlockDisplay display;
             if (segments.size() <= i) {
                 Location zero = start.clone(); zero.setYaw(0); zero.setPitch(0);
@@ -598,25 +635,29 @@ public abstract class TetherAbility extends SpiritAbility {
             float base = isAreaTether() ? .19f : .15f;
             float width = base * (1 - .35f * i / count);
             display.setTransformation(rod(next.toVector().subtract(start.toVector()), width));
+            start = next;
         }
     }
-    private Location curvePoint(Location start, Location end, double fraction, boolean light) {
-        var point = wave(start.toVector(), end.toVector(), fraction, ticks);
-        // Separate simultaneous cords while keeping both endpoints attached.
-        var delta = end.toVector().subtract(start.toVector());
-        var side = delta.clone().crossProduct(new org.bukkit.util.Vector(0,1,0));
-        if (side.lengthSquared() < 1e-8) side = new org.bukkit.util.Vector(1,0,0); else side.normalize();
-        double offset = sharesHealth() ? 0 : light ? .14 : -.14;
-        point.add(side.multiply(offset * Math.sin(Math.PI * fraction)));
-        return point.toLocation(start.getWorld());
-    }
-    private static Vector wave(Vector start, Vector end, double fraction, int tick) {
-        Vector delta = end.clone().subtract(start);
-        Vector side = delta.clone().crossProduct(new Vector(0, 1, 0));
-        if (side.lengthSquared() < 1e-8) side = new Vector(1, 0, 0); else side.normalize();
-        double envelope = Math.sin(Math.PI * fraction), phase = fraction * 12 - tick * .22;
-        return start.clone().add(delta.multiply(fraction)).add(side.multiply(Math.sin(phase) * .22 * envelope))
-                .add(new Vector(0, Math.cos(phase) * .14 * envelope, 0));
+
+    private static void updateMotion(Link link, Vector body, Vector delta) {
+        if (link.previousBody != null) {
+            Vector step = body.clone().subtract(link.previousBody);
+            if (step.lengthSquared() > 25) {
+                link.lag.zero();
+                link.swing.zero();
+            } else {
+                link.swing.multiply(.72).subtract(link.lag.clone().multiply(.16)).subtract(step.multiply(.55));
+                link.lag.add(link.swing);
+                if (link.lag.lengthSquared() > 1.21) link.lag.normalize().multiply(1.1);
+            }
+        }
+        link.previousBody = body;
+        if (delta.lengthSquared() < 1e-8) return;
+        Vector axis = delta.clone().normalize();
+        link.side.subtract(axis.clone().multiply(axis.dot(link.side)));
+        if (link.side.lengthSquared() < .01)
+            link.side = axis.crossProduct(Math.abs(axis.getY()) > .9 ? new Vector(0,0,1) : new Vector(0,1,0));
+        link.side.normalize();
     }
     private static Transformation rod(Vector delta, float width) {
         double length = delta.length();

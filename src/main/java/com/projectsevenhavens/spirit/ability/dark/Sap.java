@@ -24,7 +24,7 @@ import com.projectsevenhavens.util.DamageHandler;
 public final class Sap extends DarkAbility {
     private static final String PATH = "Abilities.Spirits.DarkSpirit.Sap.";
     private int age;
-    private boolean closing;
+    private boolean closing, committed;
     private FoodCharge openingCharge;
     int castSlot;
     private org.bukkit.World castWorld;
@@ -44,10 +44,11 @@ public final class Sap extends DarkAbility {
         castWorld = player.getWorld();
         castSlot = bPlayer.getCurrentSlot() + 1;
         // Reserve both channels before the cancellable food callback can dispatch another cast.
-        if (beginChannel(() -> {
+        committed = beginChannel(() -> {
             openingCharge = foodChange();
             return openingCharge != null && validChannel() && openingCharge.stillPayable(player);
-        }) && !payFood(openingCharge, true)) remove();
+        }, () -> bPlayer.canBend(this) && validChannel() && openingCharge.stillPayable(player));
+        if (committed) applyFood(openingCharge);
         openingCharge = null;
     }
 
@@ -75,11 +76,9 @@ public final class Sap extends DarkAbility {
                 ? new FoodCharge(initial, event.getFoodLevel()) : null;
     }
 
-    private boolean payFood(FoodCharge charge, boolean opening) {
-        if (charge == null || isRemoved() || !(opening ? validChannel() : canContinue()) || !charge.stillPayable(player)) return false;
+    private void applyFood(FoodCharge charge) {
         player.setFoodLevel(charge.after());
         player.setSaturation(Math.min(player.getSaturation(), player.getFoodLevel()));
-        return true;
     }
 
     private boolean ownsChannel() {
@@ -105,9 +104,13 @@ public final class Sap extends DarkAbility {
             remove();
             return;
         }
-        if (age > 0 && age % foodIntervalTicks == 0 && !payFood(foodChange(), false)) {
-            remove();
-            return;
+        if (age > 0 && age % foodIntervalTicks == 0) {
+            var charge = foodChange();
+            if (charge == null || !canContinue() || isRemoved() || !charge.stillPayable(player)) {
+                remove();
+                return;
+            }
+            applyFood(charge);
         }
 
         Location center = player.getLocation().add(0, 1, 0);
@@ -161,7 +164,7 @@ public final class Sap extends DarkAbility {
     @Override public void remove() {
         if (closing || isRemoved()) return;
         closing = true;
-        if (isStarted()) bPlayer.addCooldown(this);
+        if (committed) bPlayer.addCooldown(this);
         super.remove();
     }
     @Override public String getName() { return "Sap"; }

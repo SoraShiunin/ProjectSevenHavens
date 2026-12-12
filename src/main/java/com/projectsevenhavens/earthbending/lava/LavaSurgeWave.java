@@ -40,6 +40,7 @@ public class LavaSurgeWave extends LavaAbility {
 	private Vector targetDirection;
 	private final ConcurrentHashMap<Block, Block> waveBlocks;
 	private final ConcurrentHashMap<Block, Block> frozenBlocks;
+	private final ConcurrentHashMap<Block, TempBlock> layers = new ConcurrentHashMap<>();
 
 	public LavaSurgeWave(final Player player) {
 		super(player);
@@ -126,8 +127,10 @@ public class LavaSurgeWave extends LavaAbility {
 				this.targetDirection = this.getDirection(this.sourceBlock.getLocation(), this.targetDestination).normalize();
 				this.targetDestination = this.location.clone().add(this.targetDirection.clone().multiply(this.range));
 
-				if (!GeneralMethods.isAdjacentToThreeOrMoreSources(this.sourceBlock)) {
-					this.sourceBlock.setType(Material.AIR);
+				if (!BlockSource.loaded(sourceBlock.getLocation()) || !isLavabendable(sourceBlock)
+						|| TempBlock.isTempBlock(sourceBlock)) {
+					remove();
+					return;
 				}
 				this.addLava(this.sourceBlock);
 			}
@@ -236,26 +239,36 @@ public class LavaSurgeWave extends LavaAbility {
 	}
 
 	private void breakBlock() {
-		for (final Block block : this.waveBlocks.keySet()) {
-			this.finalRemoveLava(block);
-		}
 		this.remove();
 	}
 
+	@Override
+	public void remove() {
+		if (isRemoved()) return;
+		super.remove();
+		for (var block : java.util.List.copyOf(layers.keySet())) finalRemoveLava(block);
+	}
+
 	private void finalRemoveLava(final Block block) {
-		if (this.waveBlocks.containsKey(block)) {
-			TempBlock.revertBlock(block, Material.AIR);
-			this.waveBlocks.remove(block);
-		}
+		TempBlock layer = layers.remove(block);
+		waveBlocks.remove(block);
+		if (layer != null) layer.revertBlock();
 	}
 
 	private void addLava(final Block block) {
-		if (GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())) {
+		if (!BlockSource.loaded(block.getLocation()) || GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())
+				|| isRemoved() || TempBlock.isTempBlock(block) || layers.containsKey(block)
+				|| !(block.isEmpty() || block.getType() == Material.FIRE || isLavabendable(block))) return;
+		TempBlock layer = new TempBlock(block, Material.LAVA.createBlockData(), this);
+		if (isRemoved() || !layer.isExposed()) {
+			layer.revertBlock();
 			return;
-		} else if (!TempBlock.isTempBlock(block)) {
-			new TempBlock(block, Material.LAVA);
-			this.waveBlocks.put(block, block);
 		}
+		layers.put(block, layer);
+		waveBlocks.put(block, block);
+		layer.setRevertTask((Runnable) () -> {
+			if (layers.remove(block, layer)) waveBlocks.remove(block);
+		});
 	}
 
 	public static boolean isBlockInWave(final Block block) {
@@ -284,16 +297,7 @@ public class LavaSurgeWave extends LavaAbility {
 	}
 
 	public static void cleanup() {
-		for (final LavaSurgeWave lavaWave : getAbilities(LavaSurgeWave.class)) {
-			for (final Block block : lavaWave.waveBlocks.keySet()) {
-				block.setType(Material.AIR);
-				lavaWave.waveBlocks.remove(block);
-			}
-			for (final Block block : lavaWave.frozenBlocks.keySet()) {
-				block.setType(Material.AIR);
-				lavaWave.frozenBlocks.remove(block);
-			}
-		}
+		for (var wave : java.util.List.copyOf(getAbilities(LavaSurgeWave.class))) wave.remove();
 	}
 
 	@Override

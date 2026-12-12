@@ -107,6 +107,7 @@ public class Infest extends DarkAbility implements ComboAbility {
     }
 
     private final java.util.List<org.bukkit.entity.BlockDisplay> roots = new java.util.ArrayList<>();
+    private boolean closing;
 
     private void spawnCircle() {
         int age = (int) getRunningTicks();
@@ -135,9 +136,9 @@ public class Infest extends DarkAbility implements ComboAbility {
             }
             if (length < .00001) continue;
             Location left = circleCenter.clone().add(from), right = circleCenter.clone().add(from.clone().add(span));
-            boolean blocked = GeneralMethods.isRegionProtectedFromBuild(this, left);
+            boolean blocked = !SpiritFieldTargets.allowed(this, left);
             if (isRemoved()) return;
-            if (!blocked) blocked = GeneralMethods.isRegionProtectedFromBuild(this, right);
+            if (!blocked) blocked = !SpiritFieldTargets.allowed(this, right);
             if (isRemoved()) return;
             if (blocked) {
                 roots.get(i).setTransformation(new org.bukkit.util.Transformation(new org.joml.Vector3f(),
@@ -157,6 +158,8 @@ public class Infest extends DarkAbility implements ComboAbility {
 
     @Override
     public void remove() {
+        if (closing || isRemoved()) return;
+        closing = true;
         roots.forEach(org.bukkit.entity.Entity::remove);
         roots.clear();
         super.remove();
@@ -177,11 +180,13 @@ public class Infest extends DarkAbility implements ComboAbility {
                 BendingPlayer bEntity = BendingPlayer.getBendingPlayer(ePlayer);
                 if (bEntity != null && bEntity.hasElement(com.projectsevenhavens.spirit.SpiritElement.DARK)) {
                     if (healDarkSpirits) {
-                        LivingEntity le = (LivingEntity)entity;
-                        le.addPotionEffect(new PotionEffect(PotionEffectType.RESISTANCE, resistanceDuration, resistancePower));
-                        le.addPotionEffect(new PotionEffect(PotionEffectType.FIRE_RESISTANCE, resistanceDuration, resistancePower));
-                        le.addPotionEffect(new PotionEffect(PotionEffectType.STRENGTH, offenseDuration, offensePower));
-                        le.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, offenseDuration, offensePower));
+                        for (var effect : java.util.List.of(PotionEffectType.RESISTANCE, PotionEffectType.FIRE_RESISTANCE,
+                                PotionEffectType.STRENGTH, PotionEffectType.SPEED)) {
+                            if (closing || !SpiritFieldTargets.within(this, circleCenter, radius, ePlayer, ePlayer == player)) return;
+                            boolean defensive = effect == PotionEffectType.RESISTANCE || effect == PotionEffectType.FIRE_RESISTANCE;
+                            ePlayer.addPotionEffect(new PotionEffect(effect, defensive ? resistanceDuration : offenseDuration,
+                                    defensive ? resistancePower : offensePower));
+                        }
                         Methods.spawnParticle(Particle.SOUL, entity.getLocation().add(0, 2, 0), 1, 0, 0, 0, 0);
                     }
                 } else {

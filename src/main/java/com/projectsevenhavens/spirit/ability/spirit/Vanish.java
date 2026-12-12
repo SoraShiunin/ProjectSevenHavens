@@ -53,7 +53,7 @@ public class Vanish extends SpiritAbility {
             return;
         }
         setFields();
-        if (ownsCast()) start(false);
+        if (ownsCast() && beginSelection() && !ownsCast()) remove();
     }
 
     private void setFields() {
@@ -113,8 +113,8 @@ public class Vanish extends SpiritAbility {
                 isCharged = true;
                 if (isRemoved() || !ownsCast()) { remove(); return; }
                 if (removeFire) player.setFireTicks(0);
-                if (expired()) blinkAndClose();
-                else playEffects();
+                // Steering begins on the charge-completion tick.
+                hasChargedSequence();
             }
             else if (new Random().nextInt(Math.max(1, particleFrequency)) == 0)
                 player.getWorld().spawnParticle(Particle.DRAGON_BREATH, player.getLocation().add(0, 1, 0), 1, 0, 0, 0, 0,  0.09f);

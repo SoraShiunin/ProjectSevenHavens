@@ -15,6 +15,7 @@ public class WaterbendingManager implements Runnable {
 
 	@Override
 	public void run() {
+		com.projectsevenhavens.waterbending.plant.PlantRegrowth.progressDrying();
 		// WaterPassive.handlePassive(); # Fast Swim is now managed in FastSwim.java.
 		Torrent.progressAllCleanup();
 		WaterArms.progressAllCleanup();

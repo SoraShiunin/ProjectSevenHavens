@@ -247,7 +247,20 @@ public class LightBlast extends LightAbility {
     }
 
     @Override
+    public boolean isCollidable() {
+        return type == LightBlastType.CLICK && isStarted() && !isRemoved() && location != null
+                && target == null && !canHeal && player.isOnline() && !player.isDead()
+                && location.getWorld() == player.getWorld() && validFlight();
+    }
+
+    @Override
     public Location getLocation() {
-        return location;
+        return isCollidable() ? location.clone() : null;
+    }
+
+    @Override
+    public java.util.List<Location> getLocations() {
+        Location shot = getLocation();
+        return shot == null ? java.util.List.of() : java.util.List.of(shot);
     }
 }

@@ -1,8 +1,10 @@
 package com.projectsevenhavens.util;
 
 import com.projectsevenhavens.ability.CoreAbility;
+import org.bukkit.Chunk;
 import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.World;
 import org.bukkit.block.data.BlockData;
 import org.bukkit.entity.FallingBlock;
 import org.bukkit.util.Vector;
@@ -18,6 +20,7 @@ public class TempFallingBlock {
     private FallingBlock fallingblock;
     private CoreAbility ability;
     private long creation;
+    private final long creationTick = CoreAbility.getCurrentTick();
     private boolean expire;
     private Consumer<TempFallingBlock> onPlace;
 
@@ -27,8 +30,14 @@ public class TempFallingBlock {
 
     public TempFallingBlock(Location location, BlockData data, Vector velocity, CoreAbility ability, boolean expire) {
         this.fallingblock = location.getWorld().spawnFallingBlock(location, data.clone());
-        this.fallingblock.setVelocity(velocity);
-        this.fallingblock.setDropItem(false);
+        try {
+            this.fallingblock.setPersistent(false);
+            this.fallingblock.setDropItem(false);
+            this.fallingblock.setVelocity(velocity);
+        } catch (RuntimeException failed) {
+            this.fallingblock.remove();
+            throw failed;
+        }
         this.ability = ability;
         this.creation = System.currentTimeMillis();
         this.expire = expire;
@@ -36,12 +45,9 @@ public class TempFallingBlock {
     }
 
     public static void manage() {
-        long time = System.currentTimeMillis();
-
+        long tick = CoreAbility.getCurrentTick();
         for (TempFallingBlock tfb : instances.values()) {
-            if (tfb.canExpire() && time > tfb.getCreationTime() + 5000) {
-                tfb.remove();
-            } else if (time > tfb.getCreationTime() + 120000) { // Add a hard timeout for any abilities that misuse this.
+            if (!tfb.fallingblock.isValid() || tick - tfb.creationTick >= (tfb.canExpire() ? 100L : 2400L)) {
                 tfb.remove();
             }
         }
@@ -59,23 +65,32 @@ public class TempFallingBlock {
     }
 
     public static void removeFallingBlock(FallingBlock fallingblock) {
-        if (isTempFallingBlock(fallingblock)) {
-            fallingblock.remove();
-            instances.remove(fallingblock);
-        }
+        TempFallingBlock tracked = instances.get(fallingblock);
+        if (tracked != null) tracked.remove();
     }
 
     public static void removeAllFallingBlocks() {
-        for (FallingBlock fallingblock : instances.keySet()) {
-            fallingblock.remove();
-            instances.remove(fallingblock);
+        List.copyOf(instances.values()).forEach(TempFallingBlock::remove);
+    }
+
+    public static void removeAllInWorld(World world) {
+        for (TempFallingBlock tracked : List.copyOf(instances.values())) {
+            if (tracked.fallingblock.getWorld() == world) tracked.remove();
+        }
+    }
+
+    public static void removeAllInChunk(Chunk chunk) {
+        for (TempFallingBlock tracked : List.copyOf(instances.values())) {
+            Location at = tracked.getLocation();
+            if (at.getWorld() == chunk.getWorld() && (at.getBlockX() >> 4) == chunk.getX()
+                    && (at.getBlockZ() >> 4) == chunk.getZ()) tracked.remove();
         }
     }
 
     public static List<TempFallingBlock> getFromAbility(CoreAbility ability) {
         List<TempFallingBlock> tfbs = new ArrayList<TempFallingBlock>();
         for (TempFallingBlock tfb : instances.values()) {
-            if (tfb.getAbility().equals(ability)) {
+            if (tfb.getAbility() == ability) {
                 tfbs.add(tfb);
             }
         }
@@ -83,8 +98,10 @@ public class TempFallingBlock {
     }
 
     public void remove() {
-        fallingblock.remove();
-        instances.remove(fallingblock);
+        if (instances.remove(fallingblock, this)) {
+            onPlace = null;
+            fallingblock.remove();
+        }
     }
 
     public FallingBlock getFallingBlock() {
@@ -120,9 +137,10 @@ public class TempFallingBlock {
     }
 
     public void tryPlace() {
-        if (onPlace != null) {
-            onPlace.accept(this);
-        }
+        if (onPlace == null || instances.get(fallingblock) != this || !fallingblock.isValid()) return;
+        Consumer<TempFallingBlock> callback = onPlace;
+        onPlace = null;
+        callback.accept(this);
     }
 
     public Consumer<TempFallingBlock> getOnPlace() {

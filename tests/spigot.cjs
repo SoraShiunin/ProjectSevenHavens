@@ -12,14 +12,15 @@ const { offlineId } = require('./protocol/wire.cjs');
 
 const specs = {
   owner: { auto: true, ok: 'OWNER_SETTINGS GENERATION_AND_RELOAD_PASS', restart: 'OWNER_SETTINGS RESTART_AND_RELOAD_PASS' },
+  recovery: { ok: 'RECOVERY_CHECK SEED_PASS', restart: 'RECOVERY_CHECK RESTART_PASS' },
   stamina: { auto: true, ok: 'STAMINA_REGRESSION PASS' },
   config: { noHarness: true },
   storage: { noHarness: true },
-  profile: { ops: 1, ok: 'PROFILE_CHECK RECONNECT_PASS' },
+  profile: { ops: 1, ok: 'PROFILE_CHECK RECONNECT_PASS', helpers: ['FeedbackChecks'] },
   packet: { ops: 1 },
   mobility: { ok: 'MOBILITY_CHECK PASS' },
   combat: { ok: 'COMBATCHECK ALL_PASS' },
-  earth: { ops: 2, ok: 'EARTH_CHECK PASS' },
+  earth: { ops: 2, ok: 'EARTH_CHECK PASS', helpers: ['EquipmentRecoveryChecks', 'ColumnChecks'] },
   projectile: { ops: 2, ok: 'PROJECTILE_CHECK PASS' },
   water: { ops: 2, ok: 'WATERCHECK COMPLETE' },
   spirit: { ok: 'SPIRIT_CHECK PASS' },
@@ -70,15 +71,16 @@ function prepare() {
       const manifest = fs.readFileSync(path.join(home, 'plugin.yml'), 'utf8');
       const main = manifest.match(/^main:\s*checks\.(\w+)/m)?.[1];
       check(main, 'Bad harness descriptor for ' + name);
-      return { name, home, main, src: path.join(home, main + '.java') };
+      const classes = [main, ...(specs[name].helpers || [])];
+      return { name, home, classes };
     });
     const classpath = [plugin, path.join(dir, 'META-INF/libraries', '*')].join(path.delimiter);
     tools('javac', ['-encoding', 'UTF-8', '-proc:none', '--release', '21', '-classpath', classpath, '-d', dir,
-      ...sources.map(source => source.src)]);
-    for (const { name, home, main } of sources) {
+      ...sources.flatMap(({home, classes}) => classes.map(c => path.join(home, c + '.java')))]);
+    for (const { name, home, classes: included } of sources) {
       const classes = fs.readdirSync(path.join(dir, 'checks'))
-        .filter(f => f.startsWith(main + '$') || f === main + '.class');
-      check(classes.includes(main + '.class'), 'Missing test class ' + main);
+        .filter(f => included.some(c => f.startsWith(c + '$') || f === c + '.class'));
+      for (const c of included) check(classes.includes(c + '.class'), 'Missing test class ' + c);
       tools('jar', ['cf', name + '.jar', '-C', home, 'plugin.yml', ...classes.map(f => 'checks/' + f)]);
     }
   }
@@ -228,7 +230,7 @@ async function pass({ name, spec, phase, port, home, dir, sha }) {
           }
           // Combat logs individual assertions before it restores the fixtures and emits the final status.
           const failure = name === 'combat' ? 'COMBATCHECK FAILED\\b'
-            : '(?:PROFILE_CHECK|MOBILITY_CHECK|SPIRIT_CHECK|WATERCHECK|EARTH_CHECK|PROJECTILE_CHECK|FIELDS_CHECK) (?:FAILED|PARTIAL|FAIL\\b|rejected)';
+            : '(?:PROFILE_CHECK|MOBILITY_CHECK|SPIRIT_CHECK|WATERCHECK|RECOVERY_CHECK|EARTH_CHECK|PROJECTILE_CHECK|FIELDS_CHECK) (?:FAILED|PARTIAL|FAIL\\b|rejected)';
           const result = await until(new RegExp(expect + '|' + failure), 180, from);
           await wait(850);
           check(result === expect, result + ' (wanted ' + expect + ')');

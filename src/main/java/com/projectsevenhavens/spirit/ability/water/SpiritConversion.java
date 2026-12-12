@@ -75,7 +75,7 @@ public abstract class SpiritConversion extends WaterAbility {
             if (!ownsGesture() || !bPlayer.canBend(this)) return;
             configureCast();
             Location eye = caster.getEyeLocation();
-            if (!loaded(eye) || !ownsGesture()) return;
+            if (!Double.isFinite(range()) || !loaded(eye) || !ownsGesture()) return;
             var hit = castWorld.rayTraceEntities(eye, eye.getDirection(), range(), .35,
                     entity -> entity instanceof LivingEntity living && eligible(living));
             if (hit == null || !(hit.getHitEntity() instanceof LivingEntity living) || !ownsGesture()) return;
@@ -165,7 +165,7 @@ public abstract class SpiritConversion extends WaterAbility {
     }
 
     private boolean valid() {
-        return getRunningTicks() <= Math.max(chargeTicks, ticks(duration())) && ownsGesture()
+        return getRunningTicks() <= ticks(duration()) && ownsGesture()
                 && bPlayer.canBendIgnoreCooldowns(this) && eligible(target) && current(player) == this && !closing;
     }
 
@@ -175,14 +175,13 @@ public abstract class SpiritConversion extends WaterAbility {
     }
 
     private boolean hostile(LivingEntity living) {
-        return !living.isInvulnerable()
-                && (!(living instanceof Player recipient) || recipient.getGameMode() != GameMode.CREATIVE)
-                && Methods.canTargetOpponent(player, living, this);
+        return Methods.canHarm(this, living);
     }
 
     private static boolean loaded(Location point) {
         World world = point.getWorld();
         return world != null && point.getBlockY() >= world.getMinHeight() && point.getBlockY() < world.getMaxHeight()
+                && world.getWorldBorder().isInside(point)
                 && world.isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4);
     }
 
@@ -195,7 +194,7 @@ public abstract class SpiritConversion extends WaterAbility {
         var box = living.getBoundingBox();
         Location contact = box.getCenter().toLocation(castWorld).add(0, .35 * box.getHeight(), 0);
         Location eye = player.getEyeLocation();
-        return loaded(feet) && loaded(living.getEyeLocation())
+        return loaded(feet) && loaded(living.getEyeLocation()) && Double.isFinite(range())
                 && feet.distanceSquared(player.getLocation()) <= range() * range()
                 && clear(eye, contact) && player.hasLineOfSight(living)
                 && !GeneralMethods.isRegionProtectedFromBuild(this, feet)
@@ -301,16 +300,18 @@ public abstract class SpiritConversion extends WaterAbility {
 
     private boolean canTransformTarget() {
         if (!valid() || !hostile(target) || closing || current(player) != this) return false;
+        if (!(target instanceof Player) && target.getLocation().distanceSquared(player.getLocation()) > 24 * 24) return false;
+        Location eye = player.getEyeLocation();
+        if (!AirMovementRoute.clear(this, eye, target.getEyeLocation().toVector().subtract(eye.toVector()), .08)
+                || closing || current(player) != this) return false;
         var health = target.getAttribute(Attribute.MAX_HEALTH);
-        return health != null && target.getHealth() <= health.getValue() * maximumHealthRatio;
+        return health != null && Double.isFinite(health.getValue()) && health.getValue() > 0
+                && target.getHealth() > 0 && target.getHealth() <= health.getValue() * maximumHealthRatio;
     }
 
     private boolean convertPlayer(Player recipient) {
         if (MultiAbilityManager.hasMultiAbilityBound(recipient)) return false;
-        Location eye = player.getEyeLocation();
-        var ray = recipient.getEyeLocation().toVector().subtract(eye.toVector());
-        if (!AirMovementRoute.clear(this, eye, ray, .08) || !canTransformTarget()
-                || MultiAbilityManager.hasMultiAbilityBound(recipient)) return false;
+        if (!canTransformTarget() || MultiAbilityManager.hasMultiAbilityBound(recipient)) return false;
         BendingPlayer bending = BendingPlayer.getBendingPlayer(recipient);
         var previous = light ? SpiritElement.DARK : SpiritElement.LIGHT;
         var next = light ? SpiritElement.LIGHT : SpiritElement.DARK;

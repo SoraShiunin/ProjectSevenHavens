@@ -17,6 +17,7 @@ import com.projectsevenhavens.configuration.ConfigManager;
 
 /** Inspect loaded terrain on the main thread. A replacement must earn its own revert time. */
 public class RevertChecker implements Runnable {
+    private static final int WRITES_PER_TICK = 256;
     private final ProjectSevenHavens plugin;
     public static Map<Block, Block> earthRevertQueue = new ConcurrentHashMap<>();
     static Map<Integer, Integer> airRevertQueue = new ConcurrentHashMap<>();
@@ -45,49 +46,62 @@ public class RevertChecker implements Runnable {
         air.clear();
     }
 
-    private static boolean loaded(Block block) {
-        return block != null && block.getWorld().isChunkLoaded(block.getX() >> 4, block.getZ() >> 4);
+    private static Set<Chunk> occupiedChunks() {
+        if (!ConfigManager.ownerSettings().getBoolean("Properties.Earth.SafeRevert")) return Set.of();
+        Set<Chunk> occupied = new HashSet<>();
+        for (Player player : org.bukkit.Bukkit.getOnlinePlayers()) occupied.add(Chunk.at(player.getLocation()));
+        return occupied;
+    }
+
+    private static boolean available(Block block, Set<Chunk> occupied) {
+        return TempBlock.loaded(block) && (occupied.isEmpty() || !occupied.contains(Chunk.at(block.getLocation())));
     }
 
     public static void revertAirBlocks() {
+        if (airRevertQueue.isEmpty() || !ConfigManager.ownerSettings().getBoolean("Properties.Earth.RevertEarthbending")) return;
+        // A player can enter either chunk after the periodic scan and before its queued write.
+        Set<Chunk> occupied = occupiedChunks();
+        int budget = WRITES_PER_TICK;
         for (int id : airRevertQueue.keySet()) {
+            if (budget-- == 0) break;
             airRevertQueue.remove(id);
             Pending pending = air.remove(id);
             Information current = EarthAbility.getTempAirLocations().get(id);
-            if (current != null && (pending == null || pending.matches(current))
-                    && loaded(current.getState().getBlock())) EarthAbility.revertAirBlock(id);
+            if (current != null && pending != null && pending.matches(current)
+                    && available(current.getState().getBlock(), occupied)) EarthAbility.revertAirBlock(id);
         }
     }
 
     public static void revertEarthBlocks() {
+        if (earthRevertQueue.isEmpty() || !ConfigManager.ownerSettings().getBoolean("Properties.Earth.RevertEarthbending")) return;
+        Set<Chunk> occupied = occupiedChunks();
+        int budget = WRITES_PER_TICK;
         for (Block block : earthRevertQueue.keySet()) {
+            if (budget-- == 0) break;
             earthRevertQueue.remove(block);
             Pending pending = earth.remove(block);
             Information current = EarthAbility.getMovedEarth().get(block);
-            if (current != null && (pending == null || pending.matches(current))
-                    && loaded(block) && loaded(current.getState().getBlock())) EarthAbility.revertBlock(block);
+            if (current != null && pending != null && pending.matches(current)
+                    && available(block, occupied) && available(current.getState().getBlock(), occupied)) EarthAbility.revertBlock(block);
         }
     }
 
     @Override
     public void run() {
-        var config = ConfigManager.defaultConfig.get();
+        var config = ConfigManager.ownerSettings();
         if (!plugin.isEnabled() || !config.getBoolean("Properties.Earth.RevertEarthbending")) return;
-        long cutoff = System.currentTimeMillis() - Math.max(0, config.getLong("Properties.Earth.RevertCheckTime"));
-        Set<Chunk> occupied = new HashSet<>();
-        if (config.getBoolean("Properties.Earth.SafeRevert")) {
-            for (Player player : plugin.getServer().getOnlinePlayers()) occupied.add(Chunk.at(player.getLocation()));
-        }
+        long delay = Math.max(0, config.getLong("Properties.Earth.RevertCheckTime"));
+        Set<Chunk> occupied = occupiedChunks();
         EarthAbility.getMovedEarth().forEach((block, info) -> {
-            if (info.getTime() >= cutoff || !loaded(block) || occupied.contains(Chunk.at(block.getLocation()))) return;
+            if (!EarthAbility.readyToRestore(info, delay) || !available(block, occupied)) return;
             Block original = info.getState().getBlock();
-            if (!loaded(original) || occupied.contains(Chunk.at(original.getLocation()))) return;
+            if (!available(original, occupied)) return;
             earth.put(block, new Pending(info, info.getTime()));
             earthRevertQueue.put(block, block);
         });
         EarthAbility.getTempAirLocations().forEach((id, info) -> {
             Block block = info.getState().getBlock();
-            if (info.getTime() >= cutoff || !loaded(block) || occupied.contains(Chunk.at(block.getLocation()))) return;
+            if (!EarthAbility.readyToRestore(info, delay) || !available(block, occupied)) return;
             air.put(id, new Pending(info, info.getTime()));
             airRevertQueue.put(id, id);
         });

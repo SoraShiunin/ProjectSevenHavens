@@ -73,7 +73,7 @@ public class Suffocate extends AirAbility {
 		this.castWorld = player == null ? null : player.getWorld();
 		this.castSlot = player == null ? -1 : player.getInventory().getHeldItemSlot();
 		this.ability = this;
-		if (this.bPlayer == null || this.bPlayer.isOnCooldown(this)) {
+		if (this.bPlayer == null || !this.bPlayer.canBend(this)) {
 			return;
 		} else if (hasAbility(player, Suffocate.class) || getAbilities(Suffocate.class).size() >= 256) {
 			return;
@@ -114,47 +114,34 @@ public class Suffocate extends AirAbility {
 				}
 			}
 		} else {
-            Location eye = player.getEyeLocation();
-            var direction = eye.getDirection();
-            final double loadedRange = loadedReach(eye, range);
-            if (loadedRange > 0) {
-                var obstruction = eye.getWorld().rayTraceBlocks(eye, direction, loadedRange, org.bukkit.FluidCollisionMode.NEVER, true);
-                double visible = obstruction == null ? loadedRange : obstruction.getHitPosition().distance(eye.toVector());
-                if (visible > 0) {
-                    var hit = eye.getWorld().rayTraceEntities(eye, direction, visible, .5,
-                            candidate -> candidate instanceof LivingEntity living && validTarget(living));
-                    if (hit != null && hit.getHitEntity() instanceof LivingEntity target) targets.add(target);
-                }
-            }
+			Location eye = player.getEyeLocation();
+			var direction = eye.getDirection();
+			for (int step = 0; step < range && targets.isEmpty(); step++) {
+				var offset = direction.clone().multiply(step);
+				if (!AirMovementRoute.clear(this, eye, offset, .01)) break;
+				var point = eye.clone().add(offset);
+				for (Entity body : castWorld.getNearbyEntities(point, .5, .5, .5)) {
+					if (body instanceof LivingEntity living && validTarget(living)) {
+						targets.add(living);
+						break;
+					}
+				}
+			}
         }
 		if (!targets.isEmpty()) this.start(false);
 	}
 
-	private static double loadedReach(Location eye, double distance) {
-		final World world = eye.getWorld();
-		final var direction = eye.getDirection();
-		final int steps = Math.max(1, (int) Math.ceil(distance / .2));
-		for (int i = 0; i <= steps; i++) {
-			final double reach = distance * i / steps;
-			final Location point = eye.clone().add(direction.clone().multiply(reach));
-			if (point.getBlockY() < world.getMinHeight() || point.getBlockY() >= world.getMaxHeight()
-					|| !world.isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4)) {
-				return i == 0 ? 0 : distance * (i - 1) / steps;
-			}
-		}
-		return distance;
-	}
-
 	private boolean validTarget(LivingEntity target) {
 		return target != player && target.isValid() && !target.isDead() && !(target instanceof ArmorStand)
-				&& target.getWorld() == player.getWorld() && player.hasLineOfSight(target) && AirWallImpact.allowed(this, target)
+				&& target.getWorld() == castWorld && player.getWorld() == castWorld && AirWallImpact.allowed(this, target)
                 && target.getLocation().distanceSquared(player.getEyeLocation()) <= range * range
                 && !target.hasMetadata("BendingImmunity")
                 && !(target instanceof Player other && (!other.isOnline()
                 || other.getGameMode() == org.bukkit.GameMode.CREATIVE || other.getGameMode() == org.bukkit.GameMode.SPECTATOR))
 				&& !(target instanceof Player other && com.projectsevenhavens.command.Commands.invincible.contains(other.getName()))
 				&& (canSuffocateUndead || !GeneralMethods.isUndead(target))
-				&& !GeneralMethods.isRegionProtectedFromBuild(this, target.getLocation());
+				&& AirMovementRoute.clear(this, player.getEyeLocation(),
+						target.getBoundingBox().getCenter().subtract(player.getEyeLocation().toVector()), .05);
 	}
 
 	private boolean pulse(double delay, double repeat, int factor) {
@@ -205,7 +192,8 @@ public class Suffocate extends AirAbility {
 		if (this.requireConstantAim) {
 			double dist = 0;
 			if (this.player.getWorld().equals(this.targets.get(0).getWorld())) {
-				dist = this.player.getEyeLocation().distance(this.targets.get(0).getEyeLocation());
+				LivingEntity first = this.targets.get(0);
+				dist = this.player.getEyeLocation().distance(first.getLocation().add(0, first.getHeight() * .9, 0));
 			}
 			final Location eye = player.getEyeLocation();
             final Location targetLoc = eye.clone().add(eye.getDirection().multiply(dist));
@@ -226,7 +214,7 @@ public class Suffocate extends AirAbility {
 		if (getRunningTicks() < (this.chargeTime + 49L) / 50L) {
 			return;
 		} else if (!this.started) {
-			if (!com.projectsevenhavens.ability.util.Stamina.spend(this, false)) { remove(); return; }
+			if (!com.projectsevenhavens.ability.util.Stamina.spend(this, false) || !holdsChannel()) { remove(); return; }
 			this.started = true;
 		}
 
@@ -274,7 +262,7 @@ public class Suffocate extends AirAbility {
 	/** Stops an entity from being suffocated **/
 	public static void breakSuffocate(final Entity entity) {
 		for (final Suffocate suffocate : getAbilities(Suffocate.class)) {
-			if (suffocate.targets.contains(entity)) {
+			if (suffocate.started && !suffocate.ending && !suffocate.isRemoved() && suffocate.targets.contains(entity)) {
 				suffocate.breakSuffocateLocal(entity);
 			}
 		}
@@ -458,9 +446,12 @@ public class Suffocate extends AirAbility {
 		public void run() {
 			Location tempLoc;
 			if (this.target != null) {
-				if (!targets.contains(target)) { cancel(); tasks.remove(this); return; }
-				tempLoc = this.target.getEyeLocation();
-				tempLoc.setY(tempLoc.getY() - 0.5);
+				if (ending || !targets.contains(target) || !target.isValid() || target.getWorld() != castWorld) {
+					cancel();
+					tasks.remove(this);
+					return;
+				}
+				tempLoc = this.target.getLocation().add(0, this.target.getHeight() * .9 - .5, 0);
 			} else {
 				tempLoc = this.startLoc.clone();
 			}
@@ -491,6 +482,11 @@ public class Suffocate extends AirAbility {
 				this.loc.setZ(tempLoc.getZ() + this.radius * Math.cos(Math.toRadians((double) this.i / (double) this.totalSteps * 360)));
 			}
 
+			if (this.loc.getWorld() != castWorld || !AirMovementRoute.loaded(this.loc)) {
+				cancel();
+				tasks.remove(this);
+				return;
+			}
 			final Object particleData = switch (getAirbendingParticles().getDataType().getSimpleName()) {
 				case "Color" -> Color.WHITE;
 				case "BlockData" -> Material.WHITE_WOOL.createBlockData();

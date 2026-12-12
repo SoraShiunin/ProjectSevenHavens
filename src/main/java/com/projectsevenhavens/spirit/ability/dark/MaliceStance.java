@@ -46,8 +46,7 @@ public final class MaliceStance extends DarkAbility implements StanceAbility {
         double configured = SpiritModule.getConfig().getDouble(PATH + "Range", 16);
         range = Double.isFinite(configured) ? Math.clamp(configured, 1, 32) : 16;
         castWorld = player.getWorld();
-        start(false);
-        if (!isStarted() || isRemoved()) return;
+        if (!beginSelection()) return;
         if (player.getWorld() == castWorld) bPlayer.enterStance(previous, this);
         if (bPlayer.getStance() != this || isRemoved()) { remove(); return; }
         selected = true;
@@ -67,7 +66,7 @@ public final class MaliceStance extends DarkAbility implements StanceAbility {
             return;
         }
         if (age % 10 == 0) deter();
-        if (age % 2 == 0) draw();
+        if (!closing && age % 2 == 0) draw();
         age++;
     }
 

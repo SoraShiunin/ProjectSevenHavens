@@ -163,8 +163,10 @@ public class RegionProtection {
 
     protected static boolean isRegionProtectedCached(Player player, Location location, CoreAbility ability) {
         if (location != null && checkAll(player, location, ability)) return true;
-
-        return checkAll(player, player.getLocation(), ability);
+        // A hook can move the caster. Check their current location when it differs
+        // from the destination, without replaying a successful check at the exact same spot.
+        Location origin = player.getLocation();
+        return !origin.equals(location) && checkAll(player, origin, ability);
     }
 
     private static boolean checkAll(Player player, Location location, CoreAbility ability) {

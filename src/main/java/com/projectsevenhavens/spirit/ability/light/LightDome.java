@@ -5,7 +5,6 @@ import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.LightAbility;
 import org.bukkit.Location;
 import org.bukkit.Material;
-import org.bukkit.Particle;
 import org.bukkit.entity.BlockDisplay;
 import org.bukkit.entity.Display;
 import org.bukkit.entity.LivingEntity;
@@ -36,9 +35,10 @@ public final class LightDome extends LightAbility {
         if (bPlayer == null || getAbilities(LightDome.class).size() >= 256 || !bPlayer.canBend(this) || hasAbility(player, LightDome.class)) return;
         var cfg = SpiritModule.getConfig();
         maximum = Math.clamp(cfg.getDouble(PATH + "Radius", 9), BASE_RADIUS, 16);
+        if (!Double.isFinite(maximum)) maximum = 9;
         growth = Math.clamp(cfg.getInt(PATH + "GrowthTicks", 60), 1, 2400);
         cooldown = Math.clamp(cfg.getLong(PATH + "Cooldown", 4000), 0L, 60000L);
-        center = player.getLocation().add(0, .9, 0);
+        center = domeCenter();
         if (!allowed(center)) return;
         var id = player.getUniqueId();
         if (getAbilities(LightDome.class).size() + opening.size() >= 256 || !opening.add(id)) return;
@@ -58,6 +58,14 @@ public final class LightDome extends LightAbility {
         draw();
     }
 
+    // Keep the visual axis-aligned with the cubic cleanse volume as the caster looks around.
+    private Location domeCenter() {
+        Location point = player.getLocation().add(0, .9, 0);
+        point.setYaw(0);
+        point.setPitch(0);
+        return point;
+    }
+
     private boolean ownsDome() {
         var saved = com.projectsevenhavens.ability.util.MultiAbilityManager.playerAbilities.get(player);
         var binds = saved != null ? saved : bPlayer.getAbilities();
@@ -67,7 +75,7 @@ public final class LightDome extends LightAbility {
     private boolean allowed(Location at) {
         var world = at.getWorld();
         return world == player.getWorld() && at.getBlockY() >= world.getMinHeight() && at.getBlockY() < world.getMaxHeight()
-                && world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4)
+                && world.getWorldBorder().isInside(at) && world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4)
                 && !GeneralMethods.isRegionProtectedFromBuild(this, at);
     }
 
@@ -102,7 +110,7 @@ public final class LightDome extends LightAbility {
         if (released >= 0) {
             int fade = age - released + 1;
             if (fade >= RELEASE_TICKS) {
-                if (allowed(center)) center.getWorld().spawnParticle(Particle.END_ROD, center, 12, .5, .5, .5, .01);
+                if (allowed(center)) LightMotes.glow(center, age, 12, .5);
                 remove();
                 return;
             }
@@ -110,7 +118,7 @@ public final class LightDome extends LightAbility {
             int brightness = Math.max(0, 15 - fade * 15 / RELEASE_TICKS);
             display.setBrightness(new Display.Brightness(brightness, brightness));
         } else {
-            center = player.getLocation().add(0, .9, 0);
+            center = domeCenter();
             radius = BASE_RADIUS + (maximum - BASE_RADIUS) * smooth(age / (double) growth);
             if (!allowed(center)) {
                 remove();
@@ -143,18 +151,21 @@ public final class LightDome extends LightAbility {
     }
 
     private void glow(Location at) {
-        if (allowed(at)) at.getWorld().spawnParticle(Particle.END_ROD, at, 1, 0, 0, 0, 0);
+        if (allowed(at)) LightMotes.glow(at, getRunningTicks(), 1, 0);
+    }
+
+    private boolean inside(LivingEntity target) {
+        if (isRemoved() || released >= 0 || !LightRecipients.eligible(player, target) || !allowed(target.getLocation())) return false;
+        var p = target.getBoundingBox().getCenter();
+        return allowed(p.toLocation(target.getWorld())) && Math.max(Math.abs(p.getX() - center.getX()),
+                Math.max(Math.abs(p.getY() - center.getY()), Math.abs(p.getZ() - center.getZ()))) <= radius;
     }
 
     private void cleanse(LivingEntity target) {
-        if (isRemoved() || released >= 0 || !target.isValid() || target.isDead() || !allowed(target.getLocation())
-                || target instanceof Player other && other.getGameMode() == org.bukkit.GameMode.SPECTATOR) return;
-        var p = target.getBoundingBox().getCenter();
-        if (!allowed(p.toLocation(target.getWorld())) || Math.max(Math.abs(p.getX() - center.getX()),
-                Math.max(Math.abs(p.getY() - center.getY()), Math.abs(p.getZ() - center.getZ()))) > radius) return;
         for (var effect : java.util.List.copyOf(target.getActivePotionEffects())) {
-            if (isRemoved() || released >= 0) return;
-            if (effect.getType().getCategory() == PotionEffectTypeCategory.HARMFUL) target.removePotionEffect(effect.getType());
+            if (effect.getType().getCategory() != PotionEffectTypeCategory.HARMFUL) continue;
+            if (!inside(target)) return;
+            if (effect.equals(target.getPotionEffect(effect.getType()))) target.removePotionEffect(effect.getType());
         }
     }
 

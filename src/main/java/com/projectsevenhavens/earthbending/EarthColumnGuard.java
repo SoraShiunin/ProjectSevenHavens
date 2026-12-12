@@ -5,9 +5,13 @@ import com.projectsevenhavens.board.BendingBoardManager;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.TileState;
+import org.bukkit.entity.Entity;
+import org.bukkit.entity.LivingEntity;
+import org.bukkit.util.BoundingBox;
 
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.EarthAbility;
+import com.projectsevenhavens.util.MovementHandler;
 import com.projectsevenhavens.util.TempBlock;
 
 /** Preflights a native earth mass shift before it edits any cell. */
@@ -15,7 +19,7 @@ final class EarthColumnGuard {
     private EarthColumnGuard() {}
 
     static boolean canReadRisingCell(EarthAbility ability, Block cell) {
-        return canReadDryCell(ability, cell);
+        return canReadDryCell(ability, cell) && unclaimed(cell);
     }
 
     static boolean canCaptureRisingSource(EarthAbility ability, Block cell) {
@@ -24,18 +28,22 @@ final class EarthColumnGuard {
 
     static int risingDepth(EarthAbility ability, Block source, int maximum) {
         int depth = 0;
-        for (Block cell = source; depth < maximum && canCaptureRisingSource(ability, cell);
+        for (Block cell = source; depth < Math.min(maximum, 16) && canCaptureRisingSource(ability, cell);
                 cell = cell.getRelative(BlockFace.DOWN)) depth++;
         return depth;
     }
 
     static boolean canCaptureDrySource(EarthAbility ability, Block cell) {
-        return canReadDryCell(ability, cell) && ability.isEarthbendable(cell)
-                && (!TempBlock.isTempBlock(cell) || EarthAbility.isBendableEarthTempBlock(cell));
+        return canReadDryCell(ability, cell) && unclaimed(cell) && ability.isEarthbendable(cell);
     }
 
-    private static boolean canReadDryCell(EarthAbility ability, Block cell) {
-        return cell.getWorld().equals(ability.getPlayer().getWorld()) && canEdit(ability, cell)
+    static boolean unclaimed(Block cell) {
+        return !TempBlock.isTempBlock(cell) && !TempBlock.owns(cell)
+                && (!EarthAbility.isEarthRevertOn() || !EarthAbility.getMovedEarth().containsKey(cell));
+    }
+
+    static boolean canReadDryCell(EarthAbility ability, Block cell) {
+        return !ability.isRemoved() && cell.getWorld() == ability.getPlayer().getWorld() && canEdit(ability, cell)
                 && !EarthAbility.isWater(cell.getBlockData());
     }
 
@@ -52,44 +60,67 @@ final class EarthColumnGuard {
     }
 
     static boolean canShift(EarthAbility ability, Block leadingSource, BlockFace direction, int depth) {
-        if (depth <= 0) return false;
+        if (depth <= 0 || depth > 16) return false;
         Block destination = leadingSource.getRelative(direction);
         final boolean rising = direction == BlockFace.UP;
         if (!canReadDryCell(ability, destination)
-                || !destination.isPassable() || TempBlock.isTempBlock(destination)) return false;
-        if (rising && !destination.getType().isAir()
-                && !canEdit(ability, destination.getRelative(BlockFace.UP))) return false;
+                || !destination.isPassable() || !unclaimed(destination)) return false;
+        // Only the permanent legacy path also manipulates the adjacent plant.
+        if (!EarthAbility.isEarthRevertOn() && rising && !destination.getType().isAir()
+                && !canReadRisingCell(ability, destination.getRelative(BlockFace.UP))) return false;
         Block cell = leadingSource;
         for (int i = 0; i < depth; i++, cell = cell.getRelative(direction.getOppositeFace())) {
             if (!canCaptureDrySource(ability, cell)) return false;
         }
         // Native downward movement may shift one plant attached to the top of the original column.
-        return direction != BlockFace.DOWN || canEdit(ability, cell);
+        return EarthAbility.isEarthRevertOn() || direction != BlockFace.DOWN || canReadRisingCell(ability, cell);
     }
 
-    static java.util.Collection<org.bukkit.entity.Entity> occupants(Block block) {
-        return block.getWorld().getNearbyEntities(org.bukkit.util.BoundingBox.of(block),
-                entity -> entity instanceof org.bukkit.entity.LivingEntity && entity.isValid() && !entity.isDead());
+    static java.util.Collection<Entity> occupants(Block block) {
+        return block.getWorld().getNearbyEntities(BoundingBox.of(block).expand(-1e-7),
+                entity -> entity instanceof LivingEntity && entity.isValid() && !entity.isDead());
     }
 
-    static boolean canLift(EarthAbility ability, org.bukkit.entity.Entity entity) {
+    static boolean canLift(EarthAbility ability, Entity entity) {
+        return canMove(ability, entity, true);
+    }
+
+    static boolean canMove(EarthAbility ability, Entity entity, boolean up) {
         var caster = ability.getPlayer();
-        if (ability.isRemoved() || entity.getWorld() != caster.getWorld() || !entity.isValid() || entity.isDead()) return false;
+        if (ability.isRemoved() || !(entity instanceof LivingEntity) || entity.getWorld() != caster.getWorld()
+                || !entity.isValid() || entity.isDead() || entity.hasMetadata("BendingImmunity")
+                || entity.hasMetadata("BendingMovementImmunity") || entity.isInsideVehicle() || MovementHandler.isStopped(entity)
+                || entity != caster && (entity.isInvulnerable() || BendingBoardManager.isTeammate(caster, entity))) return false;
         if (entity instanceof org.bukkit.entity.Player other && !entity.equals(caster)) {
             if (!caster.getWorld().getPVP() || !caster.canSee(other) || other.getGameMode() == org.bukkit.GameMode.CREATIVE
-                    || other.getGameMode() == org.bukkit.GameMode.SPECTATOR || BendingBoardManager.isTeammate(caster, other)
+                    || other.getGameMode() == org.bukkit.GameMode.SPECTATOR
                     || com.projectsevenhavens.command.Commands.invincible.contains(other.getName())) return false;
         }
-        var room = entity.getLocation().add(0, entity.getHeight() + .6, 0);
-        return EarthAim.loaded(room) && room.getBlock().isPassable() && !entity.hasMetadata("BendingImmunity")
-                && !GeneralMethods.isRegionProtectedFromBuild(ability, entity.getLocation())
-                && !GeneralMethods.isRegionProtectedFromBuild(ability, room);
+        // Sweep the rider's entire footprint, including corners straddling a chunk boundary.
+        var box = entity.getBoundingBox();
+        if (box.getWidthX() > 8 || box.getWidthZ() > 8 || box.getHeight() > 16) return false;
+        var world = entity.getWorld();
+        int low = (int) Math.floor(box.getMinY() + (up ? 0 : -.75) + 1e-7);
+        int high = (int) Math.floor(box.getMaxY() + (up ? 1.1 : 0) - 1e-7);
+        if (low < world.getMinHeight() || high >= world.getMaxHeight()) return false;
+        for (int x = (int) Math.floor(box.getMinX() + 1e-7); x <= Math.floor(box.getMaxX() - 1e-7); x++) {
+            for (int z = (int) Math.floor(box.getMinZ() + 1e-7); z <= Math.floor(box.getMaxZ() - 1e-7); z++) {
+                if (!world.isChunkLoaded(x >> 4, z >> 4)) return false;
+                for (int y = low; y <= high; y++) {
+                    Block room = world.getBlockAt(x, y, z);
+                    if (!room.isPassable() || !world.getWorldBorder().isInside(room.getLocation().add(.5, .5, .5))
+                            || GeneralMethods.isRegionProtectedFromBuild(ability, room.getLocation())) return false;
+                }
+            }
+        }
+        return !ability.isRemoved() && entity.getWorld() == world && caster.getWorld() == world;
     }
 
     private static boolean canEdit(EarthAbility ability, Block block) {
-        return block.getY() >= block.getWorld().getMinHeight() && block.getY() < block.getWorld().getMaxHeight()
-                && block.getWorld().isChunkLoaded(block.getX() >> 4, block.getZ() >> 4)
+        return TempBlock.loaded(block) && !EarthAbility.getPreventEarthbendingBlocks().contains(block)
+                && block.getWorld().getWorldBorder().isInside(block.getLocation().add(.5, .5, .5))
                 && !block.isLiquid() && !(block.getState() instanceof TileState)
-                && !GeneralMethods.isRegionProtectedFromBuild(ability, block.getLocation());
+                && !GeneralMethods.isRegionProtectedFromBuild(ability, block.getLocation())
+                && TempBlock.loaded(block);
     }
 }

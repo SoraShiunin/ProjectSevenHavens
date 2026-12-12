@@ -70,7 +70,8 @@ public class SwiftKick extends ChiAbility {
 									&& !GeneralMethods.isRegionProtectedFromBuild(this, end) && ownsContact();
 						});
 			}
-			if (victim instanceof Player hitPlayer && ownsContact() && ChiPassive.willAbilityChiBlock(player, hitPlayer, blockChance)) {
+			if (victim instanceof Player hitPlayer && ownsContact()
+					&& ChiPassive.willAbilityChiBlock(player, hitPlayer, blockChance, range) && ownsContact()) {
 				ChiPassive.blockChi(hitPlayer, chiDuration);
 			}
 		} finally {

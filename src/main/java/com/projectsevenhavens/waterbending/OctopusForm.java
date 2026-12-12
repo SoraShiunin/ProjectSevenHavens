@@ -27,11 +27,11 @@ import com.projectsevenhavens.ability.AirAbility;
 import com.projectsevenhavens.ability.FireAbility;
 import com.projectsevenhavens.ability.WaterAbility;
 import com.projectsevenhavens.attribute.Attribute;
-import com.projectsevenhavens.avatar.AvatarState;
 import com.projectsevenhavens.util.BlockSource;
 import com.projectsevenhavens.util.ClickType;
 import com.projectsevenhavens.util.DamageHandler;
 import com.projectsevenhavens.util.TempBlock;
+import com.projectsevenhavens.waterbending.util.WaterSourceVolume;
 import com.projectsevenhavens.waterbending.plant.PlantRegrowth;
 import com.projectsevenhavens.waterbending.util.WaterReturn;
 
@@ -90,7 +90,7 @@ public class OctopusForm extends WaterAbility {
 				return;
 			} else if (oldOctopus.sourceSelected) {
 				oldOctopus.remove();
-			}
+			} else return;
 		}
 
 		if (!this.bPlayer.canBend(this)) {
@@ -105,7 +105,7 @@ public class OctopusForm extends WaterAbility {
 		this.forming = false;
 		this.formed = false;
 		this.currentAnimationStep = 1;
-		this.stepCounter = 1;
+		this.stepCounter = 0;
 		this.totalStepCount = 3;
 		this.selectRange = getConfig().getDouble("Abilities.Water.OctopusForm.Range");
 		this.damage = getConfig().getDouble("Abilities.Water.OctopusForm.Damage");
@@ -124,7 +124,7 @@ public class OctopusForm extends WaterAbility {
 		this.time = System.currentTimeMillis();
 
         borrowedRecovered = com.projectsevenhavens.waterbending.util.WaterSourceVolume.hasRecovered(this);
-        if (supplied == null && !borrowedRecovered && !player.isSneaking()) {
+		if (supplied == null && !borrowedRecovered) {
             recalculateAttributes();
             sourceBlock = BlockSource.getWaterSourceBlock(player, selectRange, ClickType.LEFT_CLICK, true, true, bPlayer.canPlantbend());
         }
@@ -141,14 +141,46 @@ public class OctopusForm extends WaterAbility {
 		if (this.sourceBlock != null) {
 			this.sourceLocation = this.sourceBlock.getLocation();
 			this.sourceSelected = true;
-			this.selectedData = this.sourceBlock.getBlockData();
+			this.selected = WaterSourceVolume.Selection.capture(sourceBlock);
+			this.ownerSlot = player.getInventory().getHeldItemSlot() + 1;
 			this.start(false);
 		}
 	}
 
     private boolean borrowedBottle;
     private boolean borrowedRecovered;
-    private org.bukkit.block.data.BlockData selectedData;
+	private WaterSourceVolume.Selection selected;
+	private int ownerSlot;
+	private long lastFrame;
+
+	static void slotChanged(Player player, int newSlot) {
+		OctopusForm form = getAbility(player, OctopusForm.class);
+		if (form != null && form.sourceSelected && form.ownerSlot != newSlot) form.remove();
+	}
+
+	static void bindingChanged(Player player, int slot) {
+		OctopusForm form = getAbility(player, OctopusForm.class);
+		if (form != null && form.ownerSlot == slot) form.remove();
+	}
+
+	static void release(Player player) {
+		OctopusForm form = getAbility(player, OctopusForm.class);
+		if (form != null && !form.sourceSelected) form.remove();
+	}
+
+	private boolean ownsForm() {
+		return !isRemoved() && player.isOnline() && !player.isDead() && sourceBlock != null
+				&& player.getWorld() == sourceBlock.getWorld()
+				&& getName().equalsIgnoreCase(bPlayer.getAbilities().get(ownerSlot))
+				&& bPlayer.canBendIgnoreBindsCooldowns(this) && !isRemoved();
+	}
+
+	private boolean selectionValid() {
+		return selected != null && selected.matches(sourceBlock) && getRunningTicks() < 1200
+				&& sourceBlock.getLocation().distanceSquared(player.getLocation()) <= selectRange * selectRange
+				&& !GeneralMethods.isRegionProtectedFromBuild(this, sourceBlock.getLocation())
+				&& (portable ? WaterSourceVolume.available(this) : isSource(player, sourceBlock));
+	}
 
     @Override public boolean consumesSustainedStamina() { return !sourceSelected; }
 
@@ -189,9 +221,7 @@ public class OctopusForm extends WaterAbility {
 
     private void form() {
         if (!sourceSelected || sourceBlock == null || sourceBlock.getWorld() != player.getWorld()) return;
-        if (!sourceBlock.getWorld().isChunkLoaded(sourceBlock.getX() >> 4, sourceBlock.getZ() >> 4)
-                || !sourceBlock.getBlockData().equals(selectedData)
-                || GeneralMethods.isRegionProtectedFromBuild(this, sourceBlock.getLocation())) { remove(); return; }
+		if (!ownsForm() || !selectionValid()) { remove(); return; }
         boolean drawn = portable
                 ? com.projectsevenhavens.waterbending.util.WaterSourceVolume.usePortable(this, this::pay)
                 : com.projectsevenhavens.waterbending.util.WaterSourceVolume.draw(this, sourceBlock,
@@ -203,7 +233,13 @@ public class OctopusForm extends WaterAbility {
         if (isRemoved()) return;
         borrowedBottle = portable;
         incrementStep();
-        source = new TempBlock(sourceBlock, isCauldron(sourceBlock) ? sourceBlock.getBlockData() : GeneralMethods.getWaterData(0), this);
+		if (PlantRegrowth.drying(this)) return;
+		source = new TempBlock(sourceBlock, isCauldron(sourceBlock) ? sourceBlock.getBlockData() : GeneralMethods.getWaterData(0), this)
+				.setBendableSource(false);
+		if (isRemoved() || !source.isExposed()) {
+			WaterSourceVolume.releaseLayer(source);
+			if (!isRemoved()) remove();
+		}
     }
 
 	private void attack() {
@@ -232,8 +268,8 @@ public class OctopusForm extends WaterAbility {
 
 	private boolean canStrike() {
 		return this.sourceBlock != null && this.strikeHeld(this.sourceBlock.getLocation())
-				&& (this.duration == 0 || System.currentTimeMillis() <= this.getStartTime() + this.duration)
-				&& this.bPlayer.canBendIgnoreCooldowns(this);
+				&& (this.duration <= 0 || getRunningTicks() * 50L <= this.duration)
+				&& ownsForm();
 	}
 
 	private double facingAngle() {
@@ -266,14 +302,19 @@ public class OctopusForm extends WaterAbility {
 					|| !loaded(living.getLocation()) || GeneralMethods.isObstructed(location, living.getLocation())) continue;
 			contacted.add(living.getUniqueId());
 
-			DamageHandler.damageEntity(living, this.damage, this);
+			if (!DamageHandler.damageEntityConfirmed(living, this.damage, this)) continue;
 			if (!this.strikeHeld(origin) || !this.mayStrikeTarget(living)) continue;
-			final double knock = this.bPlayer.isAvatarState() ? AvatarState.getValue(this.knockback) : this.knockback;
+			final double knock = Math.min(4, this.knockback);
 			if (Double.isFinite(knock) && !living.isInsideVehicle()) {
-				final Vector push = GeneralMethods.getDirection(origin, location).normalize().multiply(knock);
+				final Vector push = GeneralMethods.getDirection(origin, location).setY(0);
+				if (push.lengthSquared() < 1e-10) continue;
+				push.normalize().multiply(knock);
 				final Location destination = living.getLocation().add(push);
 				if (loaded(destination) && !GeneralMethods.isRegionProtectedFromBuild(this, destination)) {
-					GeneralMethods.setVelocity(this, living, push);
+					GeneralMethods.trySetVelocity(this, living, push, (target, actual) ->
+							target == living && strikeHeld(origin) && mayStrikeTarget(living)
+							&& Double.isFinite(actual.lengthSquared()) && loaded(living.getLocation().add(actual))
+							&& !GeneralMethods.isRegionProtectedFromBuild(this, living.getLocation().add(actual)));
 				}
 			}
 			AirAbility.breakBreathbendingHold(living);
@@ -287,7 +328,8 @@ public class OctopusForm extends WaterAbility {
 
 	@Override
 	public void progress() {
-		if (!this.bPlayer.canBendIgnoreCooldowns(this)) {
+		if (!ownsForm() || !Double.isFinite(angleIncrement) || angleIncrement <= 0
+				|| !Double.isFinite(radius) || radius <= 0) {
 			this.remove();
 			return;
 		} else if (!this.player.isSneaking() && !this.sourceSelected) {
@@ -296,78 +338,44 @@ public class OctopusForm extends WaterAbility {
 		} else if (this.sourceBlock.getWorld() != player.getWorld() || this.sourceSelected && this.sourceBlock.getLocation().distanceSquared(this.player.getLocation()) > this.selectRange * this.selectRange) {
 			this.remove();
 			return;
-		} else if (this.duration != 0 && System.currentTimeMillis() > this.getStartTime() + this.duration) {
+		} else if (this.duration > 0 && getRunningTicks() * 50L > this.duration) {
 			this.bPlayer.addCooldown(this);
 			this.remove();
 			return;
-		} else if (sourceSelected && (portable ? !com.projectsevenhavens.waterbending.util.WaterSourceVolume.available(this)
-                : !isWaterbendable(this.sourceBlock))) {
+		} else if (sourceSelected && !selectionValid()) {
 			this.remove();
 			return;
 		}
 
 		final Random random = new Random();
 
-		if (System.currentTimeMillis() > this.time + this.interval) {
+		if (getRunningTicks() - lastFrame >= Math.max(1L, (long) Math.ceil(interval / 50d))) {
+			lastFrame = getRunningTicks();
 			this.time = System.currentTimeMillis();
 			final Location location = this.player.getLocation();
 
 			if (this.sourceSelected) {
-				playFocusWaterEffect(this.sourceBlock);
+				if (player.isSneaking()) form();
+				else playFocusWaterEffect(this.sourceBlock);
 			} else if (this.settingUp) {
-				if (this.sourceBlock.getY() < location.getBlockY()) {
-					this.source.revertBlock();
-					this.source = null;
-					final Block newBlock = this.sourceBlock.getRelative(BlockFace.UP);
-					this.sourceLocation = newBlock.getLocation();
-
-					if (newBlock.isPassable() && !TempBlock.isTempBlock(newBlock)
-                            && !GeneralMethods.isRegionProtectedFromBuild(this, newBlock.getLocation())) {
-						this.source = new TempBlock(newBlock, GeneralMethods.getWaterData(0), this);
-						this.sourceBlock = newBlock;
-					} else {
-						this.remove();
-						return;
-					}
-				} else if (this.sourceBlock.getY() > location.getBlockY()) {
-					this.source.revertBlock();
-					this.source = null;
-					final Block newBlock = this.sourceBlock.getRelative(BlockFace.DOWN);
-					this.sourceLocation = newBlock.getLocation();
-
-					if (newBlock.isPassable() && !TempBlock.isTempBlock(newBlock)
-                            && !GeneralMethods.isRegionProtectedFromBuild(this, newBlock.getLocation())) {
-						this.source = new TempBlock(newBlock, GeneralMethods.getWaterData(0), this);
-						this.sourceBlock = newBlock;
-					} else {
-						this.remove();
-						return;
-					}
-				} else if (this.sourceLocation.distanceSquared(location) > this.radius * this.radius) {
-					final Vector vector = GeneralMethods.getDirection(this.sourceLocation, location.getBlock().getLocation()).normalize();
-					this.sourceLocation.add(vector);
-					final Block newBlock = this.sourceLocation.getBlock();
-
-					if (!newBlock.equals(this.sourceBlock)) {
-						if (this.source != null) {
-							this.source.revertBlock();
-						}
-						if (newBlock.isPassable() && !TempBlock.isTempBlock(newBlock)
-                            && !GeneralMethods.isRegionProtectedFromBuild(this, newBlock.getLocation())) {
-							this.source = new TempBlock(newBlock, GeneralMethods.getWaterData(0), this);
-							this.sourceBlock = newBlock;
-						}
-					}
+				if (!loaded(sourceLocation) || GeneralMethods.isRegionProtectedFromBuild(this, sourceLocation)
+						|| (source == null ? !PlantRegrowth.extracted(this, sourceBlock) : !source.isExposed())) {
+					remove();
+					return;
+				}
+				if (sourceBlock.getY() == location.getBlockY()
+						&& sourceLocation.toVector().subtract(location.toVector()).setY(0).lengthSquared() <= radius * radius) {
+					incrementStep();
+					WaterSourceVolume.releaseLayer(source);
+					source = null;
+					startAngle = 0;
+					angle = 0;
 				} else {
-					this.incrementStep();
-					if (this.source != null) {
-						this.source.revertBlock();
-					}
-
-					this.source = null;
-					Vector towardSource = this.sourceBlock.getLocation().toVector().subtract(location.toVector());
-                    this.startAngle = Math.toDegrees(Math.atan2(towardSource.getZ(), towardSource.getX()));
-					this.angle = this.startAngle;
+					Vector step = sourceBlock.getY() != location.getBlockY()
+							? new Vector(0, Integer.signum(location.getBlockY() - sourceBlock.getY()), 0)
+							: location.toVector().subtract(sourceLocation.toVector()).setY(0);
+					if (step.lengthSquared() > 1) step.normalize();
+					if (step.lengthSquared() < 1e-10 || !advanceSource(step)) { remove(); return; }
 				}
 			} else if (this.forming) {
 				if (this.angle - this.startAngle >= 360) {
@@ -404,12 +412,34 @@ public class OctopusForm extends WaterAbility {
 		}
 	}
 
+	private boolean advanceSource(Vector step) {
+		for (int i = 1; i <= 10; i++) {
+			Location point = sourceLocation.clone().add(step.clone().multiply(i / 10d));
+			if (!loaded(point) || GeneralMethods.isRegionProtectedFromBuild(this, point)) return false;
+			Block cell = point.getBlock();
+			if (!cell.equals(sourceBlock) && (!cell.isPassable() && !PlantRegrowth.extracted(this, cell) || TempBlock.isTempBlock(cell)
+					|| cell.getState() instanceof org.bukkit.block.TileState)) return false;
+		}
+		sourceLocation.add(step);
+		Block next = sourceLocation.getBlock();
+		if (next.equals(sourceBlock)) return true;
+		WaterSourceVolume.releaseLayer(source);
+		if (isRemoved() || TempBlock.isTempBlock(next)) return false;
+		sourceBlock = next;
+		if (PlantRegrowth.extracted(this, next) && !next.isPassable()) {
+			source = null;
+			return true;
+		}
+		source = new TempBlock(next, GeneralMethods.getWaterData(0), this).setBendableSource(false);
+		return source.isExposed();
+	}
+
 	private void formOctopus() {
 		final Location location = this.player.getLocation();
 		this.newBlocks.clear();
 		final ArrayList<Block> doneBlocks = new ArrayList<Block>();
 
-		for (double theta = this.startAngle; theta < this.startAngle + this.angle; theta += 10) {
+		for (double theta = this.startAngle; theta < this.angle; theta += 10) {
 			final double rtheta = Math.toRadians(theta);
 			final Block block = location.clone().add(new Vector(this.radius * Math.cos(rtheta), 0, this.radius * Math.sin(rtheta))).getBlock();
 			if (!doneBlocks.contains(block)) {
@@ -423,7 +453,9 @@ public class OctopusForm extends WaterAbility {
 
 		final double tentacleAngle = facingAngle() + this.angleIncrement / 2;
 		int astep = this.currentAnimationStep;
-		for (double tangle = tentacleAngle; tangle < tentacleAngle + 360; tangle += this.angleIncrement) {
+		int points = (int) Math.min(360, Math.ceil(360 / this.angleIncrement));
+		for (int arm = 0; arm < points; arm++) {
+			double tangle = tentacleAngle + arm * this.angleIncrement;
 			astep += 1;
 			final double phi = Math.toRadians(tangle);
 			this.tentacle(location.clone().add(new Vector(this.radius * Math.cos(phi), 0, this.radius * Math.sin(phi))), astep);
@@ -431,14 +463,14 @@ public class OctopusForm extends WaterAbility {
 
 		for (final TempBlock block : this.blocks) {
 			if (!this.newBlocks.contains(block)) {
-				block.revertBlock();
+				WaterSourceVolume.releaseLayer(block);
 			}
 		}
 
 		this.blocks.clear();
 		this.blocks.addAll(this.newBlocks);
 
-		if (this.blocks.isEmpty()) {
+		if (this.blocks.isEmpty() && this.currentFormHeight >= 2) {
 			this.remove();
 		}
 	}
@@ -454,9 +486,7 @@ public class OctopusForm extends WaterAbility {
 		direction.setY(0);
 		direction.normalize();
 
-		if (animationstep > 8) {
-			animationstep = animationstep % 8;
-		}
+		animationstep = 1 + (animationstep - 1) % 8;
 
 		if (this.currentFormHeight >= 1) {
 			final Block baseBlock = base.clone().add(0, 1, 0).getBlock();
@@ -485,26 +515,21 @@ public class OctopusForm extends WaterAbility {
 	}
 
 	private void addWater(final Block block) {
-		if (GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())) {
-			return;
-		}
+		if (isRemoved() || !loaded(block.getLocation()) || GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())
+				|| block.getState() instanceof org.bukkit.block.TileState) return;
 
 		if (TempBlock.isTempBlock(block)) {
 			final TempBlock tblock = TempBlock.get(block);
-			if (!this.newBlocks.contains(tblock) && !this.blocks.contains(tblock) && isBendableWaterTempBlock(tblock)) {
-				if (!SurgeWave.canThaw(block)) {
-					SurgeWave.thaw(block);
-				}
-				tblock.setType(GeneralMethods.getWaterData(0));
-				this.newBlocks.add(tblock);
-			} else if (this.blocks.contains(tblock)) {
+			if (this.blocks.contains(tblock) && !this.newBlocks.contains(tblock) && tblock.isExposed()) {
 				this.newBlocks.add(tblock);
 			}
 		} else if (this.isWaterbendable(this.player, block) || FireAbility.isFire(block.getType()) || isAir(block.getType())) {
 			if (isWater(block) && !TempBlock.isTempBlock(block)) {
 				block.getWorld().spawnParticle(Particle.BUBBLE, block.getLocation().clone().add(0.5, 0.5, 0.5), 5, Math.random(), Math.random(), Math.random(), 0, null, true);
 			}
-			this.newBlocks.add(new TempBlock(block, GeneralMethods.getWaterData(0), this));
+			TempBlock water = new TempBlock(block, GeneralMethods.getWaterData(0), this).setBendableSource(false);
+			if (water.isExposed() && !isRemoved()) this.newBlocks.add(water);
+			else WaterSourceVolume.releaseLayer(water);
 		}
 	}
 
@@ -515,7 +540,8 @@ public class OctopusForm extends WaterAbility {
 
 	private void freezeBelow(final Block block) {
 		final Block toFreeze = block.getRelative(BlockFace.DOWN);
-		if (bPlayer.canIcebend() && isWater(toFreeze) && !TempBlock.isTempBlock(toFreeze)) {
+		if (bPlayer.canIcebend() && loaded(toFreeze.getLocation()) && isWater(toFreeze) && !TempBlock.isTempBlock(toFreeze)
+				&& !(toFreeze.getState() instanceof org.bukkit.block.TileState)) {
 			if (!GeneralMethods.isRegionProtectedFromBuild(this, toFreeze.getLocation()) && toFreeze.getWorld().getNearbyEntities(
                     toFreeze.getLocation().add(.5, .5, .5), .5, .5, .5, entity -> entity instanceof LivingEntity).isEmpty()) {
                 new TempBlock(toFreeze, Material.ICE.createBlockData(), this).setCanSuffocate(false).setRevertTime(50_000);
@@ -542,12 +568,9 @@ public class OctopusForm extends WaterAbility {
 		super.remove();
 		this.returnWater();
 
-		if (this.source != null) {
-			this.source.revertBlock();
-		}
-		for (final TempBlock block : this.blocks) {
-			block.revertBlock();
-		}
+		WaterSourceVolume.releaseLayer(this.source);
+		for (final TempBlock block : this.blocks) WaterSourceVolume.releaseLayer(block);
+		for (final TempBlock block : this.newBlocks) WaterSourceVolume.releaseLayer(block);
 
 	}
 
@@ -559,7 +582,7 @@ public class OctopusForm extends WaterAbility {
             return;
         }
 		if (this.source != null) {
-			this.source.revertBlock();
+			WaterSourceVolume.releaseLayer(this.source);
 			new WaterReturn(this.player, this.source.getLocation().getBlock());
 			this.source = null;
 		} else {

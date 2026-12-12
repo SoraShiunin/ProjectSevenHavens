@@ -8,10 +8,15 @@ import com.projectsevenhavens.event.AbilityDamageEntityEvent;
 import com.projectsevenhavens.event.AbilityStartEvent;
 import com.projectsevenhavens.region.RegionProtection;
 import com.projectsevenhavens.spirit.SpiritElement;
+import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.dark.Sap;
 import com.projectsevenhavens.spirit.ability.dark.combo.Infest;
+import com.projectsevenhavens.spirit.ability.light.LightShot;
+import com.projectsevenhavens.spirit.ability.light.Wish;
+import com.projectsevenhavens.spirit.ability.light.Wish2;
 import com.projectsevenhavens.spirit.ability.light.combo.Awakening;
 import com.projectsevenhavens.spirit.listeners.Abilities;
+import com.projectsevenhavens.spirit.utilities.WishShield;
 import com.projectsevenhavens.util.TempBlock;
 import java.util.*;
 import java.util.logging.Level;
@@ -23,6 +28,7 @@ import org.bukkit.event.*;
 import org.bukkit.event.entity.*;
 import org.bukkit.permissions.PermissionAttachment;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.potion.PotionEffectType;
 import org.bukkit.scheduler.BukkitTask;
 
 /** Disposable stock server only. Combo constructors exercise the payload, not gesture recognition. */
@@ -42,6 +48,14 @@ public final class FieldsCheck extends JavaPlugin implements Listener {
     private Sap sap;
     private Infest infest;
     private Awakening awakening;
+    private Creeper hostile;
+    private LightShot shot;
+    private Wish original;
+    private Wish2 alternate;
+    private List<BlockDisplay> releaseBeams = List.of();
+    private double sapBalance, wishHealing;
+    private int beamContacts, wishGrants;
+    private boolean healedBeforeBuffs;
     private BukkitTask task;
     private String stage = "setup";
     private int tick, foodCalls, vetoes, hits, denials, heals, starts;
@@ -77,8 +91,10 @@ public final class FieldsCheck extends JavaPlugin implements Listener {
             switch (++tick) {
                 case 20 -> setup();
                 case 28 -> openSap();
+                case 53 -> sapBalance = Stamina.remaining(one);
                 case 73 -> {
                     stage = "Sap pulse and hunger";
+                    check(Math.abs(sapBalance - Stamina.remaining(one) - 16) < 1e-6, "Sap one-second drain");
                     check(!sap.isRemoved() && one.getFoodLevel() == 12, "expected two hunger charges");
                     check(vetoes == 1 && victim.getHealth() == 10 && heals == 0 && one.getHealth() == 12,
                             "vetoed damage paid healing or missed pulse");
@@ -117,6 +133,7 @@ public final class FieldsCheck extends JavaPlugin implements Listener {
                 }
                 case 123 -> {
                     stage = "Awakening summons and plants";
+                    check(saved.get(0).bp().isOnCooldown("Awakening"), "no cooldown after summoning");
                     check(!awakening.isRemoved() && bodies.size() >= 3 && bodies.size() <= 4, "summons=" + bodies.size());
                     check(bodies.stream().allMatch(e -> e instanceof Mob m && m.isValid() && !m.hasAI()
                             && !m.hasGravity() && !m.isCollidable() && m.isSilent() && m.isInvulnerable()
@@ -124,14 +141,67 @@ public final class FieldsCheck extends JavaPlugin implements Listener {
                     check(denials > 0 && guarded.getType() == Material.POPPY && !TempBlock.isTempBlock(guarded),
                             "protected flower changed");
                     check(flower.getType().isAir() && TempBlock.isTempBlock(flower), "flower not leased");
+                    check(beamContacts == 1, "expected one early beam, got " + beamContacts);
+                }
+                case 127 -> {
+                    stage = "Awakening shared attack interval";
+                    check(beamContacts == 1, "another companion fired during the first twenty ticks");
+                }
+                case 144 -> {
+                    check(beamContacts == 2, "second shooter did not land a single beam, contacts=" + beamContacts);
                     protectOwner(one);
                 }
-                case 128 -> {
+                case 149 -> {
                     stage = "Awakening cleanup";
                     check(denials > 0 && awakening.isRemoved() && !CoreAbility.hasAbility(one, Awakening.class)
                             && saved.get(0).bp().isOnCooldown("Awakening"), "no exit or cooldown");
                     check(bodies.stream().noneMatch(Entity::isValid) && flower.getType() == Material.DANDELION
                             && guarded.getType() == Material.POPPY && !TempBlock.isTempBlock(flower), "body or plant leak");
+                    RegionProtection.unloadPlugin(this);
+                    hostile.remove();
+                }
+                case 170 -> openShot();
+                case 181 -> {
+                    stage = "Detached LightShot burst";
+                    check(shot.isRemoved() && denials > 0, "shot did not burst or consult protection");
+                    for (var effect : List.of(PotionEffectType.REGENERATION, PotionEffectType.HEALTH_BOOST, PotionEffectType.RESISTANCE)) {
+                        check(victim.hasPotionEffect(effect) && !safe.hasPotionEffect(effect), "shot recipients for " + effect);
+                    }
+                    RegionProtection.unloadPlugin(this);
+                    victim.remove();
+                    safe.remove();
+                }
+                case 195 -> openWishes();
+                case 225 -> releaseWishes();
+                case 233 -> {
+                    stage = "Wish2 detached wait";
+                    check(releaseBeams.stream().noneMatch(Entity::isValid) && !alternate.isRemoved()
+                            && saved.get(1).bp().isOnCooldown("Wish2"), "release must clean beams and start the cooldown");
+                }
+                case 343 -> {
+                    check(wishGrants == 0 && !alternate.isRemoved() && two.getHealth() == 12,
+                            "Wish2 paid before the 120-tick wait");
+                }
+                case 349 -> {
+                    stage = "Wish2 delayed healing and fractional shield";
+                    check(alternate.isRemoved() && saved.get(1).bp().isOnCooldown("Wish2")
+                            && wishGrants == 1 && wishHealing == 4 && healedBeforeBuffs && two.getHealth() >= 16,
+                            "Wish2 did not pay exactly once before its buffs");
+                    double maximum = two.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH).getValue();
+                    var regeneration = two.getPotionEffect(PotionEffectType.REGENERATION);
+                    var boost = two.getPotionEffect(PotionEffectType.HEALTH_BOOST);
+                    var shield = two.getPotionEffect(PotionEffectType.ABSORPTION);
+                    check(regeneration != null && regeneration.getAmplifier() == 5 && Math.abs(regeneration.getDuration() - 46) <= 1
+                            && boost != null && boost.getAmplifier() == 9 && Math.abs(boost.getDuration() - 596) <= 1,
+                            "Wish2 buffs at tick 349, regeneration=" + regeneration + ", health boost=" + boost + ", max=" + maximum);
+                    double expected = maximum * .325;
+                    check(shield != null && shield.getAmplifier() == (int) Math.ceil(expected / 4) - 1
+                            && Math.abs(shield.getDuration() - 596) <= 1 && Math.abs(two.getAbsorptionAmount() - expected) < .001,
+                            "Wish2 absorption=" + two.getAbsorptionAmount() + ", expected=" + expected
+                                    + ", max=" + maximum + ", effect=" + shield);
+                    WishShield.release(two);
+                    check(two.getAbsorptionAmount() == 0 && !two.hasPotionEffect(PotionEffectType.ABSORPTION),
+                            "Wish2 shield survived release, absorption=" + two.getAbsorptionAmount());
                     stage = "restore";
                     cleanup();
                     getLogger().info("FIELDS_CHECK PASS");
@@ -153,12 +223,16 @@ public final class FieldsCheck extends JavaPlugin implements Listener {
             var bp = BendingPlayer.getBendingPlayer(p);
             check(bp != null && !p.isDead() && !p.isInsideVehicle() && p.getGameMode() == GameMode.SURVIVAL,
                     "loaded survival player required");
+            check(p.getAbsorptionAmount() == 0 && !p.hasPotionEffect(PotionEffectType.ABSORPTION)
+                    && !p.hasPotionEffect(PotionEffectType.REGENERATION) && !p.hasPotionEffect(PotionEffectType.RESISTANCE)
+                    && !p.hasPotionEffect(PotionEffectType.HEALTH_BOOST), "unmodified light-effect fixture required");
             var perms = p.addAttachment(this);
             saved.add(new Saved(p, bp, p.getLocation(), p.getInventory().getHeldItemSlot(), p.getHealth(),
                     p.getFoodLevel(), p.getSaturation(), p.getExhaustion(), p.isSneaking(),
                     List.copyOf(bp.getElements()), new HashMap<>(bp.getAbilities()), perms));
             perms.setPermission("bending.stamina.bypass", false);
-            for (String name : List.of("Sap", "Awakening", "Infest")) perms.setPermission("bending.ability." + name, true);
+            for (String name : List.of("Sap", "Awakening", "Infest", "Wish", "Wish2", "LightShot"))
+                perms.setPermission("bending.ability." + name, true);
             bp.addElement(SpiritElement.DARK);
             if (p == one) bp.addElement(SpiritElement.LIGHT);
             p.setSneaking(false);
@@ -212,7 +286,7 @@ public final class FieldsCheck extends JavaPlugin implements Listener {
         stage = "Sap accepted";
         Abilities.sneak(one, bp);
         sap = CoreAbility.getAbility(one, Sap.class);
-        check(sap != null && one.getFoodLevel() == 13 && Math.abs(before - Stamina.remaining(one) - 4) < 1e-6, "Sap cost");
+        check(sap != null && one.getFoodLevel() == 13 && Math.abs(before - Stamina.remaining(one) - 16) < 1e-6, "Sap cost");
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
@@ -224,6 +298,12 @@ public final class FieldsCheck extends JavaPlugin implements Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void damage(AbilityDamageEntityEvent event) {
+        if (awakening != null && event.getAbility() == awakening && event.getEntity() == hostile) {
+            // Count contacts while keeping the stationary target alive and unmoved for the next shooter.
+            beamContacts++;
+            event.setCancelled(true);
+            return;
+        }
         if (sap == null || event.getAbility() != sap || event.getEntity() != victim) return;
         if (vetoes == 0) { vetoes++; event.setCancelled(true); }
         else hits++;
@@ -231,6 +311,12 @@ public final class FieldsCheck extends JavaPlugin implements Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void heal(EntityRegainHealthEvent event) {
+        if (alternate != null && !alternate.isRemoved() && event.getEntity() == two
+                && event.getRegainReason() == EntityRegainHealthEvent.RegainReason.CUSTOM) {
+            wishGrants++;
+            wishHealing = event.getAmount();
+            healedBeforeBuffs = !two.hasPotionEffect(PotionEffectType.HEALTH_BOOST) && two.getAbsorptionAmount() == 0;
+        }
         if (sap != null && !sap.isRemoved() && event.getEntity() == one
                 && event.getRegainReason() == EntityRegainHealthEvent.RegainReason.CUSTOM) {
             heals++;
@@ -273,7 +359,17 @@ public final class FieldsCheck extends JavaPlugin implements Listener {
 
     private void openAwakening() {
         stage = "Awakening accepted";
+        check(SpiritModule.getConfig().getInt("Abilities.Spirits.LightSpirit.Combo.Awakening.AttackInterval") == 20,
+                "expected stock twenty-tick Awakening attack interval");
         check(two.teleport(home.clone().add(12,0,0)) && one.teleport(home), "swap back");
+        // The first two summons can both see this target. The second beam travels farther.
+        hostile = home.getWorld().spawn(home.clone().add(2.7,0,2.5), Creeper.class, mob -> {
+            mob.setAI(false);
+            mob.setSilent(true);
+            mob.setPersistent(false);
+        });
+        fixtures.add(hostile);
+        check(hostile.isValid(), "Awakening target");
         // Stock radius 6 samples these two offsets in the first eight ticks.
         flower = home.clone().add(-3,0,1).getBlock();
         guarded = home.clone().add(0,0,-3).getBlock();
@@ -288,7 +384,7 @@ public final class FieldsCheck extends JavaPlugin implements Listener {
         });
         double before = Stamina.remaining(one);
         awakening = new Awakening(one);
-        check(awakening.isStarted() && !saved.get(0).bp().isOnCooldown("Awakening")
+        check(awakening.isStarted() && saved.get(0).bp().isOnCooldown("Awakening")
                 && Math.abs(before - Stamina.remaining(one) - 36) < 1e-6, "Awakening activation");
     }
 
@@ -299,6 +395,75 @@ public final class FieldsCheck extends JavaPlugin implements Listener {
                 && event.getEntity().getScoreboardTags().contains("psh_awakening_spirit")) bodies.add(event.getEntity());
     }
 
+    private void openShot() {
+        stage = "LightShot health reserve and detached shot";
+        check(one.teleport(home), "face the shot target");
+        victim = cow(4);
+        safe = cow(-2);
+        denials = 0;
+        RegionProtection.registerRegionProtection(this, (p, at, ability) -> {
+            if (p != one || at.getBlockZ() != safe.getLocation().getBlockZ()) return false;
+            denials++;
+            return true;
+        });
+        BendingPlayer bp = saved.get(0).bp();
+        bp.bindAbility("LightShot", 4);
+        one.getInventory().setHeldItemSlot(3);
+        one.setSneaking(true);
+        one.setHealth(9);
+        double before = Stamina.remaining(one);
+        check(!new LightShot(one).isStarted() && one.getHealth() == 9 && Stamina.remaining(one) == before
+                && !bp.isOnCooldown("LightShot"), "failed shot charged the caster");
+        one.setHealth(10);
+        shot = new LightShot(one);
+        check(shot.isStarted() && !shot.isRemoved() && one.getHealth() == 2 && bp.isOnCooldown("LightShot")
+                && Math.abs(before - Stamina.remaining(one) - 24) < 1e-6, "accepted shot cost or reserve");
+        one.setSneaking(false);
+        one.getInventory().setHeldItemSlot(7);
+    }
+
+    private void openWishes() {
+        stage = "Free Wish and Wish2 preparation";
+        saved.get(1).bp().addElement(SpiritElement.LIGHT);
+        two.setFoodLevel(14);
+        two.setHealth(12);
+        check(two.getAbsorptionAmount() == 0 && !two.hasPotionEffect(PotionEffectType.HEALTH_BOOST), "wish fixture");
+        for (Saved s : saved) {
+            Player caster = s.player();
+            s.bp().bindAbility(caster == one ? "Wish" : "Wish2", 5);
+            caster.getInventory().setHeldItemSlot(4);
+            caster.setSneaking(true);
+            double before = Stamina.remaining(caster);
+            Abilities.sneak(caster, s.bp());
+            check(before == Stamina.remaining(caster), "preparation charged stamina");
+        }
+        original = CoreAbility.getAbility(one, Wish.class);
+        alternate = CoreAbility.getAbility(two, Wish2.class);
+        check(Wish.isPreparing(one) && Wish2.isPreparing(two), "missing wish preparation");
+    }
+
+    private void releaseWishes() {
+        stage = "Distinct thirty-tick release thresholds";
+        check(original.getRunningTicks() == 30 && alternate.getRunningTicks() == 30, "charge clock");
+        double first = Stamina.remaining(one), second = Stamina.remaining(two);
+        Wish.release(one);
+        Wish2.release(two);
+        one.setSneaking(false);
+        two.setSneaking(false);
+        check(original.isRemoved() && !saved.get(0).bp().isOnCooldown("Wish") && Stamina.remaining(one) == first,
+                "Wish should reject an exact-threshold release");
+        check(!alternate.isRemoved() && !Wish2.isPreparing(two) && Math.abs(second - Stamina.remaining(two) - 24) < 1e-6,
+                "Wish2 exact-threshold release cost");
+        releaseBeams = home.getWorld().getEntitiesByClass(BlockDisplay.class).stream()
+                .filter(d -> d.getLocation().distanceSquared(two.getLocation()) < 25
+                        && d.getBlock().getMaterial() == Material.PEARLESCENT_FROGLIGHT).toList();
+        check(releaseBeams.size() == 8 && releaseBeams.stream().allMatch(d -> !d.isPersistent()
+                && d.getTransformation().getScale().y() == 6f), "eight vertical Wish2 beams");
+        saved.get(1).bp().bindAbility("LightShot", 5);
+        check("LightShot".equalsIgnoreCase(saved.get(1).bp().getAbilities().get(5)) && !alternate.isRemoved(),
+                "rebind canceled a released wish");
+    }
+
     private void cleanup() {
         task.cancel();
         task = null;
@@ -306,6 +471,16 @@ public final class FieldsCheck extends JavaPlugin implements Listener {
         if (sap != null && !sap.isRemoved()) sap.remove();
         if (infest != null && !infest.isRemoved()) infest.remove();
         if (awakening != null && !awakening.isRemoved()) awakening.remove();
+        if (shot != null && !shot.isRemoved()) shot.remove();
+        if (original != null && !original.isRemoved()) original.remove();
+        if (alternate != null && !alternate.isRemoved()) alternate.remove();
+        if (alternate != null) WishShield.release(two);
+        for (Saved s : saved) {
+            Player p = s.player();
+            if (p == one ? shot == null : alternate == null) continue;
+            for (var effect : List.of(PotionEffectType.HEALTH_BOOST, PotionEffectType.REGENERATION, PotionEffectType.RESISTANCE))
+                p.removePotionEffect(effect);
+        }
         for (Entity e : fixtures) if (e.isValid()) e.remove();
         for (Entity e : bodies) if (e.isValid()) e.remove();
         if (flower != null && flower.getType() == Material.DANDELION) flower.setType(Material.AIR, false);

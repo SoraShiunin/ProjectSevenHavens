@@ -14,7 +14,6 @@ import org.bukkit.block.Block;
 import org.bukkit.block.TileState;
 import java.util.ArrayDeque;
 import java.util.Comparator;
-import org.bukkit.entity.ArmorStand;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.FallingBlock;
 import org.bukkit.entity.LivingEntity;
@@ -110,10 +109,7 @@ public final class Skyrocket extends SpiritAbility implements ComboAbility {
 
     private boolean canHit(LivingEntity target) {
         return !closing && !isRemoved() && player.getWorld() == origin && target.getWorld() == origin
-                && !(target instanceof ArmorStand) && !target.isInvulnerable() && !target.hasMetadata("BendingImmunity")
-                && !(target instanceof Player other && (other.getGameMode() == org.bukkit.GameMode.SPECTATOR
-                        || other.getGameMode() == org.bukkit.GameMode.CREATIVE))
-                && Methods.canTargetOpponent(player, target, this);
+                && Methods.canHarm(this, target);
     }
 
     @Override public void progress() {
@@ -173,7 +169,7 @@ public final class Skyrocket extends SpiritAbility implements ComboAbility {
                 if (relative.lengthSquared() > radius * radius || !canHit(target)
                         || !com.projectsevenhavens.airbending.AirMovementRoute.clear(this, ray, boxCenter.subtract(ray.toVector()), .05)) continue;
                 if (++checked > 64) break;
-                if (!DamageHandler.isReceivingDamage(target) && (damage <= 0 || DamageHandler.damageEntityConfirmed(target, damage, this))
+                if (!DamageHandler.isReceivingDamage(target) && damage > 0 && DamageHandler.damageEntityConfirmed(target, damage, this)
                         && canHit(target)) push(target, flatUnit(relative).multiply(.6).setY(.6));
             }
         }

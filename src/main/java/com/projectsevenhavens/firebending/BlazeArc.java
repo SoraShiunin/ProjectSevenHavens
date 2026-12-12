@@ -59,13 +59,13 @@ public class BlazeArc extends FireAbility {
 
 	private boolean ignite(final Block block) {
 		if (isFire(block.getType())) return true;
+		long duration = Math.max(1L, getConfig().getLong("Abilities.Fire.Blaze.FireDuration", DISSIPATE_REMOVE_TIME));
 		if (canFireGrief() && (isPlant(block) || isSnow(block))) {
-			if (!PlantRegrowth.canDrain(this, block)) return false;
-			new PlantRegrowth(this.player, block);
+			return PlantRegrowth.burn(this, block, cell -> !cell.equals(block) || canIgnite(cell),
+					() -> createTempFire(block.getLocation(), duration));
 		}
-		// Regrowth callbacks can change the candidate. Recheck before changing terrain.
 		if (!canIgnite(block) || GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())) return false;
-		createTempFire(block.getLocation(), Math.max(1L, getConfig().getLong("Abilities.Fire.Blaze.FireDuration", DISSIPATE_REMOVE_TIME)));
+		createTempFire(block.getLocation(), duration);
 		return isFire(block.getType()) && TempBlock.isTempBlock(block);
 	}
 
@@ -91,7 +91,8 @@ public class BlazeArc extends FireAbility {
 			this.remove();
 			return;
 		}
-		this.location = next.add(0, ignitable.getY() - next.getBlockY(), 0);
+		next.setY(ignitable.getY());
+		this.location = next;
 	}
 
 	public Block getIgnitable(final Block block) {

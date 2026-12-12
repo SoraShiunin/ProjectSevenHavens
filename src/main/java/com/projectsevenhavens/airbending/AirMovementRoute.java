@@ -29,6 +29,50 @@ public final class AirMovementRoute {
         return permitted(ability, null, start, motion);
     }
 
+    /** The caster and a moved player must both be allowed across the requested route. */
+    public static boolean permitsImpulse(CoreAbility ability, org.bukkit.entity.Entity target, Vector motion) {
+        return target.getWorld() == ability.getPlayer().getWorld() && permitted(ability,
+                target instanceof Player other && other != ability.getPlayer() ? other : null,
+                target.getLocation(), motion);
+    }
+
+    /** Ordinary gusts share a five-block movement limit. Preserve direction when limiting diagonal motion. */
+    static Vector gustImpulse(Vector direction, Vector momentum, double power, boolean pull) {
+        Vector unit = direction.clone().normalize();
+        Vector push = unit.clone().multiply(power);
+        if (Math.abs(momentum.dot(push)) > power && (pull || momentum.clone().normalize().dot(unit) < .5)) {
+            Vector mixed = unit.add(momentum);
+            if (mixed.lengthSquared() > .000001) push = (pull ? mixed.normalize() : mixed).multiply(power);
+        }
+        return push.lengthSquared() > 25 ? push.normalize().multiply(5) : push;
+    }
+
+    static Location aimGust(Player player, String ability, double range) {
+        Location eye = player.getEyeLocation();
+        if (!loaded(eye) || !Double.isFinite(range)) return eye;
+        Vector direction = eye.getDirection();
+        Location previous = eye;
+        for (double d = .2; d <= Math.clamp(range, .25, 128); d += .2) {
+            Location next = eye.clone().add(direction.clone().multiply(d));
+            if (!loaded(next) || RegionProtection.isRegionProtected(player, next, ability)
+                    || !eye.getWorld().isChunkLoaded(next.getBlockX() >> 4, previous.getBlockZ() >> 4)
+                    || !eye.getWorld().isChunkLoaded(previous.getBlockX() >> 4, next.getBlockZ() >> 4)
+                    || previous.getWorld().rayTraceBlocks(previous, direction, .2, org.bukkit.FluidCollisionMode.ALWAYS, true) != null) break;
+            previous = next;
+        }
+        return previous;
+    }
+
+    /** Ordinary gusts can only move loose drops and falling blocks. */
+    static boolean loose(CoreAbility ability, org.bukkit.entity.Entity entity, Vector motion) {
+        Player owner = ability.getPlayer();
+        return (entity instanceof org.bukkit.entity.Item || entity instanceof org.bukkit.entity.FallingBlock)
+                && entity.isValid() && !entity.isDead() && !entity.hasMetadata("BendingImmunity")
+                && !entity.isInsideVehicle() && entity.getPassengers().isEmpty()
+                && entity.getWorld() == owner.getWorld() && entity.getLocation().distanceSquared(owner.getLocation()) <= 64 * 64
+                && motion.lengthSquared() <= 9 && clear(ability, entity.getLocation(), motion, .15);
+    }
+
     public static boolean permitted(CoreAbility ability, Player rider, Location start, Vector motion) {
         if (start == null || motion == null) return false;
         var world = start.getWorld();

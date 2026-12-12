@@ -71,7 +71,7 @@ public class FireBlastCharged extends FireAbility {
 	public FireBlastCharged(final Player player) {
 		super(player);
 
-		if (this.bPlayer == null || !this.bPlayer.canBend(this) || hasAbility(player, FireBlastCharged.class)
+		if (this.bPlayer == null || !this.bPlayer.canBend(this) || isCharging(player)
 				|| FireBlast.blastCapacityUsed() >= 256) {
 			return;
 		}
@@ -179,7 +179,7 @@ public class FireBlastCharged extends FireAbility {
 
 	public static boolean isCharging(final Player player) {
 		for (final FireBlastCharged chargedBlast : getAbilities(player, FireBlastCharged.class)) {
-			if (!chargedBlast.launched) {
+			if (!chargedBlast.launched && !chargedBlast.isRemoved()) {
 				return true;
 			}
 		}
@@ -261,8 +261,10 @@ public class FireBlastCharged extends FireAbility {
 				}
 				EXPLOSIONS.put(this.explosion, this);
 			} else {
-				final List<Entity> entities = GeneralMethods.getEntitiesAroundPoint(this.location, this.damageRadius);
+				final var entities = preparedWorld.getNearbyEntities(location, damageRadius, damageRadius, damageRadius);
+				int seen = 0;
 				for (final Entity entity : entities) {
+					if (isRemoved() || player.getWorld() != preparedWorld || ++seen > 512) break;
 					if (entity instanceof LivingEntity living && (living.equals(player) || canAffectTarget(this, living))) {
 						final double slope = -(this.maxDamage * .5) / (this.damageRadius - this.innerRadius);
 						double damage = 0;
@@ -275,11 +277,15 @@ public class FireBlastCharged extends FireAbility {
 
 						double before = living.getHealth() + living.getAbsorptionAmount();
 						DamageHandler.damageEntity(living, damage, this);
+						if (isRemoved() || player.getWorld() != preparedWorld) return;
+						if (living.getWorld() != preparedWorld || !living.equals(player) && !canAffectTarget(this, living)
+								|| !org.bukkit.util.BoundingBox.of(location, damageRadius, damageRadius, damageRadius)
+										.overlaps(living.getBoundingBox())) continue;
 						if (living.getHealth() + living.getAbsorptionAmount() < before) {
 							AirAbility.breakBreathbendingHold(living);
 							if (touching.contains(living) && fireTicks > 0) {
-								living.setFireTicks(Math.max(living.getFireTicks(), Math.clamp((int) (fireTicks * 20), 1, 1200)));
-								new com.projectsevenhavens.firebending.util.FireDamageTimer(living, player, this);
+								com.projectsevenhavens.firebending.util.FireDamageTimer.ignite(this, living,
+										Math.clamp((int) (fireTicks * 20), 1, 1200));
 							}
 						}
 					}
@@ -300,11 +306,20 @@ public class FireBlastCharged extends FireAbility {
 
 	private void executeFireball() {
 		for (final Block block : GeneralMethods.getBlocksAroundPoint(this.location, this.collisionRadius)) {
+			if (!FireBlast.hasLoadedPath(location, block.getLocation())
+					|| GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())) continue;
 			playFirebendingParticles(block.getLocation(), 5, 0.5, 0.5, 0.5);
 			emitFirebendingLight(block.getLocation());
 
 			if (java.util.concurrent.ThreadLocalRandom.current().nextInt(4) == 0) playFirebendingSound(block.getLocation());
 			dryProjectileBlock(block, location, drying);
+			for (var face : java.util.List.of(org.bukkit.block.BlockFace.UP, org.bukkit.block.BlockFace.DOWN,
+					org.bukkit.block.BlockFace.NORTH, org.bukkit.block.BlockFace.SOUTH,
+					org.bukkit.block.BlockFace.EAST, org.bukkit.block.BlockFace.WEST)) {
+				Block neighbor = block.getRelative(face);
+				if (FireBlast.hasLoadedPath(location, neighbor.getLocation().add(.5, .5, .5))
+						&& isSnow(neighbor)) dryProjectileBlock(neighbor, location, drying);
+			}
 		}
 	}
 	private void ignite(final Location location) {
@@ -381,8 +396,9 @@ public class FireBlastCharged extends FireAbility {
 				return;
 			}
 			if (!this.player.isSneaking()) {
-				releaseCharge();
-				if (!this.launched || isRemoved()) return;
+				// Only the accepted release event may launch or reserve a charged shot.
+				if (!deferredKickRelease) remove();
+				return;
 			} else if (hasReachedCharge()) {
 				this.charged = true;
 			}
@@ -436,12 +452,14 @@ public class FireBlastCharged extends FireAbility {
 					explode(touching);
 					return;
 				}
-			}			this.executeFireball();
+			}
+			this.executeFireball();
 		}
 	}
 
 	@Override
 	public void remove() {
+		if (isRemoved()) return;
 		revertProjectileDrying(drying);
 		super.remove();
 	}

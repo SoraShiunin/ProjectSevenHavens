@@ -53,11 +53,11 @@ public class FastSwim extends WaterAbility implements PassiveAbility {
 		}
 		final long now = CoreAbility.getCurrentTick();
 		if (this.holdBeganAt < 0) this.holdBeganAt = now;
-		if (this.duration > 0 && now - this.holdBeganAt >= CastTiming.ticksFromMillis(this.duration)) {
+		if (CoreAbility.hasAbility(player, WaterSpout.class) || CoreAbility.hasAbility(player, WaterSpoutWave.class)) return;
+		if (this.duration > 0 && now - this.holdBeganAt > CastTiming.ticksFromMillis(this.duration)) {
 			this.finishHold();
 			return;
 		}
-		if (CoreAbility.hasAbility(player, WaterSpout.class) || CoreAbility.hasAbility(player, WaterSpoutWave.class)) return;
 
 		CoreAbility bound = bPlayer.getBoundAbility();
 		if (bound != null && bound.isSneakAbility() || CoreAbility.hasAbility(player, EarthArmor.class)

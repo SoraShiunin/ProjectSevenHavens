@@ -79,9 +79,13 @@ public class ChiPassive {
 	}
 
 	public static boolean willAbilityChiBlock(Player attacker, Player victim, double percentChance) {
+		return willAbilityChiBlock(attacker, victim, percentChance, 5);
+	}
+
+	public static boolean willAbilityChiBlock(Player attacker, Player victim, double percentChance, double range) {
 		if (attacker == victim || attacker.isDead() || victim.isDead() || !attacker.isOnline() || !victim.isOnline()
 				|| attacker.getWorld() != victim.getWorld()
-				|| attacker.getLocation().distanceSquared(victim.getLocation()) > 25) return false;
+				|| !ChiContact.reachable(attacker, victim, Math.clamp(range, 0, 8), false)) return false;
 		BendingPlayer source = BendingPlayer.getBendingPlayer(attacker);
 		double boost = source != null && source.getStance() instanceof AcrobatStance stance
 				? stance.getActiveChiBlockBoost() : 0;

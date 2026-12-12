@@ -84,7 +84,10 @@ public class AttributeCache {
 
         if (ConfigManager.avatarStateConfig.get().getBoolean("AvatarState.ReferenceAttributeScaling", true)
                 && field.getType() != Boolean.TYPE && field.getType() != Boolean.class) {
-            double factor = referenceAvatarFactor();
+            // RapidPunch's punch count is explicitly power-scaled. Other hit limits
+            // (including projectile and terrain budgets) are deliberately unchanged.
+            double factor = ability instanceof com.projectsevenhavens.chiblocking.RapidPunch && attribute.equals("Hits")
+                    ? 2.5 : referenceAvatarFactor(attribute);
             if (factor != 1) {
                 avatarStateModifier = Optional.of(AttributeModification.of(AttributeModifier.MULTIPLICATION, factor,
                         AttributeModification.PRIORITY_LOW, AttributeModification.AVATAR_STATE_FACTOR));
@@ -140,12 +143,16 @@ public class AttributeCache {
 
     }
 
-    private double referenceAvatarFactor() {
+    /** Shared by annotated fields and values read directly from the ability configuration. */
+    public static double referenceAvatarFactor(String attribute) {
         String name = attribute.toLowerCase(Locale.ROOT).replace("-", "").replace("_", "");
+        if (name.contains("cost") || name.contains("budget") || name.contains("stamina")
+                || name.endsWith("selfdamage") || name.endsWith("falldamage")) return 1;
         if (name.endsWith("damage")) return 1.5;
         if (name.endsWith("cooldown") || name.endsWith("chargetime") || name.endsWith("chargeduration")) return .4;
         if (AVATAR_POWER_ATTRIBUTES.contains(name) || name.endsWith("range") || name.endsWith("radius")
-                || name.endsWith("reach") || name.endsWith("knockback") || name.endsWith("push")) return 2.5;
+                || name.endsWith("reach") || name.endsWith("knockback") || name.equals("knockbackothers")
+                || name.equals("selfpush")) return 2.5;
         return 1;
     }
 

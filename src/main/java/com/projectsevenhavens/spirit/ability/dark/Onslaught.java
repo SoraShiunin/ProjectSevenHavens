@@ -42,8 +42,7 @@ public class Onslaught extends DarkAbility {
 		super(player);
 		if (bPlayer == null || getAbilities(Onslaught.class).size() >= 256 || !player.isSneaking() || !bPlayer.canBend(this) || hasAbility(player, Onslaught.class)) return;
 		setFields();
-		start();
-		if (!isStarted() || isRemoved()) return;
+		if (!DarkInputs.begin(this, 256)) return;
 		player.getWorld().playSound(player.getLocation(), Sound.ENTITY_ENDER_DRAGON_FLAP, 1F, .5F);
 		smoke(10, .1F);
 	}
@@ -90,13 +89,20 @@ public class Onslaught extends DarkAbility {
 	public void progress() {
 		Vector velocity = direction.clone().multiply(speed);
 		if (velocity.lengthSquared() > 0) velocity.normalize();
-		if (!binding.valid(this) || !player.isOnline() || player.isDead() || !player.isSneaking() || getRunningTicks() >= duration * 20
+		if (!binding.valid(this) || !player.isOnline() || player.isDead() || !player.isSneaking()
+				|| !Double.isFinite(speed) || speed <= 0 || !Double.isFinite(duration) || getRunningTicks() >= duration * 20
 				|| !bPlayer.canBendIgnoreBindsCooldowns(this)
 				|| !com.projectsevenhavens.spirit.ability.spirit.Dash.clearRoute(this, player, velocity)) {
 			remove();
 			return;
 		}
-		GeneralMethods.setVelocity(this, player, velocity);
+		if (!GeneralMethods.trySetVelocity(this, player, velocity, (affected, actual) ->
+				affected == player && !closing && player.isOnline() && !player.isDead() && player.isSneaking()
+						&& binding.valid(this) && bPlayer.canBendIgnoreBindsCooldowns(this)
+						&& com.projectsevenhavens.spirit.ability.spirit.Dash.clearRoute(this, player, actual) && !closing)) {
+			remove();
+			return;
+		}
 		smoke(5, .05F);
 		Location chest = player.getLocation().add(0, 1, 0);
 		Methods.spawnParticle(Particle.WITCH, chest, 5, .2F, .2F, .2F, 1F);
@@ -106,14 +112,16 @@ public class Onslaught extends DarkAbility {
 		int checked = 0;
         for (Entity entity : player.getWorld().getNearbyEntities(player.getLocation(), hitRadius, hitRadius, hitRadius)) {
             if (isRemoved()) return;
-			if (!(entity instanceof LivingEntity living) || !DarkInputs.opponent(this, living)
-                    || !player.hasLineOfSight(living)) continue;
+			if (!(entity instanceof LivingEntity living) || living == player) continue;
 			if (++checked > 128) break;
-			if (!DamageHandler.damageEntityConfirmed(living, damage, this) || isRemoved()) continue;
+			if (!DarkInputs.visibleOpponent(this, living, player.getEyeLocation())
+					|| !DamageHandler.damageEntityConfirmed(living, damage, this)
+					|| !binding.valid(this) || !DarkInputs.opponent(this, living)) continue;
 			player.getWorld().playSound(player.getLocation(), Sound.ENTITY_ZOMBIE_BREAK_WOODEN_DOOR, .4F, .5F);
 			Methods.spawnParticle(Particle.EXPLOSION, living.getLocation(), 1);
 			living.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, potionDuration, potionPower));
-			living.addPotionEffect(new PotionEffect(PotionEffectType.POISON, potionDuration, potionPower));
+			if (binding.valid(this) && DarkInputs.opponent(this, living))
+				living.addPotionEffect(new PotionEffect(PotionEffectType.POISON, potionDuration, potionPower));
 		}
 	}
 

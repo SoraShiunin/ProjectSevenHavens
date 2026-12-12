@@ -19,6 +19,7 @@ public class Collision {
 	private CoreAbility abilitySecond;
 	private boolean removingFirst;
 	private boolean removingSecond;
+	private boolean projectilePair;
 	private Location locationFirst;
 	private Location locationSecond;
 
@@ -37,6 +38,17 @@ public class Collision {
 
 	public Collision(final CoreAbility abilityFirst, final CoreAbility abilitySecond, final boolean removingFirst, final boolean removingSecond) {
 		this(abilityFirst, abilitySecond, removingFirst, removingSecond, null, null);
+	}
+
+	/** Default equal-tier projectile contacts use the travelling head, not a held form or its trail. */
+	static Collision projectiles(CoreAbility first, CoreAbility second) {
+		Collision pair = new Collision(first, second, true, true);
+		pair.projectilePair = true;
+		return pair;
+	}
+
+	boolean isProjectilePair() {
+		return projectilePair;
 	}
 
 	public CoreAbility getAbilityFirst() {

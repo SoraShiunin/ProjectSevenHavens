@@ -49,8 +49,7 @@ public class Berserker extends DarkAbility {
 
         setFields();
         if (player.getHealth() <= 2) return;
-        start();
-        if (isStarted() && !isRemoved()) progress();
+        if (DarkInputs.begin(this, 256)) progress();
 
     }
 
@@ -101,6 +100,7 @@ public class Berserker extends DarkAbility {
             buff(PotionEffectType.DOLPHINS_GRACE, ticks, points / 3);
             buff(PotionEffectType.RESISTANCE, ticks, points / 15);
             buff(PotionEffectType.ABSORPTION, ticks, points / 15);
+            if (closing || player.getWorld() != location.getWorld()) return;
             Methods.playSpiritParticles(player, location, .5, .5, .5, 0, 10);
             location.getWorld().playSound(location, Sound.ITEM_TRIDENT_RETURN, 1F, .6F);
             location = player.getLocation().add(0, 1, 0);

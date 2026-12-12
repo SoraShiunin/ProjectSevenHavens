@@ -18,10 +18,6 @@ import org.bukkit.util.Vector;
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.WaterAbility;
 import com.projectsevenhavens.util.TempBlock;
-import com.projectsevenhavens.waterbending.OctopusForm;
-import com.projectsevenhavens.waterbending.SurgeWall;
-import com.projectsevenhavens.waterbending.WaterManipulation;
-import com.projectsevenhavens.waterbending.ice.IceSpikeBlast;
 
 public class WaterReturn extends WaterAbility {
 
@@ -178,33 +174,70 @@ public class WaterReturn extends WaterAbility {
         return null;
     }
 
-    static boolean refill(Player player, BooleanSupplier surrender) {
-        PlayerInventory inventory = player.getInventory();
-        var plan = refillPlan(inventory);
-        if (plan == null || !surrender.getAsBoolean()) return false;
-        // Surrender is final even if a callback filled the output or changed the stack.
-        if (!plan.glass().equals(inventory.getItem(plan.container()))) return true;
-        if (plan.container() != plan.output()) {
-            var output = inventory.getItem(plan.output());
-            if (output != null && !output.getType().isAir()) return true;
-            var rest = plan.glass().clone();
-            rest.setAmount(rest.getAmount() - 1);
-            inventory.setItem(plan.container(), rest);
-        }
-        inventory.setItem(plan.output(), waterBottleItem());
-        return true;
-    }
+	/** Hold a copy of every spendable slot across permission, stamina and surrender callbacks. */
+	private record InventoryView(int selected, ItemStack[] items) {
+		static InventoryView capture(PlayerInventory inventory) {
+			ItemStack[] items = new ItemStack[41];
+			for (int i = 0; i < items.length; i++) {
+				if (i >= 36 && i != 40) continue;
+				ItemStack item = inventory.getItem(i);
+				items[i] = item == null ? null : item.clone();
+			}
+			return new InventoryView(inventory.getHeldItemSlot(), items);
+		}
 
-	private static boolean isBending(final Player player) {
-		if (hasAbility(player, WaterManipulation.class) || hasAbility(player, OctopusForm.class)
-		// || hasAbility(player, SurgeWave.class) NOTE: ONLY DISABLED TO
-		// PREVENT BOTTLEBENDING FROM BEING DISABLED FOREVER. ONCE
-		// BOTTLEBENDING HAS BEEN RECODED IN 1.9, THIS NEEDS TO BE
-		// READDED TO THE NEW SYSTEM.
-				|| hasAbility(player, SurgeWall.class) || hasAbility(player, IceSpikeBlast.class)) {
+		boolean matches(PlayerInventory inventory) {
+			if (selected != inventory.getHeldItemSlot()) return false;
+			for (int i = 0; i < items.length; i++) {
+				if (i >= 36 && i != 40) continue;
+				if (!java.util.Objects.equals(items[i], inventory.getItem(i))) return false;
+			}
 			return true;
 		}
-		return false;
+
+		void replace(PlayerInventory inventory, java.util.Map<Integer, ItemStack> changes) {
+			var written = new java.util.ArrayList<Integer>();
+			try {
+				for (var change : changes.entrySet()) {
+					int slot = change.getKey();
+					if (!java.util.Objects.equals(items[slot], inventory.getItem(slot))) {
+						throw new IllegalStateException("Inventory changed during water transfer");
+					}
+					written.add(slot);
+					inventory.setItem(slot, change.getValue().clone());
+				}
+			} catch (RuntimeException failure) {
+				for (int slot : written.reversed()) {
+					try {
+						if (changes.get(slot).equals(inventory.getItem(slot)))
+							inventory.setItem(slot, items[slot] == null ? null : items[slot].clone());
+					} catch (RuntimeException restore) {
+						failure.addSuppressed(restore);
+					}
+				}
+				throw failure;
+			}
+		}
+	}
+
+	static boolean refill(Player player, BooleanSupplier surrender) {
+		PlayerInventory inventory = player.getInventory();
+		var before = InventoryView.capture(inventory);
+		var plan = refillPlan(inventory);
+		if (plan == null || !before.matches(inventory) || !surrender.getAsBoolean()) return false;
+		// Ownership is already surrendered. A changed inventory cannot receive a second portion.
+		if (!before.matches(inventory)) return true;
+		var changes = new java.util.LinkedHashMap<Integer, ItemStack>();
+		if (plan.container() != plan.output()) {
+			ItemStack output = before.items()[plan.output()];
+			if (output != null && !output.getType().isAir()) return true;
+			var rest = plan.glass().clone();
+			rest.setAmount(rest.getAmount() - 1);
+			changes.put(plan.container(), rest);
+		}
+		changes.put(plan.output(), waterBottleItem());
+		before.replace(inventory, changes);
+		return true;
 	}
 
 	public static int firstWaterBottle(final PlayerInventory inventory) {
@@ -218,9 +251,10 @@ public class WaterReturn extends WaterAbility {
 
     static boolean drawBottle(Player player, BooleanSupplier payment) {
         PlayerInventory inventory = player.getInventory();
-        int slot = firstWaterBottle(inventory);
-        if (slot < 0 || !payment.getAsBoolean() || !waterBottleItem().equals(inventory.getItem(slot))) return false;
-        inventory.setItem(slot, new ItemStack(Material.GLASS_BOTTLE));
+		var before = InventoryView.capture(inventory);
+		int slot = firstWaterBottle(inventory);
+		if (slot < 0 || !before.matches(inventory) || !payment.getAsBoolean() || !before.matches(inventory)) return false;
+		before.replace(inventory, java.util.Map.of(slot, new ItemStack(Material.GLASS_BOTTLE)));
         return true;
     }
 
@@ -236,7 +270,7 @@ public class WaterReturn extends WaterAbility {
         WaterSourceVolume.discardRecovered(player);
     }
 	public static boolean hasPortableWater(Player player) {
-		return hasWaterBottle(player) || !hasAbility(player, WaterReturn.class) && !isBending(player) && hasRecoveredWater(player);
+		return hasWaterBottle(player) || hasRecoveredWater(player);
 	}
 
 	public static boolean consumePortableWater(Player player) {
@@ -244,9 +278,6 @@ public class WaterReturn extends WaterAbility {
 	}
 
 	public static boolean hasWaterBottle(final Player player) {
-		if (hasAbility(player, WaterReturn.class) || isBending(player)) {
-			return false;
-		}
 		final PlayerInventory inventory = player.getInventory();
 
 		return WaterReturn.firstWaterBottle(inventory) >= 0;

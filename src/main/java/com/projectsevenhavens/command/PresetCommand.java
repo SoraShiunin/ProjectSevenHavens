@@ -32,6 +32,13 @@ public class PresetCommand extends BendingCommand {
 
 	public static final String INVALID_NAME = ".*[.,;:*'\"?=`<>+\\-\\[\\]{}^@!#$/\\\\%&()].*";
 
+	/** Preserve legacy preset names and accept short, lowercase hyphenated names too. */
+	public static boolean validName(String name) {
+		return name != null && !name.isBlank() && name.length() <= 255
+				&& !name.chars().anyMatch(Character::isISOControl) && !Preset.OFFHAND_SWAP.equalsIgnoreCase(name)
+				&& (!name.matches(INVALID_NAME) || name.matches("[a-z0-9_][a-z0-9_-]{0,31}"));
+	}
+
 	private final String noPresets;
 	private final String noPresetName;
 	private final String deletePreset;
@@ -60,7 +67,7 @@ public class PresetCommand extends BendingCommand {
 	private final String importNotSpecified;
 
 	public PresetCommand() {
-		super("preset", "/b preset <Bind/Create/Delete/List/Export/Import> [Preset]", ConfigManager.languageConfig.get().getString("Commands.Preset.Description"), new String[] { "preset", "presets", "pre", "set", "p" });
+		super("preset", "/b preset [save|load|remove|bind|create|delete|list|export|import] [Preset]", ConfigManager.languageConfig.get().getString("Commands.Preset.Description"), new String[] { "preset", "presets", "pre", "set", "p" });
 
 		this.noPresets = ConfigManager.languageConfig.get().getString("Commands.Preset.NoPresets");
 		this.noPresetName = ConfigManager.languageConfig.get().getString("Commands.Preset.NoPresetName");
@@ -260,8 +267,11 @@ public class PresetCommand extends BendingCommand {
 			target = (Player) sender;
 			BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(target);
 
-			if (bPlayer == null || name == null || name.isBlank() || name.length() > 255 || name.matches(INVALID_NAME)
-					|| Preset.OFFHAND_SWAP.equalsIgnoreCase(name)) {
+			if (args.size() != 2) {
+				help(sender, false);
+				return;
+			}
+			if (bPlayer == null || !validName(name)) {
 				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.invalidName);
 				return;
 			}
@@ -388,15 +398,24 @@ public class PresetCommand extends BendingCommand {
 			if (sender.hasPermission("bending.command.preset.bind")) l.addAll(List.of("bind", "load"));
 			for (String verb : List.of("list", "import", "export")) if (sender.hasPermission("bending.command.preset." + verb)) l.add(verb);
 			return l;
-		} else if (args.size() <= 1 && (Arrays.asList(new String[] { "delete", "remove", "d", "del", "save", "bind", "equip", "load", "b", "e", "export", "share" }).contains(args.get(0).toLowerCase(java.util.Locale.ROOT)))) {
-			final List<Preset> presets = Preset.presets.get(((Player) sender).getUniqueId());
-			final List<String> presetNames = new ArrayList<>();
-			if (presets != null && presets.size() != 0) {
-				presets.stream().map(Preset::getName).forEach(presetNames::add);
+		} else if (args.size() == 1) {
+			String action = args.getFirst().toLowerCase(java.util.Locale.ROOT);
+			String permission = switch (action) {
+				case "delete", "remove", "d", "del" -> "delete";
+				case "save" -> "create";
+				case "bind", "equip", "load", "b" -> "bind";
+				case "e", "export", "share" -> "export";
+				default -> null;
+			};
+			if (permission == null || !sender.hasPermission("bending.command.preset." + permission)) return List.of();
+			Player player = (Player) sender;
+			List<String> presetNames = Preset.orderedNames(player);
+			if ("delete".equals(permission) || "create".equals(permission) || !Preset.presetExists(player, Preset.OFFHAND_SWAP)) {
+				presetNames.remove(Preset.OFFHAND_SWAP);
 			}
 			//Add external presets if they are binding
 			if (sender.hasPermission("bending.command.preset.bind.external")
-					&& List.of("bind", "equip", "load", "b").contains(args.get(0).toLowerCase(java.util.Locale.ROOT))) {
+					&& "bind".equals(permission)) {
 				if (Preset.externalPresets.keySet().size() > 0) {
 					presetNames.addAll(Preset.externalPresets.keySet());
 				}

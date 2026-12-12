@@ -103,12 +103,12 @@ public class LightBeamCharge extends LightAbility implements SpiritBeam.Held {
 			remove();
 			return;
 		}
-		charged = getRunningTicks() >= chargeTicks;
-		if (charged) {
+		boolean ready = getRunningTicks() >= chargeTicks;
+		if (ready && !charged) {
 			Methods.displaySpellInstantParticle(player.getLocation(), 5, 0F, 0.2F, 0F, 0.05F);
-		} else {
-			Methods.spawnParticle(Particle.END_ROD, player.getEyeLocation(), 5, 0.3F, 0.3F, 0.3F, 0.2F);
 		}
+		charged = ready;
+		Methods.spawnParticle(Particle.END_ROD, player.getEyeLocation(), 5, .3, .3, .3, 0);
 	}
 
 	@Override

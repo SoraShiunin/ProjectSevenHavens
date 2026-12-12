@@ -20,7 +20,7 @@ public class DarkSoar extends DarkAbility {
     private final int castSlot;
     private final World castWorld;
 
-    //TODO: Update sounds.
+    private boolean closing;
 
     @Attribute(Attribute.SPEED)
     private double speed;
@@ -34,7 +34,7 @@ public class DarkSoar extends DarkAbility {
         castSlot = bPlayer == null ? 0 : bPlayer.getCurrentSlot() + 1;
         castWorld = player == null ? null : player.getWorld();
 
-        if (bPlayer == null || !bPlayer.canBend(this) || CoreAbility.hasAbility(player, Levitation.class)) {
+        if (bPlayer == null || !bPlayer.canBend(this) || bPlayer.isOnCooldown("DarkSoar") || CoreAbility.hasAbility(player, Levitation.class)) {
             return;
         }
         setFields();
@@ -74,7 +74,10 @@ public class DarkSoar extends DarkAbility {
                     remove();
                     return;
                 }
-                GeneralMethods.setVelocity(this, player, velocity);
+                if (!GeneralMethods.trySetVelocity(this, player, velocity, (affected, actual) ->
+                        affected == player && !closing && player.isOnline() && !player.isDead() && player.isSneaking()
+                                && ownsSoar() && com.projectsevenhavens.spirit.ability.spirit.Dash.clearRoute(this, player, actual)
+                                && !closing)) { remove(); return; }
                 if (getRunningTicks() % 5 == 0) {
                     player.getWorld().playSound(player.getLocation(), Sound.ENTITY_ELDER_GUARDIAN_AMBIENT, 0.3F, 5F);
                 }
@@ -85,7 +88,9 @@ public class DarkSoar extends DarkAbility {
 
     @Override
     public void remove() {
-        if (isStarted() && !isRemoved()) bPlayer.addCooldown("DarkSoar", cooldown);
+        if (closing || isRemoved()) return;
+        closing = true;
+        if (isStarted()) bPlayer.addCooldown("DarkSoar", cooldown);
         super.remove();
     }
 

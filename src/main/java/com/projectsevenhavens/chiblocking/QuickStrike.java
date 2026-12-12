@@ -39,7 +39,7 @@ public class QuickStrike extends ChiAbility {
 		this.range = Math.max(0, Math.min(8, getConfig().getDouble("Abilities.Chi.QuickStrike.Range", 3)));
 		this.chiDuration = getConfig().getLong("Abilities.Chi.QuickStrike.ChiDuration");
 		if (!Double.isFinite(damage) || damage <= 0 || !canAffectTarget(targetentity)
-				|| !ChiContact.reachable(player, targetentity, range, false)) return;
+				|| !ChiContact.reachable(player, targetentity, meleeRange(range), false)) return;
 		this.target = targetentity;
 		this.reservedTarget = targetentity;
 		this.castWorld = player.getWorld();
@@ -54,13 +54,13 @@ public class QuickStrike extends ChiAbility {
 		try {
 			if (!committed || !Double.isFinite(damage) || damage <= 0 || !player.isOnline() || player.getWorld() != castWorld
 					|| target != reservedTarget || !bPlayer.canBendIgnoreBinds(this)
-					|| !canAffectTarget(reservedTarget) || !ChiContact.reachable(player, reservedTarget, range, true)
+					|| !canAffectTarget(reservedTarget) || !ChiContact.reachable(player, reservedTarget, meleeRange(range), true)
 					|| isRemoved() || target != reservedTarget || player.getWorld() != castWorld) return;
 			final LivingEntity victim = (LivingEntity) reservedTarget;
 			if (DamageHandler.damageEntityConfirmed(victim, damage, this)
 					&& !isRemoved() && target == victim && player.getWorld() == castWorld
 					&& victim instanceof Player hitPlayer && canAffectTarget(hitPlayer)
-					&& ChiPassive.willAbilityChiBlock(player, hitPlayer, blockChance)
+					&& ChiPassive.willAbilityChiBlock(player, hitPlayer, blockChance, meleeRange(range))
 					&& !isRemoved() && target == victim && player.getWorld() == castWorld && hitPlayer.getWorld() == castWorld) {
 				ChiPassive.blockChi(hitPlayer, chiDuration);
 			}

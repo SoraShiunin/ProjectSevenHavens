@@ -1,7 +1,6 @@
 package com.projectsevenhavens.earthbending;
 
 import org.bukkit.Location;
-import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.entity.Player;
@@ -23,6 +22,9 @@ public class RaiseEarthWall extends EarthAbility {
 	@Attribute(Attribute.COOLDOWN)
 	private long cooldown;
 	private Location location;
+
+	@Override
+	public boolean consumesSustainedStamina() { return false; }
 
 	public RaiseEarthWall(final Player player) {
 		super(player);
@@ -69,7 +71,10 @@ public class RaiseEarthWall extends EarthAbility {
 
 	@Override
 	public void progress() {
-		final Vector direction = this.player.getEyeLocation().getDirection().normalize();
+		if (!bPlayer.canBend(this) || bPlayer.isOnCooldown("RaiseEarthWall")) { remove(); return; }
+		final Location eye = player.getEyeLocation();
+		eye.setPitch(0);
+		final Vector direction = eye.getDirection();
 		double ox, oy, oz;
 		direction.setY(0);
 		ox = -direction.getZ();
@@ -84,12 +89,13 @@ public class RaiseEarthWall extends EarthAbility {
 		final Block sblock = BlockSource.getEarthSourceBlock(this.player, this.selectRange, ClickType.SHIFT_DOWN);
 
 		if (sblock == null) {
-			Block selected = this.getTargetEarthBlock(this.selectRange);
+			Block selected = EarthAim.target(player, selectRange);
 			if (selected == null) { remove(); return; }
 			this.location = selected.getLocation();
 		} else {
 			this.location = sblock.getLocation();
 		}
+		if (!EarthColumnGuard.canCaptureDrySource(this, location.getBlock())) { remove(); return; }
 
 		var seeds = new java.util.LinkedHashSet<Block>();
 		int count = Math.clamp(width, 1, 16);
@@ -97,14 +103,14 @@ public class RaiseEarthWall extends EarthAbility {
 			Block block = location.clone().add(orth.clone().multiply(i - count / 2.0)).getBlock();
 			if (!EarthColumnGuard.canReadRisingCell(this, block)) continue;
 			if (block.isPassable() && isTransparent(block)) {
-				for (int depth = 1; depth < height; depth++) {
+				for (int depth = 1; depth < Math.min(16, height); depth++) {
 					final Block below = block.getRelative(BlockFace.DOWN);
 					if (!EarthColumnGuard.canReadRisingCell(this, below)) break;
 					block = below;
 					if (EarthColumnGuard.canCaptureRisingSource(this, block) || !block.isPassable() || !isTransparent(block)) break;
 				}
 			} else if (EarthColumnGuard.canCaptureRisingSource(this, block)) {
-				for (int rise = 1; rise < height; rise++) {
+				for (int rise = 1; rise < Math.min(16, height); rise++) {
 					final Block above = block.getRelative(BlockFace.UP);
 					if (!EarthColumnGuard.canCaptureRisingSource(this, above)) break;
 					block = above;
@@ -113,12 +119,14 @@ public class RaiseEarthWall extends EarthAbility {
 			int depth = EarthColumnGuard.risingDepth(this, block, Math.clamp(height, 1, 16));
 			if (EarthColumnGuard.canShift(this, block, BlockFace.UP, depth)) seeds.add(block);
 		}
-		if (!seeds.isEmpty() && com.projectsevenhavens.ability.util.Stamina.spendCombo(player, "RaiseEarth")) {
+		if (!seeds.isEmpty()) {
+			var cast = new EarthColumnShift.Cast("RaiseEarthWall", cooldown, false);
 			for (Block block : seeds) {
-				RaiseEarth column = new RaiseEarth(player, block.getLocation(), height, false, getConfig().getDouble("Abilities.Earth.RaiseEarth.Speed"));
+				if (isRemoved()) break;
+				RaiseEarth column = new RaiseEarth(player, block.getLocation(), height, false,
+						getConfig().getDouble("Abilities.Earth.RaiseEarth.Speed"), cast);
 				column.setNoiseReduction(Math.max(1, count / 2));
 			}
-			bPlayer.addCooldown("RaiseEarthWall", cooldown);
 		}
 		this.remove();
 	}

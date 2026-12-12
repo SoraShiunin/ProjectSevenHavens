@@ -57,7 +57,8 @@ public final class MomentumExchange extends SpiritAbility {
     }
 
     private boolean valid(LivingEntity target, Location eye) {
-        if (!SpiritRelocation.opponent(this, target)) return false;
+        if (!SpiritRelocation.opponent(this, target) || com.projectsevenhavens.util.MovementHandler.isStopped(target)
+                || com.projectsevenhavens.waterbending.blood.Bloodbending.isBloodbent(target)) return false;
         var center = target.getBoundingBox().getCenter().toLocation(world);
         var delta = center.toVector().subtract(eye.toVector());
         return delta.lengthSquared() <= range * range && SpiritRelocation.allowed(this, center)
@@ -71,7 +72,7 @@ public final class MomentumExchange extends SpiritAbility {
         double nearestDistance = Double.POSITIVE_INFINITY;
         for (var candidate : world.getNearbyEntities(eye, range, range, range)) {
             if (!(candidate instanceof LivingEntity living) || living.equals(player)
-                    || living == first) continue;
+                    || first != null && living.getUniqueId().equals(first.getUniqueId())) continue;
             var center = living.getBoundingBox().getCenter().subtract(eye.toVector());
             double distance = center.lengthSquared();
             if (distance >= nearestDistance || distance > range * range
@@ -117,7 +118,8 @@ public final class MomentumExchange extends SpiritAbility {
             var moveOne = new AbilityVelocityAffectEntityEvent(this, first, toFirst);
             var moveTwo = new AbilityVelocityAffectEntityEvent(this, second, toSecond);
             Bukkit.getPluginManager().callEvent(moveOne);
-            if (moveOne.isCancelled() || isRemoved()) return;
+            if (moveOne.isCancelled() || moveOne.getAffected() != first || !finiteMotion(moveOne.getVelocity())
+                    || !live() || !valid(second, player.getEyeLocation()) || isRemoved()) return;
             Bukkit.getPluginManager().callEvent(moveTwo);
             if (moveOne.isCancelled() || moveTwo.isCancelled() || moveOne.getAffected() != first
                     || moveTwo.getAffected() != second || !finiteMotion(moveOne.getVelocity())
@@ -148,14 +150,8 @@ public final class MomentumExchange extends SpiritAbility {
     }
 
     private boolean impulse(LivingEntity target, Vector velocity) {
-        if (!finiteMotion(velocity) || !SpiritRelocation.opponent(this, target)) return false;
-        Location from = target.getLocation();
-        int steps = Math.max(1, (int) Math.ceil(velocity.length() / .2));
-        for (int i = 0; i <= steps; i++) {
-            var point = from.clone().add(velocity.clone().multiply(i / (double) steps));
-            if (!SpiritRelocation.allowed(this, point)) return false;
-        }
-        return true;
+        return finiteMotion(velocity) && SpiritRelocation.opponent(this, target)
+                && AirMovementRoute.permitted(this, target.getLocation(), velocity);
     }
 
     private static double finite(double value, double fallback, double min, double max) {

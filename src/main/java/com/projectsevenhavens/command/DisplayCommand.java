@@ -72,10 +72,12 @@ public class DisplayCommand extends BendingCommand {
 	@Override
 	public void execute(final CommandSender sender, final List<String> args) {
 		if (!this.hasPermission(sender)) return;
+        if (sender instanceof Player && args.size() == 1 && args.getFirst().equalsIgnoreCase("binds")) {
+            displayBinds(sender);
+            return;
+        }
         if (sender instanceof Player && sender.hasPermission("bending.command.list")
-                && instances.get("list") instanceof ListCommand catalog
-                && (args.size() != 1 || args.getFirst().matches("(?i)all|active|actives|abilities|catalog|learned|combat|utility|movement|combo|combos|passive|passives")
-                || Element.fromString(args.getFirst()) != null)) {
+                && instances.get("list") instanceof ListCommand catalog && ListCommand.accepts(args)) {
             catalog.execute(sender, args);
             return;
         }
@@ -103,7 +105,7 @@ public class DisplayCommand extends BendingCommand {
 					}
 					
 					if (allPermittedCombos.isEmpty()) {
-						ChatUtil.sendBrandingMessage(sender, ChatColor.GOLD + (allCombos.isEmpty() ? this.noPassivesAvailable : this.noPassivesAccess).replace("{element}", ""));
+						ChatUtil.sendBrandingMessage(sender, ChatColor.GOLD + (allCombos.isEmpty() ? this.noCombosAvailable : this.noCombosAccess).replace("{element}", ""));
 						return;
 					}
 					
@@ -321,8 +323,12 @@ public class DisplayCommand extends BendingCommand {
 	 * @param sender The CommandSender to output the bound abilities to
 	 */
 	private void displayBinds(final CommandSender sender) {
-		BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(sender.getName());
-		final HashMap<Integer, String> abilities = bPlayer.getAbilities();
+		BendingPlayer bPlayer = ChatUtil.viewerProfile((Player) sender);
+        if (bPlayer == null) {
+            sender.sendMessage(ConfigManager.languageConfig.get().getString("Commands.Bind.LoadingInfo", "Bending data is still loading."));
+            return;
+        }
+        var abilities = bPlayer.savedBinds();
 
 		if (abilities.isEmpty()) {
 			sender.sendMessage(ChatColor.RED + this.noBinds);
@@ -333,10 +339,14 @@ public class DisplayCommand extends BendingCommand {
 
 		for (int i = 1; i <= 9; i++) {
 			final String ability = abilities.get(i);
-			final CoreAbility coreAbil = CoreAbility.getAbility(ability);
-			if (coreAbil != null && !ability.equalsIgnoreCase("null")) {
-				sender.sendMessage(i + ". " + coreAbil.getElement().getColor() + ability);
-			}
+            if (ability == null || ability.isBlank()) continue;
+            CoreAbility coreAbil = CoreAbility.getAbility(ability);
+            if (coreAbil == null || !coreAbil.isEnabled() || coreAbil.isHiddenAbility()) continue;
+            var row = new TextComponent(i + ". " + coreAbil.getName());
+            row.setColor(coreAbil.getElement().getColor());
+            if (sender.hasPermission("bending.command.help"))
+                row.setClickEvent(clickEvent("/b help " + coreAbil.getName()));
+            sender.spigot().sendMessage(row);
 		}
 	}
 	
@@ -381,10 +391,10 @@ public class DisplayCommand extends BendingCommand {
 	@Override
 	protected List<String> getTabCompletion(final CommandSender sender, final List<String> args) {
         if (!sender.hasPermission("bending.command.display")) return List.of();
-        if (sender instanceof Player && instances.get("list") instanceof ListCommand catalog) {
+        if (sender instanceof Player && sender.hasPermission("bending.command.list") && instances.get("list") instanceof ListCommand catalog) {
             var completions = catalog.getTabCompletion(sender, args);
             if (!args.isEmpty()) return completions;
-            return java.util.stream.Stream.concat(completions.stream(), abbreviations.keySet().stream()).distinct().toList();
+            return java.util.stream.Stream.concat(completions.stream(), java.util.stream.Stream.of("binds")).distinct().toList();
         }
 		if (!args.isEmpty()) {
 			return new ArrayList<>();
@@ -409,8 +419,17 @@ public class DisplayCommand extends BendingCommand {
 				list.add(elementName + "Passives");
 		}
 
+        if (sender instanceof Player) list.add("binds");
 		return list;
 	}
+
+    static String expandAbbreviation(String key) {
+        return abbreviations.getOrDefault(key, key);
+    }
+
+    static Set<String> abbreviationNames() {
+        return abbreviations.keySet();
+    }
 	
 	private void fillAbbreviations() {
 		abbreviations.put("ac", "aircombo");

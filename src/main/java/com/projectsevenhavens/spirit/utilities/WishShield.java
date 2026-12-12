@@ -38,7 +38,8 @@ public final class WishShield {
         ability = cast.getName();
         int ticks = Math.clamp(duration, 1, 12000);
         int amplifier = Math.clamp((int) Math.ceil(amount / 4) - 1, 0, 15);
-        grant = new PotionEffect(TYPE, ticks, amplifier, false, false, true);
+        // Spigot derives the icon flag from particles in both the potion event and the live snapshot.
+        grant = new PotionEffect(TYPE, ticks, amplifier, false, false);
         expires = CoreAbility.getCurrentTick() + ticks;
         appliedAt = owner.getTicksLived();
     }
@@ -66,7 +67,7 @@ public final class WishShield {
             // Only reduce the absorption granted by vanilla. Never create an attribute modifier.
             double desired = Math.min(amount, target.getAbsorptionAmount());
             if (desired < target.getAbsorptionAmount()) target.setAbsorptionAmount(desired);
-            shield.remaining = desired;
+            shield.remaining = target.getAbsorptionAmount();
             installed = true;
         } finally {
             shield.opening = false;
@@ -99,7 +100,8 @@ public final class WishShield {
         if (interrupted || owner.getAbsorptionAmount() > remaining + EPSILON) return false;
         var current = owner.getPotionEffect(TYPE);
         int expected = grant.getDuration() - (owner.getTicksLived() - appliedAt);
-        return current != null && !current.isInfinite() && !current.isAmbient() && !current.hasParticles() && current.hasIcon()
+        return current != null && !current.isInfinite() && !current.isAmbient() && !current.hasParticles()
+                && current.hasIcon() == grant.hasIcon()
                 && current.getAmplifier() == grant.getAmplifier() && Math.abs(current.getDuration() - expected) <= 1;
     }
 

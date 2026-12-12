@@ -1,0 +1,289 @@
+package com.projectsevenhavens.command;
+
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+
+import org.bukkit.Bukkit;
+import org.bukkit.ChatColor;
+import org.bukkit.GameMode;
+import org.bukkit.Material;
+import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.HandlerList;
+import org.bukkit.event.Listener;
+import org.bukkit.event.entity.PlayerDeathEvent;
+import org.bukkit.event.inventory.ClickType;
+import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryCloseEvent;
+import org.bukkit.event.inventory.InventoryDragEvent;
+import org.bukkit.event.inventory.InventoryType;
+import org.bukkit.event.player.PlayerChangedWorldEvent;
+import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.inventory.Inventory;
+import org.bukkit.inventory.InventoryHolder;
+import org.bukkit.inventory.ItemStack;
+
+import com.projectsevenhavens.BendingPlayer;
+import com.projectsevenhavens.Element;
+import com.projectsevenhavens.Element.SubElement;
+import com.projectsevenhavens.ProjectSevenHavens;
+import com.projectsevenhavens.ability.CoreAbility;
+import com.projectsevenhavens.ability.PassiveAbility;
+import com.projectsevenhavens.ability.util.MultiAbilityManager;
+import com.projectsevenhavens.configuration.ConfigManager;
+import com.projectsevenhavens.event.PlayerChangeElementEvent;
+import com.projectsevenhavens.spirit.SpiritElement;
+import com.projectsevenhavens.util.ChatUtil;
+
+/** The server owns the choices and confirmation. No item or inventory title is an authorization token. */
+public final class ElementMenu implements Listener {
+	private record Choice(int slot, Element element, Material icon, String label) {
+		boolean allowed(Player player) {
+			return Element.getElement(element.getName()) == element
+					&& player.hasPermission("bending.command.choose." + element.getName().toLowerCase(Locale.ROOT));
+		}
+	}
+
+	private static final List<Choice> CHOICES = List.of(
+			new Choice(10, Element.AIR, Material.FEATHER, "Air"),
+			new Choice(12, Element.WATER, Material.WATER_BUCKET, "Water"),
+			new Choice(14, Element.EARTH, Material.GRASS_BLOCK, "Earth"),
+			new Choice(16, Element.FIRE, Material.BLAZE_POWDER, "Fire"),
+			new Choice(28, Element.CHI, Material.STICK, "Chi"),
+			new Choice(30, SpiritElement.NEUTRAL, Material.AMETHYST_SHARD, "Spirit"),
+			new Choice(32, SpiritElement.LIGHT, Material.GLOWSTONE_DUST, "Light Spirit"),
+			new Choice(34, SpiritElement.DARK, Material.ECHO_SHARD, "Dark Spirit"));
+	private static final int CONFIRM = 38;
+	private static final int CLOSE = 53;
+	private static ElementMenu active;
+	private final ProjectSevenHavens plugin;
+	private final ChooseCommand command;
+	private final ElementReminders reminders;
+
+	private ElementMenu(ProjectSevenHavens plugin, ElementReminders reminders) {
+		this.plugin = plugin;
+		this.command = (ChooseCommand) BendingCommand.instances.get("choose");
+		this.reminders = reminders;
+	}
+
+	/** Reinstall after soft reload, retaining only the connected players' reminder budgets. */
+	public static void start(ProjectSevenHavens plugin) {
+		ElementReminders reminders = active == null ? new ElementReminders() : active.reminders;
+		stop();
+		ElementMenu menu = new ElementMenu(plugin, reminders);
+		active = menu;
+		var elements = plugin.getCommand("elements");
+		elements.setExecutor((sender, command, label, args) -> {
+			if (args.length > 1) return false;
+			if (active == menu) menu.command.showMenu(sender, args.length == 0 ? null : args[0]);
+			return true;
+		});
+		elements.setTabCompleter((sender, command, label, args) -> {
+			if (args.length != 1 || !(sender instanceof Player player) || !player.hasPermission("bending.command.choose")) return List.of();
+			return BendingTabComplete.getPossibleCompletions(args, CHOICES.stream().filter(c -> c.allowed(player))
+					.map(c -> c.element.getName()).toList());
+		});
+		Bukkit.getPluginManager().registerEvents(menu, plugin);
+		reminders.start(plugin);
+	}
+
+	public static void stop() {
+		ElementMenu menu = active;
+		if (menu == null) return;
+		active = null;
+		menu.reminders.stop();
+		for (Player player : Bukkit.getOnlinePlayers()) close(player);
+		HandlerList.unregisterAll(menu);
+	}
+
+	static boolean selectable(Element element) {
+		return CHOICES.stream().anyMatch(c -> c.element == element);
+	}
+
+	static boolean available(Player player) {
+		return player.hasPermission("bending.command.choose") && CHOICES.stream().anyMatch(c -> c.allowed(player));
+	}
+
+	static boolean busy(Player player) {
+		return !player.isOnline() || player.isDead() || player.hasMetadata("NPC") || player.getGameMode() == GameMode.SPECTATOR
+				|| MultiAbilityManager.hasMultiAbilityBound(player)
+				|| CoreAbility.getAbilitiesByInstances().stream().anyMatch(a -> a.getPlayer() == player && !(a instanceof PassiveAbility));
+	}
+
+	static String text(String key, String fallback) {
+		return ChatUtil.color(ConfigManager.languageConfig.get().getString("Commands.Choose.Menu." + key, fallback));
+	}
+
+	// PSH has no stored revision number. Capture the state that this edit can replace or invalidate.
+	private record Review(BendingPlayer profile, UUID world, List<Element> elements, List<SubElement> children,
+			Map<Element, Long> temporary, Map<SubElement, Long> temporaryChildren, Map<Integer, String> binds, long cooldown) {
+		Review(BendingPlayer profile) {
+			this(profile, profile.getPlayer().getWorld().getUID(), List.copyOf(profile.getElements()), List.copyOf(profile.getSubElements()),
+					Map.copyOf(profile.getTempElements()), Map.copyOf(profile.getTempSubElements()),
+					new HashMap<>(profile.getAbilities()), profile.getCooldown("ChooseElement"));
+		}
+
+		boolean matches(Player player) {
+			return player == profile.getPlayer() && player.isOnline() && world.equals(player.getWorld().getUID())
+					&& BendingPlayer.getBendingPlayer(player) == profile && !profile.isPermaRemoved()
+					&& elements.equals(profile.getElements()) && children.equals(profile.getSubElements())
+					&& temporary.equals(profile.getTempElements()) && temporaryChildren.equals(profile.getTempSubElements())
+					&& binds.equals(profile.getAbilities()) && cooldown == profile.getCooldown("ChooseElement");
+		}
+	}
+
+	private static final class View implements InventoryHolder {
+		final Review review;
+		final Inventory inventory;
+		final Map<Integer, Choice> slots = new HashMap<>();
+		final boolean confirming;
+		boolean closed;
+		boolean queued;
+
+		View(Review review, boolean confirming) {
+			this.review = review;
+			this.confirming = confirming;
+			this.inventory = Bukkit.createInventory(this, 54, confirming ? text("ConfirmTitle", "Confirm element change")
+					: text("Title", "Choose your element"));
+		}
+
+		@Override
+		public Inventory getInventory() {
+			return inventory;
+		}
+	}
+
+	private static ItemStack item(Material type, String title, String... lore) {
+		ItemStack item = new ItemStack(type);
+		var meta = item.getItemMeta();
+		meta.setDisplayName(title);
+		meta.setLore(List.of(lore));
+		item.setItemMeta(meta);
+		return item;
+	}
+
+	static void open(ChooseCommand command, Player player, BendingPlayer profile, Element requested) {
+		if (active == null || active.command != command) return;
+		if (busy(player) || player.getOpenInventory().getTopInventory().getType() != InventoryType.CRAFTING
+				&& !(player.getOpenInventory().getTopInventory().getHolder() instanceof View)) {
+			ChatUtil.sendBrandingMessage(player, ChatColor.RED + text("Busy", "Finish your current activity before choosing an element."));
+			return;
+		}
+		Review review = new Review(profile);
+		View view = new View(review, false);
+		for (Choice choice : CHOICES) {
+			if (!choice.allowed(player)) continue;
+			if (requested == choice.element) {
+				confirmation(player, review, choice);
+				return;
+			}
+			view.slots.put(choice.slot, choice);
+			view.inventory.setItem(choice.slot, item(choice.icon, choice.element.getColor() + choice.label,
+					ChatColor.GRAY + text("Review", "Click to review this choice.")));
+		}
+		if (requested != null || view.slots.isEmpty()) {
+			ChatUtil.sendBrandingMessage(player, command.noPermissionMessage);
+			return;
+		}
+		view.inventory.setItem(CLOSE, item(Material.BARRIER, ChatColor.RED + text("Close", "Close")));
+		player.openInventory(view.inventory);
+	}
+
+	private static void confirmation(Player player, Review review, Choice choice) {
+		View view = new View(review, true);
+		view.slots.put(CONFIRM, choice);
+		view.inventory.setItem(22, item(choice.icon, choice.element.getColor() + choice.label,
+				ChatColor.GRAY + text("Warning", "This replaces your permanent elements and removes unusable binds.")));
+		view.inventory.setItem(CONFIRM, item(Material.LIME_DYE, ChatColor.GREEN
+				+ text("Confirm", "Choose {element}").replace("{element}", choice.label)));
+		view.inventory.setItem(CLOSE, item(Material.BARRIER, ChatColor.RED + text("Cancel", "Cancel")));
+		player.openInventory(view.inventory);
+	}
+
+	@EventHandler(priority = EventPriority.HIGHEST)
+	public void click(InventoryClickEvent event) {
+		if (!(event.getView().getTopInventory().getHolder() instanceof View view)) return;
+		boolean denied = event.isCancelled();
+		event.setCancelled(true);
+		if (denied || view.closed || view.queued || event.getClick() != ClickType.LEFT
+				|| !(event.getWhoClicked() instanceof Player player) || player != view.review.profile.getPlayer()) return;
+		Choice choice = view.slots.get(event.getRawSlot());
+		if (choice == null && event.getRawSlot() != CLOSE) return;
+		view.queued = true;
+		Bukkit.getScheduler().runTask(plugin, () -> handle(player, view, choice));
+	}
+
+	private void handle(Player player, View view, Choice choice) {
+		if (active != this || view.closed || !player.isOnline() || player.getOpenInventory().getTopInventory().getHolder() != view) return;
+		if (choice == null) {
+			close(player);
+			return;
+		}
+		Review review = view.review;
+		if (!review.matches(player) || busy(player) || !player.hasPermission("bending.command.choose") || !choice.allowed(player)) {
+			close(player);
+			ChatUtil.sendBrandingMessage(player, ChatColor.RED + text("Changed", "Your profile changed. Open /elements again."));
+			return;
+		}
+		if (!view.confirming) {
+			confirmation(player, review, choice);
+			return;
+		}
+		close(player);
+		// InventoryClose and element-change listeners can replace the profile, reopen a view or reload PSH.
+		command.confirm(player, review.profile, choice.element, () -> active == this && review.matches(player)
+				&& !busy(player) && player.getOpenInventory().getTopInventory().getType() == InventoryType.CRAFTING
+				&& Element.getElement(choice.element.getName()) == choice.element);
+	}
+
+	@EventHandler(priority = EventPriority.HIGHEST)
+	public void drag(InventoryDragEvent event) {
+		if (event.getView().getTopInventory().getHolder() instanceof View) event.setCancelled(true);
+	}
+
+	@EventHandler
+	public void closed(InventoryCloseEvent event) {
+		if (event.getInventory().getHolder() instanceof View view) view.closed = true;
+	}
+
+	private static void close(Player player) {
+		if (player.getOpenInventory().getTopInventory().getHolder() instanceof View view && !view.closed) {
+			view.closed = true;
+			player.closeInventory();
+		}
+	}
+
+	@EventHandler
+	public void join(PlayerJoinEvent event) {
+		reminders.join(event.getPlayer());
+	}
+
+	@EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+	public void removing(PlayerChangeElementEvent event) {
+		if (!event.isAsynchronous() && event.getResult() == PlayerChangeElementEvent.Result.REMOVE) {
+			BendingPlayer profile = BendingPlayer.getBendingPlayer(event.getTarget());
+			if (profile != null && !profile.getElements().isEmpty()) reminders.removing(profile.getUUID());
+		}
+	}
+
+	@EventHandler
+	public void quit(PlayerQuitEvent event) {
+		reminders.leave(event.getPlayer());
+		close(event.getPlayer());
+	}
+
+	@EventHandler
+	public void death(PlayerDeathEvent event) {
+		close(event.getEntity());
+	}
+
+	@EventHandler
+	public void world(PlayerChangedWorldEvent event) {
+		close(event.getPlayer());
+	}
+}

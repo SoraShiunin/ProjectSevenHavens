@@ -61,7 +61,7 @@ public class Shadow extends DarkAbility {
 		
 		durationTicks = Math.clamp(Math.round(duration / 50.0), 1, 1200);
 		
-		start();
+		DarkInputs.begin(this, 256);
 	}
 
 	@Override
@@ -144,9 +144,7 @@ public class Shadow extends DarkAbility {
     }
 
     public boolean protectsCaster() {
-        return isStarted() && !isRemoved() && isShadow && player != null
-                && player.isOnline() && !player.isDead() && player.isSneaking()
-                && binding.valid(this) && getRunningTicks() <= durationTicks;
+        return isShadow && player != null && player.isSneaking() && live() && !closing;
     }
 
     @Override

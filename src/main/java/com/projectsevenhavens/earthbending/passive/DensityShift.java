@@ -35,55 +35,56 @@ public class DensityShift extends EarthAbility implements PassiveAbility {
 		final BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(player);
 		if (bPlayer == null || !loaded(block) || GeneralMethods.isRegionProtectedFromBuild(player, "DensityShift", block.getLocation())) {
 			return false;
-		} else if (bPlayer.canMetalbend() && ElementalAbility.isMetalBlock(block)) {
-			return true;
 		}
+		if (isPassiveSand(block)) return true;
+		if (!block.getType().isSolid()) return true;
+		if (TempBlock.isTempBlock(block) || block.getState() instanceof org.bukkit.block.TileState) return false;
+		if (ElementalAbility.isMetalBlock(block)) return bPlayer.canMetalbend();
+		if (!ElementalAbility.isEarth(block)) return EarthAbility.isEarthbendable(block.getType(), false, true, false);
 
-		if (ElementalAbility.isEarth(block)) {
-			if (player.getFallDistance() <= 3 || player.getLocation().getY() != Math.floor(player.getLocation().getY())) {
-				return true;
-			}
+		double height = player.getLocation().getY();
+		if (player.getFallDistance() <= 3 || height != Math.floor(height)) return true;
 
-			int remaining = 64 - (int) SAND_BLOCKS.stream().filter(tb -> player.getUniqueId().equals(OWNERS.get(tb))).count();
-			for (final Block affectedBlock : GeneralMethods.getBlocksAroundPoint(block.getLocation().add(.5, .5, .5), 2)) {
-				if (remaining <= 0) break;
-				if (!loaded(affectedBlock) || !loaded(affectedBlock.getRelative(BlockFace.DOWN))
-						|| TempBlock.isTempBlock(affectedBlock) || affectedBlock.getState() instanceof org.bukkit.block.TileState
-						|| ElementalAbility.isMetalBlock(affectedBlock) || affectedBlock.isLiquid()
-						|| GeneralMethods.isRegionProtectedFromBuild(player, "DensityShift", affectedBlock.getLocation())) continue;
-				if (ElementalAbility.isEarth(affectedBlock)) {
-					if (GeneralMethods.isSolid(affectedBlock.getRelative(BlockFace.DOWN))) {
-						Material sand = Material.SAND;
-						if (affectedBlock.getType() == Material.RED_SANDSTONE) {
-							sand = Material.RED_SAND;
-						}
-
-						if (affectedBlock.getType() == sand) continue;
-						final TempBlock tb = new TempBlock(affectedBlock, sand);
-
-						if (!SAND_BLOCKS.contains(tb)) {
-							SAND_BLOCKS.add(tb);
-							OWNERS.put(tb, player.getUniqueId());
-							remaining--;
-							tb.setRevertTime(getDuration());
-							tb.setRevertTask(() -> { SAND_BLOCKS.remove(tb); OWNERS.remove(tb); });
-						}
-					}
+		int remaining = 64 - (int) SAND_BLOCKS.stream().filter(tb -> player.getUniqueId().equals(OWNERS.get(tb))).count();
+		for (int x = -2; x <= 2; x++) {
+			for (int y = -2; y <= 2; y++) {
+				for (int z = -2; z <= 2; z++) {
+					if (remaining <= 0 || SAND_BLOCKS.size() >= 4096) return true;
+					if (x * x + y * y + z * z > 4) continue;
+					Block cell = block.getRelative(x, y, z);
+					if (softenCell(player, cell)) remaining--;
 				}
 			}
-
-			return true;
 		}
+		return true;
+	}
 
-		return (TempBlock.isTempBlock(block) && EarthAbility.isEarthbendable(TempBlock.get(block).getBlock().getType(), true, true, false)) || EarthAbility.isEarthbendable(block.getType(), true, true, false) || ElementalAbility.isTransparent(player, block);
+	private static boolean softenCell(Player player, Block cell) {
+		Block support = cell.getRelative(BlockFace.DOWN);
+		if (!loaded(cell) || !loaded(support) || !ElementalAbility.isEarth(cell) || ElementalAbility.isMetalBlock(cell)
+				|| cell.isLiquid() || !GeneralMethods.isSolid(support) || TempBlock.isTempBlock(cell)
+				|| getMovedEarth().containsKey(cell) || cell.getState() instanceof org.bukkit.block.TileState) return false;
+		var before = cell.getBlockData();
+		Material sand = cell.getType() == Material.RED_SANDSTONE ? Material.RED_SAND : Material.SAND;
+		if (cell.getType() == sand || GeneralMethods.isRegionProtectedFromBuild(player, "DensityShift", cell.getLocation())
+				|| !player.isOnline() || player.isDead() || cell.getWorld() != player.getWorld() || !loaded(cell)
+				|| TempBlock.isTempBlock(cell) || !cell.getBlockData().equals(before) || !GeneralMethods.isSolid(support)) return false;
+		TempBlock layer = new TempBlock(cell, sand);
+		if (!layer.isExposed()) {
+			layer.revertBlock();
+			return false;
+		}
+		SAND_BLOCKS.add(layer);
+		OWNERS.put(layer, player.getUniqueId());
+		layer.setRevertTask((Runnable) () -> { SAND_BLOCKS.remove(layer); OWNERS.remove(layer); });
+		layer.setRevertTime(getDuration());
+		return true;
 	}
 
 	public static boolean isPassiveSand(final Block block) {
-		if (TempBlock.isTempBlock(block)) {
-			return SAND_BLOCKS.contains(TempBlock.get(block));
-		} else {
-			return false;
-		}
+		TempBlock layer = TempBlock.get(block);
+		return layer != null && SAND_BLOCKS.contains(layer) && layer.isExposed()
+				&& TempBlock.getAll(block).size() == 1;
 	}
 
 	private static boolean loaded(Block block) {
@@ -95,7 +96,7 @@ public class DensityShift extends EarthAbility implements PassiveAbility {
 	public static void revertSand(final Block block) {
 		if (!loaded(block)) return;
 		final TempBlock temporary = TempBlock.get(block);
-		if (temporary != null && SAND_BLOCKS.contains(temporary)) temporary.revertBlock();
+		if (temporary != null && isPassiveSand(block)) temporary.revertBlock();
 	}
 
 	/** Release only terrain belonging to this passive and this player. */

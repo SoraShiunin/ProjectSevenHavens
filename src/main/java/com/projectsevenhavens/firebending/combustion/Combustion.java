@@ -50,7 +50,7 @@ public class Combustion extends CombustionAbility {
 	private Vector direction;
 
 	private double particleAngle = Math.PI * 3;
-	private int fuse = -1;
+	private long detonateAt = -1;
 	private double traveled;
 	private static final String CONFIG = "Abilities.Fire.Combustion.";
 	private static final java.util.Set<String> IMMUTABLE = java.util.Set.of("BEDROCK", "OBSIDIAN", "BARRIER",
@@ -60,7 +60,7 @@ public class Combustion extends CombustionAbility {
 	private boolean launched;
 	private boolean resolving;
 	private boolean unstable;
-	private int flightTicks;
+	private long launchedAt;
 	private Vector launchDirection;
 	private Vector curveStart;
 	private Vector curveControl;
@@ -73,13 +73,21 @@ public class Combustion extends CombustionAbility {
 		return curveStart.clone().multiply(u * u).add(curveControl.clone().multiply(2 * t * u)).add(curveEnd.clone().multiply(t * t));
 	}
 
+	private Vector turnTowards(Vector forward, Vector aim) {
+		double cosine = Math.clamp(forward.dot(aim), -1, 1);
+		double turn = Math.min(steering, Math.acos(cosine));
+		if (turn < 1E-8) return forward.clone();
+		Vector tangent = aim.clone().subtract(forward.clone().multiply(cosine));
+		if (tangent.lengthSquared() < 1E-10) {
+			Vector axis = Math.abs(forward.getY()) < .9 ? new Vector(0, 1, 0) : new Vector(1, 0, 0);
+			tangent = forward.clone().crossProduct(axis);
+		}
+		return forward.clone().multiply(Math.cos(turn)).add(tangent.normalize().multiply(Math.sin(turn))).normalize();
+	}
+
 	private double curveStep(double speed) {
 		if (curveStart == null) {
-			Vector aim = launchDirection.clone();
-			Vector look = player.getEyeLocation().getDirection();
-			Vector axis = aim.clone().crossProduct(look);
-			if (aim.angle(look) <= steering) aim = look;
-			else if (axis.lengthSquared() > .000001) aim.rotateAroundAxis(axis.normalize(), steering);
+			Vector aim = turnTowards(launchDirection, player.getEyeLocation().getDirection());
 			Location cursor = player.getEyeLocation();
 			double limit = Math.clamp(range, 1, 128);
 			for (int i = 0; i < 256; i++) {
@@ -126,7 +134,7 @@ public class Combustion extends CombustionAbility {
 	private double steering;
 
 	public void destabilize() {
-		if (!launched) unstable = true;
+		if (isPreparing()) unstable = true;
 	}
 
 	public Combustion(final Player player) {
@@ -162,7 +170,7 @@ public class Combustion extends CombustionAbility {
 	}
 
 	public boolean isPreparing() {
-		return isStarted() && !isRemoved() && !launched && !resolving && fuse < 0;
+		return isStarted() && !isRemoved() && !launched && !resolving && detonateAt < 0;
 	}
 
 	private int chargeAge() {
@@ -228,12 +236,13 @@ public class Combustion extends CombustionAbility {
 		steering = Math.clamp((age - minimumCharge) / (double) Math.max(1, maximumCharge - minimumCharge), 0, 1)
 				* Math.clamp(getConfig().getDouble(CONFIG + "MaximumTurn", .05), 0, Math.PI / 2);
 		launched = true;
+		launchedAt = getCurrentTick();
 		location.getWorld().playSound(location, org.bukkit.Sound.ENTITY_ZOMBIE_INFECT, .4F, 1.5F);
 	}
 
 	public static void explode(final Player player) {
 		final Combustion combustion = getAbility(player, Combustion.class);
-		if (combustion != null && combustion.launched && getConfig().getBoolean("Abilities.Fire.Combustion.ExplodeOnClick")) {
+		if (combustion != null && combustion.isCollidable() && getConfig().getBoolean("Abilities.Fire.Combustion.ExplodeOnClick")) {
 			combustion.prime();
 			combustion.location.getWorld().spawnParticle(Particle.POOF, combustion.location, 3, Math.random(), Math.random(), Math.random(), 0, null, true);
 		}
@@ -258,8 +267,8 @@ public class Combustion extends CombustionAbility {
 	}
 
 	private void prime() {
-		if (fuse >= 0) return;
-		fuse = 5;
+		if (detonateAt >= 0 || isRemoved()) return;
+		detonateAt = getCurrentTick() + 5;
 		location.getWorld().spawnParticle(Particle.FLASH, location, 1, org.bukkit.Color.WHITE);
 
         smallExplosion();
@@ -319,15 +328,19 @@ public class Combustion extends CombustionAbility {
 		location.getWorld().spawnParticle(Particle.EXPLOSION, location, 2, .2, .2, .2);
 		location.getWorld().playSound(location, org.bukkit.Sound.ENTITY_GENERIC_EXPLODE, 1, 1.2F);
 		double reach = Math.clamp(radius, 0, 10);
-		boolean wet = GeneralMethods.getBlocksAroundPoint(location, reach).stream().anyMatch(b -> b.getType() == org.bukkit.Material.WATER);
+		Location impact = location.getBlock().getLocation();
+		boolean wet = GeneralMethods.getBlocksAroundPoint(impact, reach).stream()
+				.anyMatch(b -> loaded(b.getLocation()) && b.getType() == org.bukkit.Material.WATER);
 		double outer = wet ? Math.clamp(reach + getConfig().getDouble(CONFIG + "WaterExtraRadius", 3.5), reach, 14) : reach;
 		if (wet) {
-			if (getConfig().getBoolean(CONFIG + "WaterParticles", true)) location.getWorld().spawnParticle(Particle.SPLASH, location, 30, outer / 2, outer / 2, outer / 2);
+			double spread = Math.min(5, outer);
+			if (getConfig().getBoolean(CONFIG + "WaterParticles", true)) location.getWorld().spawnParticle(Particle.SPLASH, location, 30, spread, spread, spread);
 			location.getWorld().playSound(location, org.bukkit.Sound.BLOCK_FIRE_EXTINGUISH, 1, .7F);
 		}
         int checked = 0;
 		for (Entity entity : location.getWorld().getNearbyEntities(location, outer + 1, outer + 1, outer + 1)) {
             if (++checked > 128) break;
+			if (isRemoved() || player.getWorld() != location.getWorld()) return;
             if (!(entity instanceof LivingEntity target) || !canAffectTarget(this, target)) continue;
 			Location center = target.getLocation().add(0, target.getHeight() / 2, 0);
 			Vector delta = center.toVector().subtract(location.toVector());
@@ -339,24 +352,43 @@ public class Combustion extends CombustionAbility {
 			double shock = wet && target.getLocation().getBlock().getType() == org.bukkit.Material.WATER ? getConfig().getDouble(CONFIG + "WaterDamage", 3) : 0;
 			if (!direct && shock <= 0) continue;
 			double before = target.getHealth() + target.getAbsorptionAmount();
-			DamageHandler.damageEntity(target, (direct ? damage : 0) + shock, this);
-			if (direct && before > target.getHealth() + target.getAbsorptionAmount()) {
-				target.setFireTicks(Math.max(target.getFireTicks(), Math.clamp(getConfig().getInt(CONFIG + "FireDuration", 80), 1, 1200)));
+			if (direct) DamageHandler.damageEntity(target, damage, this);
+			if (isRemoved() || player.getWorld() != location.getWorld()) return;
+			if (direct && before > target.getHealth() + target.getAbsorptionAmount() && canAffectTarget(this, target)
+					&& target.getWorld() == location.getWorld()
+					&& target.getBoundingBox().getCenter().distanceSquared(center.toVector()) < .000001) {
+				com.projectsevenhavens.firebending.util.FireDamageTimer.ignite(this, target,
+						Math.clamp(getConfig().getInt(CONFIG + "FireDuration", 80), 1, 1200));
 				double push = Math.clamp(getConfig().getDouble(CONFIG + "Push"), 0, 5);
-				if (push > 0 && length > .001) GeneralMethods.setVelocity(this, target, delta.normalize().multiply(push));
+				if (push > 0 && length > .001) GeneralMethods.trySetVelocity(this, target, delta.normalize().multiply(push),
+						(affected, velocity) -> affected == target && !isRemoved() && canAffectTarget(this, target)
+								&& target.getBoundingBox().getCenter().distanceSquared(center.toVector()) < .000001
+								&& com.projectsevenhavens.airbending.AirMovementRoute.permitsImpulse(this, target, velocity));
+				if (isRemoved() || !canAffectTarget(this, target)) continue;
 				AirAbility.breakBreathbendingHold(target);
 			}
+			// Water shock is a separate hit. It must not authorize the direct burn or push.
+			if (shock > 0 && !isRemoved() && canAffectTarget(this, target)
+					&& target.getLocation().getBlock().getType() == org.bukkit.Material.WATER
+					&& target.getBoundingBox().getCenter().distance(location.toVector()) <= outer + target.getWidth() / 2) {
+				DamageHandler.damageEntity(target, shock, this);
+			}
 		}
-		if (unstable) DamageHandler.damageEntity(player, getConfig().getDouble(CONFIG + "MisfireDamage", 8.5), this);
+		if (isRemoved() || player.getWorld() != location.getWorld()) return;
+		if (unstable) DamageHandler.chargeMisfire(player, getConfig().getDouble(CONFIG + "MisfireDamage", 8.5), this);
+		if (isRemoved() || player.getWorld() != location.getWorld()) return;
 		if (breakBlocks && explosivePower > 0) {
 			long restore = 50L * Math.clamp(getConfig().getInt(CONFIG + "RevertTicks", 400), 1, 1200);
 			int changed = 0;
-			for (Block block : GeneralMethods.getBlocksAroundPoint(location, Math.min(6, reach))) {
-				if (changed >= 512) break;
+			for (Block block : GeneralMethods.getBlocksAroundPoint(impact, Math.min(6, reach))) {
+				if (changed >= 512 || isRemoved()) break;
+				if (!loaded(block.getLocation()) || isWater(block.getBlockData())) continue;
 				if (!block.getType().isSolid() || block.isPassable() || block.isLiquid() || block.getState() instanceof org.bukkit.block.TileState
 						|| block.getState() instanceof org.bukkit.inventory.InventoryHolder || IMMUTABLE.contains(block.getType().name())
 						|| com.projectsevenhavens.util.TempBlock.isTempBlock(block) || RegionProtection.isRegionProtected(this, block.getLocation())) continue;
-				if (getConfig().getBoolean(CONFIG + "Debris", true) && (changed & 1) == 0)
+				if (getConfig().getBoolean(CONFIG + "Debris", true)
+						&& ((block.getX() - impact.getBlockX() + block.getY() - impact.getBlockY()
+						+ block.getZ() - impact.getBlockZ()) & 1) == 0)
 					location.getWorld().spawnParticle(Particle.BLOCK, block.getLocation().add(.5,.5,.5), 2, .25,.25,.25, 0, block.getBlockData());
 				new com.projectsevenhavens.util.TempBlock(block, org.bukkit.Material.AIR.createBlockData(), restore, this);
 				changed++;
@@ -369,13 +401,13 @@ public class Combustion extends CombustionAbility {
 		if (!this.player.isOnline() || this.player.isDead() || player.getWorld() != location.getWorld()) {
 			this.remove();
 			return;
-		} else if (RegionProtection.isRegionProtected(this, this.location)) {
+		} else if (!loaded(location) || !bPlayer.canBendIgnoreBindsCooldowns(this) || RegionProtection.isRegionProtected(this, this.location)) {
 			this.remove();
 			return;
 		}
 
-		if (fuse >= 0) {
-			if (--fuse <= 0) blast();
+		if (detonateAt >= 0) {
+			if (getCurrentTick() >= detonateAt) blast();
 			else playFirebendingParticles(location, 10, .1, .1, .1);
 			return;
 		}
@@ -386,16 +418,16 @@ public class Combustion extends CombustionAbility {
 			resolveCharge(player.isSneaking(), true);
 			if (!launched || isRemoved()) return;
 		}
-		flightTicks++;
+		long flightTicks = getCurrentTick() - launchedAt;
 		int delay = getConfig().getInt("Abilities.Fire.Combustion.CurveDelay", 1);
 		boolean classic = getConfig().getBoolean(CONFIG + "ClassicTargeting", true);
 		if (classic && flightTicks >= delay && flightTicks < delay + getConfig().getInt("Abilities.Fire.Combustion.SteeringDuration", 18) && steering > 0) {
-			Vector aim = player.getEyeLocation().getDirection();
-			Vector axis = direction.clone().crossProduct(aim);
-			if (direction.angle(aim) <= steering) direction = aim;
-			else if (axis.lengthSquared() > .000001) direction.rotateAroundAxis(axis.normalize(), steering).normalize();
+			direction = turnTowards(direction, player.getEyeLocation().getDirection());
 		}
-		this.speedFactor = Math.clamp(this.speed / 20, .01, 8);
+		// Native flight advances one extra sample before the next tick.
+		double configured = Math.clamp(this.speed / 20, .01, 8);
+		double samples = Math.ceil(configured / .1);
+		this.speedFactor = configured * (samples + 1) / samples;
 		if (!classic && flightTicks >= delay) speedFactor = curveStep(speedFactor);
 		Vector right = Math.abs(direction.getY()) < .99 ? direction.clone().crossProduct(new Vector(0, 1, 0)).normalize() : new Vector(1,0,0);
 		Vector up = right.clone().crossProduct(direction).normalize();
@@ -407,7 +439,7 @@ public class Combustion extends CombustionAbility {
 			location = next;
 			traveled += step;
 			renderBeam(right, up);
-			for (Entity target : location.getWorld().getNearbyEntities(location, .7, .7, .7)) {
+			for (Entity target : location.getWorld().getNearbyEntities(location, .8, .8, .8)) {
 				if (target instanceof LivingEntity living && canAffectTarget(this, living)
                         && living.getBoundingBox().getCenter().distanceSquared(location.toVector()) < Math.pow(.7 + living.getWidth() / 2, 2)) {
                     prime();
@@ -450,8 +482,13 @@ public class Combustion extends CombustionAbility {
 	}
 
 	@Override
+	public boolean isCollidable() {
+		return launched && !isRemoved() && detonateAt < 0;
+	}
+
+	@Override
 	public double getCollisionRadius() {
-		return this.getRadius();
+		return .7;
 	}
 
 	public boolean isBreakBlocks() {

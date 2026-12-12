@@ -31,7 +31,7 @@ public class JetBlast extends FireAbility implements ComboAbility {
 		super(player);
 
 		if (this.bPlayer == null || !this.bPlayer.canBendIgnoreBinds(this)
-				|| CoreAbility.hasAbility(player, JetBlaze.class) || CoreAbility.hasAbility(player, JetBlast.class)) {
+				|| CoreAbility.hasAbility(player, JetBlast.class)) {
 			return;
 		}
 

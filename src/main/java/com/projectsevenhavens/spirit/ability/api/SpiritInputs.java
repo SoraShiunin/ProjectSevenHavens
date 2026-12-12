@@ -44,6 +44,8 @@ import com.projectsevenhavens.spirit.ability.spirit.Float;
 import com.projectsevenhavens.spirit.ability.spirit.Float2;
 import com.projectsevenhavens.spirit.ability.spirit.MomentumExchange;
 import com.projectsevenhavens.spirit.ability.spirit.Possess;
+import com.projectsevenhavens.spirit.ability.spirit.SelfScale;
+import com.projectsevenhavens.spirit.ability.spirit.Paint;
 import com.projectsevenhavens.spirit.ability.spirit.Soar;
 import com.projectsevenhavens.spirit.ability.spirit.SpiritStruck;
 import com.projectsevenhavens.spirit.ability.spirit.Swap;
@@ -103,6 +105,7 @@ public final class SpiritInputs {
         stop(player, EnergyScreech.class);
         Vanish.release(player);
         Possess.release(player);
+        Paint.release(player);
         SpiritConversion.release(player);
         Alleviate.release(player);
         LightDome.release(player);
@@ -160,6 +163,8 @@ public final class SpiritInputs {
         LightBarrier.unshare(player);
         TetherAbility.endOwned(player);
         Possess.leave(player);
+        stop(player, SelfScale.class);
+        stop(player, Paint.class);
         SpiritBeam.release(player);
         SpiritConversion.leave(player);
         // Never synthesize a sneak release here. A release blinks Shadow and fires Nightmare.

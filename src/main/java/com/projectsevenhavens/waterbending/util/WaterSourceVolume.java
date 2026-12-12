@@ -22,6 +22,7 @@ import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.region.RegionProtection;
 import com.projectsevenhavens.util.TempBlock;
 import com.projectsevenhavens.waterbending.plant.PlantRegrowth;
+import com.projectsevenhavens.waterbending.ice.PhaseChange;
 
 /** Plans one physical draw and commits every required finite cell together. */
 public final class WaterSourceVolume {
@@ -54,7 +55,7 @@ public final class WaterSourceVolume {
 
 		public boolean matches(Block block) {
 			return source.equals(block) && source.getWorld().isChunkLoaded(source.getX() >> 4, source.getZ() >> 4)
-					&& TempBlock.get(source) == layer && (layer == null || layer.isExposed())
+					&& TempBlock.get(source) == layer && (layer == null ? !TempBlock.hasRecoveryRecord(source) : layer.isExposed())
 					&& data.equals(source.getBlockData());
 		}
 	}
@@ -95,6 +96,14 @@ public final class WaterSourceVolume {
     public static boolean draw(WaterAbility ability, Block source, int units, boolean preserveMatching,
             BooleanSupplier commit) {
         if (!Bukkit.isPrimaryThread() || units < 1 || units > 128 || !usable(ability, source)) return false;
+        TempBlock layer = TempBlock.get(source);
+        if (layer != null && PhaseChange.getFrozenBlocksMap().containsKey(layer)
+                && !(preserveMatching && ability.getElement() == Element.ICE)) {
+            Selection selected = Selection.capture(source);
+            return allowed(ability, ability.getPlayer()) && selected.matches(source)
+                    && commit.getAsBoolean() && !ability.isRemoved() && usable(ability, source)
+                    && selected.matches(source) && PhaseChange.thaw(layer) && !ability.isRemoved();
+        }
         if (!isFinite(ability, source, preserveMatching)) return commit.getAsBoolean();
         List<Block> cells = plan(ability, source, units);
         if (cells.size() != units) {
@@ -129,8 +138,10 @@ public final class WaterSourceVolume {
 
     private static boolean usable(WaterAbility ability, Block source) {
         Player player = ability.getPlayer();
-        return player != null && WaterAbility.isSource(player, source)
-                && !RegionProtection.isRegionProtected(ability, source.getLocation());
+        if (player == null || !WaterAbility.isSource(player, source)) return false;
+        Selection selected = Selection.capture(source);
+        return !RegionProtection.isRegionProtected(ability, source.getLocation())
+                && !ability.isRemoved() && player.getWorld() == source.getWorld() && selected.matches(source);
     }
 
     private static List<Block> plan(WaterAbility ability, Block selected, int units) {
@@ -297,6 +308,7 @@ public final class WaterSourceVolume {
     }
 
     public static void clearRecovered() {
+        PlantRegrowth.clearDrying();
         CLAIMS.clear();
         TRANSFERRING.clear();
         RECOVERED.clear();

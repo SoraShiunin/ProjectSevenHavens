@@ -31,12 +31,15 @@ import com.projectsevenhavens.firebending.FireBurst;
 import com.projectsevenhavens.firebending.FireJet;
 import com.projectsevenhavens.firebending.FireManipulation;
 import com.projectsevenhavens.firebending.FireShield;
+import com.projectsevenhavens.firebending.FireShots;
 import com.projectsevenhavens.firebending.WallOfFire;
 import com.projectsevenhavens.firebending.combo.FireKick;
 import com.projectsevenhavens.firebending.combo.FireSpin;
 import com.projectsevenhavens.firebending.combo.FireWheel;
 import com.projectsevenhavens.firebending.combustion.Combustion;
 import com.projectsevenhavens.firebending.lightning.Lightning;
+import com.projectsevenhavens.spirit.ability.dark.DarkBlast;
+import com.projectsevenhavens.spirit.ability.light.LightBlast;
 import com.projectsevenhavens.waterbending.OctopusForm;
 import com.projectsevenhavens.waterbending.SurgeWall;
 import com.projectsevenhavens.waterbending.SurgeWave;
@@ -155,34 +158,46 @@ public class CollisionInitializer {
 			this.addIgnoreAbility(ignoreAbil);
 		}
 		for (final CoreAbility comboAbil : comboAbils) {
-			this.collisionManager.addCollision(new Collision(airShield, comboAbil, false, true));
+			this.collisionManager.addDefaultCollision(new Collision(airShield, comboAbil, false, true));
 		}
 
-		this.collisionManager.addCollision(new Collision(airSwipe, airSwipe, false, false));
+		this.collisionManager.addDefaultCollision(new Collision(airSwipe, airSwipe, false, false));
 
 		for (CoreAbility projectile : new CoreAbility[]{airBlast, airSuction, airSwipe, airSweep,
                 blazeArc, combustion, fireBlastCharged, CoreAbility.getAbility(Lightning.class),
                 CoreAbility.getAbility(com.projectsevenhavens.waterbending.ice.IceSpikeBlast.class)}) {
-            this.collisionManager.addCollision(new Collision(airShield, projectile, false, true));
+            this.collisionManager.addDefaultCollision(new Collision(airShield, projectile, false, true));
         }
-        this.collisionManager.addCollision(new Collision(airShield, airStream, false, true));
+        this.collisionManager.addDefaultCollision(new Collision(airShield, airStream, false, true));
 		// FrostBreath clips against the shield on each tick and can be aimed around it while the cast stays active.
-		this.collisionManager.addCollision(new Collision(airShield, CoreAbility.getAbility(FrostBreath.class), false, false));
+		this.collisionManager.addDefaultCollision(new Collision(airShield, CoreAbility.getAbility(FrostBreath.class), false, false));
 
-		this.collisionManager.addCollision(new Collision(airSweep, airSweep, false, false));
+		this.collisionManager.addDefaultCollision(new Collision(airSweep, airSweep, false, false));
 
 		for (final CoreAbility attack : new CoreAbility[] { blazeArc, combustion, fireBlast, fireBlastCharged,
 				fireKick, fireSpin, fireWheel, fireManipulation, CoreAbility.getAbility(WallOfFire.class) }) {
-			this.collisionManager.addCollision(new Collision(fireShield, attack, false, true));
+			this.collisionManager.addDefaultCollision(new Collision(fireShield, attack, false, true));
 		}
 
-		this.collisionManager.addCollision(new Collision(fireManipulation, airBlast, false, true));
-		this.collisionManager.addCollision(new Collision(fireManipulation, airSuction, false, true));
-		this.collisionManager.addCollision(new Collision(fireManipulation, fireBlast, false, true));
-		this.collisionManager.addCollision(new Collision(fireManipulation, fireBlastCharged, false, true));
-		this.collisionManager.addCollision(new Collision(fireManipulation, waterManipulation, false, true));
-		this.collisionManager.addCollision(new Collision(fireManipulation, earthBlast, false, true));
-		this.collisionManager.addCollision(new Collision(fireManipulation, airSweep, false, true));
+		this.collisionManager.addDefaultCollision(new Collision(fireManipulation, airBlast, false, true));
+		this.collisionManager.addDefaultCollision(new Collision(fireManipulation, airSuction, false, true));
+		this.collisionManager.addDefaultCollision(new Collision(fireManipulation, fireBlast, false, true));
+		this.collisionManager.addDefaultCollision(new Collision(fireManipulation, fireBlastCharged, false, true));
+		this.collisionManager.addDefaultCollision(new Collision(fireManipulation, waterManipulation, false, true));
+		this.collisionManager.addDefaultCollision(new Collision(fireManipulation, earthBlast, false, true));
+		this.collisionManager.addDefaultCollision(new Collision(fireManipulation, airSweep, false, true));
+
+		// The shipped projectile families share one tier. Keep shields, spouts, other
+		// combo rules and addon collisions independent of this narrow set of pairs.
+		CoreAbility[] shots = { airBlast, airSuction, earthBlast, waterManipulation, iceBlast, iceSpikeBlast,
+				CoreAbility.getAbility(Torrent.class), CoreAbility.getAbility(SurgeWave.class),
+				fireBlast, fireBlastCharged, fireKick, combustion, CoreAbility.getAbility(FireShots.class),
+				CoreAbility.getAbility(DarkBlast.class), CoreAbility.getAbility(LightBlast.class) };
+		for (int first = 0; first < shots.length; first++) {
+			for (int second = first; second < shots.length; second++) {
+				this.collisionManager.addDefaultCollision(Collision.projectiles(shots[first], shots[second]));
+			}
+		}
 	}
 
 	/**
@@ -198,11 +213,11 @@ public class CollisionInitializer {
 		}
 		this.smallAbilities.add(smallAbility);
 		for (final CoreAbility otherSmallAbility : this.smallAbilities) {
-			this.collisionManager.addCollision(new Collision(smallAbility, otherSmallAbility, true, true));
+			this.collisionManager.addDefaultCollision(new Collision(smallAbility, otherSmallAbility, true, true));
 		}
 
 		for (final CoreAbility largeAbility : this.largeAbilities) {
-			this.collisionManager.addCollision(new Collision(largeAbility, smallAbility, false, true));
+			this.collisionManager.addDefaultCollision(new Collision(largeAbility, smallAbility, false, true));
 		}
 
 	}
@@ -220,11 +235,11 @@ public class CollisionInitializer {
 		}
 		this.largeAbilities.add(largeAbility);
 		for (final CoreAbility otherLargeAbility : this.largeAbilities) {
-			this.collisionManager.addCollision(new Collision(largeAbility, otherLargeAbility, true, true));
+			this.collisionManager.addDefaultCollision(new Collision(largeAbility, otherLargeAbility, true, true));
 		}
 
 		for (final CoreAbility smallAbility : this.smallAbilities) {
-			this.collisionManager.addCollision(new Collision(largeAbility, smallAbility, false, true));
+			this.collisionManager.addDefaultCollision(new Collision(largeAbility, smallAbility, false, true));
 		}
 
 	}
@@ -240,8 +255,11 @@ public class CollisionInitializer {
 			return;
 		}
 		this.comboAbilities.add(comboAbility);
+		for (final CoreAbility otherComboAbility : this.comboAbilities) {
+			this.collisionManager.addDefaultCollision(new Collision(comboAbility, otherComboAbility, true, true));
+		}
 		for (final CoreAbility otherComboAbility : this.smallAbilities) {
-			this.collisionManager.addCollision(new Collision(comboAbility, otherComboAbility, true, true));
+			this.collisionManager.addDefaultCollision(new Collision(comboAbility, otherComboAbility, true, true));
 		}
 	}
 
@@ -256,8 +274,8 @@ public class CollisionInitializer {
 			return;
 		}
 		this.removeSpoutAbilities.add(ability);
-		this.collisionManager.addCollision(new Collision(ability, CoreAbility.getAbility(AirSpout.class), false, true));
-		this.collisionManager.addCollision(new Collision(ability, CoreAbility.getAbility(WaterSpout.class), false, true));
+		this.collisionManager.addDefaultCollision(new Collision(ability, CoreAbility.getAbility(AirSpout.class), false, true));
+		this.collisionManager.addDefaultCollision(new Collision(ability, CoreAbility.getAbility(WaterSpout.class), false, true));
 	}
 
 	/**
@@ -271,15 +289,15 @@ public class CollisionInitializer {
 		}
 		this.ignoreAbilities.add(ignoreAbility);
 		for (final CoreAbility smallAbility : this.smallAbilities) {
-			this.collisionManager.addCollision(new Collision(ignoreAbility, smallAbility, false, false));
+			this.collisionManager.addDefaultCollision(new Collision(ignoreAbility, smallAbility, false, false));
 		}
 
 		for (final CoreAbility largeAbility : this.largeAbilities) {
-			this.collisionManager.addCollision(new Collision(largeAbility, ignoreAbility, false, false));
+			this.collisionManager.addDefaultCollision(new Collision(largeAbility, ignoreAbility, false, false));
 		}
 
-		this.collisionManager.addCollision(new Collision(ignoreAbility, CoreAbility.getAbility(AirSpout.class), false, false));
-		this.collisionManager.addCollision(new Collision(ignoreAbility, CoreAbility.getAbility(WaterSpout.class), false, false));
+		this.collisionManager.addDefaultCollision(new Collision(ignoreAbility, CoreAbility.getAbility(AirSpout.class), false, false));
+		this.collisionManager.addDefaultCollision(new Collision(ignoreAbility, CoreAbility.getAbility(WaterSpout.class), false, false));
 	}
 
 	public CollisionManager getCollisionManager() {

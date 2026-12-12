@@ -10,7 +10,7 @@ import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 
 import com.projectsevenhavens.BendingPlayer;
-import com.projectsevenhavens.ability.util.MultiAbilityManager;
+import com.projectsevenhavens.object.Preset;
 import com.projectsevenhavens.configuration.ConfigManager;
 
 /**
@@ -38,7 +38,7 @@ public class ClearCommand extends BendingCommand {
 	public void execute(final CommandSender sender, final List<String> args) {
 		if (!this.hasPermission(sender) || !this.correctLength(sender, args.size(), 0, 1) || !this.isPlayer(sender)) {
 			return;
-		} else if (MultiAbilityManager.hasMultiAbilityBound((Player) sender)) {
+		} else if (Preset.editingMode((Player) sender)) {
 			ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.cantEditBinds);
 			return;
 		}
@@ -50,15 +50,8 @@ public class ClearCommand extends BendingCommand {
             return;
         }
 		if (args.size() == 0) {
-            boolean cancelled = false;
-			for (int i = 1; i <= 9; i++) {
-				if (!bPlayer.getAbilities().containsKey(i)) {
-					continue;
-				}
-
-				if (!bPlayer.clearBinding(i)) cancelled = true;
-			}
-			ChatUtil.sendBrandingMessage(sender, cancelled ? ChatColor.RED + "Some slots could not be cleared." : ChatColor.YELLOW + this.cleared);
+			ChatUtil.sendBrandingMessage(sender, bPlayer.clearBindings()
+					? ChatColor.YELLOW + this.cleared : ChatColor.RED + "Could not clear the whole loadout.");
 		} else if (args.size() == 1) {
 			try {
 				final int slot = Integer.parseInt(args.get(0));
@@ -81,7 +74,8 @@ public class ClearCommand extends BendingCommand {
 
 	@Override
 	protected List<String> getTabCompletion(final CommandSender sender, final List<String> args) {
-		if (args.size() >= 1 || !sender.hasPermission("bending.command.clear")) {
+		if (!args.isEmpty() || !sender.hasPermission("bending.command.clear")
+				|| !(sender instanceof Player player) || Preset.editingMode(player)) {
 			return new ArrayList<String>();
 		}
 		return Arrays.asList("123456789".split(""));

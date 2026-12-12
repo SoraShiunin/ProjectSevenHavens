@@ -11,6 +11,7 @@ import org.bukkit.util.Vector;
 import com.projectsevenhavens.GeneralMethods;
 
 import com.projectsevenhavens.ability.ChiAbility;
+import com.projectsevenhavens.avatar.AvatarState;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.waterbending.multiabilities.WaterArmsWhip;
 
@@ -74,13 +75,17 @@ public class HighJump extends ChiAbility {
 		Location origin = player.getLocation();
 		Vector motion = new Vector();
 		if (next.equals("Lunge") || next.equals("Evade")) {
-			double distance = Math.clamp(getConfig().getDouble(path + ".Distance", 1), 0, 3);
+			// Both horizontal maneuvers use the reference's power scaling.
+			double distance = Math.clamp(AvatarState.referenceValue(bPlayer, "Power",
+					getConfig().getDouble(path + ".Distance", 1)), 0, 3);
 			Location facing = origin.clone();
 			facing.setPitch(0);
 			motion = facing.getDirection();
 			motion.multiply(next.equals("Evade") ? -distance : distance);
 		}
-		motion.setY(Math.clamp(getConfig().getDouble(path + ".Height", height), 0, 2.5));
+		double vertical = getConfig().isSet(path + ".Height")
+				? AvatarState.referenceValue(bPlayer, "Height", getConfig().getDouble(path + ".Height")) : height;
+		motion.setY(Math.clamp(vertical, 0, 2.5));
 		if (!allowsLaunch(origin, motion)) return false;
 		if (!GeneralMethods.trySetVelocity(this, player, motion, (affected, velocity) ->
                 affected == player && allowsLaunch(origin, velocity) && bPlayer.canBendIgnoreCooldowns(this)
@@ -90,12 +95,14 @@ public class HighJump extends ChiAbility {
 		airborne |= !ground;
 		if (!chained) firstLaunchTick = now;
 		lastLaunchTick = now;
-		long delay = getConfig().getLong(path + ".Cooldown", cooldown);
+		long delay = getConfig().isSet(path + ".Cooldown")
+				? (long) AvatarState.referenceValue(bPlayer, "Cooldown", getConfig().getLong(path + ".Cooldown")) : cooldown;
         if (delay > bPlayer.getCooldown(key) - System.currentTimeMillis()) bPlayer.addCooldown(key, delay);
+		if (isRemoved() || player.getWorld() != castWorld || player.isDead() || !player.isOnline()) return true;
         if (!chained) ChatUtil.castStarted(this);
         if (getConfig().getBoolean("Abilities.Chi.HighJump.Particles", true)) {
-			player.getWorld().spawnParticle(org.bukkit.Particle.CRIT, player.getLocation(), 20, .5, 1, .5, .5);
-			player.getWorld().spawnParticle(org.bukkit.Particle.CLOUD, player.getLocation(), 30, .5, 1, .5, .002);
+			castWorld.spawnParticle(org.bukkit.Particle.CLOUD, origin, 12, .3, .3, .3, 0);
+			castWorld.spawnParticle(org.bukkit.Particle.CRIT, origin, 8, .3, .3, .3, 0);
 		}
 		WaterArmsWhip whip = WaterArmsWhip.getGrabbedEntities().get(player);
 		if (whip != null) whip.setGrabbed(false);
@@ -120,7 +127,9 @@ public class HighJump extends ChiAbility {
 	private boolean refreshSession(long now) {
 		if (isRemoved()) return false;
 		boolean ground = player.isOnGround();
+		// Once the extra jump is spent, keep its lock until landing even on a very long fall.
 		if (!player.isOnline() || player.isDead() || player.getWorld() != castWorld
+				|| (firstLaunchTick >= 0 && !usedAirJump && now - firstLaunchTick > 600)
 				|| (firstLaunchTick >= 0 && ground && (airborne || now - firstLaunchTick > 6))) {
 			remove();
 			return false;

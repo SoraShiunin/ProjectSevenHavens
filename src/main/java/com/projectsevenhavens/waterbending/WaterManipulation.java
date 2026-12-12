@@ -61,6 +61,7 @@ public class WaterManipulation extends WaterAbility {
 	private int preparedSlot = -1;
 	private int dispelRange;
 	private long time;
+	private long lastFrame;
 	@Attribute(Attribute.COOLDOWN) @DayNightFactor(invert = true)
 	private long cooldown;
 	private long interval;
@@ -277,7 +278,8 @@ public class WaterManipulation extends WaterAbility {
 			return;
 		}
 
-		if (System.currentTimeMillis() - this.time >= this.interval) {
+		if (getRunningTicks() - lastFrame >= Math.max(1L, (long) Math.ceil(interval / 50d))) {
+			lastFrame = getRunningTicks();
 			if (this.falling) {
 				this.remove();
 				recoverWater();
@@ -291,6 +293,7 @@ public class WaterManipulation extends WaterAbility {
 				this.time = System.currentTimeMillis();
 				if (this.settingUp && this.location.getY() >= this.firstDestination.getY() - .5) {
 					this.settingUp = false;
+					return;
 				}
 
 				Vector direction;
@@ -349,13 +352,17 @@ public class WaterManipulation extends WaterAbility {
 					this.remove();
 					return;
 				}
-				if (sweep.lengthSquared() > 0 && !WaterSpout.clearTravelPath(previous.clone().add(.5, .5, .5), sweep, .03)) {
+				if (sweep.lengthSquared() > 0 && !WaterSpout.clearTravelPath(previous.clone().add(.5, .5, .5), sweep, .03, settingUp ? this : null)) {
 					this.remove();
 					if (!settingUp) recoverWater();
 					return;
 				}
 
-                if (isTransparent(this.player, block) && !block.isLiquid()) {
+				if (settingUp && com.projectsevenhavens.waterbending.plant.PlantRegrowth.extracted(this, block)) {
+					// The paid cell can be crossed without breaking or overwriting its dry result.
+					return;
+				}
+				if (isTransparent(this.player, block) && !block.isLiquid()) {
 					if (isPlant(block) && !TempBlock.isTempBlock(block) && !(block.getState() instanceof org.bukkit.block.TileState))
 						GeneralMethods.breakBlock(block);
 				} else if (block.getType() != Material.AIR && !isWater(block)) {
@@ -371,14 +378,23 @@ public class WaterManipulation extends WaterAbility {
 					int visited = 0;
 					for (final Entity entity : center.getWorld().getNearbyEntities(contact)) {
 						if (++visited > 128) break;
-						if (!(entity instanceof LivingEntity) || !opponent(player, entity)
+						if (!(entity instanceof LivingEntity living) || living.getWorld() != center.getWorld() || !opponent(player, entity)
 								|| RegionProtection.isRegionProtected(this, entity.getLocation())) continue;
 						final Vector toTarget = entity.getBoundingBox().getCenter().subtract(center.toVector());
 						if (!WaterSpout.clearTravelPath(center, toTarget, .03)) continue;
-						GeneralMethods.setVelocity(this, entity, this.player.getEyeLocation().getDirection().multiply(this.knockback));
-						DamageHandler.damageEntity(entity, this.damage, this);
-						AirAbility.breakBreathbendingHold(entity);
+						boolean accepted = DamageHandler.damageEntityConfirmed(living, this.damage, this);
+						if (isRemoved() || player.getWorld() != center.getWorld()) return;
+						if (!accepted) continue;
 						this.progressing = false;
+						if (!opponent(player, living) || living.getWorld() != player.getWorld()) continue;
+						Vector push = player.getEyeLocation().getDirection().multiply(this.knockback);
+						GeneralMethods.trySetVelocity(this, living, push, (target, actual) ->
+								target == living && !isRemoved() && opponent(player, living)
+								&& living.getWorld() == center.getWorld() && loaded(living.getLocation().add(actual))
+								&& !RegionProtection.isRegionProtected(this, living.getLocation())
+								&& !RegionProtection.isRegionProtected(this, living.getLocation().add(actual)));
+						if (isRemoved() || player.getWorld() != center.getWorld()) return;
+						AirAbility.breakBreathbendingHold(living);
 					}
 				}
 
@@ -426,7 +442,7 @@ public class WaterManipulation extends WaterAbility {
 		if (isWater(block)) {
 			block.getWorld().spawnParticle(Particle.BUBBLE, block.getLocation().add(.5, .5, .5), 5, Math.random(), Math.random(), Math.random(), 0, null, true);
 		} else if (block.getType().isAir() && !TempBlock.isTempBlock(block)) {
-			source = new TempBlock(block, WATER, this);
+			source = new TempBlock(block, WATER, this).setBendableSource(false);
 			if (isRemoved() || !source.isExposed()) {
 				releaseWater(source);
 				source = null;
@@ -563,11 +579,10 @@ public class WaterManipulation extends WaterAbility {
 
     private static boolean opponent(Player caster, Entity entity) {
 		if (entity == caster || !entity.isValid() || entity.isDead() || entity instanceof org.bukkit.entity.ArmorStand
-				|| entity.hasMetadata("BendingImmunity")) return false;
+				|| entity.hasMetadata("BendingImmunity") || entity.isInvulnerable() || BendingBoardManager.isTeammate(caster, entity)) return false;
         if (!(entity instanceof Player other)) return true;
 		return other.isOnline() && caster.canSee(other) && other.getGameMode() != org.bukkit.GameMode.CREATIVE
 				&& other.getGameMode() != org.bukkit.GameMode.SPECTATOR && caster.getWorld().getPVP()
-				&& !BendingBoardManager.isTeammate(caster, other)
                 && !Commands.invincible.contains(other.getName());
     }
 

@@ -149,7 +149,7 @@ public class WaterSpout extends WaterAbility {
 		this.rotation += .4;
 		int i = 0;
 
-		while (height < maxHeight) {
+		while (height + .4 < maxHeight) {
 			i += 20;
 			height += .4;
 			final double angle = (i * Math.PI / 180);
@@ -286,11 +286,19 @@ public class WaterSpout extends WaterAbility {
                 || !clearTravelPath(feet.clone().add(0, .31, 0), motion, .25)) return false;
 		player.setAllowFlight(true);
 		player.setFlying(true);
-		GeneralMethods.setVelocity(this, player, motion);
-		return true;
+		return GeneralMethods.trySetVelocity(this, player, motion, (target, actual) ->
+				target == player && !isRemoved() && player.getWorld() == castWorld
+				&& Double.isFinite(actual.lengthSquared())
+				&& clearTravelPath(player.getEyeLocation(), actual, .3)
+				&& clearTravelPath(player.getLocation().add(0, .31, 0), actual, .25)
+				&& !GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation().add(actual)));
 	}
 
     public static boolean clearTravelPath(Location eye, Vector movement, double radius) {
+		return clearTravelPath(eye, movement, radius, null);
+	}
+
+	static boolean clearTravelPath(Location eye, Vector movement, double radius, WaterAbility gathering) {
 		if (eye == null || movement == null || !Double.isFinite(movement.lengthSquared())
 				|| movement.lengthSquared() > 128 * 128 || !Double.isFinite(radius) || radius < 0 || radius > 8) return false;
 		var world = eye.getWorld();
@@ -308,6 +316,8 @@ public class WaterSpout extends WaterAbility {
 					for (int y = Math.max(world.getMinHeight(), (int) Math.floor(box.getMinY()) - 1); y <= Math.floor(box.getMaxY()); y++) {
                         if (y < world.getMinHeight() || y >= world.getMaxHeight()) return false;
                         var block = world.getBlockAt(x, y, z);
+						if (gathering != null && com.projectsevenhavens.waterbending.plant.PlantRegrowth.extracted(gathering, block)
+								&& !GeneralMethods.isRegionProtectedFromBuild(gathering, block.getLocation())) continue;
 						if (block.getCollisionShape().overlaps(box.clone().shift(-x, -y, -z))) return false;
                     }
                 }
@@ -338,7 +348,7 @@ public class WaterSpout extends WaterAbility {
 	private boolean isColumnSupport(final Block cell, final TempBlock exposed) {
 		return (cell.getType() != Material.PACKED_ICE || this.canBendOnPackedIce)
 				&& (exposed == null || exposed.isExposed() && (exposed == this.baseBlock || isBendableWaterTempBlock(exposed)))
-				&& (isWater(cell) || isSnow(cell) || this.isIcebendable(cell));
+				&& (isWater(cell) || isSnow(cell) && bPlayer.canIcebend() || this.isIcebendable(cell));
 	}
 
 	private boolean isWithinMaxSpoutHeight(final Location baseBlockLocation, final double threshold) {

@@ -4,8 +4,10 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
 
 import org.bukkit.block.BlockState;
+import org.bukkit.block.TileState;
 
 import com.projectsevenhavens.region.RegionProtection;
 import org.bukkit.*;
@@ -43,10 +45,24 @@ public abstract class EarthAbility extends ElementalAbility {
 	/** The installed material can differ from both the captured source and its eventual rollback state. */
 	private static final class Shift extends Information {
 		private BlockData installed;
+		private boolean sourceClaimed;
+		private long shiftedAt;
+
+		@Override
+		public void setTime(long time) {
+			super.setTime(time);
+			shiftedAt = CoreAbility.getCurrentTick();
+		}
 
 		boolean stillPresent(Block block) {
 			return installed != null && block.getBlockData().equals(installed);
 		}
+	}
+
+	public static boolean readyToRestore(Information info, long delayMillis) {
+		if (info instanceof Shift shift)
+			return CoreAbility.getCurrentTick() - shift.shiftedAt >= Math.ceilDiv(delayMillis, 50L);
+		return System.currentTimeMillis() - info.getTime() >= delayMillis;
 	}
 
 	protected int noiseReduction = 0;
@@ -314,21 +330,20 @@ public abstract class EarthAbility extends ElementalAbility {
 	 * @param block The block to use as a base
 	 */
 	public static void addTempAirBlock(final Block block) {
-		Information info;
-
-		if (MOVED_EARTH.containsKey(block)) {
-			info = MOVED_EARTH.get(block);
-			MOVED_EARTH.remove(block);
-
-		} else {
-			info = new Information();
-
+		if (!TempBlock.loaded(block) || TempBlock.isTempBlock(block) || TempBlock.owns(block)
+				|| block.getState() instanceof TileState) return;
+		Information info = MOVED_EARTH.remove(block);
+		if (info instanceof Shift shift && !shift.stillPresent(block)) {
+			if (!block.equals(shift.getState().getBlock())) deferOriginal(shift);
+			return;
+		}
+		if (info == null) {
+			info = new Shift();
 			info.setBlock(block);
 			info.setState(block.getState());
 		}
 		block.setType(Material.AIR, false);
-		info.setTime(System.currentTimeMillis());
-		TEMP_AIR_LOCATIONS.put(info.getID(), info);
+		deferOriginal(info);
 	}
 
 	public static void displaySandParticle(final Location loc, final int amount, final double xOffset, final double yOffset, final double zOffset, final double speed, final boolean red) {
@@ -476,6 +491,10 @@ public abstract class EarthAbility extends ElementalAbility {
 	}
 
 	public static void moveEarthBlock(final Block source, final Block target) {
+		if (!TempBlock.loaded(source) || !TempBlock.loaded(target) || source.getWorld() != target.getWorld()
+				|| source.equals(target) || TempBlock.isTempBlock(source) || TempBlock.isTempBlock(target)
+				|| TempBlock.owns(source) || TempBlock.owns(target)
+				|| source.getState() instanceof TileState || target.getState() instanceof TileState) return;
 		Information info = MOVED_EARTH.remove(source);
 		if (info instanceof Shift shift && !shift.stillPresent(source)) {
 			// A later ability is moving a replacement. It cannot inherit the old source.
@@ -502,13 +521,27 @@ public abstract class EarthAbility extends ElementalAbility {
 		}
 
 		if (info instanceof Shift shift) shift.installed = target.getBlockData().clone();
-		MOVED_EARTH.put(target, info);
+		Information displaced = MOVED_EARTH.put(target, info);
+		if (displaced != null && !target.equals(displaced.getState().getBlock())) deferOriginal(displaced);
 		source.setType(Material.AIR, false);
 	}
 
 	private static void deferOriginal(Information info) {
+		if (info instanceof Shift shift && shift.sourceClaimed) return;
 		info.setTime(System.currentTimeMillis());
 		TEMP_AIR_LOCATIONS.put(info.getID(), info);
+	}
+
+	/** A successful placement owns this cell even when the new material exactly matches the old one.
+	 * Retire the vacancy too, so mining the placed block later cannot resurrect the displaced source. */
+	public static void placedBlock(Block block) {
+		if (MOVED_EARTH.isEmpty() && TEMP_AIR_LOCATIONS.isEmpty()) return;
+		Information displaced = MOVED_EARTH.remove(block);
+		if (displaced != null && !block.equals(displaced.getState().getBlock())) deferOriginal(displaced);
+		for (Information info : MOVED_EARTH.values()) {
+			if (info instanceof Shift shift && block.equals(info.getState().getBlock())) shift.sourceClaimed = true;
+		}
+		TEMP_AIR_LOCATIONS.entrySet().removeIf(entry -> block.equals(entry.getValue().getState().getBlock()));
 	}
 
 	public static void playEarthbendingSound(final Location loc) {
@@ -597,12 +630,27 @@ public abstract class EarthAbility extends ElementalAbility {
 	}
 
 	public static void removeAllEarthbendedBlocks() {
-		for (final Block block : MOVED_EARTH.keySet()) {
-			revertBlock(block);
-		}
-		for (final Integer i : TEMP_AIR_LOCATIONS.keySet()) {
-			revertAirBlock(i, true);
-		}
+		revertWhere(block -> true);
+	}
+
+	public static void revertInChunk(Chunk chunk) {
+		revertWhere(block -> block.getWorld() == chunk.getWorld() && (block.getX() >> 4) == chunk.getX()
+				&& (block.getZ() >> 4) == chunk.getZ());
+	}
+
+	public static void revertInWorld(World world) {
+		revertWhere(block -> block.getWorld() == world);
+	}
+
+	private static void revertWhere(Predicate<Block> inside) {
+		if (MOVED_EARTH.isEmpty() && TEMP_AIR_LOCATIONS.isEmpty() || !isEarthRevertOn()) return;
+		MOVED_EARTH.forEach((block, info) -> {
+			if ((inside.test(block) || inside.test(info.getState().getBlock())) && MOVED_EARTH.get(block) == info)
+				revertBlock(block);
+		});
+		TEMP_AIR_LOCATIONS.forEach((id, info) -> {
+			if (inside.test(info.getState().getBlock()) && TEMP_AIR_LOCATIONS.get(id) == info) revertAirBlock(id, true);
+		});
 	}
 
 	public static void removeRevertIndex(final Block block) {
@@ -628,20 +676,36 @@ public abstract class EarthAbility extends ElementalAbility {
 	}
 
 	public static void revertAirBlock(final int i, final boolean force) {
-		if (!TEMP_AIR_LOCATIONS.containsKey(i)) {
-			return;
-		}
-
 		final Information info = TEMP_AIR_LOCATIONS.get(i);
+		if (info == null) return;
 		final Block block = info.getState().getBlock();
-		if (TempBlock.isTempBlock(block) || MOVED_EARTH.containsKey(block) || Extraction.isSourceFenced(block.getLocation())) return;
+		if (!TempBlock.loaded(block) || TempBlock.isTempBlock(block) || TempBlock.owns(block) || MOVED_EARTH.containsKey(block)
+				|| Extraction.isSourceFenced(block.getLocation())) return;
 
 		if (!ElementalAbility.isAir(block.getType()) && !block.isLiquid()) {
 			TEMP_AIR_LOCATIONS.remove(i, info);
 			return;
 		} else {
-			if (info.getState().update(true, false)) TEMP_AIR_LOCATIONS.remove(i, info);
+			if (restoreSource(info)) TEMP_AIR_LOCATIONS.remove(i, info);
 		}
+	}
+
+	private static boolean restoreSource(Information info) {
+		var saved = info.getState();
+		Block cell = saved.getBlock();
+		if (saved instanceof TileState || cell.getState() instanceof TileState) return false;
+		if (cell.getBlockData().equals(saved.getBlockData())) return true;
+		if (TempBlock.occupied(cell, saved.getBlockData())) {
+			// Hand an occupied vacancy to the same guarded retry queue as a tunnel.
+			// The new lease owns only this exact vacancy, never a later occupant's edit.
+			TempBlock vacancy = new TempBlock(cell, cell.getBlockData());
+			if (!vacancy.isExposed()) return false;
+			vacancy.setState(saved);
+			boolean captured = vacancy.getState() == saved;
+			vacancy.revertBlock();
+			return captured;
+		}
+		return saved.update(true, false) && cell.getBlockData().equals(saved.getBlockData());
 	}
 
 	public static boolean revertBlock(final Block block) {
@@ -652,7 +716,9 @@ public abstract class EarthAbility extends ElementalAbility {
 		if (MOVED_EARTH.containsKey(block)) {
 			final Information info = MOVED_EARTH.get(block);
 			final Block sourceblock = info.getState().getBlock();
-			if (TempBlock.isTempBlock(block) || TempBlock.isTempBlock(sourceblock)
+			if (!TempBlock.loaded(block) || !TempBlock.loaded(sourceblock)
+					|| TempBlock.isTempBlock(block) || TempBlock.isTempBlock(sourceblock)
+					|| TempBlock.owns(block) || TempBlock.owns(sourceblock)
 					|| Extraction.isSourceFenced(block.getLocation()) || Extraction.isSourceFenced(sourceblock.getLocation())) return false;
 			if (info instanceof Shift shift && !shift.stillPresent(block)) {
 				// Leave foreign edits intact. Restore only the vacated source, when it is safe.
@@ -660,34 +726,33 @@ public abstract class EarthAbility extends ElementalAbility {
 				return true;
 			}
 
-			if (ElementalAbility.isAir(info.getState().getType())) {
-				MOVED_EARTH.remove(block);
-				return true;
-			}
-
 			if (block.equals(sourceblock)) {
-				if (!info.getState().update(true, false)) return false;
-				if (RaiseEarth.blockInAllAffectedBlocks(sourceblock)) {
-					RaiseEarth.revertAffectedBlock(sourceblock);
-				}
+				if (!(info instanceof Shift shift && shift.sourceClaimed) && !restoreSource(info)) return false;
 				if (RaiseEarth.blockInAllAffectedBlocks(block)) {
 					RaiseEarth.revertAffectedBlock(block);
 				}
-				MOVED_EARTH.remove(block);
+				MOVED_EARTH.remove(block, info);
 				return true;
 			}
 
-			if (MOVED_EARTH.containsKey(sourceblock)) {
+			boolean claimed = info instanceof Shift shift && shift.sourceClaimed;
+			if (!claimed && MOVED_EARTH.containsKey(sourceblock)) {
 				addTempAirBlock(block);
-				MOVED_EARTH.remove(block);
+				return MOVED_EARTH.get(block) != info;
+			}
+
+			if (!claimed && (ElementalAbility.isAir(sourceblock.getType()) || sourceblock.isLiquid())
+					&& !restoreSource(info)) return false;
+			if (MOVED_EARTH.get(block) != info || TempBlock.isTempBlock(block)) return false;
+			if (info instanceof Shift shift && !shift.stillPresent(block)) {
+				MOVED_EARTH.remove(block, info);
 				return true;
 			}
 
-			if (ElementalAbility.isAir(sourceblock.getType()) || sourceblock.isLiquid()) {
-				if (!info.getState().update(true, false)) return false;
-			}
-
-			if (GeneralMethods.isAdjacentToThreeOrMoreSources(block, false)) {
+			// A restore at a chunk edge must not open neighboring chunks for a fluid probe.
+			if (TempBlock.loaded(block.getRelative(BlockFace.NORTH)) && TempBlock.loaded(block.getRelative(BlockFace.SOUTH))
+					&& TempBlock.loaded(block.getRelative(BlockFace.EAST)) && TempBlock.loaded(block.getRelative(BlockFace.WEST))
+					&& GeneralMethods.isAdjacentToThreeOrMoreSources(block, false)) {
 				final BlockData data = Material.WATER.createBlockData();
 				if (data instanceof Levelled) {
 					((Levelled) data).setLevel(7);
@@ -703,7 +768,7 @@ public abstract class EarthAbility extends ElementalAbility {
 			if (RaiseEarth.blockInAllAffectedBlocks(block)) {
 				RaiseEarth.revertAffectedBlock(block);
 			}
-			MOVED_EARTH.remove(block);
+			MOVED_EARTH.remove(block, info);
 		}
 		return true;
 	}

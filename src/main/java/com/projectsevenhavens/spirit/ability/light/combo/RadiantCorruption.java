@@ -95,7 +95,9 @@ public class RadiantCorruption extends LightAbility implements ComboAbility {
     private void disruptVitality(LivingEntity target) {
         double damage = radiantcorruptionMobDamage;
         if (target instanceof Player human) {
-            int saturation = Math.min(20, Math.max(0, (int) human.getSaturation()));
+            float before = human.getSaturation();
+            if (!Float.isFinite(before) || before < 0 || before > 20) return;
+            int saturation = (int) before;
             human.setSaturation(0);
             if (saturation > 0) {
                 target.addPotionEffect(new PotionEffect(PotionEffectType.HUNGER, saturation * 20, saturation));

@@ -7,8 +7,7 @@ import java.util.concurrent.ThreadLocalRandom;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.block.Block;
-import org.bukkit.entity.Entity;
-import org.bukkit.entity.EntityType;
+import org.bukkit.entity.IronGolem;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 
@@ -36,6 +35,11 @@ public class Extraction extends MetalAbility {
 	/** Reattach the existing journal after a bending reload removes plugin tasks and listeners. */
 	public static void restartRecovery() {
 		if (journal != null) journal.restartRecovery();
+	}
+
+	/** Query the inventory fence without loading chunks or attempting recovery. */
+	public static boolean hasPending(java.util.UUID player) {
+		return journal != null && journal.hasPending(player);
 	}
 
 	public static java.util.List<String> recovery(org.bukkit.command.CommandSender sender, java.util.List<String> args)
@@ -136,22 +140,21 @@ public class Extraction extends MetalAbility {
 		final double range = Math.clamp(selectRange, 1, 24);
 		final double loadedRange = loadedAimRange(eye, range);
 		if (loadedRange <= 0) return;
-		var hit = eye.getWorld().rayTrace(eye, eye.getDirection(), loadedRange,
-				org.bukkit.FluidCollisionMode.NEVER, true, .2, entity -> entity.getType() == EntityType.IRON_GOLEM);
-		if (hit == null) return;
-		if (hit.getHitEntity() instanceof org.bukkit.entity.IronGolem golem) {
+		var golem = aimedGolem(eye, loadedRange);
+		if (golem != null) {
+			double damage = Math.clamp(ironGolemDamage, 0, 1_000_000);
+			if (!Double.isFinite(damage) || damage <= 0) return;
 			ItemStack reward = new ItemStack(Material.IRON_NUGGET, Math.clamp(ironGolemDrops, 1, 64));
-			if (golem.isDead() || BendingBoardManager.isTeammate(player, golem)
-					|| !player.hasLineOfSight(golem) || RegionProtection.isRegionProtected(this, golem.getLocation())
-					|| ironGolemDamage <= 0) return;
 			ItemStack[] rewardSlots = planReward(reward);
-			if (rewardSlots == null || !journal.golem(player, golem, rewardSlots, () -> Stamina.spend(this, false),
-					() -> DamageHandler.damageEntity(golem, ironGolemDamage, this))) return;
+			if (rewardSlots == null || !journal.golem(player, golem, rewardSlots,
+					() -> !isRemoved() && player.isOnline() && !player.isDead() && bPlayer.canBend(this)
+							&& eligibleGolem(golem, player.getEyeLocation(), range) && Stamina.spend(this, false),
+					() -> DamageHandler.damageEntityConfirmed(golem, damage, this))) return;
 			golem.getWorld().playSound(golem.getLocation(), org.bukkit.Sound.ENTITY_IRON_GOLEM_HURT, 1, 1);
 			bPlayer.addCooldown(this);
 			return;
 		}
-		final Block selected = hit.getHitBlock();
+		final Block selected = com.projectsevenhavens.util.BlockSource.aimed(player, loadedRange);
 		this.originBlock = selected;
 		if (!canExtractOre(selected, eye, range)) return;
 		final var original = selected.getBlockData();
@@ -204,11 +207,41 @@ public class Extraction extends MetalAbility {
 		ItemStack[] contents = planReward(item);
 		if (permission.isCancelled() || isRemoved() || !player.isOnline() || player.isDead() || !bPlayer.canBend(this)
 				|| selected.getWorld() != eye.getWorld() || !canExtractOre(selected, player.getEyeLocation(), range)
+				|| !selected.equals(com.projectsevenhavens.util.BlockSource.aimed(player, range))
 				|| !selected.getBlockData().equals(original) || contents == null
 				|| !journal.ore(player, selected, type, contents, () -> Stamina.spend(this, false))) return;
 
 		selected.getWorld().playSound(selected.getLocation(), org.bukkit.Sound.ENTITY_IRON_GOLEM_HURT, 1, 1);
 		this.bPlayer.addCooldown(this);
+	}
+
+	private IronGolem aimedGolem(Location eye, double range) {
+		IronGolem closest = null;
+		double nearest = Double.POSITIVE_INFINITY;
+		for (var entity : eye.getWorld().getNearbyEntities(eye, range, range, range)) {
+			if (!(entity instanceof IronGolem golem) || !eligibleGolem(golem, eye, range)) continue;
+			double distance = golem.getBoundingBox().getCenter().distanceSquared(eye.toVector());
+			if (distance < nearest) {
+				closest = golem;
+				nearest = distance;
+			}
+		}
+		return closest;
+	}
+
+	private boolean eligibleGolem(IronGolem golem, Location eye, double range) {
+		if (golem.getWorld() != eye.getWorld() || !golem.isValid() || golem.isDead() || golem.isInvulnerable()
+				|| golem.hasMetadata("BendingImmunity") || BendingBoardManager.isTeammate(player, golem)) return false;
+		Location center = golem.getBoundingBox().getCenter().toLocation(eye.getWorld());
+		var delta = center.toVector().subtract(eye.toVector());
+		double along = delta.dot(eye.getDirection());
+		double distance = delta.length();
+		double radius = golem.getWidth() / 2 + .2;
+		if (along <= 0 || distance > range || delta.lengthSquared() - along * along > radius * radius
+				|| RegionProtection.isRegionProtected(this, center)) return false;
+		Location sight = eye.clone().setDirection(delta);
+		return loadedAimRange(sight, distance) >= distance && eye.getWorld().rayTraceBlocks(eye, delta, distance,
+				org.bukkit.FluidCollisionMode.NEVER, true) == null;
 	}
 
 	private boolean canExtractOre(final Block source, final Location eye, final double range) {

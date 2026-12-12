@@ -1,22 +1,97 @@
 package com.projectsevenhavens.chiblocking;
 
+import com.projectsevenhavens.BendingListener;
 import com.projectsevenhavens.BendingPlayer;
+import com.projectsevenhavens.ProjectSevenHavens;
 import com.projectsevenhavens.ability.CoreAbility;
+import com.projectsevenhavens.airbending.Suffocate;
+import com.projectsevenhavens.avatar.AvatarState;
 import com.projectsevenhavens.chiblocking.combo.Immobilize;
 import com.projectsevenhavens.chiblocking.passive.ChiPassive;
+import com.projectsevenhavens.event.PlayerSwingEvent;
+import com.projectsevenhavens.util.MovementHandler;
+import org.bukkit.Bukkit;
 import org.bukkit.FluidCollisionMode;
 import org.bukkit.Location;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
+import org.bukkit.event.Event;
+import org.bukkit.event.block.Action;
+import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.util.BoundingBox;
 import org.bukkit.util.Vector;
 
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Predicate;
 
 /** Shape checks after the ability's own PvP, team, immunity and region checks. */
 public final class ChiContact {
 	private ChiContact() {}
+
+	// Each queued fallback belongs to one connection and one particular swing.
+	private static final Map<Player, PlayerSwingEvent> AIMS = new IdentityHashMap<>();
+
+	public static void discardAim(Player player) {
+		AIMS.remove(player);
+	}
+
+	public static void clearAims() {
+		AIMS.clear();
+	}
+
+	/** Preserve synchronous dispatch for standalone addon swings. */
+	public static void punchAir(Player player, CoreAbility ability) {
+		punchAir(player, ability, null, null);
+	}
+
+	public static void punchAir(Player player, CoreAbility ability, PlayerSwingEvent swing, PlayerInteractEvent origin) {
+		if (!(ability instanceof QuickStrike || ability instanceof RapidPunch || ability instanceof SwiftKick)
+				|| ability instanceof SwiftKick && player.isOnGround() || CoreAbility.hasAbility(player, RapidPunch.class)) return;
+		BendingPlayer profile = BendingPlayer.getBendingPlayer(player);
+		if (profile == null || profile.getPlayer() != player || !profile.canBend(ability)) return;
+		double range = CoreAbility.getConfig().getDouble("Abilities.Chi." + ability.getName() + ".Range", 3);
+		// SwiftKick's active definition uses a literal contact reach.
+		if (!(ability instanceof SwiftKick)) range = AvatarState.referenceValue(profile, "Range", range);
+		LivingEntity target = aimed(player, Math.clamp(range, 0, 8), victim -> victim.isValid() && !victim.isDead()
+				&& (!(victim instanceof Player other) || player.canSee(other)));
+		if (target == null) return;
+		if (origin == null) {
+			strike(player, ability, target);
+			return;
+		}
+		// Native damage and interaction callbacks can arrive in either order. Capture the
+		// original victim now, but let a real contact (including a veto) claim the tick first.
+		if (swing == null || AIMS.putIfAbsent(player, swing) != null) return;
+		var world = player.getWorld();
+		int slot = profile.getCurrentSlot();
+		Bukkit.getScheduler().runTask(ProjectSevenHavens.plugin, () -> {
+			if (AIMS.get(player) != swing) return;
+			try {
+				// Air has no usable block and can start with useInteractedBlock == DENY.
+				if (swing.isCancelled() || origin.useItemInHand() == Event.Result.DENY
+						|| origin.getAction() == Action.LEFT_CLICK_BLOCK && origin.isCancelled()
+						|| !player.isOnline() || player.isDead() || player.getWorld() != world || target.getWorld() != world
+						|| BendingPlayer.getBendingPlayer(player) != profile || profile.getCurrentSlot() != slot
+						|| profile.getBoundAbility() != ability || !profile.canCurrentlyBendWithWeapons()
+						|| MovementHandler.blocksAttacks(player) || Suffocate.isBreathbent(player)
+						|| BendingListener.spiritInputReserved(player, ability.getName())
+						|| !target.isValid() || target.isDead() || !player.canSee(target)
+						|| !profile.canBend(ability) || AIMS.get(player) != swing) return;
+				strike(player, ability, target);
+			} finally {
+				AIMS.remove(player, swing);
+			}
+		});
+	}
+
+	private static void strike(Player player, CoreAbility ability, LivingEntity target) {
+		if (ability instanceof QuickStrike) new QuickStrike(player, target);
+		else if (ability instanceof SwiftKick) new SwiftKick(player, target);
+		else new RapidPunch(player, target);
+	}
 
 	// A clicked entity need not be centered under the crosshair. Follow-up strikes
 	// keep that target, but need an unobstructed line to its center.
@@ -56,10 +131,28 @@ public final class ChiContact {
 	}
 
 	private static boolean visible(Location eye, Vector point) {
-		Vector delta = point.clone().subtract(eye.toVector());
+		// A centre ray can graze a wall even when the strike's narrow path is obstructed.
+		final Vector delta = point.clone().subtract(eye.toVector());
+		final int steps = (int) Math.ceil(delta.length() / .2);
+		if (steps > 1000) return false;
+		final var world = eye.getWorld();
+		for (int step = 1; step <= steps; step++) {
+			Vector sample = eye.toVector().add(delta.clone().multiply(step / (double) steps));
+			BoundingBox probe = BoundingBox.of(sample, .05, .05, .05);
+			for (int x = (int) Math.floor(probe.getMinX()); x <= Math.floor(probe.getMaxX()); x++) {
+				for (int z = (int) Math.floor(probe.getMinZ()); z <= Math.floor(probe.getMaxZ()); z++) {
+					if (!world.isChunkLoaded(x >> 4, z >> 4)) return false;
+					for (int y = (int) Math.floor(probe.getMinY()); y <= Math.floor(probe.getMaxY()); y++) {
+						if (y < world.getMinHeight() || y >= world.getMaxHeight()) return false;
+						var block = world.getBlockAt(x, y, z);
+						if (!block.isPassable() && block.getBoundingBox().overlaps(probe)) return false;
+					}
+				}
+			}
+		}
+		// Preserve the exact collision ray as well for thin shapes between samples.
 		double distance = delta.length();
-		return distance < 1E-7 || eye.getWorld().rayTraceBlocks(eye, delta.normalize(), distance,
-				FluidCollisionMode.NEVER, true) == null;
+		return distance < 1E-7 || world.rayTraceBlocks(eye, delta.normalize(), distance, FluidCollisionMode.NEVER, true) == null;
 	}
 
 	private static final List<Class<? extends CoreAbility>> HELD = List.of(QuickStrike.class,
@@ -74,6 +167,7 @@ public final class ChiContact {
 
 	public static void bindingChanged(Player player, int slot, String old, String replacement) {
 		if (old == null || old.equalsIgnoreCase(replacement)) return;
+		if (slot == player.getInventory().getHeldItemSlot() + 1) discardAim(player);
 		for (var type : HELD) {
 			for (CoreAbility active : List.copyOf(CoreAbility.getAbilities(player, type))) {
 				if (old.equalsIgnoreCase(active.getName())) active.remove();
@@ -82,6 +176,7 @@ public final class ChiContact {
 	}
 
 	public static void leave(Player player) {
+		discardAim(player);
 		for (var type : HELD) {
 			for (CoreAbility active : List.copyOf(CoreAbility.getAbilities(player, type))) active.remove();
 		}

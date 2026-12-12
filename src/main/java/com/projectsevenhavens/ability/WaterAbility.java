@@ -184,12 +184,16 @@ public abstract class WaterAbility extends ElementalAbility {
 		if (!isWaterbendable(block.getType()) && !(block.getBlockData() instanceof org.bukkit.block.data.Waterlogged wet && wet.isWaterlogged())) return false;
 		var profile = BendingPlayer.getBendingPlayer(player);
 		if (profile == null || block.getState() instanceof org.bukkit.block.TileState) return false;
-		TempBlock layer = TempBlock.get(block);
-		if (layer != null && (!layer.isExposed() || !isBendableWaterTempBlock(layer))) return false;
-		if (block.getBlockData() instanceof org.bukkit.block.data.Waterlogged data && data.isWaterlogged()) return true;
+		if (block.getBlockData() instanceof org.bukkit.block.data.Waterlogged data && data.isWaterlogged()) return availableLayer(block);
 		if (isIce(block) || isSnow(block) || block.getType() == Material.POWDER_SNOW_CAULDRON)
-			return profile.canIcebend();
+			return profile.canIcebend() && availableLayer(block);
 		return isWaterbendable(player, null, block);
+	}
+
+	/** A persistent restore record without a live, borrowable layer is not natural terrain. */
+	private static boolean availableLayer(Block block) {
+		TempBlock layer = TempBlock.get(block);
+		return layer == null ? !TempBlock.hasRecoveryRecord(block) : isBendableWaterTempBlock(layer);
 	}
 
 	public static boolean isAdjacentToFrozenBlock(final Block block) {
@@ -267,7 +271,7 @@ public abstract class WaterAbility extends ElementalAbility {
 		if (bPlayer == null || !isWaterbendable(block.getType())) {
 			return false;
 		}
-		if (TempBlock.isTempBlock(block) && !isBendableWaterTempBlock(block)) {
+		if (!availableLayer(block)) {
 			return false;
 		} else if (isWater(block) && block.getBlockData() instanceof Levelled && ((Levelled) block.getBlockData()).getLevel() == 0) {
 			return true;

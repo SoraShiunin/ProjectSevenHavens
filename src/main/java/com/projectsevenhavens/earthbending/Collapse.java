@@ -7,6 +7,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import org.bukkit.Location;
 import org.bukkit.block.Block;
+import org.bukkit.block.BlockFace;
 import org.bukkit.entity.Player;
 import org.bukkit.util.Vector;
 
@@ -20,7 +21,7 @@ public class Collapse extends EarthAbility {
 	private boolean independent = true;
 
 	@Override
-	public boolean consumesSustainedStamina() { return independent; }
+	public boolean consumesSustainedStamina() { return independent && shift != null && shift.paid(); }
 
 	private int distance;
 	@Attribute(Attribute.HEIGHT)
@@ -37,6 +38,7 @@ public class Collapse extends EarthAbility {
 	private Vector direction;
 	private Block block;
 	private Map<Block, Block> affectedBlocks;
+	private EarthColumnShift shift;
 
 	public Collapse(final Player player) {
 		super(player);
@@ -46,6 +48,7 @@ public class Collapse extends EarthAbility {
 			return;
 		}
 
+		this.recalculateAttributes();
 		this.block = BlockSource.getEarthSourceBlock(player, this.selectRange, ClickType.LEFT_CLICK);
 		if (this.block == null) {
 			return;
@@ -53,15 +56,7 @@ public class Collapse extends EarthAbility {
 
 		this.origin = this.block.getLocation();
 		this.location = this.origin.clone();
-		this.distance = EarthColumnGuard.collapseDepth(this, this.block, Math.clamp(this.height, 0, 16));
-		if (EarthColumnGuard.canCollapse(this, this.block, this.distance)) {
-			this.loadAffectedBlocks();
-			this.start();
-			if (isStarted() && !isRemoved()) this.bPlayer.addCooldown("CollapsePillar", this.cooldown);
-			this.time = System.currentTimeMillis() - (long) (1000.0 / this.speed);
-		} else {
-			this.remove();
-		}
+		begin(new EarthColumnShift.Cast("CollapsePillar", cooldown, false));
 	}
 
 	public Collapse(final Player player, final Location origin) {
@@ -69,6 +64,10 @@ public class Collapse extends EarthAbility {
 	}
 
 	Collapse(Player player, Location origin, boolean chargeActivation) {
+		this(player, origin, chargeActivation, new EarthColumnShift.Cast(null, 0, !chargeActivation));
+	}
+
+	Collapse(Player player, Location origin, boolean chargeActivation, EarthColumnShift.Cast cast) {
 		super(player);
 		this.independent = chargeActivation;
 		this.setFields();
@@ -76,11 +75,18 @@ public class Collapse extends EarthAbility {
 		this.player = player;
 		this.block = origin.getBlock();
 		this.location = origin.clone();
+		this.recalculateAttributes();
+		begin(cast);
+	}
+
+	private void begin(EarthColumnShift.Cast cast) {
 		this.distance = EarthColumnGuard.collapseDepth(this, this.block, Math.clamp(this.height, 0, 16));
 		if (EarthColumnGuard.canCollapse(this, this.block, this.distance)) {
+			shift = new EarthColumnShift(this, block, BlockFace.DOWN, distance, cast);
 			this.loadAffectedBlocks();
-			this.start(chargeActivation);
-			this.time = System.currentTimeMillis() - (long) (1000.0 / this.speed);
+			this.start(false);
+			if (!isStarted()) shift.close();
+			this.time = -(long) Math.ceil(1000.0 / Math.max(.1, speed));
 		} else {
 			this.remove();
 		}
@@ -102,9 +108,6 @@ public class Collapse extends EarthAbility {
 		for (int i = 0; i < this.distance; i++) {
 			thisBlock = this.block.getWorld().getBlockAt(this.location.clone().add(this.direction.clone().multiply(-i)));
 			this.affectedBlocks.put(thisBlock, thisBlock);
-			if (RaiseEarth.blockInAllAffectedBlocks(thisBlock)) {
-				RaiseEarth.revertAffectedBlock(thisBlock);
-			}
 		}
 	}
 
@@ -125,22 +128,25 @@ public class Collapse extends EarthAbility {
 
 	@Override
 	public void progress() {
-		if (System.currentTimeMillis() - this.time >= (long) (1000.0 / this.speed)) {
-			this.time = System.currentTimeMillis();
-			if (!this.tryToMoveEarth()) {
-				this.remove();
-				return;
-			}
+		if (getRunningTicks() * 50L - this.time >= 1000.0 / Math.max(.1, speed)) {
+			this.time = getRunningTicks() * 50L;
+			var result = shift.advance();
+			if (isRemoved() || result == EarthColumnShift.Result.WAIT) return;
+			if (result != EarthColumnShift.Result.MOVED) { remove(); return; }
+			this.location.add(0, -1, 0);
+			this.loadAffectedBlocks();
+			if (shift.complete()) remove();
 		}
 	}
 
-	private boolean tryToMoveEarth() {
-		final Block block = this.location.getBlock();
-		if (!EarthColumnGuard.canCollapse(this, block, this.distance)
-				|| !this.moveEarth(block, this.direction, this.distance, false)) return false;
-		this.location.add(this.direction);
-		this.loadAffectedBlocks();
-		return this.location.distanceSquared(this.origin) < this.distance * this.distance;
+	@Override
+	public void remove() {
+		if (isRemoved()) return;
+		try {
+			super.remove();
+		} finally {
+			if (shift != null) shift.close();
+		}
 	}
 
 	@Override

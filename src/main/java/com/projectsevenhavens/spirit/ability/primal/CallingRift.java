@@ -53,6 +53,7 @@ public class CallingRift extends PrimalAbility {
 	private boolean bigRift = false;
 	
 	private boolean spawned;
+    private final List<Location> openings = new ArrayList<>();
 	private int targetTicks;
 	
 	public CallingRift(Player player) {
@@ -61,7 +62,7 @@ public class CallingRift extends PrimalAbility {
 
     public CallingRift(Player player, boolean largeRift) {
         super(player);
-		if (this.bPlayer == null || !this.bPlayer.canBend(this) || hasAbility(player, CallingRift.class)) {
+		if (this.bPlayer == null || !this.bPlayer.canBend(this)) {
 			return;
 		}
 		this.target = player;
@@ -83,25 +84,26 @@ public class CallingRift extends PrimalAbility {
 		amount = Math.clamp(amount, 0, 16);
 		if (amount == 0 || selfDamage < 0) return;
         bigRift = largeRift;
-        var maximum = player.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH);
-        if (maximum == null) return;
-        double health = player.getHealth();
-        if (bigRift ? health < Math.max(1, maximum.getValue() - selfDamage) : health < selfDamage + 1) return;
-        start();
-        if (!isStarted() || isRemoved()) return;
-        var currentMaximum = player.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH);
-        double committedHealth = player.getHealth();
-        if (!player.isOnline() || player.isDead() || currentMaximum == null
-                || player.getWorld() != origin.getWorld() || !loaded(origin) || !bPlayer.canBend(this) || isRemoved()
-                || (bigRift ? committedHealth < Math.max(1, currentMaximum.getValue() - selfDamage)
-                            : committedHealth < selfDamage + 1)) {
-            remove();
-            return;
+        if (!canPay()) return;
+        for (int i = 0; i < amount; i++) {
+            Location at = origin.clone().add(rand.nextDouble() * 3 - 1.5, 1, rand.nextDouble() * 3 - 1.5);
+            if (summonSpace(at)) openings.add(at);
         }
-        player.setHealth(bigRift ? 1 : committedHealth - selfDamage);
+        if (openings.isEmpty() || !SpiritSummons.begin(this, openings.size(), () -> beginSelection(false)
+                && selectedAtOrigin(origin.getWorld()) && loaded(origin) && bPlayer.canBend(this)
+                && !GeneralMethods.isRegionProtectedFromBuild(this, origin) && openings.stream().anyMatch(this::summonSpace)
+                && selectedAtOrigin(origin.getWorld()) && origin.toVector().equals(player.getLocation().toVector())
+                && canPay())) return;
+        player.setHealth(bigRift ? 1 : player.getHealth() - selfDamage);
         if (bigRift) origin.getWorld().playSound(origin, Sound.ENTITY_ELDER_GUARDIAN_DEATH, 1, 0);
         bPlayer.addCooldown(this);
     }
+    private boolean canPay() {
+        var maximum = player.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH);
+        return maximum != null && (bigRift ? player.getHealth() >= Math.max(1, maximum.getValue() - selfDamage)
+                : player.getHealth() - selfDamage >= 1);
+    }
+
 	@Override
 	public void progress() {
 		if (!player.isOnline() || player.isDead() || player.getWorld() != origin.getWorld() || !loaded(origin)
@@ -143,8 +145,7 @@ public class CallingRift extends PrimalAbility {
 		}
 		if (!spawned) {
 			spawned = true;
-			for (int i = 0; i < amount; i++) {
-				Location at = origin.clone().add(rand.nextDouble() * 3 - 1.5, 1, rand.nextDouble() * 3 - 1.5);
+			for (Location at : openings) {
 				if (!summonSpace(at)) continue;
 				int ticks = Math.clamp(duration / 50, 1, 1200) + 10;
                 Mob spirit = bigRift
@@ -165,6 +166,8 @@ public class CallingRift extends PrimalAbility {
 				Methods.spawnParticle(Particle.NAUTILUS, at, 2, .2F, .2F, .2F, .2F);
 				at.getWorld().playSound(at, Sound.ENTITY_ENDERMAN_TELEPORT, 1F, .5F);
 			}
+            openings.clear();
+            SpiritSummons.releaseReservation(this);
 		}
 		entities.removeIf(entity -> !entity.isValid());
 		if (entities.isEmpty()) { remove(); return; }
@@ -231,15 +234,11 @@ public class CallingRift extends PrimalAbility {
 	@Override
 	public void remove() {
 		if (isRemoved()) return;
+        SpiritSummons.releaseReservation(this);
 		super.remove();
-
-		for (Entity entity : entities) {
-			Methods.spawnParticle(Particle.ASH, entity.getLocation().add(0, 1, 0), 4, 0.2F, 0.2F, 0.2F, 0.2F);
-			Methods.spawnParticle(Particle.PORTAL, entity.getLocation(), 3, 0.2F, 0.2F, 0.2F);
-			entity.getWorld().playSound(entity.getLocation(), Sound.ENTITY_ENDERMAN_TELEPORT, 0.5F, 0.2F);
-			
-			SpiritSummons.release(entity);
-		}
+		for (Entity entity : entities) SpiritSummons.dismiss(this, entity);
+		entities.clear();
+		SpiritSummon = null;
 	}
 	
 	@Override

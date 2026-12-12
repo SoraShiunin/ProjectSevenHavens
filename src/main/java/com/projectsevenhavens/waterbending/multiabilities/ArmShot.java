@@ -24,6 +24,7 @@ final class ArmShot {
 	private final Vector direction;
 	private final double speed;
 	private final double radius;
+	private final ArmFrame trail = new ArmFrame();
 
 	ArmShot(WaterArms arms, CoreAbility shot, Vector direction, String mode, double defaultRadius) {
 		this.arms = arms;
@@ -43,6 +44,7 @@ final class ArmShot {
 	}
 
 	Step advance(Location from, double remaining) {
+		trail.clear();
 		if (!active(from) || !Double.isFinite(remaining) || remaining <= 0
 				|| !Double.isFinite(direction.lengthSquared()) || GeneralMethods.isRegionProtectedFromBuild(shot, player.getLocation()))
 			return new Step(from, null, false, true);
@@ -75,8 +77,18 @@ final class ArmShot {
 		return new Step(finish, null, false, false);
 	}
 
+	void display(Location tip, boolean spear, boolean ice) {
+		Location tail = tip.clone().subtract(direction.clone().multiply(spear ? 1.5 : .6));
+		trail.line(arms, tail, tip, ice ? org.bukkit.Material.ICE : org.bukkit.Material.WATER);
+		trail.flush(arms, shot);
+	}
+
+	void clear() {
+		trail.clear();
+	}
+
 	boolean touches(Location point, LivingEntity target) {
-		if (target == player || target instanceof ArmorStand || !target.isValid() || target.isDead()
+		if (target == player || target instanceof ArmorStand || !target.isValid() || target.isDead() || target.isInvulnerable()
 				|| target.getWorld() != point.getWorld() || target.hasMetadata("BendingImmunity")) return false;
 		BoundingBox box = target.getBoundingBox();
 		Location closest = new Location(point.getWorld(), Math.clamp(point.getX(), box.getMinX(), box.getMaxX()),

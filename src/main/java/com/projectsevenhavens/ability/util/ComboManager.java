@@ -32,6 +32,14 @@ import com.projectsevenhavens.firebending.combo.JetBlast;
 import com.projectsevenhavens.firebending.combo.JetBlaze;
 import com.projectsevenhavens.waterbending.combo.IceWave;
 import com.projectsevenhavens.waterbending.combo.IceBullet;
+import com.projectsevenhavens.spirit.ability.dark.combo.Nightmare;
+import com.projectsevenhavens.spirit.ability.dark.combo.Infest;
+import com.projectsevenhavens.spirit.ability.dark.combo.Overtake;
+import com.projectsevenhavens.spirit.ability.dark.combo.Pandemonium;
+import com.projectsevenhavens.spirit.ability.light.combo.Awakening;
+import com.projectsevenhavens.spirit.ability.light.combo.RadiantCorruption;
+import com.projectsevenhavens.spirit.ability.light.combo.Rejuvenate;
+import com.projectsevenhavens.spirit.ability.light.combo.Sanctuary;
 import com.projectsevenhavens.spirit.ability.primal.PrimalLink;
 import com.projectsevenhavens.spirit.ability.primal.PrimalLink2;
 import com.projectsevenhavens.spirit.ability.spirit.combo.Levitation;
@@ -104,6 +112,13 @@ public class ComboManager {
 		return record(player, releasing ? ClickType.SHIFT_UP : ClickType.SHIFT_DOWN, null);
 	}
 
+	public static void airStreamPunch(Player player, boolean contact) {
+		var stream = COMBO_ABILITIES.get("AirStream");
+		if (stream != null && stream.getComboType() instanceof AirStream) {
+			record(player, contact ? ClickType.LEFT_CLICK_ENTITY : ClickType.LEFT_CLICK, null, stream);
+		}
+	}
+
 	public static void twisterFinish(Player player, boolean contact) {
 		var twister = COMBO_ABILITIES.get("Twister");
 		if (twister != null && twister.getComboType() instanceof Twister) {
@@ -135,7 +150,14 @@ public class ComboManager {
 		if (required != null) {
 			var candidate = getRecentlyUsedAbilities(player, 31);
 			candidate.add(info);
-			if (!matches(candidate, required.abilities) && !matches(candidate, required.alternate)) return false;
+			if (!matches(candidate, required.abilities) && !matches(candidate, required.alternate)) {
+				// Shield holds reserve other casts, but must retain intermediate AirStream inputs.
+				if (required.getComboType() instanceof AirStream
+						&& (partialMatch(candidate, required.abilities) || partialMatch(candidate, required.alternate))) {
+					addRecentAbility(player, info);
+				}
+				return false;
+			}
 		}
 		addRecentAbility(player, info);
 		final ComboAbilityInfo comboAbil = required != null ? required : checkForValidCombo(player);
@@ -160,7 +182,9 @@ public class ComboManager {
 		final BlockUse source = (kind instanceof EarthDomeSelf || kind instanceof EarthDomeOthers)
 				&& inputs.size() >= 2 ? inputs.get(inputs.size() - 2).use : null;
 		if (source != null && !source.valid(player)) return false;
-		if ((type == ClickType.SHIFT_DOWN && kind instanceof IceBullet)
+		if (kind instanceof Nightmare || kind instanceof Infest || kind instanceof Overtake || kind instanceof Pandemonium
+				|| kind instanceof Awakening || kind instanceof RadiantCorruption || kind instanceof Rejuvenate || kind instanceof Sanctuary
+				|| (type == ClickType.SHIFT_DOWN && kind instanceof IceBullet)
 				|| (type == ClickType.LEFT_CLICK || type == ClickType.LEFT_CLICK_ENTITY)
 				&& (kind instanceof JetBlast || kind instanceof JetBlaze || kind instanceof FireKick
 				|| kind instanceof AirSweep || kind instanceof Twister || kind instanceof AirStream
@@ -168,8 +192,11 @@ public class ComboManager {
 				|| kind instanceof Phase || kind instanceof Levitation || kind instanceof IceWave)) {
 			STARTING.add(player.getUniqueId());
 			try {
+				// A second Overtake gesture releases the existing group without starting a replacement.
+				var held = kind instanceof Overtake ? CoreAbility.getAbility(player, Overtake.class) : null;
 				Object instance = ((ComboAbility) kind).createNewComboInstance(player);
-				if (!(instance instanceof CoreAbility cast) || !cast.isStarted() || cast.isRemoved()) return false;
+				boolean released = held != null && held.isRemoved();
+				if (!released && (!(instance instanceof CoreAbility cast) || !cast.isStarted() || cast.isRemoved())) return false;
 				consume(inputs, info);
 				return true;
 			} finally {
@@ -283,7 +310,7 @@ public class ComboManager {
 
 			if (list.size() > 0) {
 				AbilityInformation last = list.get(list.size() - 1);
-				if (last.getTime() > System.currentTimeMillis() - 50 && last.getClickType() == type) { //If the ability was within the last tick
+				if (last.recordedTick == CoreAbility.getCurrentTick() && last.getClickType() == type) {
 					list.remove(last);
 				}
 			}
@@ -314,7 +341,15 @@ public class ComboManager {
 		return null;
 	}
 
-	private static boolean matches(ArrayList<AbilityInformation> recent, ArrayList<AbilityInformation> combination) {
+	private static boolean partialMatch(ArrayList<AbilityInformation> recent, ArrayList<AbilityInformation> recipe) {
+		if (recipe == null) return false;
+		for (int length = Math.min(recent.size(), recipe.size() - 1); length >= 2; length--) {
+			if (matches(recent, recipe.subList(0, length))) return true;
+		}
+		return false;
+	}
+
+	private static boolean matches(java.util.List<AbilityInformation> recent, java.util.List<AbilityInformation> combination) {
 		if (combination == null || combination.isEmpty() || recent.size() < combination.size()) return false;
 		long newest = CoreAbility.getCurrentTick();
 		int window = comboWindow();

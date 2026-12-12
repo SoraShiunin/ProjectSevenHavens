@@ -65,7 +65,7 @@ public class FireManipulation extends FireAbility {
 
 	private boolean firing;
 	private boolean charging;
-	private final Map<Location, Long> points = new LinkedHashMap<>();
+	private final LinkedHashMap<Location, Long> points = new LinkedHashMap<>();
 	private final Map<UUID, Long> hits = new HashMap<>();
 	private boolean committed;
 	private Location shotPoint;
@@ -179,7 +179,9 @@ public class FireManipulation extends FireAbility {
 				if (!isRemoved()) remove();
 				return;
 			}
-			if (points.size() == 30 && !points.containsKey(aim)) points.remove(points.keySet().iterator().next());
+			// A repeated aim renews the newest point and its place in the ribbon.
+			if (!points.isEmpty() && points.lastEntry().getKey().distanceSquared(aim) < 1E-12) points.pollLastEntry();
+			if (points.size() >= 30 && !points.containsKey(aim)) points.remove(points.keySet().iterator().next());
 			points.put(aim, now);
 		}
 		for (Location point : points.keySet()) {
@@ -190,7 +192,8 @@ public class FireManipulation extends FireAbility {
 	}
 
 	private void gather() {
-        if (!focalPoint.getWorld().equals(player.getWorld())) { remove(); return; }
+		if (!focalPoint.getWorld().equals(player.getWorld()) || !FireBlast.hasLoadedPath(focalPoint, focalPoint)
+				|| GeneralMethods.isRegionProtectedFromBuild(this, focalPoint)) { remove(); return; }
 		boolean gathered = true;
 		Map<Location, Long> moved = new LinkedHashMap<>();
 		for (var entry : points.entrySet()) {
@@ -265,8 +268,10 @@ public class FireManipulation extends FireAbility {
 	}
 
 	private void affect(Location point, double radius, double damage) {
-		if (getRunningTicks() >= minimumDamageTicks) {
+		if (getRunningTicks() >= minimumDamageTicks && hits.size() < 256) {
+			int checked = 0;
 			for (Entity entity : point.getWorld().getNearbyEntities(point, radius, radius, radius)) {
+				if (++checked > 64 || hits.size() >= 256) break;
 				if (!(entity instanceof LivingEntity living) || !canAffectTarget(this, living)
 						|| getRunningTicks() - hits.getOrDefault(living.getUniqueId(), -10L) < 10) continue;
 				Location center = living.getLocation().add(0, living.getHeight() / 2, 0);
@@ -294,7 +299,7 @@ public class FireManipulation extends FireAbility {
 				if (y < world.getMinHeight() || y >= world.getMaxHeight()
 						|| point.distanceSquared(new Location(world, x + .5, y + .5, z + .5)) > radius * radius) continue;
 				Block block = world.getBlockAt(x, y, z);
-				if (drySeen.add(block)) dryContactedBlock(block, point, this);
+				if (drySeen.add(block) && block.getType() != org.bukkit.Material.POWDER_SNOW) dryContactedBlock(block, point, this);
 			}
 		}
 	}

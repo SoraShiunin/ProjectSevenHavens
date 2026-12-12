@@ -50,6 +50,7 @@ public class EarthTunnel extends EarthAbility {
 	private Vector up;
 	private final Set<Block> examined = new HashSet<>();
 	private boolean committed;
+	final int castSlot;
 
 	public EarthTunnel(final Player player) {
 		this(player, false);
@@ -63,6 +64,7 @@ public class EarthTunnel extends EarthAbility {
 
 	private EarthTunnel(final Player player, boolean punch) {
 		super(player);
+		castSlot = bPlayer == null ? 0 : bPlayer.getCurrentSlot() + 1;
 		if (bPlayer == null || hasAbility(player, EarthTunnel.class) || getAbilities(EarthTunnel.class).size() >= 128) return;
 
 		this.cooldown = getConfig().getLong("Abilities.Earth.EarthTunnel.Cooldown");
@@ -105,14 +107,20 @@ public class EarthTunnel extends EarthAbility {
 	}
 
 	@Override
+	public boolean consumesSustainedStamina() {
+		return committed;
+	}
+
+	@Override
 	public void progress() {
-		if (!this.bPlayer.canBendIgnoreBinds(this) || !player.isSneaking() || player.getWorld() != location.getWorld()
+		if (!EarthInput.bound(player, castSlot, getName()) || !this.bPlayer.canBendIgnoreBinds(this)
+				|| !player.isSneaking() || player.getWorld() != location.getWorld()
 				|| Math.toDegrees(player.getEyeLocation().getDirection().angle(direction)) > 20) {
 			finishDrill();
 			return;
 		}
 
-		long tick = player.getTicksLived();
+		long tick = getRunningTicks();
 		int activeBoost = tick < boostUntil ? boost : 0;
 		if (tick < nextDrillTick) return;
 		nextDrillTick = tick + Math.max(1L, Math.round(interval / (50.0 * (1 + activeBoost))));
@@ -168,7 +176,7 @@ public class EarthTunnel extends EarthAbility {
 	private boolean excavate(final Block cell, final BlockData expected) {
 		if (isRemoved() || cell.getWorld() != player.getWorld() || cell.getWorld() != location.getWorld()
 				|| !mayExcavate(cell) || isRemoved() || cell.getWorld() != player.getWorld()
-				|| !loaded(cell) || !cell.getBlockData().equals(expected)) return false;
+				|| !loaded(cell) || !cell.getBlockData().equals(expected) || TempBlock.hasRecoveryRecord(cell)) return false;
 		if (!revert) {
 			if (dropLootIfNotRevert) return cell.breakNaturally() && !cell.getBlockData().equals(expected);
 			cell.setType(Material.AIR);
@@ -214,6 +222,7 @@ public class EarthTunnel extends EarthAbility {
 	private boolean mayExcavate(Block cell) {
 		return loaded(cell) && isEarthbendable(cell) && !shouldIgnoreBlock(cell)
 				&& !cell.isLiquid() && !TempBlock.isTempBlock(cell) && !(cell.getState() instanceof org.bukkit.block.TileState)
+				&& !TempBlock.hasRecoveryRecord(cell)
 				&& !GeneralMethods.isRegionProtectedFromBuild(this, cell.getLocation());
 	}
 
@@ -239,7 +248,10 @@ public class EarthTunnel extends EarthAbility {
 				if (mayExcavate(cell)) plan.add(new Excavation(cell, cell.getBlockData()));
 			}
 		}
-		if (plan.isEmpty() || !commitExcavation() || !com.projectsevenhavens.ability.util.Stamina.spendForAction(this, "Burst")) return;
+		boolean alreadyCommitted = committed;
+		// PSH stores Burst as the complete repeat cost. An opening punch pays two more activations.
+		if (plan.isEmpty() || !commitExcavation() || !com.projectsevenhavens.ability.util.Stamina.spendForAction(
+				this, alreadyCommitted ? "Burst" : "Activation", alreadyCommitted ? 1 : 2)) return;
 		boolean changed = false;
 		for (Excavation step : plan) {
 			if (!excavate(step.cell(), step.before())) continue;
@@ -249,7 +261,7 @@ public class EarthTunnel extends EarthAbility {
 					cell.getLocation().add(.5, .5, .5), 12, .3, .3, .3, step.before());
 		}
 		if (!changed || isRemoved() || player.getWorld() != location.getWorld()) return;
-		final long tick = player.getTicksLived();
+		final long tick = getRunningTicks();
 		boost = tick < boostUntil ? Math.min(4, boost + 1) : 1;
 		boostUntil = tick + 24;
 		nextDrillTick = tick;

@@ -2,6 +2,9 @@ package com.projectsevenhavens.earthbending;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.chiblocking.Smokescreen;
@@ -33,6 +36,21 @@ public class Tremorsense extends EarthAbility {
 
 	private static final Particle.DustOptions FOOTSTEP = new Particle.DustOptions(Color.fromRGB(214, 174, 108), .65f);
 	private long senseUntil = -1;
+	private long sneakSince = -1;
+	private int senseDuration;
+	private int senseDelay;
+	private double senseRange;
+	private double blindMultiplier;
+	private double sandMultiplier;
+	private boolean earthOnly;
+	private boolean senseWaves;
+	private boolean improvedWaves;
+	private double shockwaveRange;
+	private double currentRange;
+	private int remainingSamples;
+	private final org.bukkit.World castWorld;
+	private final List<TerrainPulse> pulses = new ArrayList<>(4);
+	private final java.util.Map<java.util.UUID, Long> contacts = new java.util.HashMap<>();
 	private byte lightThreshold;
 	@Attribute("Depth")
 	private int maxDepth;
@@ -50,16 +68,18 @@ public class Tremorsense extends EarthAbility {
 
 	public Tremorsense(final Player player, final boolean clicked) {
 		super(player);
+		castWorld = player.getWorld();
 
 		if (this.bPlayer == null || (clicked ? !this.bPlayer.canBendIgnoreBinds(this) : !this.canGlow())) return;
 
 		this.setFields();
 		final Location feet = player.getLocation();
-		if (!loaded(feet) || !player.isOnGround() || feet.getBlock().getLightLevel() >= this.lightThreshold
-				|| !this.validSupport(feet.clone().subtract(0, 1, 0).getBlock())) return;
+		if (!loaded(feet) || !player.isOnGround()) return;
+		boolean glow = feet.getBlock().getLightLevel() < lightThreshold && validSupport(feet.clone().subtract(0, 1, 0).getBlock());
+		if (!glow && (clicked || !wantsSense() || !grounded(player, feet))) return;
 
 		final boolean alreadySensing = hasAbility(player, Tremorsense.class);
-		this.start();
+		this.start(clicked);
 		if (clicked && this.isStarted() && !this.isRemoved()) {
 			try {
 				this.bPlayer.addCooldown(this);
@@ -76,6 +96,15 @@ public class Tremorsense extends EarthAbility {
 		this.lightThreshold = (byte) getConfig().getInt("Abilities.Earth.Tremorsense.LightThreshold");
 		this.cooldown = getConfig().getLong("Abilities.Earth.Tremorsense.Cooldown");
 		this.stickyRange = getConfig().getInt("Abilities.Earth.Tremorsense.StickyRange");
+		senseDuration = Math.clamp(getConfig().getInt("Abilities.Earth.Tremorsense.SenseDurationTicks", 15), 1, 1200);
+		senseDelay = Math.clamp(getConfig().getInt("Abilities.Earth.Tremorsense.SenseDelayTicks", 0), 0, 1200);
+		senseRange = getConfig().getDouble("Abilities.Earth.Tremorsense.SenseRange", 23);
+		blindMultiplier = getConfig().getDouble("Abilities.Earth.Tremorsense.BlindMultiplier", 5);
+		sandMultiplier = getConfig().getDouble("Abilities.Earth.Tremorsense.SandMultiplier", .4);
+		earthOnly = getConfig().getBoolean("Abilities.Earth.Tremorsense.EarthOnly", false);
+		senseWaves = getConfig().getBoolean("Abilities.Earth.Tremorsense.SenseWaves", true);
+		improvedWaves = getConfig().getBoolean("Abilities.Earth.Tremorsense.ImprovedWaves", true);
+		shockwaveRange = getConfig().getDouble("Abilities.Earth.Tremorsense.ShockwaveRange", 8);
 	}
 
 	private void activate() {
@@ -164,26 +193,45 @@ public class Tremorsense extends EarthAbility {
 	}
 
 	private void discardGlowBlock() {
-		this.senseUntil = -1;
 		this.revertGlowBlock();
 		this.block = null;
 	}
 
-	// Only mark feet that are already visible to this viewer. No client outlines or cached targets.
+	private boolean wantsSense() {
+		return player.isSneaking() || player.hasPotionEffect(PotionEffectType.BLINDNESS);
+	}
+
+	// Contact memory stores only expiry. Each private marker requires a current, visible, permitted target.
 	private void sense(final Location feet) {
-		if (!this.glowing || this.block == null || !this.block.equals(feet.clone().subtract(0, .06, 0).getBlock())
-				|| this.player.hasPotionEffect(PotionEffectType.DARKNESS)
+		if (this.player.hasPotionEffect(PotionEffectType.DARKNESS)
 				|| Smokescreen.getBlindedToAbility().containsKey(this.player.getName())) {
-			this.senseUntil = -1;
+			senseUntil = sneakSince = -1;
+			contacts.clear();
+			pulses.clear();
 			return;
 		}
 		final long now = this.getRunningTicks();
 		final boolean blind = this.player.hasPotionEffect(PotionEffectType.BLINDNESS);
-		if (blind || this.player.isSneaking()) this.senseUntil = now + 15;
-		if (now > this.senseUntil || (now + this.player.getEntityId()) % 3 != 0 || this.radius <= 0) return;
-		if (!grounded(this.player, feet)) return;
-		// Cap the blind multiplier at near visibility, even with a large configured scan radius.
-		final double range = Math.min(blind ? 4 : 16, this.radius * (blind ? 5.0 : 1.0) * (isSand(this.block) ? .4 : 1));
+		boolean contact = wantsSense() && grounded(player, feet);
+		if (blind || !contact) sneakSince = -1;
+		else if (sneakSince < 0) sneakSince = now;
+		if (contact && (blind || now - sneakSince >= senseDelay)) senseUntil = now + senseDuration;
+		if (now > senseUntil || senseRange <= 0) { contacts.clear(); pulses.clear(); return; }
+		contacts.values().removeIf(until -> until < now);
+		Block support = feet.clone().subtract(0, .06, 0).getBlock();
+		final double range = Math.clamp(senseRange * (blind ? blindMultiplier : 1)
+				* (isSand(support) ? sandMultiplier : 1), 1, 115);
+		if (!Double.isFinite(range)) { pulses.clear(); return; }
+		currentRange = range;
+		if (!pulses.isEmpty()) {
+			remainingSamples = 768;
+			Set<Block> drawn = new HashSet<>();
+			for (TerrainPulse pulse : List.copyOf(pulses)) {
+				if (isRemoved()) return;
+				if (!pulse.advance(drawn)) pulses.remove(pulse);
+			}
+		}
+		if ((now + this.player.getEntityId()) % 3 != 0) return;
 		final var filter = GeneralMethods.getEntityFilter();
 		final var candidates = new ArrayList<LivingEntity>();
 		int inspected = 0;
@@ -191,22 +239,128 @@ public class Tremorsense extends EarthAbility {
 			if (++inspected > 128) break;
 			if (!(entity instanceof LivingEntity target) || target == this.player || target instanceof ArmorStand
 					|| !filter.test(target) || target.isDead() || target.isInvisible() || target.hasMetadata("NPC")
-					|| target instanceof Player other && other.getGameMode() == GameMode.CREATIVE
+					|| target instanceof Player other && (other.getGameMode() == GameMode.CREATIVE || other.getGameMode() == GameMode.SPECTATOR)
 					|| target.getLocation().distanceSquared(feet) > range * range) continue;
 			candidates.add(target);
 		}
 		candidates.sort(Comparator.comparingDouble(target -> target.getLocation().distanceSquared(feet)));
 		int shown = 0;
-		for (int i = 0; i < Math.min(candidates.size(), 16) && shown < 8; i++) {
+		for (int i = 0; i < candidates.size() && shown < 64; i++) {
 			final var target = candidates.get(i);
 			final Location at = target.getLocation();
 			if (this.isRemoved() || feet.getWorld() != this.player.getWorld()) return;
 			if (at.getWorld() != feet.getWorld() || !this.player.canSee(target) || !target.getTrackedBy().contains(this.player)
-					|| !grounded(target, at)) continue;
+					|| !EarthAim.loaded(at) || RegionProtection.isRegionProtected(this, at)) continue;
+			var id = target.getUniqueId();
+			if (grounded(target, at) && (contacts.size() < 64 || contacts.containsKey(id))) contacts.put(id, now + senseDuration);
+			if (!contacts.containsKey(id)) continue;
 			final Location marker = at.clone().add(0, .12, 0);
 			if (!clearSight(marker) || !this.player.hasLineOfSight(target) || this.isRemoved()) continue;
 			this.player.spawnParticle(Particle.DUST, marker, 1, .08, .02, .08, 0, FOOTSTEP);
 			shown++;
+		}
+	}
+
+	void receive(Player actor, Location origin, TremorEvents.Kind kind) {
+		if (!senseWaves || pulses.size() >= 4 || isRemoved() || !isStarted() || getRunningTicks() > senseUntil
+				|| currentRange <= 0 || origin.getWorld() != castWorld || castWorld != player.getWorld()
+				|| actor != player && !contacts.containsKey(actor.getUniqueId())
+				|| !canObserve(actor, origin, kind) || isRemoved() || pulses.size() >= 4) return;
+		pulses.add(new TerrainPulse(actor, origin, kind));
+	}
+
+	private boolean canObserve(Player actor, Location origin, TremorEvents.Kind kind) {
+		if (!actor.isOnline() || !actor.isValid() || actor.isDead() || actor.getWorld() != player.getWorld()
+				|| origin.getWorld() != player.getWorld() || !EarthAim.loaded(origin)
+				|| origin.distanceSquared(player.getLocation()) > (currentRange + 6) * (currentRange + 6)
+				|| RegionProtection.isRegionProtected(this, origin)) return false;
+		if (kind == TremorEvents.Kind.BREAK) {
+			Location broken = origin.clone().add(0, 1, 0);
+			if (!EarthAim.loaded(broken) || RegionProtection.isRegionProtected(this, broken)) return false;
+		}
+		if (actor == player) return true;
+		Location at = actor.getLocation();
+		return contacts.getOrDefault(actor.getUniqueId(), -1L) >= getRunningTicks()
+				&& at.distanceSquared(player.getLocation()) <= currentRange * currentRange
+				&& !actor.isInvisible() && !actor.hasMetadata("NPC") && player.canSee(actor)
+				&& actor.getGameMode() != GameMode.CREATIVE && actor.getGameMode() != GameMode.SPECTATOR
+				&& GeneralMethods.getEntityFilter().test(actor) && actor.getTrackedBy().contains(player)
+				&& clearSight(at.add(0, .12, 0)) && player.hasLineOfSight(actor);
+	}
+
+	private enum Surface { BLOCKED, OPEN, SOLID }
+
+	private Surface surface(Location at) {
+		if (--remainingSamples < 0 || isRemoved() || at.getWorld() != player.getWorld() || !EarthAim.loaded(at)
+				|| RegionProtection.isRegionProtected(this, at)) return Surface.BLOCKED;
+		Block cell = at.getBlock();
+		if (com.projectsevenhavens.util.TempBlock.isTempBlock(cell)) return Surface.BLOCKED;
+		if (cell.getType().isAir()) return Surface.OPEN;
+		if (cell.isLiquid() || isWater(cell.getBlockData()) || cell.getState() instanceof org.bukkit.block.TileState)
+			return Surface.BLOCKED;
+		if (!cell.getType().isSolid()) return Surface.OPEN;
+		return earthOnly && !isEarthbendable(cell) ? Surface.BLOCKED : Surface.SOLID;
+	}
+
+	// Each cast owns its rays and advances them on the ability clock. No entity or global render task is needed.
+	private final class TerrainPulse {
+		private record Ray(Location point, double dx, double dz) {}
+		private final Player source;
+		private final Location origin;
+		private final TremorEvents.Kind kind;
+		private final List<Ray> rays = new ArrayList<>();
+		private final boolean contour;
+		private final int duration;
+		private int age;
+
+		TerrainPulse(Player source, Location origin, TremorEvents.Kind kind) {
+			this.source = source;
+			this.origin = origin.clone();
+			this.kind = kind;
+			boolean movement = kind == TremorEvents.Kind.MOVE;
+			boolean fall = kind == TremorEvents.Kind.FALL;
+			contour = improvedWaves && (movement || fall);
+			duration = movement ? (improvedWaves ? 20 : 10) : fall ? 14 : 6;
+			double radius = movement ? (improvedWaves ? 15 : 7) : fall ? (improvedWaves ? shockwaveRange : 10) : 2;
+			if (!Double.isFinite(radius)) return;
+			double step = Math.clamp(radius, .1, 115) / duration;
+			int angle = movement || fall ? (improvedWaves ? 10 : 15) : 20;
+			for (int degrees = 0; degrees < 360; degrees += angle) {
+				double radians = Math.toRadians(degrees);
+				rays.add(new Ray(origin.clone(), Math.cos(radians) * step, Math.sin(radians) * step));
+			}
+		}
+
+		boolean advance(Set<Block> drawn) {
+			if (age++ >= duration || !canObserve(source, origin, kind) || isRemoved()) return false;
+			if (source != player && !clearSight(origin.clone().add(0, 1.04, 0))) return false;
+			rays.removeIf(ray -> !advanceRay(ray, drawn));
+			return !rays.isEmpty() && age < duration;
+		}
+
+		private boolean advanceRay(Ray ray, Set<Block> drawn) {
+			Location point = ray.point();
+			if (!contour) point.add(ray.dx(), 0, ray.dz());
+			Surface here = surface(point);
+			if (here == Surface.BLOCKED) return false;
+			if (here == Surface.SOLID && drawn.size() < 64 && drawn.add(point.getBlock())) {
+				Location marker = point.getBlock().getLocation().add(.5, 1.04, .5);
+				if (clearSight(marker) && !isRemoved()) player.spawnParticle(Particle.DUST, marker, 1, 0, 0, 0, 0, FOOTSTEP);
+			}
+			if (!contour) return true;
+			Surface above = surface(point.clone().add(0, 1, 0));
+			if (above == Surface.BLOCKED) return false;
+			if (above == Surface.SOLID) { point.add(0, 1, 0); return true; }
+			point.add(ray.dx(), 0, ray.dz());
+			Surface next = surface(point.clone().add(0, 1, 0));
+			if (next == Surface.BLOCKED) return false;
+			if (next == Surface.SOLID) { point.add(0, 1, 0); return true; }
+			for (int depth = 0; depth <= 30; depth++) {
+				Surface below = surface(point);
+				if (below != Surface.OPEN) return below == Surface.SOLID;
+				point.subtract(0, 1, 0);
+			}
+			return false;
 		}
 	}
 
@@ -215,7 +369,9 @@ public class Tremorsense extends EarthAbility {
 		final Location below = at.clone().subtract(0, .06, 0);
 		if (!EarthAim.loaded(below)) return false;
 		final Block floor = below.getBlock();
-		if (!EarthColumnGuard.canCaptureDrySource(this, floor)) return false;
+		if (!floor.getType().isSolid() || floor.isLiquid() || isWater(floor.getBlockData())
+				|| floor.getState() instanceof org.bukkit.block.TileState || com.projectsevenhavens.util.TempBlock.isTempBlock(floor)
+				|| earthOnly && !isEarthbendable(floor) || RegionProtection.isRegionProtected(this, below)) return false;
 		final var bounds = body.getBoundingBox().expand(.08);
 		for (var shape : floor.getCollisionShape().getBoundingBoxes()) {
 			if (shape.clone().shift(floor.getX(), floor.getY(), floor.getZ()).overlaps(bounds)) return true;
@@ -229,7 +385,7 @@ public class Tremorsense extends EarthAbility {
 				|| RegionProtection.isRegionProtected(this, marker)) return false;
 		final var direction = marker.toVector().subtract(eye.toVector());
 		final double distance = direction.length();
-		if (distance < .01 || distance > 18) return false;
+		if (distance < .01 || distance > 117) return false;
 		// Avoid ray traces loading adjacent chunks, including at a diagonal corner.
 		final int maxX = Math.max(eye.getBlockX(), marker.getBlockX()) >> 4;
 		final int maxZ = Math.max(eye.getBlockZ(), marker.getBlockZ()) >> 4;
@@ -280,17 +436,22 @@ public class Tremorsense extends EarthAbility {
 	@Override
 	public void remove() {
 		super.remove();
+		contacts.clear();
+		pulses.clear();
 		this.revertGlowBlock();
 	}
 
 	@Override
 	public void progress() {
 		final Location feet = this.player.getLocation();
-		if (!this.canGlow() || !EarthAim.loaded(feet) || feet.getBlock().getLightLevel() > this.lightThreshold
+		if (player.getWorld() != castWorld || !this.canGlow() || !EarthAim.loaded(feet)
 				|| RegionProtection.isRegionProtected(this, feet)) {
 			this.remove();
 		} else {
-			this.tryToSetGlowBlock();
+			if (feet.getBlock().getLightLevel() > lightThreshold) {
+				discardGlowBlock();
+				if (!wantsSense() && getRunningTicks() > senseUntil) { remove(); return; }
+			} else this.tryToSetGlowBlock();
 			if (!this.isRemoved()) this.sense(feet);
 		}
 	}

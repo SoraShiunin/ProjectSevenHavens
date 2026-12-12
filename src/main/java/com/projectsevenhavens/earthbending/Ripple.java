@@ -281,8 +281,8 @@ public class Ripple extends EarthAbility {
 		final Player caster = player;
 		final Location struckAt = victim.getLocation();
 		double vitality = victim.getHealth() + victim.getAbsorptionAmount();
-		DamageHandler.damageEntity(entity, damage, this);
-		if (victim.getHealth() + victim.getAbsorptionAmount() >= vitality) return;
+		if (!DamageHandler.damageEntityConfirmed(victim, damage, this)
+				|| victim.getHealth() + victim.getAbsorptionAmount() >= vitality || isRemoved()) return;
 		Shockwave.applyHitImpulse(this, caster, origin.getWorld(), victim, struckAt,
 				direction.clone().setY(.5).normalize().multiply(knockback));
 		AirAbility.breakBreathbendingHold(entity);
