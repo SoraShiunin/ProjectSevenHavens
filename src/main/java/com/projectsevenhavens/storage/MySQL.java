@@ -33,24 +33,21 @@ public class MySQL extends Database {
 
 	@Override
 	public Connection openTransactionConnection() throws SQLException {
-        String query = properties == null || properties.isEmpty() ? "" : properties.startsWith("?") ? properties : "?" + properties;
-        return DriverManager.getConnection("jdbc:mysql://" + host + ":" + port + "/" + database + query, user, pass);
-    }
+		String query = properties == null || properties.isEmpty() ? "" : properties.startsWith("?") ? properties : "?" + properties;
+		return DriverManager.getConnection("jdbc:mysql://" + host + ":" + port + "/" + database + query, user, pass);
+	}
 
-    @Override
-    public Connection open() {
+	@Override
+	public Connection open() {
 		try {
 			this.log.info("Establishing MySQL Connection...");
-
-			Class.forName("com.mysql.jdbc.Driver");
-
-			if (this.properties != null && !this.properties.isEmpty()) {
-				this.properties = "?" + this.properties;
+			try {
+				Class.forName("com.mysql.cj.jdbc.Driver");
+			} catch (ClassNotFoundException legacy) {
+				Class.forName("com.mysql.jdbc.Driver");
 			}
 
-			final String url = "jdbc:mysql://" + this.host + ":" + this.port + "/" + this.database + this.properties;
-
-			this.connection = DriverManager.getConnection(url, this.user, this.pass);
+			this.connection = openTransactionConnection();
 			this.printInfo("Connection established!");
 
 			return this.connection;

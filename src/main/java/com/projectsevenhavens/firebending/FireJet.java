@@ -45,10 +45,9 @@ public class FireJet extends FireAbility {
 		this.comboCarrier = comboCarrier;
 		if (bPlayer == null) return;
 		FireJet active = getAbility(player, FireJet.class);
-		if (active != null) {
-			if (!comboCarrier && !active.comboCarrier && active.flightStarted) active.cancelAfterComboInput();
-			return;
-		}
+		// A second punch leaves the current jet available for a queued combo upgrade.
+		if (active != null || hasAbility(player, FireSki.class)
+				|| getAbilities(FireJet.class).size() + getAbilities(FireSki.class).size() >= 256) return;
 		if (!comboCarrier && !bPlayer.canBend(this)) return;
 
 		avatarStateToggled = getConfig().getBoolean("Abilities.Avatar.AvatarState.Fire.FireJet.IsAvatarStateToggle");
@@ -62,21 +61,23 @@ public class FireJet extends FireAbility {
 		} else {
 			Vector velocity = velocity(speed);
 			if (!canTravel(this, player, velocity)) return;
-			start();
-			if (isStarted() && !isRemoved()) launch(velocity);
+			var world = player.getWorld();
+			start(false);
+			if (!isStarted() || isRemoved()) return;
+			if (world != player.getWorld() || !beginMotion(velocity, this)) {
+				remove();
+				return;
+			}
+			com.projectsevenhavens.util.ChatUtil.castStarted(this);
+			launch();
 		}
 	}
 
-	private void cancelAfterComboInput() {
-		// The combo manager queues a matching JetBlast/JetBlaze before this swing reaches us.
-		FireAbility existingBoost = boostOwner;
-		org.bukkit.Bukkit.getScheduler().runTaskLater(com.projectsevenhavens.ProjectSevenHavens.plugin, () -> {
-			if (!isRemoved() && getAbility(player, FireJet.class) == this
-					&& (boostOwner == null || boostOwner == existingBoost)) remove();
-		}, 1L);
+	@Override
+	public boolean consumesSustainedStamina() {
+		return !comboCarrier;
 	}
 
-	/** Shares an existing jet or prepares a temporary carrier whose only cost is the combo. */
 	boolean canYieldToSki() { return flightStarted && boostOwner == null; }
 
     public static FireJet claimCombo(FireAbility combo, double speed, long duration) {
@@ -97,7 +98,7 @@ public class FireJet extends FireAbility {
 			carrier = new FireJet(player, true);
 			if (!carrier.isStarted() || carrier.isRemoved()) return null;
 		}
-		if (!canTravel(carrier, player, velocity) || !Stamina.spend(combo, false)) {
+		if (combo.isRemoved() || carrier.isRemoved() || !carrier.beginMotion(velocity, combo)) {
 			if (created) carrier.remove();
 			return null;
 		}
@@ -105,13 +106,26 @@ public class FireJet extends FireAbility {
 		carrier.boostSpeed = speed;
 		carrier.wakeAfterBoostMove = wakeAfterMove;
 		carrier.boostUntilTick = carrier.getRunningTicks() + CastTiming.ticksFromMillis(Math.clamp(duration, 50, 60000));
-		if (created) carrier.launch(velocity);
-		return carrier;
+		if (created) carrier.launch();
+		return carrier.isRemoved() || combo.isRemoved() ? null : carrier;
 	}
 
-	private void launch(Vector velocity) {
+	/** Validate the final launch after velocity hooks. A veto must not buy a flight or a boost. */
+	private boolean beginMotion(Vector velocity, FireAbility payer) {
+		var world = player.getWorld();
+		return GeneralMethods.trySetVelocity(this, player, velocity, (affected, actual) ->
+				affected == player && boostOwner == null && !isRemoved() && !payer.isRemoved()
+				&& player.getWorld() == world && player.isOnline() && !player.isDead()
+				&& !hasAbility(player, FireSki.class) && (!flightStarted || carrierEligible())
+				&& (payer == this ? bPlayer.canBend(this) : bPlayer.canBendIgnoreBinds(payer))
+				&& canTravel(this, player, actual) && (payer == this || canTravel(payer, player, actual))
+				&& !isRemoved() && !payer.isRemoved() && Stamina.spend(payer, false));
+	}
+
+	private void launch() {
 		AirSpout spout = getAbility(player, AirSpout.class);
 		if (spout != null) spout.remove();
+		if (isRemoved() || !player.isOnline() || player.isDead()) return;
 		time = System.currentTimeMillis();
 		flightStartTick = getRunningTicks();
 		flightWorld = player.getWorld();
@@ -122,8 +136,13 @@ public class FireJet extends FireAbility {
 			previousGlidingState = player.isGliding();
 			player.setGliding(true);
 		}
-		// A wake-producing boost starts moving through the validated first propulsion tick.
-		if (wakeAfterBoostMove == null) GeneralMethods.setVelocity(this, player, velocity);
+	}
+
+	private boolean applyMotion(Vector velocity, FireAbility owner) {
+		return GeneralMethods.trySetVelocity(this, player, velocity, (affected, applied) ->
+				affected == player && carrierEligible() && boostOwner == owner
+						&& canTravel(this, player, applied)
+						&& (owner == null || hasCombo(owner) && canTravel(owner, player, applied)));
 	}
 
 	public boolean hasCombo(FireAbility combo) {
@@ -163,8 +182,7 @@ public class FireJet extends FireAbility {
 				remove();
 				return;
 			}
-			double ageFraction = Math.max(0, elapsed) / (double) durationTicks;
-			thrust = speed * Math.max(.5, 1 - ageFraction / 2);
+			thrust = speed;
 		}
 		Vector velocity = velocity(thrust);
 		if (!canTravel(this, player, velocity) || boostOwner != null && !canTravel(boostOwner, player, velocity)) {
@@ -173,13 +191,9 @@ public class FireJet extends FireAbility {
 		}
 		final Runnable wake = wakeAfterBoostMove;
 		final FireAbility owner = boostOwner;
-		if (wake == null) {
-			GeneralMethods.setVelocity(this, player, velocity);
-		} else if (!GeneralMethods.trySetVelocity(this, player, velocity, (affected, applied) ->
-				affected == player && hasCombo(owner) && canTravel(this, player, applied)
-						&& canTravel(owner, player, applied))) {
+		if (!applyMotion(velocity, owner)) {
 			if (!isRemoved() && boostOwner == owner) {
-				if (!boostEligible()) releaseCombo(owner);
+				if (owner != null && !boostEligible()) releaseCombo(owner);
 				else remove();
 			}
 			return;
@@ -222,9 +236,10 @@ public class FireJet extends FireAbility {
 			for (int x = (int) Math.floor(box.getMinX()); x < box.getMaxX(); x++) {
 				for (int z = (int) Math.floor(box.getMinZ()); z < box.getMaxZ(); z++) {
 					if (!world.isChunkLoaded(x >> 4, z >> 4)) return false;
-					for (int y = (int) Math.floor(box.getMinY()); y < box.getMaxY(); y++) {
+					for (int y = Math.max(world.getMinHeight(), (int) Math.floor(box.getMinY()) - 1); y < box.getMaxY(); y++) {
 						var block = world.getBlockAt(x, y, z);
-						if ((!block.isPassable() && block.getBoundingBox().overlaps(box)) || isWater(block.getBlockData())) return false;
+						if (block.getCollisionShape().overlaps(box.clone().shift(-x, -y, -z))
+							|| y + 1 > box.getMinY() && isWater(block.getBlockData())) return false;
 					}
 				}
 			}

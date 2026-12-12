@@ -12,7 +12,7 @@ import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.DarkAbility;
 import com.projectsevenhavens.spirit.ability.api.SpiritAbility;
 
-public class DarkBeam extends DarkAbility {
+public class DarkBeam extends DarkAbility implements SpiritBeam.Held {
 	
 	private static String path = "Abilities.Spirits.DarkSpirit.DarkBeam.";
 	FileConfiguration config = SpiritModule.getConfig();
@@ -23,6 +23,10 @@ public class DarkBeam extends DarkAbility {
 	@Attribute(Attribute.DAMAGE) private double damage;
 	
 	private final SpiritBeam beam;
+	private boolean closing;
+
+	@Override
+	public SpiritBeam.CastOrigin beamOrigin() { return beam == null ? null : beam.origin(); }
 
 
 	public DarkBeam(Player player) {
@@ -80,9 +84,14 @@ public class DarkBeam extends DarkAbility {
 
 	@Override
 	public void remove() {
-        if (isStarted() && !isRemoved()) bPlayer.addCooldown(this);
-		beam.close();
-		super.remove();
+		if (closing || isRemoved()) return;
+		closing = true;
+		try {
+			beam.close();
+			if (isStarted()) bPlayer.addCooldown(this);
+		} finally {
+			super.remove();
+		}
 	}
 
 	@Override

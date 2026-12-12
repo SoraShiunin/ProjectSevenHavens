@@ -85,7 +85,7 @@ public class DisplayCommand extends BendingCommand {
 
 		// bending display [Element].
 		if (args.size() == 1) {
-			String elementName = args.get(0).toLowerCase().replace("bending", "");
+			String elementName = args.get(0).toLowerCase(java.util.Locale.ROOT).replace("bending", "");
 			elementName = abbreviations.getOrDefault(elementName, elementName);
 			
 			final Element element = Element.fromString(elementName.replace("combos", "").replace("combo", "").replace("passives", "").replace("passive", ""));
@@ -233,7 +233,9 @@ public class DisplayCommand extends BendingCommand {
 			
 			messageBuilder.appendLegacy(ChatUtil.color(this.format.replace("{ability}", color + abilityName)));
 			messageBuilder.event(this.hoverEvent(color + ChatUtil.color(this.hoverAbility.replace("{ability}", subColor + abilityName))));
-			messageBuilder.event(this.clickEvent("/b help " + coreAbil.getName()));
+			if (sender.hasPermission("bending.command.help")) {
+				messageBuilder.event(this.clickEvent("/b help " + coreAbil.getName()));
+			}
 		}
 		sender.spigot().sendMessage(messageBuilder.create());
 	}

@@ -28,7 +28,7 @@ public class AirSpout extends AirAbility {
 	private boolean controlledHover;
 	private double targetY;
 	private World castWorld;
-	private int preparedSlot;
+	private int preparedSlots;
 	private int hoverTicks;
 	private long interval;
 	@Attribute(Attribute.DURATION)
@@ -47,7 +47,8 @@ public class AirSpout extends AirAbility {
 			return;
 		}
 
-		if (this.bPlayer == null || !this.bPlayer.canBend(this)) {
+		if (this.bPlayer == null || getAbilities(AirSpout.class).size() >= 256
+				|| hasAbility(player, com.projectsevenhavens.waterbending.WaterSpout.class) || !this.bPlayer.canBend(this)) {
 			return;
 		}
 
@@ -67,7 +68,7 @@ public class AirSpout extends AirAbility {
 		this.controlledHover = getConfig().getBoolean("Abilities.Air.AirSpout.ControlledHover", true);
 		this.targetY = player.getLocation().getY();
 		this.castWorld = player.getWorld();
-		this.preparedSlot = player.getInventory().getHeldItemSlot() + 1;
+		this.preparedSlots = AirInput.slots(this);
 		this.start();
         if (isStarted() && !controlledHover) this.flightHandler.createInstance(player, this.getName());
 	}
@@ -148,7 +149,7 @@ public class AirSpout extends AirAbility {
 	@Override
 	public void progress() {
 		if (this.player.isDead() || !this.player.isOnline() || this.player.getWorld() != this.castWorld
-				|| !getName().equalsIgnoreCase(bPlayer.getAbilities().get(preparedSlot))
+				|| !AirInput.retains(this, preparedSlots)
 				|| !this.bPlayer.canBendIgnoreBindsCooldowns(this) || !this.bPlayer.canBind(this)) {
 			this.remove();
 			return;
@@ -238,7 +239,7 @@ public class AirSpout extends AirAbility {
 		final double distance = motion.length();
 		if (affected != player || !controlledHover || isRemoved() || !player.isOnline() || player.isDead()
 				|| player.getWorld() != castWorld || !Double.isFinite(distance)
-				|| !getName().equalsIgnoreCase(bPlayer.getAbilities().get(preparedSlot))
+				|| !AirInput.retains(this, preparedSlots)
 				|| !bPlayer.canBendIgnoreBindsCooldowns(this) || !bPlayer.canBind(this)) return false;
 		final Location feet = player.getLocation();
 		final Location eye = player.getEyeLocation();

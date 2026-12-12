@@ -24,6 +24,8 @@ import com.projectsevenhavens.avatar.AvatarState;
 import com.projectsevenhavens.command.Commands;
 
 public class AirShield extends AirAbility {
+
+	private int preparedSlots;
     private final World castWorld;
     private static final Set<String> PROJECTILES = Set.of("ARROW", "SPECTRAL_ARROW", "SNOWBALL", "EGG",
             "SMALL_FIREBALL", "FIREBALL", "DRAGON_FIREBALL", "WIND_CHARGE", "BREEZE_WIND_CHARGE", "TRIDENT");
@@ -72,12 +74,13 @@ public class AirShield extends AirAbility {
 		this.expansionSpeed = Math.clamp(getConfig().getDouble("Abilities.Air.AirShield.ExpansionSpeed", .3), 0, 1);
 		this.angles = new HashMap<>();
 
+		if (bPlayer == null) return;
 		if (this.bPlayer.isAvatarState() && hasAbility(player, AirShield.class) && this.isToggledByAvatarState) {
 			getAbility(player, AirShield.class).remove();
 			return;
 		}
 
-		if (hasAbility(player, AirShield.class) || !this.bPlayer.canBend(this)
+		if (getAbilities(AirShield.class).size() >= 256 || hasAbility(player, AirShield.class) || !this.bPlayer.canBend(this)
                 || player.getEyeLocation().getBlock().isLiquid()) {
 			return;
 		}
@@ -92,6 +95,7 @@ public class AirShield extends AirAbility {
 			}
 		}
 
+		this.preparedSlots = AirInput.slots(this);
 		this.start();
 	}
 
@@ -129,6 +133,25 @@ public class AirShield extends AirAbility {
         return false;
     }
 
+    static void release(Player player) {
+        AirShield shield = getAbility(player, AirShield.class);
+        if (shield != null && !shield.isRemoved() && !shield.hasAvatarProjection()) shield.closeHeld();
+    }
+
+	private void closeHeld() {
+		if (this.dynamicCooldown) {
+			long unusedDuration = Math.max(0, this.duration - getRunningTicks() * 50);
+			long reducedCooldown = this.cooldown - unusedDuration;
+			if (reducedCooldown < 0L) {
+				reducedCooldown = 0L;
+			}
+			this.bPlayer.addCooldown(this, reducedCooldown);
+		} else {
+			this.bPlayer.addCooldown(this);
+		}
+		this.remove();
+	}
+
     private boolean hasAvatarProjection() {
         return bPlayer != null && bPlayer.isAvatarState() && this.isToggledByAvatarState;
     }
@@ -146,7 +169,7 @@ public class AirShield extends AirAbility {
     @Override
     public boolean isCollidable() {
         if (!isStarted() || isRemoved() || player == null || !player.isOnline() || player.isDead()
-                || player.getWorld() != castWorld || !hasAvatarProjection() && (!player.isSneaking() || timedOut())) {
+                || player.getWorld() != castWorld || !hasAvatarProjection() && (!player.isSneaking() || timedOut() || !AirInput.retains(this, preparedSlots))) {
             return false;
         }
         final Location eye = player.getEyeLocation();
@@ -169,18 +192,8 @@ public class AirShield extends AirAbility {
 			this.remove();
 			return;
 		} else if (!hasAvatarProjection()) {
-			if (!this.player.isSneaking() || !this.bPlayer.canBend(this)) {
-				if (this.dynamicCooldown) {
-					long unusedDuration = Math.max(0, this.duration - getRunningTicks() * 50);
-					long reducedCooldown = this.cooldown - unusedDuration;
-					if (reducedCooldown < 0L) {
-						reducedCooldown = 0L;
-					}
-					this.bPlayer.addCooldown(this, reducedCooldown);
-				} else {
-					this.bPlayer.addCooldown(this);
-				}
-				this.remove();
+			if (!this.player.isSneaking() || !AirInput.retains(this, preparedSlots) || !this.bPlayer.canBendIgnoreBinds(this)) {
+				closeHeld();
 				return;
 			} else if (timedOut()) {
 				this.bPlayer.addCooldown(this);

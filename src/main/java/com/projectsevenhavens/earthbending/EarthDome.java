@@ -29,6 +29,9 @@ public class EarthDome extends EarthAbility {
 	private Set<Block> checked;
 	private boolean projected;
 
+	@Override
+	public boolean consumesSustainedStamina() { return !projected; }
+
 	public EarthDome(final Player player, final Location center) {
 		this(player, center, false);
 	}
@@ -37,7 +40,7 @@ public class EarthDome extends EarthAbility {
 		super(player);
 		this.projected = projected;
 
-		if (center == null || player == null || bPlayer == null || (!projected && this.bPlayer.isOnCooldown("EarthDome"))) {
+		if (center == null || player == null || bPlayer == null || !projected && (atCapacity() || this.bPlayer.isOnCooldown("EarthDome"))) {
 			return;
 		}
 
@@ -52,6 +55,11 @@ public class EarthDome extends EarthAbility {
 
 	public EarthDome(final Player player) {
 		this(player, player.getLocation().clone().subtract(0, 1, 0));
+	}
+
+	public static boolean atCapacity() {
+		return getAbilities(EarthDome.class).size()
+				+ getAbilities(com.projectsevenhavens.earthbending.combo.EarthDomeOthers.class).size() >= 96;
 	}
 
 	// Both casts use the first exposed solid surface, not the first bendable layer.

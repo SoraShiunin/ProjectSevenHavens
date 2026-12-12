@@ -67,7 +67,7 @@ public class FireShield extends FireAbility {
 		this.shieldFireTicks = getConfig().getDouble("Abilities.Fire.FireShield.Shield.FireTicks");
 		this.random = new Random();
 
-		if (bPlayer == null || hasAbility(player, FireShield.class) || !bPlayer.canBend(this)) return;
+		if (bPlayer == null || getAbilities(FireShield.class).size() >= 128 || hasAbility(player, FireShield.class) || !bPlayer.canBend(this)) return;
 		final Location eye = player.getEyeLocation();
 		this.castWorld = eye.getWorld();
 		this.location = shieldCenter(eye);
@@ -100,7 +100,7 @@ public class FireShield extends FireAbility {
 		if (!isStarted() || isRemoved() || player == null || bPlayer == null
 				|| !player.isOnline() || player.isDead() || player.getWorld() != castWorld
 				|| this.shield && !player.isSneaking()
-				|| (!this.shield || getDuration() > 0) && getRunningTicks() >= CastTiming.ticksFromMillis(getDuration())
+				|| (!this.shield || getDuration() > 0) && getRunningTicks() > CastTiming.ticksFromMillis(getDuration())
 				|| !bPlayer.canBendIgnoreBindsCooldowns(this)) return null;
 		final Location eye = player.getEyeLocation();
 		if (!dryAt(eye) || !allowedAt(eye)) return null;

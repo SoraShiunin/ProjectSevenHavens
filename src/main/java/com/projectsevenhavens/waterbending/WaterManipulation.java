@@ -1,5 +1,7 @@
 package com.projectsevenhavens.waterbending;
 
+import com.projectsevenhavens.board.BendingBoardManager;
+
 import com.projectsevenhavens.airbending.AirShield;
 
 import java.util.HashSet;
@@ -14,9 +16,7 @@ import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Particle;
 import org.bukkit.block.Block;
-import org.bukkit.block.BlockState;
 import org.bukkit.block.data.BlockData;
-import org.bukkit.block.data.Levelled;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
@@ -34,17 +34,18 @@ import com.projectsevenhavens.util.BlockSource;
 import com.projectsevenhavens.util.ClickType;
 import com.projectsevenhavens.util.DamageHandler;
 import com.projectsevenhavens.util.TempBlock;
-import com.projectsevenhavens.waterbending.ice.PhaseChange;
+import com.projectsevenhavens.ability.util.Stamina;
 import com.projectsevenhavens.waterbending.util.WaterReturn;
 
 import com.projectsevenhavens.waterbending.util.WaterSourceVolume;
 
 public class WaterManipulation extends WaterAbility {
 
-    private boolean returnableWater;
+    private boolean returnableWater, portable;
     private static final long PREPARATION_TICKS = 200;
 
 	private static final Map<Block, Block> AFFECTED_BLOCKS = new ConcurrentHashMap<>();
+	private static final Map<Block, TempBlock> AFFECTED_LAYERS = new ConcurrentHashMap<>();
 
 	private static final BlockData WATER_6 = GeneralMethods.getWaterData(6);
 	private static final BlockData WATER_7 = GeneralMethods.getWaterData(7);
@@ -55,7 +56,8 @@ public class WaterManipulation extends WaterAbility {
 	private boolean settingUp;
 	private boolean displacing;
 	private boolean prepared;
-	private boolean drawCommitted;
+	private WaterSourceVolume.Selection selected;
+	private long launchedAt = -1;
 	private int preparedSlot = -1;
 	private int dispelRange;
 	private long time;
@@ -88,8 +90,14 @@ public class WaterManipulation extends WaterAbility {
 
 		this.setFields();
 		this.recalculateAttributes(); // So the select range is updated at night or in AvatarState
+		if (this.bPlayer == null || !this.bPlayer.canBendIgnoreBindsCooldowns(this)) return;
+		if (!this.bPlayer.isOnCooldown(this) && deflectIncoming()) return;
 
-		Block block = prepare(player, this.selectRange);
+        Block block = WaterSourceVolume.hasRecovered(this) ? null : prepare(player, this.selectRange);
+        if (block == null) {
+            block = portableOrigin();
+            if (block != null) cancelPrevious(player);
+        }
 
 		if (block != null) {
 			this.sourceBlock = block;
@@ -101,10 +109,24 @@ public class WaterManipulation extends WaterAbility {
 		}
 	}
 
-	public WaterManipulation(final Player player, final Block source) {
-		super(player);
+    private Block portableOrigin() {
+        Location eye = player.getEyeLocation();
+        Location at = eye.clone().add(eye.getDirection());
+        if (!loaded(at) || !at.getBlock().getType().isAir() || !eye.getBlock().isPassable()
+                || TempBlock.isTempBlock(at.getBlock()) || RegionProtection.isRegionProtected(this, at)
+                || !WaterSourceVolume.selectPortable(this)) return null;
+        portable = true;
+        return at.getBlock();
+    }
 
-		this.setFields();
+    public WaterManipulation(final Player player, final Block source) {
+        this(player, source, false);
+    }
+
+    private WaterManipulation(final Player player, Block source, boolean portable) {
+        super(player);
+        this.setFields();
+        if (portable) source = portableOrigin();
 
 		if (source != null) {
 			this.sourceBlock = source;
@@ -155,40 +177,24 @@ public class WaterManipulation extends WaterAbility {
 				|| this.preparedSlot != this.player.getInventory().getHeldItemSlot()
 				|| !this.bPlayer.getBoundAbilityName().equalsIgnoreCase(this.getName())) return false;
 		final Location sourceLoc = this.sourceBlock.getLocation();
-		if (!loaded(sourceLoc) || RegionProtection.isRegionProtected(this, sourceLoc)) return false;
-		return isWater(this.sourceBlock.getType()) || isCauldron(this.sourceBlock) || isMud(this.sourceBlock)
-				|| isSponge(this.sourceBlock) || (isIce(this.sourceBlock) && this.bPlayer.canIcebend())
-				|| (isSnow(this.sourceBlock) && this.bPlayer.canIcebend())
-				|| (isPlant(this.sourceBlock) && this.bPlayer.canPlantbend());
+		if (!loaded(sourceLoc) || RegionProtection.isRegionProtected(this, sourceLoc)
+				|| selected == null || !selected.matches(sourceBlock)
+				|| selected.layer() != null && !isBendableWaterTempBlock(selected.layer())) return false;
+        if (portable) return WaterSourceVolume.available(this) && sourceBlock.getType().isAir()
+                && !TempBlock.isTempBlock(sourceBlock);
+		return isSource(player, sourceBlock);
 	}
 
-	private void finalRemoveWater(final Block block) {
-		if (this.trail != null) {
-			this.trail.revertBlock();
-			this.trail = null;
-		}
-		if (this.trail2 != null) {
-			this.trail2.revertBlock();
-			this.trail2 = null;
-		}
-		if (this.source != null) {
-			this.source.revertBlock();
-			this.source = null;
-		}
-		if (this.displacing) {
-			this.removeWater(block);
-			return;
-		}
-		if (AFFECTED_BLOCKS.containsKey(block)) {
-			if (!GeneralMethods.isAdjacentToThreeOrMoreSources(block)) {
-				block.setType(Material.AIR);
-			}
-			AFFECTED_BLOCKS.remove(block);
-		}
+	private void releaseWater(TempBlock layer) {
+		if (layer == null || layer.getAbility().orElse(null) != this) return;
+		Block at = layer.getBlock();
+		if (AFFECTED_LAYERS.remove(at, layer)) AFFECTED_BLOCKS.remove(at);
+		WaterSourceVolume.releaseLayer(layer);
 	}
 
 	private void focusBlock() {
 		this.location = this.sourceBlock.getLocation();
+		this.selected = WaterSourceVolume.Selection.capture(sourceBlock);
 	}
 
 	private Location getToEyeLevel() {
@@ -223,27 +229,26 @@ public class WaterManipulation extends WaterAbility {
 					this.settingUp = true;
 					this.firstDestination = this.getToEyeLevel();
 					this.firstDirection = GeneralMethods.getDirection(this.sourceBlock.getLocation(), this.firstDestination).normalize();
+					if (this.firstDestination.distanceSquared(this.targetDestination) < 1e-10
+							|| !Double.isFinite(this.range) || this.range <= 0) {
+						remove();
+						return;
+					}
 					this.targetDestination = GeneralMethods.getPointOnLine(this.firstDestination, this.targetDestination, this.range);
 					this.targetDirection = GeneralMethods.getDirection(this.firstDestination, this.targetDestination).normalize();
-                    boolean finite = WaterSourceVolume.isFinite(this, sourceBlock);
-                    if (RegionProtection.isRegionProtected(this, sourceBlock.getLocation())) {
-                        remove();
-                        return;
-                    }
-                    boolean paid = finite ? WaterSourceVolume.draw(this, sourceBlock, 1,
-                            () -> com.projectsevenhavens.ability.util.Stamina.spend(this, false))
-                            : com.projectsevenhavens.ability.util.Stamina.spend(this, false);
-                    if (!paid) {
-                        remove();
-                        return;
-                    }
-                    this.drawCommitted = true;
-                    progressing = true;
-                    if (!finite && (isCauldron(sourceBlock) || isTransformableBlock(sourceBlock))) {
-                        updateSourceBlock(sourceBlock);
-                    } else if (!finite && !isIce(sourceBlock)) {
-                        addWater(this.sourceBlock);
+					if (!canUsePreparedSource() || this.bPlayer.isOnCooldown(this)) {
+						remove();
+						return;
 					}
+					boolean paid = portable ? WaterSourceVolume.usePortable(this, () -> Stamina.spend(this, false))
+							: WaterSourceVolume.draw(this, sourceBlock, 1, () -> !isRemoved() && Stamina.spend(this, false));
+					if (!paid || isRemoved()) {
+						remove();
+						return;
+					}
+					this.returnableWater = portable;
+					this.launchedAt = getCurrentTick();
+					this.progressing = true;
 				}
 			}
 			this.bPlayer.addCooldown(this);
@@ -283,7 +288,8 @@ public class WaterManipulation extends WaterAbility {
 					return;
 				}
 
-				if (this.sourceBlock.getLocation().distanceSquared(this.firstDestination) < 0.5 * 0.5) {
+				this.time = System.currentTimeMillis();
+				if (this.settingUp && this.location.getY() >= this.firstDestination.getY() - .5) {
 					this.settingUp = false;
 				}
 
@@ -338,14 +344,20 @@ public class WaterManipulation extends WaterAbility {
 				}
 
 				Vector sweep = this.location.toVector().subtract(previous.toVector());
-                if (RegionProtection.isRegionProtected(this, this.location) || AirShield.blocksAttack(this, previous, this.location)
-                        || sweep.lengthSquared() > 0 && !WaterSpout.clearTravelPath(previous.clone().add(.5, .5, .5), sweep, .03)) {
-                    this.remove();
-                    return;
-                }
+				if (RegionProtection.isRegionProtected(this, this.location) || AirShield.blocksAttack(this, previous, this.location)
+						|| isRemoved()) {
+					this.remove();
+					return;
+				}
+				if (sweep.lengthSquared() > 0 && !WaterSpout.clearTravelPath(previous.clone().add(.5, .5, .5), sweep, .03)) {
+					this.remove();
+					if (!settingUp) recoverWater();
+					return;
+				}
 
                 if (isTransparent(this.player, block) && !block.isLiquid()) {
-                    if (isPlant(block)) GeneralMethods.breakBlock(block);
+					if (isPlant(block) && !TempBlock.isTempBlock(block) && !(block.getState() instanceof org.bukkit.block.TileState))
+						GeneralMethods.breakBlock(block);
 				} else if (block.getType() != Material.AIR && !isWater(block)) {
 					this.remove();
 					recoverWater();
@@ -376,19 +388,14 @@ public class WaterManipulation extends WaterAbility {
 					return;
 				}
 
-				addWater(block);
-				this.reduceWater(this.sourceBlock);
-
-				if (this.trail2 != null) {
-					this.trail2.revertBlock();
-					this.trail2 = null;
-				}
-				if (this.trail != null) {
-					this.trail2 = new TempBlock(this.trail.getBlock(), WATER_6, this);
-					this.trail.revertBlock();
-				}
-				this.trail = new TempBlock(this.sourceBlock, WATER_7, this);
+				// Fade the actual head into its trail. Never write into a source or a crossed cast's layer.
+				releaseWater(trail2);
+				trail2 = fade(trail, WATER_6);
+				trail = fade(source, WATER_7);
+				source = null;
 				this.sourceBlock = block;
+				if (isRemoved()) return;
+				addWater(block);
 
 				if (this.location.distanceSquared(this.targetDestination) <= 1 || this.location.distanceSquared(this.firstDestination) > this.range * this.range) {
 					this.falling = true;
@@ -398,56 +405,36 @@ public class WaterManipulation extends WaterAbility {
 		}
 	}
 
-	private void redirect(final Player player, final Location targetlocation) {
-		if (this.progressing && !this.settingUp) {
-			if (this.location.distanceSquared(player.getLocation()) <= this.range * this.range) {
-				this.targetDirection = GeneralMethods.getDirection(this.location, targetlocation).normalize();
-			}
-			this.targetDestination = targetlocation;
-			this.setPlayer(player);
-		}
+	private void steer(Location target) {
+		Vector delta = GeneralMethods.getDirection(location, target);
+		if (delta.lengthSquared() < 1e-10) return;
+		this.targetDirection = delta.normalize();
+		this.targetDestination = target;
 	}
 
-	private void reduceWater(final Block block) {
-		if (this.displacing) {
-			this.removeWater(block);
-			return;
+	private TempBlock fade(TempBlock layer, BlockData data) {
+		if (layer == null || layer.getAbility().orElse(null) != this) return null;
+		if (layer.isExposed() && !RegionProtection.isRegionProtected(this, layer.getLocation()) && layer.isExposed()) {
+			layer.setType(data);
+			return layer;
 		}
-		if (AFFECTED_BLOCKS.containsKey(block)) {
-			if (!GeneralMethods.isAdjacentToThreeOrMoreSources(block) && !isTransformableBlock(block)) {
-				block.setType(Material.AIR);
-			}
-			AFFECTED_BLOCKS.remove(block);
-		}
-	}
-
-	private void removeWater(final Block block) {
-		if (block != null) {
-			if (AFFECTED_BLOCKS.containsKey(block)) {
-				if (!GeneralMethods.isAdjacentToThreeOrMoreSources(block) && !isTransformableBlock(block)) {
-					block.setType(Material.AIR);
-				}
-				AFFECTED_BLOCKS.remove(block);
-			}
-		}
+		releaseWater(layer);
+		return null;
 	}
 
 	private void addWater(final Block block) {
-		if (!isWater(block)) {
-			if (!AFFECTED_BLOCKS.containsKey(block)) {
-				AFFECTED_BLOCKS.put(block, block);
+		if (isWater(block)) {
+			block.getWorld().spawnParticle(Particle.BUBBLE, block.getLocation().add(.5, .5, .5), 5, Math.random(), Math.random(), Math.random(), 0, null, true);
+		} else if (block.getType().isAir() && !TempBlock.isTempBlock(block)) {
+			source = new TempBlock(block, WATER, this);
+			if (isRemoved() || !source.isExposed()) {
+				releaseWater(source);
+				source = null;
+				return;
 			}
-			if (PhaseChange.getFrozenBlocksAsBlock().contains(block)) {
-				PhaseChange.thaw(block);
-			}
-			if (this.source != null) this.source.revertBlock();
-			this.source = new TempBlock(block, WATER, this);
-		} else {
-			if (isWater(block) && !AFFECTED_BLOCKS.containsKey(block)) {
-				block.getWorld().spawnParticle(Particle.BUBBLE, block.getLocation().clone().add(.5, .5, .5), 5, Math.random(), Math.random(), Math.random(), 0, null, true);
-			}
+			AFFECTED_LAYERS.put(block, source);
+			AFFECTED_BLOCKS.put(block, block);
 		}
-
 	}
 
 	/**
@@ -542,69 +529,45 @@ public class WaterManipulation extends WaterAbility {
 		if (bPlayer == null) {
 			return;
 		}
-		if (bPlayer.isOnCooldown("WaterManipulation")) {
-			redirectTargettedBlasts(player);
+		WaterManipulation latest = null;
+		for (final WaterManipulation shot : List.copyOf(getAbilities(player, WaterManipulation.class))) {
+			if (shot.isPreparingSource()) {
+				if (!bPlayer.isOnCooldown(shot)) shot.moveWater();
+				return;
+			}
+			if (shot.progressing && !shot.settingUp && !shot.isRemoved() && shot.location.getWorld() == player.getWorld()
+					&& (latest == null || shot.launchedAt > latest.launchedAt
+					|| shot.launchedAt == latest.launchedAt && shot.getId() > latest.getId())) latest = shot;
+		}
+		if (latest != null) {
+			if (latest.bPlayer.canBendIgnoreBindsCooldowns(latest) && loaded(latest.location)
+					&& !RegionProtection.isRegionProtected(latest, latest.location))
+				latest.steer(getTargetLocation(player, latest.range));
 			return;
 		}
-
-		boolean handledPrepare = false;
-		double range = 25;
-		for (final WaterManipulation waterManip : getAbilities(player, WaterManipulation.class)) {
-			range = waterManip.range;
-			if (waterManip.isPreparingSource()) {
-				handledPrepare = true;
-				waterManip.moveWater();
-			}
-		}
-
-		if (redirectTargettedBlasts(player)) {
-			// Don't create a new WaterManipulation if one was redirected.
-			return;
-		}
-
-		if (!handledPrepare && WaterReturn.hasPortableWater(player)) {
-			final Location eyeLoc = player.getEyeLocation();
-			final Block block = eyeLoc.add(eyeLoc.getDirection().normalize()).getBlock();
-			if (isTransparent(player, block) && isTransparent(player, eyeLoc.getBlock())) {
-				if (getTargetLocation(player, range).distanceSquared(block.getLocation()) > 1) {
-					final boolean ownsMarker = AFFECTED_BLOCKS.putIfAbsent(block, block) == null;
-					WaterManipulation waterManip = null;
-					try {
-						final TempBlock tb = new TempBlock(block, WATER);
-						try {
-							waterManip = new WaterManipulation(player, block);
-							waterManip.moveWater();
-							if (waterManip.progressing) {
-								waterManip.returnableWater = WaterReturn.consumePortableWater(player);
-							}
-						} finally {
-							tb.revertBlock();
-						}
-					} finally {
-						if (ownsMarker && (waterManip == null || !waterManip.drawCommitted)) {
-							AFFECTED_BLOCKS.remove(block, block);
-						}
-					}
-				}
-			}
-		}
-	}
-
-    private void recoverWater() {
-        if (sourceBlock == null || !sourceBlock.getWorld().equals(player.getWorld())
-                || RegionProtection.isRegionProtected(this, sourceBlock.getLocation())) return;
-        if (returnableWater && !player.getInventory().contains(Material.GLASS_BOTTLE)) {
-            WaterReturn.offerRecoveredWater(player);
-        } else {
-            new WaterReturn(player, sourceBlock);
+		if (!bPlayer.isOnCooldown("WaterManipulation") && WaterReturn.hasPortableWater(player)) {
+            WaterManipulation shot = new WaterManipulation(player, null, true);
+            if (shot.isStarted() && !shot.isRemoved()) shot.moveWater();
         }
     }
 
+    private void recoverWater() {
+        if (!returnableWater || sourceBlock == null || sourceBlock.getWorld() != player.getWorld()
+                || !loaded(sourceBlock.getLocation()) || RegionProtection.isRegionProtected(this, sourceBlock.getLocation())) return;
+        WaterSourceVolume.recover(this, () -> {
+            if (!returnableWater) return false;
+            returnableWater = false;
+            return true;
+        });
+    }
+
     private static boolean opponent(Player caster, Entity entity) {
-        if (entity == caster || !entity.isValid() || entity.isDead()) return false;
+		if (entity == caster || !entity.isValid() || entity.isDead() || entity instanceof org.bukkit.entity.ArmorStand
+				|| entity.hasMetadata("BendingImmunity")) return false;
         if (!(entity instanceof Player other)) return true;
-        var team = caster.getScoreboard().getEntryTeam(caster.getName());
-        return caster.getWorld().getPVP() && (team == null || !team.hasEntry(other.getName()))
+		return other.isOnline() && caster.canSee(other) && other.getGameMode() != org.bukkit.GameMode.CREATIVE
+				&& other.getGameMode() != org.bukkit.GameMode.SPECTATOR && caster.getWorld().getPVP()
+				&& !BendingBoardManager.isTeammate(caster, other)
                 && !Commands.invincible.contains(other.getName());
     }
 
@@ -616,51 +579,69 @@ public class WaterManipulation extends WaterAbility {
     }
 
     private static boolean canDeflect(Player caster, WaterManipulation shot) {
-        if (shot.settingUp || !opponent(caster, shot.player)
+		return canDeflect(caster, shot, shot.selectRange, shot.deflectRange);
+	}
+
+	private static boolean canDeflect(Player caster, WaterManipulation shot, double reach, double width) {
+		if (shot.isRemoved() || !shot.progressing || shot.settingUp || shot.location == null || !loaded(shot.location)
+				|| shot.location.getWorld() != caster.getWorld() || shot.player.getWorld() != caster.getWorld()
+				|| !opponent(caster, shot.player)
                 || RegionProtection.isRegionProtected(caster, shot.location, "WaterManipulation")
                 || RegionProtection.isRegionProtected(shot, shot.location)) return false;
         Location eye = caster.getEyeLocation();
         Location center = shot.location.clone().add(.5, .5, .5);
         Vector delta = center.toVector().subtract(eye.toVector());
-        return delta.dot(eye.getDirection()) > 0 && delta.lengthSquared() <= shot.selectRange * shot.selectRange
-                && GeneralMethods.getDistanceFromLine(eye.getDirection(), eye, center) < shot.deflectRange
+		return delta.dot(eye.getDirection()) > 0 && delta.lengthSquared() <= Math.pow(Math.min(32, reach), 2)
+				&& GeneralMethods.getDistanceFromLine(eye.getDirection(), eye, center) < Math.min(8, width)
                 && WaterSpout.clearTravelPath(eye, delta, .01);
     }
 
-	private static boolean redirectTargettedBlasts(final Player player) {
-		boolean redirected = false;
-
-		for (final WaterManipulation manip : getAbilities(WaterManipulation.class)) {
-			if (!manip.progressing) {
-				continue;
-			} else if (!manip.location.getWorld().equals(player.getWorld())) {
-				continue;
-			} else if (RegionProtection.isRegionProtected(player, manip.location, "WaterManipulation")) {
-				continue;
-			}
-
-			if (manip.player.equals(player)) {
-				manip.redirect(player, getTargetLocation(player, manip.range));
-				redirected = true;
-			}
-
-			if (canDeflect(player, manip)) {
-                manip.redirect(player, getTargetLocation(player, manip.range));
-				redirected = true;
+	/** A deflection is a new paid sneak cast. Punch only steers the latest owned projectile. */
+	private boolean deflectIncoming() {
+		Location eye = player.getEyeLocation();
+		WaterManipulation incoming = null;
+		double nearest = Double.POSITIVE_INFINITY;
+		for (WaterManipulation shot : List.copyOf(getAbilities(WaterManipulation.class))) {
+			if (!canDeflect(player, shot, selectRange, deflectRange)) continue;
+			double distance = shot.location.clone().add(.5, .5, .5).distanceSquared(eye);
+			if (distance < nearest) {
+				incoming = shot;
+				nearest = distance;
 			}
 		}
-
-		return redirected;
+		if (incoming == null) return false;
+		location = incoming.location.clone();
+		sourceBlock = location.getBlock();
+		firstDestination = location.clone();
+		start(false);
+		if (!isStarted() || isRemoved()) return true;
+		steer(getTargetLocation(player, range));
+		if (targetDirection == null || !canDeflect(player, incoming, selectRange, deflectRange)
+				|| !location.equals(incoming.location) || !bPlayer.canBend(this) || isRemoved() || incoming.isRemoved()
+				|| !Stamina.spend(this, false)) {
+			remove();
+			return true;
+		}
+		returnableWater = incoming.returnableWater;
+		incoming.returnableWater = false;
+		progressing = true;
+		launchedAt = getCurrentTick();
+		time = System.currentTimeMillis();
+		incoming.remove();
+		cancelPrevious(player);
+		bPlayer.addCooldown(this);
+		return true;
 	}
 
 	@Override
 	public void remove() {
 		if (this.isRemoved()) return;
+		WaterSourceVolume.releasePortable(this);
 		super.remove();
-		// Looking at a source does not own it or another cast's temporary water there.
-		if (this.drawCommitted || this.displacing || this.trail != null || this.trail2 != null || this.source != null) {
-			this.finalRemoveWater(this.sourceBlock);
-		}
+		releaseWater(this.source);
+		releaseWater(this.trail);
+		releaseWater(this.trail2);
+		this.source = this.trail = this.trail2 = null;
 	}
 
 	public static void removeAroundPoint(final Location location, final double radius) {

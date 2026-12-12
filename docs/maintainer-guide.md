@@ -20,14 +20,22 @@ Before a release, build the exact commit from a fresh checkout with an empty Mav
 
 ## Tests
 
-[`tests/`](../tests/) contains manual Spigot regression harnesses, not Maven/JUnit tests. `mvn package` builds the plugin but does not run these harnesses.
+Use the [isolated Spigot suite](spigot-validation.md) after packaging. It covers settings, stamina, player profiles, controls, combat, movement, terrain and Spirit behavior. The [runner](../tests/spigot.cjs) compiles the fixtures separately. Maven builds only the plugin.
+
+### Running the two settings checks manually
 
 | Harness | What it checks | Passing log |
 | --- | --- | --- |
 | [Owner settings](../tests/owner/) | Fresh config generation, consolidated sections, and server overrides across `/b reload` and restart. | `OWNER_SETTINGS GENERATION_AND_RELOAD_PASS` then `OWNER_SETTINGS RESTART_AND_RELOAD_PASS` |
 | [Stamina](../tests/stamina/) | Ordinary players and operators pay stamina unless explicitly exempted; checks ability costs, exhaustion, flight, feedback and rejoin behavior. | `STAMINA_REGRESSION PASS` |
 
-Compile each harness separately against the packaged plugin and the matching Spigot API classpath. Build a test JAR containing the compiled classes and that harness directory's `plugin.yml` at its root. Put the plugin JAR and **one harness JAR** in a disposable, loopback-only Spigot server with a fresh world and no real player data. Both harnesses stop the server. For owner settings, start with no `owner-phase.txt` in the test server directory, then restart in the **same** directory for the second phase. Check the log markers rather than relying on the server exit code. For gameplay changes, also reproduce the relevant ability or command in-game; the harnesses do not cover every ability or the MySQL deployment path.
+To run just these two checks without Node, compile each harness against the packaged plugin and matching Spigot API. Put its classes and its own `plugin.yml` at the root of a separate JAR. Use a disposable loopback-only Spigot server with the shaded PSH JAR, **one harness JAR** and a fresh world. Keep real player data out of the test directory.
+
+- **Owner settings** starts without `owner-phase.txt` or a plugin config. Boot twice in the **same** directory.
+- **Stamina** needs a separate directory. Before its first boot, copy [the migration fixture](../tests/stamina/migration.yml) to `plugins/ProjectSevenHavens/config.yml`. It sets the old version marker and a custom AirBlast range of 17.75. The check verifies that migration preserves this value before it exercises stamina. An empty config would generate the normal 10.0 range and fail the fixture check.
+- Both harnesses shut down the server. Check the log markers and read any exceptions. The stamina harness uses synthetic players. It cannot verify packet handling, the rendered HUD or MySQL.
+
+See the [Spigot verification record](avatarwilds-parity.md#verification-record) for the observed results and scope of separate gameplay checks.
 
 ## Issues and pull requests
 
@@ -42,7 +50,7 @@ Keep [`.github/`](../.github/) in the repo: it holds the issue forms, funding co
 
 ## Server configuration
 
-**Upgrade note:** This version starts player data fresh. Back up the existing plugin folder and database before installing it; old data is left untouched and will not be imported.
+Back up the plugin folder and database before upgrading. Existing ProjectSevenHavens profiles use the storage described below. An installation with only a predecessor’s data starts with fresh PSH profiles.
 
 On a fresh start, ProjectSevenHavens generates three configuration files:
 
@@ -58,8 +66,16 @@ ServerOverrides:
     MaxPresets: 12
 ```
 
-Old `avatarstate.yml`, `stamina.yml`, `spirits.yml`, and `server-owner.yml` files are not imported, overwritten, or deleted. New sections start with defaults unless already present. The plugin does not clear an existing `config.yml`, `language.yml`, or `presets.yml`. The configuration layout does not delete player data or worlds. The separate storage change below starts player data fresh.
+Old `avatarstate.yml`, `stamina.yml`, `spirits.yml`, and `server-owner.yml` files are not imported, overwritten, or deleted. New sections start with defaults unless already present. The plugin does not clear an existing `config.yml`, `language.yml`, or `presets.yml`. The configuration layout does not delete player data or worlds.
 
 ## Fresh player storage
 
-This version uses `projectsevenhavens.db` for SQLite, `psh_` tables for SQL storage, and the `projectsevenhavens` namespace for saved preferences. It does not load, migrate, or delete previous player data. Keep a backup of the plugin data folder and database before upgrading. Existing configurations are not erased. Use `/b` or `/psh` for commands.
+ProjectSevenHavens uses `projectsevenhavens.db` for SQLite, `psh_` tables for SQL storage and the `projectsevenhavens` namespace for saved preferences. It leaves older projects’ databases and tables untouched. On an existing PSH database it can add a missing nullable `subelement` column to `psh_players`. It keeps existing rows. Schema checks compare actual table and column names within the selected database.
+
+## Presets
+
+Use `/b preset` to see the sets, `/b preset save <name>` to store the current nine slots, `/b preset load <name>` to equip one and `/b preset remove <name>` to delete it. `/psh` also works. A load requires every saved move to be available and permitted. Finish an active multi-ability before editing named presets.
+
+The swap-hands key exchanges the nine ordinary slots with `offhand_swap`. The first swap stores the current set and starts with an empty hotbar. A second swap restores the stored set. An accepted exchange ends the outgoing casts, including WaterArms and Flight controls. Canceling the event or failing the incoming eligibility check leaves both sets in place.
+
+The reserved set counts first against `Properties.MaxPresets` and the player's preset permission. Other names follow in alphabetical order. If a limit is lowered, the player can still list, export or remove saved presets beyond it. Raising the limit restores access without recreating them.

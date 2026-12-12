@@ -9,11 +9,9 @@ import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Player;
-import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.util.Vector;
 
 import com.projectsevenhavens.GeneralMethods;
-import com.projectsevenhavens.ProjectSevenHavens;
 import com.projectsevenhavens.Element.SubElement;
 import com.projectsevenhavens.ability.BlueFireAbility;
 import com.projectsevenhavens.ability.FireAbility;
@@ -51,7 +49,8 @@ public class FireBurst extends FireAbility {
 		this.particlesPercentage = getConfig().getDouble("Abilities.Fire.FireBurst.ParticlesPercentage");
 		this.blasts = new ArrayList<>();
 
-		if (this.bPlayer == null || !this.bPlayer.canBend(this) || hasAbility(player, FireBurst.class)) {
+		if (this.bPlayer == null || !this.bPlayer.canBend(this) || hasAbility(player, FireBurst.class)
+				|| getAbilities(FireBurst.class).size() + FireBlast.activeBursts() >= 128) {
 			return;
 		}
 
@@ -70,10 +69,14 @@ public class FireBurst extends FireAbility {
 		if (burst != null) burst.resolveCharge(false);
 	}
 
+	public boolean isPreparing() {
+		return isStarted() && !isRemoved() && !chargeResolved;
+	}
+
 	private boolean ownsCharge() {
-		return isStarted() && !isRemoved() && !chargeResolved && player.isOnline() && !player.isDead()
-				&& player.getWorld() == castWorld && getName().equalsIgnoreCase(bPlayer.getBoundAbilityName())
-				&& bPlayer.canBendIgnoreCooldowns(this) && !isRemoved();
+		return isPreparing() && getRunningTicks() <= Math.max(1200L, chargeTime / 50 + 20L)
+				&& player.isOnline() && !player.isDead()
+				&& player.getWorld() == castWorld && bPlayer.canBendIgnoreBindsCooldowns(this) && !isRemoved();
 	}
 
 	private boolean chargeReady() {
@@ -84,7 +87,7 @@ public class FireBurst extends FireAbility {
 
 	private void resolveCharge(final boolean cone) {
 		if (chargeResolved || isRemoved()) return;
-		if (!ownsCharge()) {
+		if (!ownsCharge() || !getName().equalsIgnoreCase(bPlayer.getBoundAbilityName())) {
 			chargeResolved = true;
 			remove();
 			return;
@@ -120,7 +123,8 @@ public class FireBurst extends FireAbility {
 			return;
 		}
 		Vector forward = eye.getDirection();
-		List<Block> safeBlocks = GeneralMethods.getBlocksAroundPoint(player.getLocation(), 2);
+		final var group = new FireBlast.BurstGroup();
+		final List<Block> safeBlocks = List.of(); // Burst ignition follows the owner's current position.
 		double thetaStep = Math.clamp(angleTheta, 2, 180);
 		double phiStep = Math.clamp(anglePhi, 2, 180);
 		while (180 / thetaStep * (360 / phiStep) * 2 / Math.PI > 1536) {
@@ -135,9 +139,15 @@ public class FireBurst extends FireAbility {
 				double azimuth = Math.toRadians(phi);
 				Vector direction = new Vector(Math.cos(azimuth) * sin, Math.cos(latitude), Math.sin(azimuth) * sin);
 				if (cone && direction.dot(forward) < Math.cos(Math.toRadians(30)) - 1e-12) continue;
+				if (isRemoved()) return;
+				if (!loadedPoint(eye) || !player.isOnline() || player.isDead()) {
+					remove();
+					return;
+				}
 				FireBlast blast = new FireBlast(eye, direction, player, damage, safeBlocks);
 				if (!blast.isStarted() || blast.isRemoved()) continue;
-				blast.setRange(range);
+				blast.joinBurst(group);
+				blast.setRange(Math.clamp(range, .1, 128));
 				blast.setShowParticles(cone);
 				blasts.add(blast);
 			}
@@ -146,23 +156,19 @@ public class FireBurst extends FireAbility {
 		remove();
 		if (!cone) handleSmoothParticles();
 	}
-	/**
-	 * To combat the sphere FireBurst lag we are only going to show a certain
-	 * percentage of FireBurst particles at a time per tick. As the bursts
-	 * spread out then we can show more at a time.
-	 */
+
+	/** Visibility belongs to the individual ray; no delayed tasks outlive a burst. */
 	public void handleSmoothParticles() {
-        if (this.particlesPercentage <= 0) return;
-		for (int i = 0; i < this.blasts.size(); i++) {
-			final FireBlast fblast = this.blasts.get(i);
-			final int toggleTime = (int) (i % (100.0 / this.particlesPercentage));
-			new BukkitRunnable() {
-				@Override
-				public void run() {
-					fblast.setShowParticles(true);
-				}
-			}.runTaskLater(ProjectSevenHavens.plugin, toggleTime);
+		double visible = Math.clamp(particlesPercentage, 0, 100);
+		if (visible <= 0) return;
+		for (int i = 0; i < blasts.size(); i++) {
+			blasts.get(i).showAfter((long) (i % (100.0 / visible)));
 		}
+	}
+
+	@Override
+	public boolean consumesSustainedStamina() {
+		return false;
 	}
 
 	@Override

@@ -19,6 +19,11 @@ import com.projectsevenhavens.util.TempBlock;
 
 public class RaiseEarth extends EarthAbility {
 
+	private boolean independent = true;
+
+	@Override
+	public boolean consumesSustainedStamina() { return independent; }
+
 	private int distance;
 	@Attribute(Attribute.HEIGHT)
 	private int height;
@@ -91,6 +96,7 @@ public class RaiseEarth extends EarthAbility {
 
 	RaiseEarth(Player player, Location origin, int height, boolean chargeActivation, double columnSpeed) {
 		super(player);
+		this.independent = chargeActivation;
 		this.setFields();
 
 		this.speed = Math.max(.1, columnSpeed);
@@ -150,7 +156,9 @@ public class RaiseEarth extends EarthAbility {
 					this.remove();
 					return;
 				}
-				for (var entity : occupants) GeneralMethods.setVelocity(this, entity, new Vector(0, .75, 0));
+				for (var entity : occupants) GeneralMethods.trySetVelocity(this, entity, new Vector(0, .75, 0),
+						(affected, velocity) -> affected == entity && velocity.getX() == 0 && velocity.getZ() == 0
+								&& velocity.getY() > 0 && velocity.getY() <= .75 && EarthColumnGuard.canLift(this, entity));
 				return;
 			}
 			occupantWaits = 0;

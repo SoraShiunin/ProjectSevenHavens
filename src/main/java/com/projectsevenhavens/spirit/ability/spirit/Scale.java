@@ -18,6 +18,7 @@ import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Particle;
 import org.bukkit.entity.Mob;
+import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -53,7 +54,7 @@ public final class Scale extends SpiritAbility {
         start();
         if (!isStarted() || isRemoved()) return;
         // Recheck after the activation event. Do not spend health, food or apply a stale target plan.
-        if (!valid(player, mob) || player.getHealth() != oldHealth || player.getFoodLevel() != oldFood) {
+        if (!bPlayer.canBend(this) || !valid(player, mob) || player.getHealth() != oldHealth || player.getFoodLevel() != oldFood) {
             remove();
             return;
         }
@@ -70,7 +71,8 @@ public final class Scale extends SpiritAbility {
             remove();
             return;
         }
-        for (Scale other : getAbilities(player, Scale.class)) if (other != this) other.remove();
+        for (Scale other : getAbilities(Scale.class))
+            if (other != this && (other.player == player || mobId.equals(other.mobId))) other.remove();
         bPlayer.addCooldown(this);
         ActionBar.sendActionBar("Scale: " + Math.round(change.next() * 100) + "%", player);
     }
@@ -88,7 +90,7 @@ public final class Scale extends SpiritAbility {
 
     private static boolean valid(Player player, Mob target) {
         if (player == null || !player.isOnline() || player.isDead() || player.hasMetadata("NPC")
-                || !PersistentMobSize.eligible(target) || player.getWorld() != target.getWorld()
+                || !PersistentMobSize.eligible(target) || player.getWorld() != target.getWorld() || !player.canSee(target)
                 || player.getLocation().distanceSquared(target.getLocation()) > range() * range()) return false;
         var eye = player.getEyeLocation();
         var center = target.getBoundingBox().getCenter().toLocation(player.getWorld());
@@ -123,6 +125,9 @@ public final class Scale extends SpiritAbility {
         }
     }
 
+    // The persistent cast is already paid. Motes are presentation only.
+    @Override public boolean consumesSustainedStamina() { return false; }
+
     @Override public boolean isEnabled() { return SpiritModule.getConfig().getBoolean(PATH + "Enabled", true); }
     @Override public String getName() { return "Scale"; }
     @Override public String getAbilityType() { return UTILITY; }
@@ -140,7 +145,9 @@ public final class Scale extends SpiritAbility {
         private boolean bound(Player player) {
             var bender = BendingPlayer.getBendingPlayer(player);
             var ability = getAbility(Scale.class);
-            return bender != null && ability != null && !SelfScale.ownsModeInput(player)
+            return bender != null && ability != null && bender.canCurrentlyBendWithWeapons() && !SelfScale.ownsModeInput(player)
+                    && !com.projectsevenhavens.spirit.ability.light.LightForm.ownsModeInput(player)
+                    && !com.projectsevenhavens.ability.util.MultiAbilityManager.hasMultiAbilityBound(player)
                     && !com.projectsevenhavens.BendingListener.spiritInputReserved(player, bender.getBoundAbilityName())
                     && "Scale".equalsIgnoreCase(bender.getBoundAbilityName()) && bender.canBend(ability);
         }
@@ -155,7 +162,8 @@ public final class Scale extends SpiritAbility {
             pending.put(key, new Pending(mob, player.isSneaking(), contact));
             Bukkit.getScheduler().runTask(SpiritModule.plugin, () -> {
                 var cast = pending.remove(key);
-                if (cast != null && player.isOnline() && bound(player)) new Scale(player, cast.mob, cast.shrink);
+                if (cast != null && player.isOnline() && bound(player)
+                        && (cast.contact || aimed(player) == cast.mob)) new Scale(player, cast.mob, cast.shrink);
             });
         }
 
@@ -163,16 +171,38 @@ public final class Scale extends SpiritAbility {
         public void onSwing(PlayerAnimationEvent event) {
             var player = event.getPlayer();
             if (event.getAnimationType() != PlayerAnimationType.ARM_SWING || !bound(player)) return;
-            var eye = player.getEyeLocation();
-            var hit = eye.getWorld().rayTrace(eye, eye.getDirection(), range(), FluidCollisionMode.NEVER, true,
-                    .15, entity -> entity instanceof Mob mob && PersistentMobSize.eligible(mob));
-            if (hit != null && hit.getHitEntity() instanceof Mob mob && valid(player, mob)) queue(player, mob, false);
+            var mob = aimed(player);
+            if (mob != null && valid(player, mob)) queue(player, mob, false);
+        }
+
+        // Pick the nearest eligible living contact before narrowing to mobs. Never aim through a player.
+        private Mob aimed(Player player) {
+            Location eye = player.getEyeLocation();
+            Vector aim = eye.getDirection();
+            double radius = range(), nearest = Double.POSITIVE_INFINITY;
+            LivingEntity chosen = null;
+            for (var entity : player.getWorld().getNearbyEntities(eye, radius, radius, radius)) {
+                if (!(entity instanceof LivingEntity living) || living == player || !living.isValid() || living.isDead()
+                        || !player.canSee(living) || living instanceof Player other
+                        && (other.getGameMode() == org.bukkit.GameMode.CREATIVE || other.getGameMode() == org.bukkit.GameMode.SPECTATOR)) continue;
+                var box = living.getBoundingBox();
+                var delta = box.getCenter().subtract(eye.toVector());
+                double distance = delta.lengthSquared();
+                double along = Math.clamp(delta.dot(aim), 0, radius);
+                double width = Math.max(.8, box.getWidthX() / 2);
+                if (distance > radius * radius || distance >= nearest || delta.distanceSquared(aim.clone().multiply(along)) > width * width
+                        || GeneralMethods.isRegionProtectedFromBuild(player, "Scale", box.getCenter().toLocation(player.getWorld()))
+                        || !player.hasLineOfSight(living)) continue;
+                nearest = distance;
+                chosen = living;
+            }
+            return chosen instanceof Mob mob ? mob : null;
         }
 
         @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
         public void onMelee(EntityDamageByEntityEvent event) {
             if (event.getCause() != EntityDamageEvent.DamageCause.ENTITY_ATTACK || !(event.getDamager() instanceof Player p)
-                    || !(event.getEntity() instanceof Mob mob) || DamageHandler.isReceivingDamage(mob)
+                    || !(event.getEntity() instanceof Mob mob) || DamageHandler.isReceivingDamage(mob) || GeneralMethods.isFakeEvent(event)
                     || !bound(p) || !valid(p, mob)) return;
             event.setCancelled(true); // Scale replaces the melee strike on an eligible mob.
             queue(p, mob, true);

@@ -11,10 +11,8 @@ import org.bukkit.entity.Snowball;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 
-import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.ChiAbility;
 import com.projectsevenhavens.attribute.Attribute;
-import com.projectsevenhavens.command.Commands;
 
 public class Smokescreen extends ChiAbility {
 
@@ -28,23 +26,39 @@ public class Smokescreen extends ChiAbility {
 	private long cooldown;
 	@Attribute(Attribute.RADIUS)
 	private double radius;
+	private Snowball projectile;
+	private org.bukkit.World castWorld;
+	private long impactTick;
 
 	public Smokescreen(final Player player) {
 		super(player);
-		if (!this.bPlayer.canBend(this)) {
+		if (bPlayer == null || !this.bPlayer.canBend(this)) {
 			return;
 		}
 		this.cooldown = getConfig().getLong("Abilities.Chi.Smokescreen.Cooldown");
 		this.duration = getConfig().getInt("Abilities.Chi.Smokescreen.Duration");
 		this.radius = getConfig().getDouble("Abilities.Chi.Smokescreen.Radius");
+		this.castWorld = player.getWorld();
 		this.start();
 	}
 
 	@Override
 	public void progress() {
-		SNOWBALLS.put(this.player.launchProjectile(Snowball.class).getEntityId(), this);
-		this.bPlayer.addCooldown(this);
-		this.remove();
+		try {
+			if (isRemoved() || !player.isOnline() || player.isDead() || player.getWorld() != castWorld
+					|| !bPlayer.canBendIgnoreBinds(this) || !Double.isFinite(radius) || radius <= 0 || duration <= 0) return;
+			projectile = player.launchProjectile(Snowball.class);
+			// ProjectileLaunchEvent can synchronously stop the cast or change worlds.
+			if (isRemoved() || !hasLiveProjectile()) {
+				projectile.remove();
+				return;
+			}
+			projectile.setPersistent(false);
+			SNOWBALLS.put(projectile.getEntityId(), this);
+			bPlayer.addCooldown(this);
+		} finally {
+			if (!isRemoved()) remove();
+		}
 	}
 
 	public static void playEffect(final Location loc) {
@@ -69,29 +83,57 @@ public class Smokescreen extends ChiAbility {
 	}
 
 	public void applyBlindness(final Entity entity) {
-		if (entity instanceof Player) {
-			if (Commands.invincible.contains(((Player) entity).getName())) {
-				return;
-			} else if (GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation())) {
-				return;
-			}
-			final Player p = (Player) entity;
-			p.addPotionEffect(new PotionEffect(PotionEffectType.BLINDNESS, this.duration * 20, 2));
+		if (!(entity instanceof Player p) || !player.isOnline() || player.isDead() || player.getWorld() != castWorld
+				|| !canAffectTarget(p)) return;
+		int ticks = (int) Math.clamp((long) duration * 20, 1, Integer.MAX_VALUE);
+		PotionEffect effect = new PotionEffect(PotionEffectType.BLINDNESS, ticks, 2);
+		if (p.addPotionEffect(effect) && effect.equals(p.getPotionEffect(PotionEffectType.BLINDNESS))) {
+			impactTick = getCurrentTick();
 			BLINDED_TIMES.put(p.getName(), System.currentTimeMillis());
 			BLINDED_TO_ABILITY.put(p.getName(), this);
 		}
 	}
 
 	public static void removeFromHashMap(final Entity entity) {
-		if (entity instanceof Player) {
-			final Player p = (Player) entity;
-			if (BLINDED_TIMES.containsKey(p.getName())) {
-				final Smokescreen smokescreen = BLINDED_TO_ABILITY.get(p.getName());
-				if (BLINDED_TIMES.get(p.getName()) + smokescreen.duration >= System.currentTimeMillis()) {
-					BLINDED_TIMES.remove(p.getName());
-					BLINDED_TO_ABILITY.remove(p.getName());
-				}
-			}
+		if (!(entity instanceof Player player)) return;
+		Smokescreen cast = BLINDED_TO_ABILITY.get(player.getName());
+		if (cast == null) return;
+		PotionEffect effect = player.getPotionEffect(PotionEffectType.BLINDNESS);
+		long remaining = (long) cast.duration * 20 - (getCurrentTick() - cast.impactTick);
+		if (!player.isOnline() || player.isDead() || remaining <= 0 || effect == null
+				|| effect.getAmplifier() != 2 || Math.abs(effect.getDuration() - remaining) > 1) forget(player.getName());
+	}
+
+	private static void forget(String name) {
+		BLINDED_TIMES.remove(name);
+		BLINDED_TO_ABILITY.remove(name);
+	}
+
+	private boolean hasLiveProjectile() {
+		return projectile != null && projectile.isValid() && projectile.getWorld() == castWorld
+				&& player.isOnline() && !player.isDead() && player.getWorld() == castWorld;
+	}
+
+	private static void retire(int id, Smokescreen cast) {
+		if (SNOWBALLS.remove(id, cast) && cast.projectile != null && cast.projectile.isValid()) {
+			cast.projectile.remove();
+		}
+	}
+
+	public static void clearAll() {
+		SNOWBALLS.forEach(Smokescreen::retire);
+		BLINDED_TIMES.clear();
+		BLINDED_TO_ABILITY.clear();
+	}
+
+	public static void cleanup() {
+		SNOWBALLS.forEach((id, cast) -> {
+			if (!cast.hasLiveProjectile()) retire(id, cast);
+		});
+		for (String name : BLINDED_TO_ABILITY.keySet()) {
+			Player player = org.bukkit.Bukkit.getPlayerExact(name);
+			if (player == null) forget(name);
+			else removeFromHashMap(player);
 		}
 	}
 

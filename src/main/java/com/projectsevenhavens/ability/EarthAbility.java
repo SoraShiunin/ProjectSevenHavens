@@ -27,6 +27,7 @@ import com.projectsevenhavens.ability.util.Collision;
 import com.projectsevenhavens.configuration.ConfigManager;
 import com.projectsevenhavens.earthbending.RaiseEarth;
 import com.projectsevenhavens.earthbending.lava.LavaFlow;
+import com.projectsevenhavens.earthbending.metal.Extraction;
 import com.projectsevenhavens.earthbending.passive.DensityShift;
 import com.projectsevenhavens.util.BlockSource;
 import com.projectsevenhavens.util.Information;
@@ -38,6 +39,15 @@ public abstract class EarthAbility extends ElementalAbility {
 	private static final Map<Block, Information> MOVED_EARTH = new ConcurrentHashMap<Block, Information>();
 	private static final Map<Integer, Information> TEMP_AIR_LOCATIONS = new ConcurrentHashMap<Integer, Information>();
 	private static final ArrayList<Block> PREVENT_PHYSICS = new ArrayList<Block>();
+
+	/** The installed material can differ from both the captured source and its eventual rollback state. */
+	private static final class Shift extends Information {
+		private BlockData installed;
+
+		boolean stillPresent(Block block) {
+			return installed != null && block.getBlockData().equals(installed);
+		}
+	}
 
 	protected int noiseReduction = 0;
 
@@ -104,6 +114,7 @@ public abstract class EarthAbility extends ElementalAbility {
 	}
 
 	public static boolean isBendableEarthTempBlock(final TempBlock tempBlock, final boolean metal, final boolean sand, final boolean lava, final boolean mud) {
+		if (tempBlock == null || !tempBlock.isExposed() || TempBlock.getAll(tempBlock.getBlock()).size() != 1) return false;
 		boolean legacyDetection = DensityShift.getSandBlocks().contains(tempBlock);
 		boolean detection = (tempBlock.isBendableSource() && isEarthbendable(tempBlock.getBlock().getType(), metal, sand, lava, mud));
 		return detection || legacyDetection;
@@ -156,7 +167,7 @@ public abstract class EarthAbility extends ElementalAbility {
 			if (TempBlock.isTempBlock(block) && isBendableEarthTempBlock(block)
 					&& !DensityShift.isPassiveSand(block)) {
 				tempBlockOriginalState = TempBlock.get(block).getState();
-				TempBlock.removeBlock(block); // revertBlock is async via paper and could eventually race
+				TempBlock.removeBlock(block);
 			}
 
 			boolean up = false;
@@ -342,28 +353,8 @@ public abstract class EarthAbility extends ElementalAbility {
 	 * @return a valid Earth source block, or null if one could not be found.
 	 */
 	public static Block getEarthSourceBlock(final Player player, final String abilityName, final double range) {
-		final BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(player);
-		final Block testBlock = player.getTargetBlock(getTransparentMaterialSet(), Math.max((int) range, 1));
-		if (bPlayer == null) {
-			return null;
-		} else if (isEarthbendable(testBlock.getType(), true, true, true)) {
-			return testBlock;
-		} else if (!isTransparent(player, testBlock)) {
-			return null;
-		}
-
-		final Location location = player.getEyeLocation();
-		final Vector vector = location.getDirection().clone().normalize();
-
-		for (double i = 0; i <= range; i++) {
-			final Block block = location.clone().add(vector.clone().multiply(i)).getBlock();
-			if (RegionProtection.isRegionProtected(player, location, CoreAbility.getAbility(abilityName))) {
-				continue;
-			} else if (isEarthbendable(player, block)) {
-				return block;
-			}
-		}
-		return null;
+		Block block = BlockSource.aimed(player, range);
+		return BlockSource.permitted(player, block) && isEarthbendable(player, abilityName, block) ? block : null;
 	}
 
 	public static Block getLavaSourceBlock(final Player player, final double range) {
@@ -380,19 +371,9 @@ public abstract class EarthAbility extends ElementalAbility {
 	 * @return a valid Lava source block, or null if one could not be found.
 	 */
 	public static Block getLavaSourceBlock(final Player player, final String abilityName, final double range) {
-		final Location location = player.getEyeLocation();
-		final Vector vector = location.getDirection().clone().normalize();
-
-		for (double i = 0; i <= range; i++) {
-			final Block block = location.clone().add(vector.clone().multiply(i)).getBlock();
-			if (RegionProtection.isRegionProtected(player, location, CoreAbility.getAbility(abilityName))) {
-				continue;
-			}
-			if (isLavabendable(player, block)) {
-				return block;
-			}
-		}
-		return null;
+		Block block = BlockSource.aimed(player, range);
+		return BlockSource.permitted(player, block) && isLavabendable(player, block)
+				&& !RegionProtection.isRegionProtected(player, block.getLocation(), abilityName) ? block : null;
 	}
 
 	public static double getMetalAugment(final double value) {
@@ -422,6 +403,10 @@ public abstract class EarthAbility extends ElementalAbility {
 			Vector tracer = new Vector(i, 1, 0);
 			for (int deg = 0; deg < 360; deg += rotation) {
 				final Location searchLoc = loc.clone().add(tracer);
+				if (!BlockSource.loaded(searchLoc)) {
+					tracer = GeneralMethods.rotateXZ(tracer, rotation);
+					continue;
+				}
 				final Block block = GeneralMethods.getTopBlock(searchLoc, maxVertical);
 
 				if (block != null && isEarthbendable(block.getType(), true, true, true)) {
@@ -473,7 +458,8 @@ public abstract class EarthAbility extends ElementalAbility {
 	}
 
 	public static boolean isLavabendable(final Player player, final Block block) {
-		if (isLava(block) && (block.getBlockData() instanceof Levelled && ((Levelled) block.getBlockData()).getLevel() == 0)) {
+		var profile = BendingPlayer.getBendingPlayer(player);
+		if (profile != null && profile.canLavabend() && isLava(block) && block.getBlockData() instanceof Levelled level && level.getLevel() == 0) {
 			return true;
 		}
 		return false;
@@ -481,28 +467,27 @@ public abstract class EarthAbility extends ElementalAbility {
 
 	public static boolean isMetalbendable(final Player player, final Material material) {
 		final BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(player);
-		return bPlayer == null ? null : isMetal(material) && bPlayer.canMetalbend();
+		return bPlayer != null && isMetal(material) && bPlayer.canMetalbend();
 	}
 
 	public static boolean isSandbendable(final Player player, final Material material) {
 		final BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(player);
-		return bPlayer == null ? null : isSand(material) && bPlayer.canSandbend();
+		return bPlayer != null && isSand(material) && bPlayer.canSandbend();
 	}
 
 	public static void moveEarthBlock(final Block source, final Block target) {
-		Information info;
-
-		if (MOVED_EARTH.containsKey(source)) {
-			info = MOVED_EARTH.get(source);
-			MOVED_EARTH.remove(source);
-		} else {
-			info = new Information();
+		Information info = MOVED_EARTH.remove(source);
+		if (info instanceof Shift shift && !shift.stillPresent(source)) {
+			// A later ability is moving a replacement. It cannot inherit the old source.
+			deferOriginal(info);
+			info = null;
+		}
+		if (info == null) {
+			info = new Shift();
 			info.setBlock(source);
-			info.setTime(System.currentTimeMillis());
 			info.setState(source.getState());
 		}
 		info.setTime(System.currentTimeMillis());
-		MOVED_EARTH.put(target, info);
 
 		if (info.getState().getType() == Material.SAND) {
 			target.setType(Material.SANDSTONE, false);
@@ -516,7 +501,14 @@ public abstract class EarthAbility extends ElementalAbility {
 			target.setBlockData(info.getState().getBlockData(), false);
 		}
 
+		if (info instanceof Shift shift) shift.installed = target.getBlockData().clone();
+		MOVED_EARTH.put(target, info);
 		source.setType(Material.AIR, false);
+	}
+
+	private static void deferOriginal(Information info) {
+		info.setTime(System.currentTimeMillis());
+		TEMP_AIR_LOCATIONS.put(info.getID(), info);
 	}
 
 	public static void playEarthbendingSound(final Location loc) {
@@ -616,6 +608,10 @@ public abstract class EarthAbility extends ElementalAbility {
 	public static void removeRevertIndex(final Block block) {
 		if (MOVED_EARTH.containsKey(block)) {
 			final Information info = MOVED_EARTH.get(block);
+			if (info instanceof Shift shift && !shift.stillPresent(block)) {
+				if (MOVED_EARTH.remove(block, info)) deferOriginal(info);
+				return;
+			}
 			if (block.getType() == Material.SANDSTONE && info.getType() == Material.SAND) {
 				block.setType(Material.SAND, false);
 			}
@@ -638,17 +634,13 @@ public abstract class EarthAbility extends ElementalAbility {
 
 		final Information info = TEMP_AIR_LOCATIONS.get(i);
 		final Block block = info.getState().getBlock();
+		if (TempBlock.isTempBlock(block) || MOVED_EARTH.containsKey(block) || Extraction.isSourceFenced(block.getLocation())) return;
 
 		if (!ElementalAbility.isAir(block.getType()) && !block.isLiquid()) {
-			if (force || !MOVED_EARTH.containsKey(block)) {
-				TEMP_AIR_LOCATIONS.remove(i);
-			} else {
-				info.setTime(info.getTime() + 10000);
-			}
+			TEMP_AIR_LOCATIONS.remove(i, info);
 			return;
 		} else {
-			info.getState().update(true, false);
-			TEMP_AIR_LOCATIONS.remove(i);
+			if (info.getState().update(true, false)) TEMP_AIR_LOCATIONS.remove(i, info);
 		}
 	}
 
@@ -660,6 +652,13 @@ public abstract class EarthAbility extends ElementalAbility {
 		if (MOVED_EARTH.containsKey(block)) {
 			final Information info = MOVED_EARTH.get(block);
 			final Block sourceblock = info.getState().getBlock();
+			if (TempBlock.isTempBlock(block) || TempBlock.isTempBlock(sourceblock)
+					|| Extraction.isSourceFenced(block.getLocation()) || Extraction.isSourceFenced(sourceblock.getLocation())) return false;
+			if (info instanceof Shift shift && !shift.stillPresent(block)) {
+				// Leave foreign edits intact. Restore only the vacated source, when it is safe.
+				if (MOVED_EARTH.remove(block, info) && !block.equals(sourceblock)) deferOriginal(info);
+				return true;
+			}
 
 			if (ElementalAbility.isAir(info.getState().getType())) {
 				MOVED_EARTH.remove(block);
@@ -667,7 +666,7 @@ public abstract class EarthAbility extends ElementalAbility {
 			}
 
 			if (block.equals(sourceblock)) {
-				info.getState().update(true, false);
+				if (!info.getState().update(true, false)) return false;
 				if (RaiseEarth.blockInAllAffectedBlocks(sourceblock)) {
 					RaiseEarth.revertAffectedBlock(sourceblock);
 				}
@@ -685,9 +684,7 @@ public abstract class EarthAbility extends ElementalAbility {
 			}
 
 			if (ElementalAbility.isAir(sourceblock.getType()) || sourceblock.isLiquid()) {
-				info.getState().update(true, false);
-			} else {
-
+				if (!info.getState().update(true, false)) return false;
 			}
 
 			if (GeneralMethods.isAdjacentToThreeOrMoreSources(block, false)) {
@@ -739,6 +736,11 @@ public abstract class EarthAbility extends ElementalAbility {
 
 		if (isEarthRevertOn()) {
 			removeAllEarthbendedBlocks();
+		} else {
+			// A future reload that enables restoration must not undo permanent edits.
+			MOVED_EARTH.clear();
+			TEMP_AIR_LOCATIONS.clear();
 		}
+		PREVENT_PHYSICS.clear();
 	}
 }

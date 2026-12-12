@@ -25,7 +25,7 @@ public class BlazeRing extends FireAbility {
 		this.cooldown = getConfig().getLong("Abilities.Fire.Blaze.Ring.Cooldown");
 		this.location = player.getLocation();
 
-		if (!this.bPlayer.canBend(this) || this.bPlayer.isOnCooldown("BlazeRing")) {
+		if (bPlayer == null || !this.bPlayer.canBend(this) || this.bPlayer.isOnCooldown("BlazeRing")) {
 			return;
 		}
 

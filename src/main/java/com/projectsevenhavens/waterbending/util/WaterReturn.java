@@ -1,6 +1,6 @@
 package com.projectsevenhavens.waterbending.util;
 
-import java.util.HashMap;
+import java.util.function.BooleanSupplier;
 
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.attribute.markers.DayNightFactor;
@@ -34,25 +34,45 @@ public class WaterReturn extends WaterAbility {
 
 	public WaterReturn(final Player player, final Block block) {
 		super(player);
-		if (hasAbility(player, WaterReturn.class)) {
+		if (this.bPlayer == null || hasAbility(player, WaterReturn.class) || block == null) {
 			return;
 		}
 
 		this.location = block.getLocation();
+		if (!allowed(location) || block.getState() instanceof org.bukkit.block.TileState) return;
 		this.range = 30;
 		this.interval = 50;
 
 		if (this.bPlayer.canBendIgnoreBindsCooldowns(this)) {
-			if (isTransparent(player, block) && ((TempBlock.isTempBlock(block) && block.isLiquid()) || !block.isLiquid()) && this.hasEmptyWaterBottle()) {
-				this.block = new TempBlock(block, Material.WATER);
+			if (isTransparent(player, block) && (!block.isLiquid() || isWater(block) && TempBlock.isTempBlock(block))
+					&& this.hasEmptyWaterBottle()) {
+				var selected = WaterSourceVolume.Selection.capture(block);
+				this.start(false);
+				if (!isStarted() || isRemoved()) return;
+				if (!allowed(location) || !selected.matches(block) || !hasEmptyWaterBottle()
+						|| selected.layer() != null && !isWater(block)) {
+					remove();
+					return;
+				}
+				this.block = new TempBlock(block, Material.WATER.createBlockData(), this);
+				if (!this.block.isExposed()) remove();
 			}
 		}
-		this.start();
 	}
+
+	private boolean allowed(Location point) {
+		return player.isOnline() && !player.isDead() && point.getWorld() == player.getWorld()
+				&& point.getBlockY() >= player.getWorld().getMinHeight() && point.getBlockY() < player.getWorld().getMaxHeight()
+				&& point.getWorld().isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4)
+				&& !GeneralMethods.isRegionProtectedFromBuild(this, point);
+	}
+
+	@Override public boolean consumesSustainedStamina() { return false; }
 
 	@Override
 	public void progress() {
-		if (!this.bPlayer.canBendIgnoreBindsCooldowns(this)) {
+		if (!allowed(location) || !this.bPlayer.canBendIgnoreBindsCooldowns(this)
+				|| block == null || !block.isExposed()) {
 			this.remove();
 			return;
 		} else if (!this.hasEmptyWaterBottle()) {
@@ -62,11 +82,12 @@ public class WaterReturn extends WaterAbility {
 			return;
 		}
 
+		if (this.location.distanceSquared(this.player.getEyeLocation()) <= 2.25) { fillBottle(); return; }
 		final Vector direction = GeneralMethods.getDirection(this.location, this.player.getEyeLocation()).normalize();
 		this.time = System.currentTimeMillis();
 		this.location = this.location.clone().add(direction);
 
-		if (this.location == null || this.block == null) {
+		if (!allowed(location)) {
 			this.remove();
 			return;
 		} else if (this.location.getBlock().equals(this.block.getLocation().getBlock())) {
@@ -82,9 +103,17 @@ public class WaterReturn extends WaterAbility {
 		}
 
 		final Block newblock = this.location.getBlock();
-		if (isTransparent(this.player, newblock) && !newblock.isLiquid()) {
-			this.block.revertBlock();
-			this.block = new TempBlock(newblock, Material.WATER);
+		if (isTransparent(this.player, newblock) && !newblock.isLiquid() && !TempBlock.isTempBlock(newblock)
+				&& !(newblock.getState() instanceof org.bukkit.block.TileState)) {
+			var selected = WaterSourceVolume.Selection.capture(newblock);
+			WaterSourceVolume.releaseLayer(this.block);
+			this.block = null;
+			if (isRemoved() || !allowed(location) || !selected.matches(newblock)) {
+				remove();
+				return;
+			}
+			this.block = new TempBlock(newblock, Material.WATER.createBlockData(), this);
+			if (!this.block.isExposed()) remove();
 		} else if (isTransparent(this.player, newblock)) {
 			if (isWater(newblock)) {
 				newblock.getWorld().spawnParticle(Particle.BUBBLE, newblock.getLocation().clone().add(.5, .5, .5), 5, Math.random(), Math.random(), Math.random(), 0, null, true);
@@ -99,43 +128,75 @@ public class WaterReturn extends WaterAbility {
 	@Override
 	public void remove() {
 		super.remove();
-		if (this.block != null) {
-			this.block.revertBlock();
-		}
+		WaterSourceVolume.releaseLayer(this.block);
+		this.block = null;
 	}
 
 	private boolean hasEmptyWaterBottle() {
-		final PlayerInventory inventory = this.player.getInventory();
-		if (inventory.contains(Material.GLASS_BOTTLE)) {
-			return true;
-		}
-		return false;
-	}
+        return refillPlan(player.getInventory()) != null;
+    }
 
-	private void fillBottle() {
-		final PlayerInventory inventory = this.player.getInventory();
-		final int index = inventory.first(Material.GLASS_BOTTLE);
-		if (index >= 0) {
-			final ItemStack item = inventory.getItem(index);
+    static boolean hasContainer(Player player) {
+        return refillPlan(player.getInventory()) != null;
+    }
 
-			final ItemStack water = waterBottleItem();
+    public static boolean canRefill(Player player) {
+        return !hasAbility(player, WaterReturn.class) && refillPlan(player.getInventory()) != null;
+    }
 
-			if (item.getAmount() == 1) {
-				inventory.setItem(index, water);
-			} else {
-				item.setAmount(item.getAmount() - 1);
-				inventory.setItem(index, item);
-				final HashMap<Integer, ItemStack> leftover = inventory.addItem(water);
-				for (final int left : leftover.keySet()) {
-					this.player.getWorld().dropItemNaturally(this.player.getLocation(), leftover.get(left));
-				}
-			}
-		}
-		this.remove();
-	}
+    private boolean filling;
+
+    private void fillBottle() {
+        if (filling || isRemoved()) return;
+        filling = true;
+        try {
+            WaterSourceVolume.recover(this, () -> !isRemoved() && allowed(location)
+					&& block != null && block.isExposed());
+        } finally {
+            remove();
+        }
+    }
+
+    private record Refill(int container, int output, ItemStack glass) {}
+
+    // Bukkit storage is 0..35. Offhand is 40, never scan armour slots.
+    private static int candidate(PlayerInventory inventory, int i) {
+        return i == -2 ? 40 : i == -1 ? inventory.getHeldItemSlot() : i;
+    }
+
+    private static Refill refillPlan(PlayerInventory inventory) {
+        int free = inventory.firstEmpty();
+        ItemStack ordinary = new ItemStack(Material.GLASS_BOTTLE);
+        for (int i = -2; i < 36; i++) {
+            int slot = candidate(inventory, i);
+            ItemStack glass = inventory.getItem(slot);
+            if (glass == null || !glass.isSimilar(ordinary) || glass.getAmount() < 1
+                    || glass.getAmount() > glass.getMaxStackSize()) continue;
+            if (glass.getAmount() == 1) return new Refill(slot, slot, glass.clone());
+            if (free >= 0 && free < 36) return new Refill(slot, free, glass.clone());
+        }
+        return null;
+    }
+
+    static boolean refill(Player player, BooleanSupplier surrender) {
+        PlayerInventory inventory = player.getInventory();
+        var plan = refillPlan(inventory);
+        if (plan == null || !surrender.getAsBoolean()) return false;
+        // Surrender is final even if a callback filled the output or changed the stack.
+        if (!plan.glass().equals(inventory.getItem(plan.container()))) return true;
+        if (plan.container() != plan.output()) {
+            var output = inventory.getItem(plan.output());
+            if (output != null && !output.getType().isAir()) return true;
+            var rest = plan.glass().clone();
+            rest.setAmount(rest.getAmount() - 1);
+            inventory.setItem(plan.container(), rest);
+        }
+        inventory.setItem(plan.output(), waterBottleItem());
+        return true;
+    }
 
 	private static boolean isBending(final Player player) {
-		if (hasAbility(player, WaterManipulation.class) || hasAbility(player, WaterManipulation.class) || hasAbility(player, OctopusForm.class)
+		if (hasAbility(player, WaterManipulation.class) || hasAbility(player, OctopusForm.class)
 		// || hasAbility(player, SurgeWave.class) NOTE: ONLY DISABLED TO
 		// PREVENT BOTTLEBENDING FROM BEING DISABLED FOREVER. ONCE
 		// BOTTLEBENDING HAS BEEN RECODED IN 1.9, THIS NEEDS TO BE
@@ -147,25 +208,21 @@ public class WaterReturn extends WaterAbility {
 	}
 
 	public static int firstWaterBottle(final PlayerInventory inventory) {
-		int index = inventory.first(Material.POTION);
+        ItemStack ordinary = waterBottleItem();
+        for (int i = -2; i < 36; i++) {
+            int slot = candidate(inventory, i);
+            if (ordinary.equals(inventory.getItem(slot))) return slot;
+        }
+        return -1;
+    }
 
-		// Check that the first one found is actually a WATER bottle. We aren't implementing potion bending just yet.
-		if (index != -1) {
-			int aux = index;
-			index = -1;
-			for (int i = aux; i < inventory.getSize(); i++) {
-				if (inventory.getItem(i) != null && inventory.getItem(i).getType() == Material.POTION && inventory.getItem(i).hasItemMeta()) {
-					final PotionMeta meta = (PotionMeta) inventory.getItem(i).getItemMeta();
-					if (meta.getBasePotionType() == PotionType.WATER) {
-						index = i;
-						break;
-					}
-				}
-			}
-		}
-
-		return index;
-	}
+    static boolean drawBottle(Player player, BooleanSupplier payment) {
+        PlayerInventory inventory = player.getInventory();
+        int slot = firstWaterBottle(inventory);
+        if (slot < 0 || !payment.getAsBoolean() || !waterBottleItem().equals(inventory.getItem(slot))) return false;
+        inventory.setItem(slot, new ItemStack(Material.GLASS_BOTTLE));
+        return true;
+    }
 
     public static boolean offerRecoveredWater(Player player) {
         return WaterSourceVolume.offerRecovered(player, () -> true);
@@ -183,13 +240,7 @@ public class WaterReturn extends WaterAbility {
 	}
 
 	public static boolean consumePortableWater(Player player) {
-		if (hasRecoveredWater(player)) {
-			WaterSourceVolume.discardRecovered(player);
-			return true;
-		}
-		if (firstWaterBottle(player.getInventory()) < 0) return false;
-		emptyWaterBottle(player);
-		return true;
+		return WaterSourceVolume.consumeImmediate(player);
 	}
 
 	public static boolean hasWaterBottle(final Player player) {
@@ -202,24 +253,8 @@ public class WaterReturn extends WaterAbility {
 	}
 
 	public static void emptyWaterBottle(final Player player) {
-		final PlayerInventory inventory = player.getInventory();
-		int index = WaterReturn.firstWaterBottle(inventory);
-
-		if (index != -1) {
-			final ItemStack item = inventory.getItem(index);
-			if (item.getAmount() == 1) {
-				inventory.setItem(index, new ItemStack(Material.GLASS_BOTTLE));
-			} else {
-				item.setAmount(item.getAmount() - 1);
-				inventory.setItem(index, item);
-				final HashMap<Integer, ItemStack> leftover = inventory.addItem(new ItemStack(Material.GLASS_BOTTLE));
-
-				for (final int left : leftover.keySet()) {
-					player.getWorld().dropItemNaturally(player.getLocation(), leftover.get(left));
-				}
-			}
-		}
-	}
+        drawBottle(player, () -> true);
+    }
 
 	public static ItemStack waterBottleItem() {
 		final ItemStack water = new ItemStack(Material.POTION);

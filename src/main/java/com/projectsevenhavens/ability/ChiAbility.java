@@ -1,5 +1,7 @@
 package com.projectsevenhavens.ability;
 
+import com.projectsevenhavens.board.BendingBoardManager;
+
 import org.bukkit.entity.Player;
 
 import com.projectsevenhavens.Element;
@@ -41,8 +43,7 @@ public abstract class ChiAbility extends ElementalAbility {
 				|| com.projectsevenhavens.GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())
 				|| com.projectsevenhavens.GeneralMethods.isRegionProtectedFromBuild(this, target.getLocation())) return false;
 		if (!(target instanceof Player victim)) return true;
-		var team = player.getScoreboard().getEntryTeam(player.getName());
-		return player.getWorld().getPVP() && (team == null || !team.hasEntry(victim.getName()))
+		return player.getWorld().getPVP() && !BendingBoardManager.isTeammate(player, victim)
 				&& victim.getGameMode() != org.bukkit.GameMode.CREATIVE && victim.getGameMode() != org.bukkit.GameMode.SPECTATOR
 				&& !com.projectsevenhavens.command.Commands.invincible.contains(victim.getName());
 	}

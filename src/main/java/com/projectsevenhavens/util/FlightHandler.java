@@ -23,7 +23,7 @@ public class FlightHandler extends Manager {
 	 * duration. This is used to reduce the number of iterations when cleaning
 	 * up dead instances.
 	 */
-	private final PriorityQueue<FlightAbility> CLEANUP = new PriorityQueue<>(100, (f1, f2) -> (int) (f1.duration - f2.duration));
+	private final PriorityQueue<FlightAbility> CLEANUP = new PriorityQueue<>(100, java.util.Comparator.comparingLong(FlightAbility::expiry));
 
 	private FlightHandler() {}
 
@@ -83,22 +83,11 @@ public class FlightHandler extends Manager {
 	 * @param identifier The ability using Flight
 	 */
 	public void createInstance(final Player player, final Player source, final long duration, final String identifier) {
-		if (this.INSTANCES.containsKey(player.getUniqueId())) {
-			final Flight flight = this.INSTANCES.get(player.getUniqueId());
-			final FlightAbility ability = new FlightAbility(player, identifier, duration);
-			if (duration != Flight.PERMANENT) {
-				this.CLEANUP.add(ability);
-			}
-			flight.abilities.put(identifier, ability);
-		} else {
-			final Flight flight = new Flight(player, source);
-			final FlightAbility ability = new FlightAbility(player, identifier, duration);
-			if (duration != Flight.PERMANENT) {
-				this.CLEANUP.add(ability);
-			}
-			flight.abilities.put(identifier, ability);
-			this.INSTANCES.put(player.getUniqueId(), flight);
-		}
+		Flight flight = INSTANCES.computeIfAbsent(player.getUniqueId(), id -> new Flight(player, source));
+		FlightAbility ability = new FlightAbility(player, identifier, duration);
+		FlightAbility previous = flight.abilities.put(identifier, ability);
+		if (previous != null) CLEANUP.remove(previous);
+		if (duration != Flight.PERMANENT) CLEANUP.add(ability);
 	}
 
 	/**
@@ -114,9 +103,8 @@ public class FlightHandler extends Manager {
 	public void removeInstance(final Player player, final String identifier) {
 		if (this.INSTANCES.containsKey(player.getUniqueId())) {
 			final Flight flight = this.INSTANCES.get(player.getUniqueId());
-			if (flight.abilities.containsKey(identifier)) {
-				flight.abilities.remove(identifier);
-			}
+			FlightAbility removed = flight.abilities.remove(identifier);
+			if (removed != null) CLEANUP.remove(removed);
 			if (flight.abilities.isEmpty()) {
 				this.wipeInstance(player);
 			}
@@ -160,6 +148,18 @@ public class FlightHandler extends Manager {
 		return null;
 	}
 
+	public void release(Player player) {
+		Flight flight = INSTANCES.get(player.getUniqueId());
+		if (flight != null && flight.player == player) wipeInstance(player);
+	}
+
+	public void releaseAll() {
+		for (Flight flight : java.util.List.copyOf(INSTANCES.values())) wipeInstance(flight.player);
+		CLEANUP.clear();
+	}
+
+	@Override public void onDeactivate() { releaseAll(); }
+
 	public void startCleanup() {
 		new BukkitRunnable() {
 			@Override
@@ -167,7 +167,7 @@ public class FlightHandler extends Manager {
 				final long currentTime = System.currentTimeMillis();
 				while (!FlightHandler.this.CLEANUP.isEmpty()) {
 					final FlightAbility ability = FlightHandler.this.CLEANUP.peek();
-					if (currentTime >= ability.startTime + ability.duration) {
+					if (currentTime >= ability.expiry()) {
 						FlightHandler.this.CLEANUP.poll();
 						FlightHandler.this.removeInstance(ability.player, ability.identifier);
 					} else {
@@ -216,6 +216,10 @@ public class FlightHandler extends Manager {
 		private final String identifier;
 		private final long duration;
 		private final long startTime;
+
+		private long expiry() {
+			return duration > Long.MAX_VALUE - startTime ? Long.MAX_VALUE : startTime + duration;
+		}
 
 		public FlightAbility(final Player player, final String identifier, final long duration) {
 			this.player = player;

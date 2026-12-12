@@ -6,6 +6,7 @@ import com.projectsevenhavens.OfflineBendingPlayer;
 import com.projectsevenhavens.ProjectSevenHavens;
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.PassiveAbility;
+import com.projectsevenhavens.board.BendingBoardManager;
 import com.projectsevenhavens.configuration.ConfigManager;
 import com.projectsevenhavens.event.PlayerCooldownChangeEvent;
 import com.projectsevenhavens.util.ChatUtil;
@@ -26,14 +27,13 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.stream.Collectors;
 
 public class CooldownCommand extends BendingCommand {
 
     private static final Set<String> COOLDOWNS = new HashSet<>();
 
     public CooldownCommand() {
-        super("cooldown", "/b cooldown <view/set/reset> <player> [cooldown]", ConfigManager.getConfig().getString("Commands.Cooldown.Description"), new String[] {"cooldown", "cooldowns", "cd"});
+        super("cooldown", "/b cooldown <view/set/reset> <player> [cooldown] [time]", ConfigManager.languageConfig.get().getString("Commands.Cooldown.Description"), new String[] {"cooldown", "cooldowns", "cd"});
 
         COOLDOWNS.add("ChooseElement");
 
@@ -47,18 +47,23 @@ public class CooldownCommand extends BendingCommand {
     }
 
     @Override
-    public void execute(CommandSender sender, List<String> list) {
-        if (!correctLength(sender, list.size(), 1, 4) || !Arrays.asList(new String[] {"view", "v", "set", "s", "reset", "r"}).contains(list.get(0).toLowerCase())) {
+    public void execute(CommandSender sender, List<String> args) {
+        if (!hasPermission(sender)) return;
+        String action = args.isEmpty() ? "" : actionName(args.getFirst());
+        if (action.isEmpty() || action.equals("view") && args.size() > 2) {
+            help(sender, false);
             return;
         }
-
-        if (list.size() == 1 && !this.isPlayer(sender)) {
-            return;
-        }
-
-        if (!this.hasPermission(sender)) {
-            return;
-        }
+        if (!hasPermission(sender, action)) return;
+        if (args.size() == 1 && !isPlayer(sender)) return;
+        // The view links use the real cooldown key, including spaces in e.g. "MetalClips Shoot".
+        List<String> list = switch (action) {
+            case "reset" -> args.size() > 3
+                    ? List.of(action, args.get(1), String.join(" ", args.subList(2, args.size()))) : args;
+            case "set" -> args.size() > 4
+                    ? List.of(action, args.get(1), String.join(" ", args.subList(2, args.size() - 1)), args.getLast()) : args;
+            default -> args;
+        };
 
         if (list.size() == 1) {
             _execute(sender, list, (Player) sender);
@@ -74,23 +79,23 @@ public class CooldownCommand extends BendingCommand {
         }).exceptionally(e -> {
             e.printStackTrace();
             return null;
-        });;
+        });
     }
 
     public void _execute(CommandSender sender, List<String> list, OfflinePlayer oPlayer) {
 
-        BendingPlayer.getOrLoadOfflineAsync(oPlayer).thenAccept(bPlayer -> {
-            if (Arrays.asList(new String[] {"view", "v"}).contains(list.get(0).toLowerCase())) {
+        BendingPlayer.getOrLoadOfflineAsync(oPlayer).thenAcceptAsync(bPlayer -> {
+            if (!currentProfile(sender, bPlayer) || !hasPermission(sender)) return;
+            if (Arrays.asList(new String[] {"view", "v"}).contains(list.get(0).toLowerCase(java.util.Locale.ROOT))) {
                 if (!this.hasPermission(sender, "view")) {
                     return;
                 }
 
-                List<String> cooldowns = bPlayer.getCooldowns().entrySet().stream()
+                long now = System.currentTimeMillis();
+                var cooldowns = bPlayer.getCooldowns().entrySet().stream()
                         .sorted(Comparator.comparingLong(entry -> entry.getValue().getCooldown()))
-                        .filter(entry -> entry.getValue().getCooldown() > 0)
-                        .map(entry -> ChatColor.YELLOW + entry.getKey() + ": " + ChatColor.RED +
-                                TimeUtil.formatTime(entry.getValue().getCooldown() - System.currentTimeMillis()))
-                        .collect(Collectors.toList());
+                        .filter(entry -> entry.getValue().getCooldown() > now)
+                        .limit(11).toList();
 
                 if (cooldowns.isEmpty()) {
                     String titleMessage = ConfigManager.languageConfig.get().getString("Commands.Cooldown.ViewNone").replace("{player}", oPlayer.getName());
@@ -105,8 +110,14 @@ public class CooldownCommand extends BendingCommand {
                 titleMessage = titleMessage.replace("{player}", oPlayer.getName()).replace("{number}", Math.min(cooldowns.size(), 10) + "");
                 ChatUtil.sendBrandingMessage(sender, ChatColor.GREEN + titleMessage);
                 for (int i = 0; i < 10 && i < cooldowns.size(); i++) {
-                    String message = cooldowns.get(i);
-                    String cooldownName = ChatColor.stripColor(message).split(":")[0];
+                    var entry = cooldowns.get(i);
+                    String cooldownName = entry.getKey();
+                    String message = ChatColor.YELLOW + cooldownName + ": " + ChatColor.RED +
+                            TimeUtil.formatTime(entry.getValue().getCooldown() - now);
+                    if (!sender.hasPermission("bending.command.cooldown.reset")) {
+                        sender.sendMessage(message);
+                        continue;
+                    }
                     String showText = ConfigManager.languageConfig.get().getString("Commands.Cooldown.ResetPreview").replace("{cooldown}", cooldownName);
                     HoverEvent hoverEvent = new HoverEvent(HoverEvent.Action.SHOW_TEXT, TextComponent.fromLegacyText(ChatColor.YELLOW + showText));
                     ClickEvent clickEvent = new ClickEvent(ClickEvent.Action.SUGGEST_COMMAND, "/b cooldown reset " + oPlayer.getName() + " " + cooldownName);
@@ -118,7 +129,7 @@ public class CooldownCommand extends BendingCommand {
                 return;
             }
 
-            boolean set = Arrays.asList(new String[] {"set", "s"}).contains(list.get(0).toLowerCase());
+            boolean set = Arrays.asList(new String[] {"set", "s"}).contains(list.get(0).toLowerCase(java.util.Locale.ROOT));
 
             String cooldown;
 
@@ -135,19 +146,18 @@ public class CooldownCommand extends BendingCommand {
                 long time;
                 try {
                     time = TimeUtil.unformatTime(list.get(3));
+					if (time < 0) throw new NumberFormatException("Negative cooldown");
                 } catch (NumberFormatException e) {
                     ChatUtil.sendBrandingMessage(sender, ChatColor.RED + ConfigManager.languageConfig.get().getString("Commands.Cooldown.InvalidTime").replace("{value}", list.get(3)));
                     return;
                 }
+                if (time == 0 && !hasPermission(sender, "reset")) return;
                 if (cooldown.equals("*") || cooldown.equalsIgnoreCase("ALL")) {
                     if (time == 0) {
-                        Set<String> cooldownKeys = new HashSet<>(bPlayer.getCooldowns().keySet()); //Clone the list to prevent concurrentmodifications
-                        cooldownKeys.forEach(bPlayer::removeCooldown); //We do this instead of clear() because we need to call the event
-                        bPlayer.saveCooldowns();
-                        ChatUtil.sendBrandingMessage(sender, ChatColor.RED + ConfigManager.languageConfig.get().getString("Commands.Cooldown.ResetAll").replace("{player}", oPlayer.getName()));
+                        resetAll(sender, bPlayer, oPlayer);
                         return;
                     }
-                    ChatUtil.sendBrandingMessage(sender, ChatColor.GREEN + ConfigManager.languageConfig.get().getString("Commands.Cooldown.SetAll").replace("{player}", oPlayer.getName()));
+                    ChatUtil.sendBrandingMessage(sender, ChatColor.RED + ConfigManager.languageConfig.get().getString("Commands.Cooldown.SetAll").replace("{player}", oPlayer.getName()));
                     return;
                 }
 
@@ -157,7 +167,7 @@ public class CooldownCommand extends BendingCommand {
                 }
 
                 String message = ConfigManager.languageConfig.get().getString("Commands.Cooldown.Set").replace("{player}",
-                        oPlayer.getName()).replace("{cooldown}", fixedCooldown).replace("{value}", TimeUtil.formatTime(time));
+                        oPlayer.getName()).replace("{cooldown}", fixedCooldown).replace("{value}", TimeUtil.formatTime(Math.max(0L, bPlayer.getCooldown(fixedCooldown) - System.currentTimeMillis())));
                 ChatUtil.sendBrandingMessage(sender, ChatColor.GREEN + message);
             } else if (set) {
                 if (!this.hasPermission(sender, "set")) {
@@ -169,10 +179,7 @@ public class CooldownCommand extends BendingCommand {
                     return;
                 }
                 if (cooldown.equals("*") || cooldown.equalsIgnoreCase("ALL")) {
-                    Set<String> cooldownKeys = new HashSet<>(bPlayer.getCooldowns().keySet()); //Clone the list to prevent concurrentmodifications
-                    cooldownKeys.forEach(bPlayer::removeCooldown); //We do this instead of clear() because we need to call the event
-                    bPlayer.saveCooldowns();
-                    ChatUtil.sendBrandingMessage(sender, ChatColor.GREEN + ConfigManager.languageConfig.get().getString("Commands.Cooldown.ResetAll").replace("{player}", oPlayer.getName()));
+                    resetAll(sender, bPlayer, oPlayer);
                     return;
                 }
 
@@ -185,49 +192,88 @@ public class CooldownCommand extends BendingCommand {
                         oPlayer.getName()).replace("{cooldown}", fixedCooldown);
                 ChatUtil.sendBrandingMessage(sender, ChatColor.GREEN + message);
             }
+        }, task -> {
+            if (Bukkit.isPrimaryThread()) task.run();
+            else Bukkit.getScheduler().runTask(ProjectSevenHavens.plugin, task);
         }).exceptionally(e -> {
             e.printStackTrace();
             return null;
         });
     }
 
+    private void resetAll(CommandSender sender, OfflineBendingPlayer player, OfflinePlayer target) {
+        var snapshot = new java.util.HashMap<>(player.getCooldowns());
+        for (var entry : snapshot.entrySet()) {
+            if (!currentProfile(sender, player) || !hasPermission(sender) || !hasPermission(sender, "reset")) break;
+            if (player.getCooldowns().get(entry.getKey()) == entry.getValue()) player.removeCooldown(entry.getKey());
+        }
+        if (!currentProfile(sender, player)) return;
+        if (ProjectSevenHavens.isDatabaseCooldownsEnabled()) player.saveCooldowns();
+        if (!player.getCooldowns().isEmpty()) {
+            ChatUtil.sendBrandingMessage(sender, ChatColor.RED + "Some cooldowns could not be reset.");
+            return;
+        }
+        ChatUtil.sendBrandingMessage(sender, ChatColor.GREEN + ConfigManager.languageConfig.get()
+                .getString("Commands.Cooldown.ResetAll").replace("{player}", target.getName()));
+    }
+
     private String setCooldown(CommandSender sender, OfflineBendingPlayer bPlayer, String cooldown, long time) {
-        String fixedCooldown = COOLDOWNS.stream().filter(s -> s.equalsIgnoreCase(cooldown)).findFirst().orElse(null);
+        String fixedCooldown = java.util.stream.Stream.concat(bPlayer.getCooldowns().keySet().stream(), COOLDOWNS.stream())
+                .filter(s -> s.equalsIgnoreCase(cooldown)).findFirst().orElse(null);
         if (fixedCooldown == null) {
             ChatUtil.sendBrandingMessage(sender, ChatColor.RED + ConfigManager.languageConfig.get().getString("Commands.Cooldown.InvalidCooldown"));
             return null;
         }
 
-        final PlayerCooldownChangeEvent event = new PlayerCooldownChangeEvent((bPlayer).getPlayer(), cooldown, time, time <= 0 ? PlayerCooldownChangeEvent.Result.REMOVED : PlayerCooldownChangeEvent.Result.SET);
+        Cooldown previous = bPlayer.getCooldowns().get(fixedCooldown);
+        final PlayerCooldownChangeEvent event = new PlayerCooldownChangeEvent(bPlayer.getPlayer(), fixedCooldown, time, time <= 0 ? PlayerCooldownChangeEvent.Result.REMOVED : PlayerCooldownChangeEvent.Result.SET);
         Bukkit.getServer().getPluginManager().callEvent(event);
-        boolean cancelled = event.isCancelled();
-
-
-        if (!cancelled) {
+        if (!event.isCancelled() && currentProfile(sender, bPlayer) && hasPermission(sender)
+                && bPlayer.getCooldowns().get(fixedCooldown) == previous) {
+            if (time > 0 && !hasPermission(sender, "set")) return null;
+            if (time > 0) time = event.getCooldown();
             if (time <= 0) {
+                if (!hasPermission(sender, "reset")) return null;
                 bPlayer.getCooldowns().remove(fixedCooldown);
-                return fixedCooldown;
+            } else {
+                long now = System.currentTimeMillis();
+                Cooldown cooldownObject = new Cooldown(now + Math.min(time, Long.MAX_VALUE - now),
+                        !bPlayer.isOnline() || (previous != null && previous.isDatabase()));
+                bPlayer.getCooldowns().put(fixedCooldown, cooldownObject);
             }
-
-            Cooldown cooldownObject = bPlayer.getCooldowns().get(fixedCooldown);
-            cooldownObject = new Cooldown(time + System.currentTimeMillis(), cooldownObject != null && cooldownObject.isDatabase());
-            bPlayer.getCooldowns().put(fixedCooldown, cooldownObject);
+            if (ProjectSevenHavens.isDatabaseCooldownsEnabled()) bPlayer.saveCooldowns();
+            if (bPlayer instanceof BendingPlayer online && online.getPlayer().isOnline()
+                    && BendingPlayer.getBendingPlayer(online.getPlayer()) == online) {
+                BendingBoardManager.updateBoard(online.getPlayer(), fixedCooldown, time > 0, 0);
+            }
             return fixedCooldown;
         }
 
         return null;
     }
 
+    private static String actionName(String token) {
+        return switch (token.toLowerCase(java.util.Locale.ROOT)) {
+            case "v", "view" -> "view";
+            case "s", "set" -> "set";
+            case "r", "reset" -> "reset";
+            default -> "";
+        };
+    }
+
     @Override
     protected List<String> getTabCompletion(CommandSender sender, List<String> args) {
-        if (args.size() < 1) return Arrays.asList("view", "set", "reset");
+        if (args.isEmpty()) return java.util.stream.Stream.of("view", "set", "reset")
+                .filter(action -> sender.hasPermission("bending.command.cooldown." + action)).toList();
+        String action = actionName(args.getFirst());
+        if (action.isEmpty() || !sender.hasPermission("bending.command.cooldown." + action)) return List.of();
         if (args.size() < 2) return getOnlinePlayerNames(sender);
-        else if (args.size() < 3 && !Arrays.asList(new String[] {"view", "v"}).contains(args.get(0).toLowerCase())) {
+        else if (args.size() < 3 && !Arrays.asList(new String[] {"view", "v"}).contains(args.get(0).toLowerCase(java.util.Locale.ROOT))) {
             List<String> list = new ArrayList<>(COOLDOWNS);
             list.add("*");
             list.add("ALL");
             return list;
-        } else if (Arrays.asList(new String[] {"set", "s"}).contains(args.get(0))) return Lists.newArrayList("60s", "30m", "2h", "30d");
+        } else if (action.equals("set")) return Lists.newArrayList("60s", "30m", "2h", "30d");
         return new ArrayList<>(0);
     }
 

@@ -1,5 +1,7 @@
 package com.projectsevenhavens.earthbending;
 
+import com.projectsevenhavens.board.BendingBoardManager;
+
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -39,6 +41,19 @@ public class EarthSmash extends EarthAbility {
 	private boolean allowFlight;
 	private int animationCounter;
 	private int progressCounter;
+	int castSlot;
+	private boolean requestedLift;
+
+	boolean tiedToSlot() {
+		return state == State.START || state == State.LIFTING || state == State.GRABBED;
+	}
+
+	void releaseInput() {
+		if (state == State.START) {
+			if (getRunningTicks() * 50L < chargeTime) remove();
+			else requestedLift = true;
+		} else if (state == State.GRABBED || state == State.FLYING) state = State.LIFTED;
+	}
 	private int requiredBendableBlocks;
 	private int maxBlocksToPassThrough;
 	private long delay;
@@ -154,6 +169,7 @@ public class EarthSmash extends EarthAbility {
 
 	public void setFields() {
 		final BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(this.player);
+		castSlot = bPlayer == null ? 0 : bPlayer.getCurrentSlot() + 1;
 		this.shootAnimationInterval = getConfig().getLong("Abilities.Earth.EarthSmash.Shoot.AnimationInterval");
 		this.flightAnimationInterval = getConfig().getLong("Abilities.Earth.EarthSmash.Flight.AnimationInterval");
 		this.liftAnimationInterval = getConfig().getLong("Abilities.Earth.EarthSmash.LiftAnimationInterval");
@@ -193,13 +209,15 @@ public class EarthSmash extends EarthAbility {
 
         boolean preparing = state == State.START;
         boolean steering = state == State.LIFTING || state == State.GRABBED || state == State.FLYING;
-        if ((preparing && !bPlayer.canBend(this)) || (steering && !bPlayer.canBendIgnoreCooldowns(this))
-                || (location != null && GeneralMethods.isRegionProtectedFromBuild(this, location))) {
+        if (tiedToSlot() && castSlot != bPlayer.getCurrentSlot() + 1
+                || (preparing && !bPlayer.canBend(this)) || (steering && !bPlayer.canBendIgnoreCooldowns(this))
+                || (location != null && (location.getWorld() != player.getWorld() || !EarthAim.loaded(location)
+                        || GeneralMethods.isRegionProtectedFromBuild(this, location)))) {
             remove();
             return;
         }
 		if (this.state == State.START && this.progressCounter > 1) {
-			if (!this.player.isSneaking()) {
+			if (requestedLift || !this.player.isSneaking()) {
 				if (this.getRunningTicks() * 50L >= this.chargeTime) {
 					this.origin = this.getEarthSourceBlock(this.selectRange);
 					if (this.origin == null) {
@@ -238,7 +256,7 @@ public class EarthSmash extends EarthAbility {
 
 				// Check to make sure the new location is available to move to.
 				for (final Block block : this.getBlocks()) {
-					if (GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())
+					if (!EarthAim.loaded(block.getLocation()) || foreignTemporary(block) || GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())
 							|| (!ElementalAbility.isAir(block.getType()) && !this.isTransparent(block))) {
 						this.location = oldLoc;
 						break;
@@ -305,7 +323,7 @@ public class EarthSmash extends EarthAbility {
                     return;
                 }
 				this.draw();
-				this.smashToSmashCollisionDetection();
+				if (!isRemoved()) this.smashToSmashCollisionDetection();
 			}
 			return;
 		} else if (this.state == State.FLYING) {
@@ -328,6 +346,10 @@ public class EarthSmash extends EarthAbility {
 				for (Block piece : getBlocks()) {
 					Block below = piece.getRelative(0, -1, 0);
 					for (int depth = 1; depth <= 6; depth++, below = below.getRelative(0, -1, 0)) {
+						if (!EarthAim.loaded(below.getLocation()) || GeneralMethods.isRegionProtectedFromBuild(this, below.getLocation())) {
+							remove();
+							return;
+						}
 						if (below.getType().isSolid()) {
 							floor = Math.max(floor, below.getY() + 1 + previous.getBlockY() - piece.getY());
 							break;
@@ -337,12 +359,13 @@ public class EarthSmash extends EarthAbility {
 				if (Math.abs(floor - previous.getY()) > .05) next = previous.clone().add(0, Math.clamp(floor - previous.getY(), -.35, .35), 0);
 				location = next;
 				for (Block cell : getBlocks()) {
-					if (!cell.isPassable() || cell.isLiquid() || foreignTemporary(cell) || GeneralMethods.isRegionProtectedFromBuild(this, cell.getLocation())) { location = previous; break; }
+					if (!EarthAim.loaded(cell.getLocation()) || !cell.isPassable() || cell.isLiquid() || foreignTemporary(cell) || GeneralMethods.isRegionProtectedFromBuild(this, cell.getLocation())) { location = previous; break; }
 				}
 				draw();
+				if (isRemoved()) return;
 				Vector motion = location.getBlock().getLocation().add(.5, 2.02, .5).toVector().subtract(player.getLocation().toVector());
 				if (motion.lengthSquared() > 1) motion.normalize();
-				GeneralMethods.setVelocity(this, player, motion);
+				applyBoulderImpulse(player, motion);
 			}
 		}
 	}
@@ -366,7 +389,7 @@ public class EarthSmash extends EarthAbility {
 					for (int y = -2; y <= -1; y++) {
 						for (int z = -1; z <= 1; z++) {
 							final Block block = this.location.clone().add(x, y, z).getBlock();
-							if (GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())) {
+							if (!EarthAim.loaded(block.getLocation()) || GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())) {
 								this.remove();
 								return;
 							}
@@ -383,7 +406,7 @@ public class EarthSmash extends EarthAbility {
 				// Make sure there is a clear path upward otherwise remove.
 				for (int y = 0; y <= 3; y++) {
 					final Block tempBlock = this.location.clone().add(0, y, 0).getBlock();
-					if (!tempBlock.isPassable() || tempBlock.isLiquid() || TempBlock.isTempBlock(tempBlock)
+					if (!EarthAim.loaded(tempBlock.getLocation()) || !tempBlock.isPassable() || tempBlock.isLiquid() || TempBlock.isTempBlock(tempBlock)
                             || GeneralMethods.isRegionProtectedFromBuild(this, tempBlock.getLocation())) {
 						this.remove();
 						return;
@@ -414,15 +437,17 @@ public class EarthSmash extends EarthAbility {
 					for (int z = -1; z <= 1; z++) {
 						if ((Math.abs(x) + Math.abs(z)) % 2 == 1) {
 							final Block block = this.location.clone().add(x, -2, z).getBlock();
-							if (eligibleSource(block)) {
-								excavated.add(new TempBlock(block, Material.AIR.createBlockData(), this));
+							if (eligibleSource(block) && !EarthLayers.place(this, block, Material.AIR.createBlockData(), excavated)) {
+								remove();
+								return;
 							}
 						}
 
 						// Remove the first level of dirt.
 						final Block block = this.location.clone().add(x, -1, z).getBlock();
-						if (eligibleSource(block)) {
-							excavated.add(new TempBlock(block, Material.AIR.createBlockData(), this));
+						if (eligibleSource(block) && !EarthLayers.place(this, block, Material.AIR.createBlockData(), excavated)) {
+							remove();
+							return;
 						}
 					}
 				}
@@ -456,14 +481,15 @@ public class EarthSmash extends EarthAbility {
 	 * Redraws the blocks for this instance of EarthSmash.
 	 */
     private boolean eligibleSource(Block block) {
-        return block.getType().isSolid() && !block.isLiquid() && !TempBlock.isTempBlock(block)
+        return EarthAim.loaded(block.getLocation()) && block.getType().isSolid() && !block.isLiquid()
+                && !isWater(block.getBlockData()) && !TempBlock.isTempBlock(block)
                 && !(block.getState() instanceof org.bukkit.block.TileState)
                 && !GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation()) && isEarthbendable(block);
     }
 
     private boolean foreignTemporary(Block block) {
         TempBlock lease = TempBlock.get(block);
-        return lease != null && !excavated.contains(lease);
+        return lease != null && (!excavated.contains(lease) || !lease.isExposed());
     }
 
     private Block shotPieceCell(final BlockRepresenter piece) {
@@ -513,11 +539,11 @@ public class EarthSmash extends EarthAbility {
     }
 
     private boolean mayAffect(Entity target) {
-        if (GeneralMethods.isRegionProtectedFromBuild(this, target.getLocation())
-                || target instanceof Player other && (!player.getWorld().getPVP()
+        if (target.hasMetadata("BendingImmunity") || target.getWorld() != player.getWorld()
+                || GeneralMethods.isRegionProtectedFromBuild(this, target.getLocation())
+                || target instanceof Player other && (!player.getWorld().getPVP() || !player.canSee(other)
                 || Commands.invincible.contains(other.getName()))) return false;
-        var team = player.getScoreboard().getEntryTeam(player.getName());
-        return team == null || !team.hasEntry(target instanceof Player ? target.getName() : target.getUniqueId().toString());
+        return !BendingBoardManager.isTeammate(player, target);
     }
     private void applyBoulderImpulse(final LivingEntity target, final Vector requested) {
         if (!Double.isFinite(requested.lengthSquared())) return;
@@ -552,18 +578,25 @@ public class EarthSmash extends EarthAbility {
     }
 
 	public void draw() {
+		if (isRemoved()) return;
 		if (this.currentBlocks.size() == 0) {
 			this.remove();
 			return;
 		}
-		for (final BlockRepresenter blockRep : this.currentBlocks) {
+		for (final BlockRepresenter blockRep : List.copyOf(this.currentBlocks)) {
+			if (isRemoved()) return;
 			final Block block = this.location.clone().add(blockRep.getX(), blockRep.getY(), blockRep.getZ()).getBlock();
-			if (block.getType().equals(Material.SAND) || block.getType().equals(Material.GRAVEL)) { // Check if block can be affected by gravity.
-
+			if (!EarthAim.loaded(block.getLocation()) || block.getWorld() != this.player.getWorld()) {
+				remove();
+				return;
 			}
-			if (this.player != null && block.isPassable() && !block.isLiquid() && !foreignTemporary(block) && !GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())
+			if (block.isPassable() && !block.isLiquid() && !isWater(block.getBlockData()) && !(block.getState() instanceof org.bukkit.block.TileState)
+					&& !foreignTemporary(block) && !getPreventEarthbendingBlocks().contains(block) && !GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())
 					&& block.getWorld().getNearbyEntities(org.bukkit.util.BoundingBox.of(block), e -> e instanceof LivingEntity).isEmpty()) {
-				this.affectedBlocks.add(new TempBlock(block, blockRep.getData(), this));
+				if (!EarthLayers.place(this, block, blockRep.getData(), this.affectedBlocks)) {
+					remove();
+					return;
+				}
 				getPreventEarthbendingBlocks().add(block);
 			}
 		}
@@ -571,12 +604,10 @@ public class EarthSmash extends EarthAbility {
 
 	public void revert() {
 		this.checkRemainingBlocks();
-		for (int i = 0; i < this.affectedBlocks.size(); i++) {
-			final TempBlock tblock = this.affectedBlocks.get(i);
+		while (!this.affectedBlocks.isEmpty()) {
+			final TempBlock tblock = this.affectedBlocks.removeLast();
 			getPreventEarthbendingBlocks().remove(tblock.getBlock());
-			tblock.revertBlock();
-			this.affectedBlocks.remove(i);
-			i--;
+			EarthLayers.retire(tblock);
 		}
 	}
 
@@ -592,18 +623,18 @@ public class EarthSmash extends EarthAbility {
 	public void checkRemainingBlocks() {
         for (TempBlock lease : affectedBlocks) {
             Block block = lease.getBlock();
-            if (TempBlock.get(block) == lease && block.getType() == lease.getBlockData().getMaterial()) continue;
+            if (lease.isExposed()) continue;
             currentBlocks.removeIf(piece -> location.clone().add(piece.getX(), piece.getY(), piece.getZ()).getBlock().equals(block));
         }
     }
 
 	@Override
 	public void remove() {
+		if (isRemoved()) return;
 		super.remove();
 		this.state = State.REMOVED;
         this.revert();
-        for (TempBlock cell : excavated.reversed()) cell.revertBlock();
-        excavated.clear();
+        EarthLayers.rollback(excavated);
 	}
 
 	/**

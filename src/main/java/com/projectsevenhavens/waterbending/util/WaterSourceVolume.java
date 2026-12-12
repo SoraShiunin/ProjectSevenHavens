@@ -13,13 +13,9 @@ import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.Particle;
 import org.bukkit.block.Block;
-import org.bukkit.block.BlockState;
-import org.bukkit.block.TileState;
 import org.bukkit.block.data.Levelled;
-import org.bukkit.block.data.Waterlogged;
 import org.bukkit.entity.Player;
 
-import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.Element;
 import com.projectsevenhavens.ability.WaterAbility;
 import com.projectsevenhavens.ability.CoreAbility;
@@ -34,8 +30,41 @@ public final class WaterSourceVolume {
             "IceBlast");
     private record Recovered(Player owner, UUID world, long until) {}
     private static final Map<UUID, Recovered> RECOVERED = new HashMap<>();
+    private record Portable(Player owner, UUID world, Recovered portion) {}
+    private static final Map<WaterAbility, Portable> CLAIMS = new java.util.WeakHashMap<>();
+    private static final Set<UUID> TRANSFERRING = new HashSet<>();
+    private static final Map<Player, Long> SHORT_DRAWS = new java.util.WeakHashMap<>();
 
-    private WaterSourceVolume() {}
+    /** Translate a catalog budget once. Actual draw and canDraw arguments are already physical cells. */
+    public static int finiteUnits(int base) {
+        if (base < 1 || base > 64) throw new IllegalArgumentException("Invalid finite water budget");
+        return base <= 3 ? base : base * 2;
+    }
+
+    public static final int RING_UNITS = finiteUnits(8);
+    public static final int LARGE_DRAW_UNITS = finiteUnits(12);
+
+	private WaterSourceVolume() {}
+
+	/** A held selection cannot be replaced by a different cast's identical-looking layer. */
+	public record Selection(Block source, org.bukkit.block.data.BlockData data, TempBlock layer) {
+		public static Selection capture(Block source) {
+			return new Selection(source, source.getBlockData(), TempBlock.get(source));
+		}
+
+		public boolean matches(Block block) {
+			return source.equals(block) && source.getWorld().isChunkLoaded(source.getX() >> 4, source.getZ() >> 4)
+					&& TempBlock.get(source) == layer && (layer == null || layer.isExposed())
+					&& data.equals(source.getBlockData());
+		}
+	}
+
+    /** Retire one owned layer, even if another cast has since covered it. */
+    public static void releaseLayer(TempBlock lease) {
+        if (lease == null || lease.isReverted() || lease.forgetIfExternallyChanged()) return;
+        var layers = TempBlock.getAll(lease.getBlock());
+        if (layers != null && layers.contains(lease)) lease.revertBlock();
+    }
 
     public static boolean canDraw(WaterAbility ability, Block source, int units) {
         return canDraw(ability, source, units, true);
@@ -69,29 +98,39 @@ public final class WaterSourceVolume {
         if (!isFinite(ability, source, preserveMatching)) return commit.getAsBoolean();
         List<Block> cells = plan(ability, source, units);
         if (cells.size() != units) {
-            source.getWorld().spawnParticle(Particle.FALLING_WATER, source.getLocation().add(.5, .8, .5),
-                    6, .28, .04, .28, 0);
+            shortDraw(ability, source);
             return false;
         }
-        // Block snapshots guard against reentrant source changes during protections and activation callbacks.
-        List<BlockState> snapshots = cells.stream().map(Block::getState).toList();
-        return PlantRegrowth.drainAll(ability, cells, false,
-                () -> snapshots.stream().allMatch(old -> old.getBlockData().equals(old.getBlock().getBlockData()))
-                        && commit.getAsBoolean());
+        return PlantRegrowth.drainAll(ability, cells, false, commit);
+    }
+
+    public static void shortDraw(WaterAbility ability, Block source) {
+        Player player = ability.getPlayer();
+        if (player == null || !allowed(ability, player)) return;
+        var rim = source == null ? player.getEyeLocation().add(player.getEyeLocation().getDirection().multiply(.8))
+                : source.getLocation().add(.5, 1.15, .5);
+        if (rim.getWorld() != player.getWorld() || rim.getBlockY() < player.getWorld().getMinHeight()
+                || rim.getBlockY() >= player.getWorld().getMaxHeight()
+                || !player.getWorld().isChunkLoaded(rim.getBlockX() >> 4, rim.getBlockZ() >> 4)
+                || RegionProtection.isRegionProtected(ability, rim)) return;
+        long now = CoreAbility.getCurrentTick();
+        Long last = SHORT_DRAWS.get(player);
+        if (last != null && now >= last && now - last < 10) return;
+        SHORT_DRAWS.put(player, now);
+        for (int i = 0; i < 6; i++) {
+            double a = i * Math.PI / 3;
+            var at = rim.clone().add(.34 * Math.cos(a), 0, .34 * Math.sin(a));
+            if (player.getWorld().isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4)
+                    && !RegionProtection.isRegionProtected(ability, at))
+                player.getWorld().spawnParticle(Particle.FALLING_WATER, at, 1, .02, .02, .02, 0);
+        }
+        player.getWorld().spawnParticle(Particle.POOF, rim, 3, .12, .04, .12, .025);
     }
 
     private static boolean usable(WaterAbility ability, Block source) {
         Player player = ability.getPlayer();
-        if (player == null || source == null || source.getWorld() != player.getWorld()
-                || !source.getWorld().isChunkLoaded(source.getX() >> 4, source.getZ() >> 4)
-                || source.getState() instanceof TileState
-                || RegionProtection.isRegionProtected(ability, source.getLocation())) return false;
-        if (TempBlock.isTempBlock(source)) return WaterAbility.isBendableWaterTempBlock(source);
-        if (source.getType() == Material.BUBBLE_COLUMN || WaterAbility.isWaterbendable(player, ability.getName(), source))
-            return true;
-        BendingPlayer profile = BendingPlayer.getBendingPlayer(player);
-        return profile != null && profile.canPlantbend() && source.getBlockData() instanceof Waterlogged data
-                && data.isWaterlogged();
+        return player != null && WaterAbility.isSource(player, source)
+                && !RegionProtection.isRegionProtected(ability, source.getLocation());
     }
 
     private static List<Block> plan(WaterAbility ability, Block selected, int units) {
@@ -130,7 +169,7 @@ public final class WaterSourceVolume {
     }
 
     private static boolean ice(Block block) {
-        return WaterAbility.isIce(block.getType()) || WaterAbility.isSnow(block.getType());
+        return WaterAbility.isIce(block.getType()) || WaterAbility.isSnow(block.getType()) || block.getType() == Material.POWDER_SNOW_CAULDRON;
     }
 
     public static boolean hasRecovered(WaterAbility ability) {
@@ -139,24 +178,92 @@ public final class WaterSourceVolume {
         return allowed(ability, player) && hasRecovered(player);
     }
 
-    public static boolean useRecovered(WaterAbility ability, BooleanSupplier commit) {
-        if (!Bukkit.isPrimaryThread() || !hasRecovered(ability)) return false;
+    /** Selection consumes the recovered claim, never a bottle. Cancellation cannot reissue a claim. */
+    public static boolean selectPortable(WaterAbility ability) {
+        if (!Bukkit.isPrimaryThread() || !RECOVERED_CONSUMERS.contains(ability.getName())
+                || ability.isRemoved() || CLAIMS.containsKey(ability)) return false;
         Player player = ability.getPlayer();
-        Recovered volume = RECOVERED.remove(player.getUniqueId());
-        return commit.getAsBoolean() && allowed(ability, player) && valid(player, volume);
+        if (player == null || !TRANSFERRING.add(player.getUniqueId())) return false;
+        try {
+            if (!allowed(ability, player) || ability.isRemoved()) return false;
+            Recovered portion = hasRecovered(player) ? RECOVERED.remove(player.getUniqueId()) : null;
+            if (portion == null && WaterReturn.firstWaterBottle(player.getInventory()) < 0) return false;
+            CLAIMS.put(ability, new Portable(player, player.getWorld().getUID(), portion));
+            return true;
+        } finally {
+            TRANSFERRING.remove(player.getUniqueId());
+        }
     }
 
-    /** The caller surrenders a surviving previously bottled draw exactly once. */
+    /** Immediate-use compatibility entry point. Held casts select and spend in separate phases. */
+    public static boolean useRecovered(WaterAbility ability, BooleanSupplier commit) {
+        return hasRecovered(ability) && selectPortable(ability) && usePortable(ability, commit);
+    }
+
+    private static boolean owns(WaterAbility ability, Portable claim) {
+        return claim != null && ability.getPlayer() == claim.owner() && !ability.isRemoved()
+                && claim.world().equals(claim.owner().getWorld().getUID()) && allowed(ability, claim.owner())
+                && (claim.portion() == null || valid(claim.owner(), claim.portion()))
+                && CLAIMS.get(ability) == claim;
+    }
+
+    public static boolean available(WaterAbility ability) {
+        Portable claim = CLAIMS.get(ability);
+        return owns(ability, claim) && (claim.portion() != null
+                || WaterReturn.firstWaterBottle(claim.owner().getInventory()) >= 0);
+    }
+
+    public static void releasePortable(WaterAbility ability) {
+        CLAIMS.remove(ability);
+    }
+
+    public static boolean usePortable(WaterAbility ability, BooleanSupplier payment) {
+        if (!Bukkit.isPrimaryThread()) return false;
+        Portable claim = CLAIMS.get(ability);
+        if (claim == null || !TRANSFERRING.add(claim.owner().getUniqueId())) return false;
+        try {
+            if (!owns(ability, claim)) return false;
+            BooleanSupplier commit = () -> payment.getAsBoolean() && owns(ability, claim);
+            return claim.portion() != null ? commit.getAsBoolean() : WaterReturn.drawBottle(claim.owner(), commit);
+        } finally {
+            CLAIMS.remove(ability, claim);
+            TRANSFERRING.remove(claim.owner().getUniqueId());
+        }
+    }
+
+    /** The caller surrenders one surviving draw. Prefer a plain container, then a short-lived portion. */
     public static boolean recover(WaterAbility ability, BooleanSupplier surviving) {
-        Player player = ability.getPlayer();
-        if (!Bukkit.isPrimaryThread() || !allowed(ability, player)) return false;
-        if (!offerRecovered(player, surviving)) return false;
-        player.sendMessage("Water recovered for your next water ability (10 seconds).");
-        return true;
+        return recover(ability, ability.getPlayer(), surviving);
+    }
+
+    /** Redirected IceSpike still owes the surviving draw to its original owner. */
+    public static boolean recover(WaterAbility ability, Player player, BooleanSupplier surviving) {
+        if (!Bukkit.isPrimaryThread() || player == null || !TRANSFERRING.add(player.getUniqueId())) return false;
+        var world = player.getWorld();
+        try {
+            if (!allowed(ability, player)) return false;
+            BooleanSupplier surrender = () -> player.getWorld() == world && allowed(ability, player)
+                    && surviving.getAsBoolean() && player.getWorld() == world && player.isOnline() && !player.isDead();
+            if (WaterReturn.hasContainer(player)) return WaterReturn.refill(player, surrender);
+            if (!hold(player, surrender)) return false;
+            player.sendMessage("Water recovered for your next water ability (10 seconds).");
+            return true;
+        } finally {
+            TRANSFERRING.remove(player.getUniqueId());
+        }
     }
 
     static boolean offerRecovered(Player player, BooleanSupplier surviving) {
-        if (!Bukkit.isPrimaryThread() || player.isDead() || !player.isOnline()) return false;
+        if (!Bukkit.isPrimaryThread() || !TRANSFERRING.add(player.getUniqueId())) return false;
+        try {
+            return hold(player, surviving);
+        } finally {
+            TRANSFERRING.remove(player.getUniqueId());
+        }
+    }
+
+    private static boolean hold(Player player, BooleanSupplier surviving) {
+        if (player.isDead() || !player.isOnline()) return false;
         RECOVERED.entrySet().removeIf(entry -> !valid(entry.getValue().owner(), entry.getValue()));
         if (RECOVERED.size() >= 512 || RECOVERED.containsKey(player.getUniqueId()) || !surviving.getAsBoolean()) return false;
         RECOVERED.put(player.getUniqueId(), new Recovered(player, player.getWorld().getUID(),
@@ -171,16 +278,33 @@ public final class WaterSourceVolume {
         return false;
     }
 
+    static boolean consumeImmediate(Player player) {
+        if (!Bukkit.isPrimaryThread() || !TRANSFERRING.add(player.getUniqueId())) return false;
+        try {
+            if (!player.isOnline() || player.isDead()) return false;
+            if (hasRecovered(player)) return RECOVERED.remove(player.getUniqueId()) != null;
+            return WaterReturn.drawBottle(player, () -> true);
+        } finally {
+            TRANSFERRING.remove(player.getUniqueId());
+        }
+    }
+
     public static void discardRecovered(Player player) {
-        RECOVERED.remove(player.getUniqueId());
+        Recovered old = RECOVERED.get(player.getUniqueId());
+        if (old != null && old.owner() == player) RECOVERED.remove(player.getUniqueId(), old);
+        CLAIMS.values().removeIf(claim -> claim.owner() == player);
+        SHORT_DRAWS.remove(player);
     }
 
     public static void clearRecovered() {
+        CLAIMS.clear();
+        TRANSFERRING.clear();
         RECOVERED.clear();
+        SHORT_DRAWS.clear();
     }
     private static boolean allowed(WaterAbility ability, Player player) {
         return player != null && player.isOnline() && !player.isDead()
-                && !RegionProtection.isRegionProtected(ability, player.getLocation());
+                && !RegionProtection.isRegionProtected(player, player.getLocation(), ability);
     }
 
     private static boolean valid(Player player, Recovered volume) {

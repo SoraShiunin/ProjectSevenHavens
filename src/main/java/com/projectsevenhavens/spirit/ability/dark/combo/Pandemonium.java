@@ -21,6 +21,7 @@ import com.projectsevenhavens.command.Commands;
 import com.projectsevenhavens.util.ClickType;
 
 import com.projectsevenhavens.spirit.utilities.Methods;
+import com.projectsevenhavens.spirit.utilities.SpiritFieldTargets;
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.DarkAbility;
 
@@ -37,7 +38,7 @@ public class Pandemonium extends DarkAbility implements ComboAbility {
 	private int slowDuration;
 	private long effectDuration;
 	
-	private long time;
+	private long durationTicks;
 	private double size;
 	private int rotation;
 	
@@ -49,7 +50,7 @@ public class Pandemonium extends DarkAbility implements ComboAbility {
 	public Pandemonium(Player player) {
 		super(player);
 
-		if (!bPlayer.canBendIgnoreBinds(this)) {
+		if (bPlayer == null || !bPlayer.canBendIgnoreBinds(this)) {
 			return;
 		}
 
@@ -64,20 +65,16 @@ public class Pandemonium extends DarkAbility implements ComboAbility {
 		slowPower = Math.clamp(config.getInt(path + "EffectAmplifier"), 0, 10);
 		effectDuration = config.getLong(path + "EffectDuration");
 		
-		slowDuration = (int) Math.clamp(effectDuration * 20, 1, 12000);
-		time = System.currentTimeMillis();
+		if (!Double.isFinite(radius) || radius <= 0 || !Double.isFinite(pull)) return;
+        slowDuration = Math.clamp(effectDuration, 1, 600) * 20;
+        durationTicks = Math.clamp(Math.round(duration / 50.0), 1, 1200);
 		origin = player.getLocation();
 		size = radius;
 		
-		player.getWorld().playSound(player.getLocation(), Sound.BLOCK_BEACON_POWER_SELECT, 2F, 0.5F);
-		
-		boolean enabled = config.getBoolean("Abilities.Spirits.DarkSpirit.Combo.Pandemonium.Enabled");
-		
-		if (enabled) {
-			start();
-            if (isStarted() && !isRemoved()) bPlayer.addCooldown(this);
-		}
-	}
+        if (!SpiritFieldTargets.begin(this)) return;
+        player.getWorld().playSound(player.getLocation(), Sound.BLOCK_BEACON_POWER_SELECT, 2F, .5F);
+        bPlayer.addCooldown(this);
+    }
 
 	@Override
 	public long getCooldown() {
@@ -101,11 +98,11 @@ public class Pandemonium extends DarkAbility implements ComboAbility {
 
 	@Override
 	public void progress() {
-		if (!player.isOnline() || player.isDead() || player.getWorld() != origin.getWorld() || GeneralMethods.isRegionProtectedFromBuild(this, origin)) {
+		if (!player.isOnline() || player.isDead() || player.getWorld() != origin.getWorld() || !bPlayer.canBendIgnoreBindsCooldowns(this) || !SpiritFieldTargets.allowed(this, origin)) {
 			remove();
 			return;
 		}
-		if (System.currentTimeMillis() > time + Math.min(60000, duration)) {
+		if (getRunningTicks() > durationTicks) {
 			remove();
 			return;
 		} else {
@@ -116,30 +113,32 @@ public class Pandemonium extends DarkAbility implements ComboAbility {
 	private void pandemonium() {
         rotation++;
         if (rotation % 3 == 0) {
-            Location source = origin.clone().add(0, 1, 0);
-            int checked = 0;
-            for (Entity entity : origin.getWorld().getNearbyEntities(origin, radius, radius, radius)) {
-                if (++checked > 128) break;
-                if (!(entity instanceof LivingEntity living) || !Methods.canTargetOpponent(player, living, this)
-                        || living.hasMetadata("BendingImmunity")
+            for (LivingEntity living : SpiritFieldTargets.candidates(origin, radius, player)) {
+                if (isRemoved()) return;
+                if (!com.projectsevenhavens.spirit.ability.dark.DarkInputs.opponent(this, living)
+                        || !SpiritFieldTargets.within(this, origin, radius, living, false)
                         || com.projectsevenhavens.util.MovementHandler.isStopped(living)) continue;
                 Vector inward = origin.toVector().subtract(living.getLocation().toVector());
-                if (inward.lengthSquared() < 1e-12) continue;
-                Vector ray = living.getBoundingBox().getCenter().subtract(source.toVector());
-                if (ray.lengthSquared() > .000001 && source.getWorld().rayTraceBlocks(source, ray, ray.length(),
-                        org.bukkit.FluidCollisionMode.NEVER, true) != null) continue;
-                GeneralMethods.setVelocity(this, living, inward.multiply(Math.clamp(pull, 0, 1)));
+                if (inward.lengthSquared() < 1e-14) continue;
+                Vector velocity = inward.multiply(Math.clamp(pull, 0, 1));
+                Location destination = living.getLocation().add(velocity);
+                if (destination.getWorld().isChunkLoaded(destination.getBlockX() >> 4, destination.getBlockZ() >> 4)
+                        && !GeneralMethods.isRegionProtectedFromBuild(this, destination))
+                    GeneralMethods.setVelocity(this, living, velocity);
+                if (isRemoved()) return;
                 living.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, slowDuration, slowPower));
             }
         }
-        if (size <= 0) {
+        int cycle = (int) Math.ceil(radius / .3) + 1;
+        if (rotation % cycle == 0) {
             size = radius;
             origin.getWorld().playSound(origin, Sound.BLOCK_BEACON_AMBIENT, 2F, .5F);
             if (rand.nextBoolean()) origin.getWorld().playSound(origin, Sound.BLOCK_PORTAL_TRAVEL, 1F, 1F);
             return;
         }
-        size -= .3;
+        size = Math.max(0, radius - .3 * (rotation % cycle));
         drawShards();
+        if (isRemoved() || rotation % 2 != 0) return;
         for (int degrees = -180; degrees < 180; degrees += 90) {
             double angle = Math.toRadians(degrees) + rotation;
             Location at = origin.clone().add(size * Math.cos(angle), 0, size * Math.sin(angle));
@@ -156,7 +155,7 @@ public class Pandemonium extends DarkAbility implements ComboAbility {
             if (marked.size() >= 128) continue;
             for (Entity entity : at.getWorld().getNearbyEntities(at, 1.5, 1.5, 1.5)) {
                 if (marked.size() >= 128) break;
-                if (entity instanceof LivingEntity living && Methods.canTargetOpponent(player, living, this)
+                if (entity instanceof LivingEntity living && com.projectsevenhavens.spirit.ability.dark.DarkInputs.opponent(this, living)
                         && marked.add(entity.getUniqueId())) {
                     Methods.spawnParticle(Particle.WITCH, entity.getLocation(), 1, .3F, .3F, .3F, .05F);
                 }
@@ -172,12 +171,14 @@ public class Pandemonium extends DarkAbility implements ComboAbility {
             at.setDirection(radial);
             if (shards.size() <= i) {
                 var shard = at.getWorld().spawn(at, org.bukkit.entity.BlockDisplay.class);
+                if (isRemoved()) { shard.remove(); return; }
                 shard.setPersistent(false);
                 shard.setBlock((i % 2 == 0 ? org.bukkit.Material.OBSIDIAN : org.bukkit.Material.CRYING_OBSIDIAN).createBlockData());
                 shards.add(shard);
             }
             var shard = shards.get(i);
             shard.teleport(at);
+            if (isRemoved()) return;
             float length = (float) Math.clamp(size * .28, .12, .7);
             var rotation = new org.joml.Quaternionf().rotateZ((float) (angle * .3));
             shard.setTransformation(new org.bukkit.util.Transformation(

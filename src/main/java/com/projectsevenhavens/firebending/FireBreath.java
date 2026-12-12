@@ -56,15 +56,18 @@ public final class FireBreath extends FireAbility {
         this.castWorld = player == null ? null : player.getWorld();
         if (player == null || this.bPlayer == null || !this.bPlayer.canBend(this)
                 || !this.loaded(player.getEyeLocation()) || RegionProtection.isRegionProtected(this, player.getEyeLocation())
-                || CoreAbility.hasAbility(player, FireBreath.class)) {
+                || CoreAbility.getAbilities(FireBreath.class).size() >= 128 || CoreAbility.hasAbility(player, FireBreath.class)) {
             return;
         }
 
         this.location = player.getEyeLocation();
         this.start();
-        if (CoreAbility.getAbility(player, FireBreath.class) == this) {
-            this.bPlayer.addCooldown(this);
-        }
+    }
+
+    @Override public void remove() {
+        if (isRemoved()) return;
+        super.remove();
+        if (isStarted()) bPlayer.addCooldown(this);
     }
 
     @Override
@@ -72,7 +75,7 @@ public final class FireBreath extends FireAbility {
         final long tick = CoreAbility.getCurrentTick();
         final long age = tick - this.getStartTick();
         if (!this.player.isSneaking() || !this.player.isOnline() || this.player.isDead()
-                || this.player.getWorld() != this.castWorld || !this.bPlayer.canBendIgnoreCooldowns(this) || !this.bPlayer.canCurrentlyBendWithWeapons()
+                || this.player.getWorld() != this.castWorld || !this.bPlayer.canBendIgnoreBindsCooldowns(this) || !this.bPlayer.canCurrentlyBendWithWeapons()
                 || age > this.durationTicks) {
             this.remove();
             return;
@@ -127,7 +130,7 @@ public final class FireBreath extends FireAbility {
             final double reach = .8 + distance * .04;
             for (final var entity : world.getNearbyEntities(point, query, query, query)) {
                 if (!(entity instanceof LivingEntity target) || target.equals(this.player) || target.isDead()
-                        || target.isInvulnerable() || this.hits.containsKey(target.getUniqueId())) {
+                        || target.isInvulnerable() || !canAffectTarget(this, target) || this.hits.containsKey(target.getUniqueId())) {
                     continue;
                 }
                 final Location center = target.getBoundingBox().getCenter().toLocation(world);
@@ -147,7 +150,8 @@ public final class FireBreath extends FireAbility {
                 final double absorption = target.getAbsorptionAmount();
                 DamageHandler.damageEntity(target, contactDamage, this);
                 if (this.isRemoved()) return;
-                if (target.getHealth() >= health && target.getAbsorptionAmount() >= absorption) {
+                if (target.getHealth() + target.getAbsorptionAmount() >= health + absorption
+                        || target.getWorld() != castWorld || !canAffectTarget(this, target)) {
                     continue;
                 }
                 this.hits.put(target.getUniqueId(), tick);

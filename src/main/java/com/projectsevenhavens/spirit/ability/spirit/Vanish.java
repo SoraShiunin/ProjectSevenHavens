@@ -27,10 +27,9 @@ public class Vanish extends SpiritAbility {
     private final SpiritConcealment concealment = new SpiritConcealment();
 
 
-    //TODO: Update sounds.
+    private boolean closing, blinking;
 
     private Location origin;
-    private final int castSlot;
 
     private boolean applyInvis = true, isCharged, removeFire;
     private int particleFrequency;
@@ -47,9 +46,10 @@ public class Vanish extends SpiritAbility {
 
     public Vanish(Player player) {
         super(player);
-        castSlot = bPlayer == null ? 0 : bPlayer.getCurrentSlot() + 1;
 
-        if (bPlayer == null || !bPlayer.canBend(this) || CoreAbility.hasAbility(player, Levitation.class)) {
+        if (bPlayer == null || !bPlayer.canBend(this) || hasAbility(player, Vanish.class)
+                || hasAbility(player, Levitation.class) || hasAbility(player, com.projectsevenhavens.spirit.ability.spirit.combo.Phase.class)
+                || getAbilities(Vanish.class).size() >= 256) {
             return;
         }
         setFields();
@@ -76,11 +76,24 @@ public class Vanish extends SpiritAbility {
         // A temporary multi-ability overlay does not replace the original Vanish bind.
         final Map<Integer, String> saved = MultiAbilityManager.playerAbilities.get(player);
         final Map<Integer, String> binds = saved != null ? saved : bPlayer.getAbilities();
-        return getName().equalsIgnoreCase(binds.get(castSlot));
+        return getName().equalsIgnoreCase(binds.get(inputSlot()));
     }
+
+    public static void bindingChanged(Player player, int slot, String replacement) {
+        Vanish active = getAbility(player, Vanish.class);
+        if (active != null && active.inputSlot() == slot && !active.getName().equalsIgnoreCase(replacement)) active.remove();
+    }
+
+    public static void release(Player player) {
+        Vanish active = getAbility(player, Vanish.class);
+        if (active != null && !active.closing && !active.blinking) active.blinkAndClose();
+    }
+
+    @Override public boolean consumesSustainedStamina() { return isCharged; }
 
     @Override
     public void progress() {
+        if (closing || blinking || isRemoved()) return;
         if (!player.isOnline() || player.isDead() || !ownsCast() || !bPlayer.canBendIgnoreBindsCooldowns(this)) {
             remove();
             return;
@@ -93,13 +106,15 @@ public class Vanish extends SpiritAbility {
     }
 
     private void chargingSequence() {
+        if (getRunningTicks() > 200) { remove(); return; }
         if (player.isSneaking()) {
             if (getRunningTicks() * 50L >= chargeTime) {
                 if (!com.projectsevenhavens.ability.util.Stamina.spend(this, false)) { remove(); return; }
                 isCharged = true;
-                bPlayer.addCooldown(this);
+                if (isRemoved() || !ownsCast()) { remove(); return; }
                 if (removeFire) player.setFireTicks(0);
-                playEffects();
+                if (expired()) blinkAndClose();
+                else playEffects();
             }
             else if (new Random().nextInt(Math.max(1, particleFrequency)) == 0)
                 player.getWorld().spawnParticle(Particle.DRAGON_BREATH, player.getLocation().add(0, 1, 0), 1, 0, 0, 0, 0,  0.09f);
@@ -108,22 +123,34 @@ public class Vanish extends SpiritAbility {
         }
     }
 
-    private void hasChargedSequence() {
-        if (!player.isSneaking() || getRunningTicks() * 50L >= duration) {
-            double blinkRange = range;
+    private boolean expired() {
+        return getRunningTicks() * 50L >= Math.min(duration, 5000L);
+    }
+
+    private void blinkAndClose() {
+        if (blinking || closing || isRemoved()) return;
+        blinking = true;
+        try {
+            if (!isCharged || !player.isOnline() || player.isDead() || !ownsCast()
+                    || player.isInsideVehicle() || !player.getPassengers().isEmpty()
+                    || !bPlayer.canBendIgnoreBindsCooldowns(this) || isRemoved()) return;
+            double blinkRange = Math.min(range, 16);
             var config = SpiritModule.getConfig();
             if (config.getBoolean("Abilities.Spirits.Neutral.Vanish.DivideRange.Enabled")
                     && player.getHealth() < config.getDouble("Abilities.Spirits.Neutral.Vanish.DivideRange.HealthRequired")) {
                 blinkRange /= Math.max(1, config.getInt("Abilities.Spirits.Neutral.Vanish.DivideRange.DivideFactor"));
             }
-            if (Methods.blink(player, this, blinkRange)) {
+            if (Double.isFinite(blinkRange) && Methods.blink(player, this, blinkRange) && !isRemoved() && ownsCast()) {
                 if (removeFire) player.setFireTicks(0);
                 player.getWorld().playSound(player.getLocation(), Sound.ENTITY_ENDERMAN_TELEPORT, .5F, .7F);
             }
+        } finally {
             remove();
-            return;
         }
+    }
 
+    private void hasChargedSequence() {
+        if (!player.isSneaking() || expired()) { blinkAndClose(); return; }
         Location feet = player.getLocation();
         double driftRadius = Math.clamp(radius, 0, 16);
         if (origin.distanceSquared(feet) > driftRadius * driftRadius) {
@@ -131,14 +158,18 @@ public class Vanish extends SpiritAbility {
             return;
         }
         playEffects();
+        if (isRemoved() || !ownsCast()) return;
         var motion = player.getEyeLocation().getDirection().multiply(.5);
-        var next = feet.clone().add(motion);
-        if (origin.distanceSquared(next) <= driftRadius * driftRadius
-                && SpiritRelocation.canOccupy(this, player, feet.clone().add(motion.clone().multiply(.5)))
-                && SpiritRelocation.canOccupy(this, player, next)
-                && com.projectsevenhavens.airbending.AirMovementRoute.clear(this, player.getEyeLocation(), motion, .3)) {
-            GeneralMethods.setVelocity(this, player, motion);
-        }
+        GeneralMethods.trySetVelocity(this, player, motion, (affected, actual) -> {
+            if (affected != player || isRemoved() || !ownsCast() || !Double.isFinite(actual.lengthSquared())
+                    || actual.lengthSquared() > .250001 || feet.distanceSquared(player.getLocation()) > .000001) return false;
+            var next = feet.clone().add(actual);
+            return origin.distanceSquared(next) <= driftRadius * driftRadius
+                    && SpiritRelocation.canOccupy(this, player, feet.clone().add(actual.clone().multiply(.5)))
+                    && SpiritRelocation.canOccupy(this, player, next)
+                    && com.projectsevenhavens.airbending.AirMovementRoute.clear(this, player.getEyeLocation(), actual, .3)
+                    && !isRemoved() && ownsCast();
+        });
     }
 
     private void playEffects() {
@@ -147,7 +178,9 @@ public class Vanish extends SpiritAbility {
             Methods.playSpiritParticles(player, player.getLocation().add(0, 1, 0), 0.5, 0.5, 0.5, 0, 1);
         }
         effects.maintain(player, PotionEffectType.INVISIBILITY, 2);
+        if (isRemoved()) { effects.release(player); return; }
         effects.maintain(player, PotionEffectType.FIRE_RESISTANCE, 0);
+        if (isRemoved()) { effects.release(player); return; }
         if (applyInvis) {
             
             player.getWorld().playSound(player.getLocation(), Sound.ENTITY_ENDERMAN_TELEPORT, 0.5F, .5F);
@@ -158,10 +191,19 @@ public class Vanish extends SpiritAbility {
 
     @Override
     public void remove() {
-        concealment.release(player);
-        effects.release(player);
-        if (isCharged) Methods.animateVanish(player);
-        super.remove();
+        if (closing || isRemoved()) return;
+        closing = true;
+        try {
+            concealment.release(player);
+            effects.release(player);
+            if (isCharged && player.isOnline() && !player.isDead() && player.getWorld() == origin.getWorld()) Methods.animateVanish(player);
+        } finally {
+            try {
+                if (isCharged && isStarted()) bPlayer.addCooldown(this);
+            } finally {
+                super.remove();
+            }
+        }
     }
 
     @Override

@@ -19,17 +19,13 @@ import org.bukkit.entity.Player;
 
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collections;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 
 /**
  * Executor for /b help. Extends {@link BendingCommand}.
  */
 public class HelpCommand extends BendingCommand {
 	private final String properUsage;
-	private final Map<Element, String> elementHelp = new HashMap<>();
 	private final String invalidTopic;
 	private final String usage;
 	private final String slotFormat;
@@ -50,14 +46,6 @@ public class HelpCommand extends BendingCommand {
 		this.bindEnd = ConfigManager.languageConfig.get().getString("Commands.Help.BindEnd");
 		this.hoverBind = ConfigManager.languageConfig.get().getString("Commands.Help.HoverBind");
 		this.enableQuickBind = ConfigManager.languageConfig.get().getBoolean("Commands.Help.EnableQuickBind");
-
-		elementHelp.clear();
-
-		for (Element e : Element.getAllElements()) {
-			if (ConfigManager.languageConfig.get().contains("Commands.Help.Elements." + e.getName())) {
-				elementHelp.put(e, ChatUtil.multiline(ChatUtil.color(ConfigManager.languageConfig.get().getString("Commands.Help.Elements." + e.getName()))));
-			}
-		}
 	}
 
 	@Override
@@ -73,29 +61,30 @@ public class HelpCommand extends BendingCommand {
             try { showCommands(sender, Integer.parseInt(arg)); }
             catch (NumberFormatException badPage) { help(sender, false); }
 		} else if (instances.keySet().contains(arg)) {// bending help command.
-			if (sender.hasPermission("bending.command." + arg)) instances.get(arg).help(sender, true);
+			if (instances.get(arg).visibleTo(sender)) instances.get(arg).help(sender, true);
             else ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.noPermissionMessage);
 		} else if (Arrays.asList(Commands.comboaliases).contains(arg)) { // bending help elementcombo.
 			sender.sendMessage(ChatColor.GOLD + this.properUsage.replace("{command1}", ChatColor.RED + "/b display " + arg + ChatColor.GOLD).replace("{command2}", ChatColor.RED + "/b help <Combo Name>" + ChatColor.GOLD));
 		} else if (Arrays.asList(Commands.passivealiases).contains(arg)) { // bending help elementpassive.
 			sender.sendMessage(ChatColor.GOLD + this.properUsage.replace("{command1}", ChatColor.RED + "/b display " + arg + ChatColor.GOLD).replace("{command2}", ChatColor.RED + "/b help <Passive Name>" + ChatColor.RED));
-		} else if (CoreAbility.getAbility(arg) != null && !(CoreAbility.getAbility(arg) instanceof ComboAbility) && CoreAbility.getAbility(arg).isEnabled() && !CoreAbility.getAbility(arg).isHiddenAbility() || CoreAbility.getAbility(arg) instanceof PassiveAbility) { // bending help ability.
+		} else if (CoreAbility.getAbility(arg) != null && !(CoreAbility.getAbility(arg) instanceof ComboAbility) && CoreAbility.getAbility(arg).isEnabled() && (!CoreAbility.getAbility(arg).isHiddenAbility() || CoreAbility.getAbility(arg) instanceof PassiveAbility)) { // bending help ability.
 			final CoreAbility ability = CoreAbility.getAbility(arg);
 			final ChatColor color = ability.getElement().getColor();
-			final boolean isAddonAbility = ability instanceof AddonAbility;
+			final boolean isAddonAbility = externalAddon(ability);
 			final boolean isPassiveAbility = ability instanceof PassiveAbility;
 			
 			
 			sender.sendMessage(color + (ChatColor.BOLD + ability.getName()) + ChatColor.WHITE + (isAddonAbility ? (isPassiveAbility ? " (Addon Passive)" : " (Addon)") : (isPassiveAbility ? " (Passive)" : "")));
 			sender.sendMessage(color + ability.getDescription());
 			
-			if (!ability.getInstructions().isEmpty()) {
+			if (ability.getInstructions() != null && !ability.getInstructions().isBlank()) {
 				sender.sendMessage(ChatColor.WHITE + this.usage + ability.getInstructions());
 			}
 			
 			if (!isPassiveAbility && sender instanceof Player player && this.enableQuickBind
                     && player.hasPermission("bending.command.bind") && BendingPlayer.getBendingPlayer(player) != null
-                    && BendingPlayer.getBendingPlayer(player).canBind(ability)) {
+                    && !com.projectsevenhavens.ability.util.MultiAbilityManager.hasMultiAbilityBound(player)
+                    && BendingPlayer.getBendingPlayer(player).canBindPreview(ability)) {
                 var selected = new net.md_5.bungee.api.chat.TextComponent("Bind to your selected slot");
                 selected.setColor(color);
                 selected.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/b bind " + ability.getName()));
@@ -125,33 +114,32 @@ public class HelpCommand extends BendingCommand {
 				sender.sendMessage(color + "- Version: " + ChatColor.WHITE + addonAbility.getVersion());
 			}
 		} else if (Arrays.asList(Commands.airaliases).contains(arg)) {
-			sender.sendMessage(Element.AIR.getColor() + this.elementHelp.get(Element.AIR).replaceAll("(?i)/b display air", Element.AIR.getSubColor() + "/b display air" + Element.AIR.getColor()));
+			showElement(sender, Element.AIR);
 		} else if (Arrays.asList(Commands.wateraliases).contains(arg)) {
-			sender.sendMessage(Element.WATER.getColor() + this.elementHelp.get(Element.WATER).replaceAll("(?i)/b display water", Element.WATER.getSubColor() + "/b display water" + Element.WATER.getColor()));
+			showElement(sender, Element.WATER);
 		} else if (Arrays.asList(Commands.earthaliases).contains(arg)) {
-			sender.sendMessage(Element.EARTH.getColor() + this.elementHelp.get(Element.EARTH).replaceAll("(?i)/b display earth", Element.EARTH.getSubColor() + "/b display earth" + Element.EARTH.getColor()));
+			showElement(sender, Element.EARTH);
 		} else if (Arrays.asList(Commands.firealiases).contains(arg)) {
-			sender.sendMessage(Element.FIRE.getColor() + this.elementHelp.get(Element.FIRE).replaceAll("(?i)/b display fire", Element.FIRE.getSubColor() + "/b display fire" + Element.FIRE.getColor()));
+			showElement(sender, Element.FIRE);
 		} else if (Arrays.asList(Commands.chialiases).contains(arg)) {
-			sender.sendMessage(Element.CHI.getColor() + this.elementHelp.get(Element.CHI).replaceAll("(?i)/b display chi", Element.CHI.getSubColor() + "/b display chi" + Element.CHI.getColor()));
+			showElement(sender, Element.CHI);
 		} else if (Arrays.asList(Commands.avataraliases).contains(arg)) {
-			sender.sendMessage(Element.AVATAR.getColor() + this.elementHelp.get(Element.AVATAR).replaceAll("(?i)/b display avatar", Element.AVATAR.getSubColor() + "/b display avatar" + Element.AVATAR.getColor()));
-		} else if (Element.getElement(arg) != null && elementHelp.containsKey(Element.getElement(arg))) {
-			Element element = Element.getElement(arg);
-			sender.sendMessage(element.getColor() + this.elementHelp.get(element).replaceAll("(?i)/b display " + element.getName().toLowerCase(), element.getSubColor() + "/b display " + element.getName().toLowerCase() + element.getColor()));
+			showElement(sender, Element.AVATAR);
+		} else if (Element.getElement(arg) != null && !(Element.getElement(arg) instanceof Element.SubElement)) {
+			showElement(sender, Element.getElement(arg));
 		} else {
 			// combos - handled differently because they're stored in CamelCase in ComboManager.
 			for (final String combo : ComboManager.getDescriptions().keySet()) {
 				if (combo.equalsIgnoreCase(arg)) {
 					final CoreAbility ability = CoreAbility.getAbility(combo);
-					if (ability == null) continue;
+					if (ability == null || !ability.isEnabled()) continue;
                     final ChatColor color = ability.getElement().getColor();
 
-					if (ability instanceof AddonAbility) {
+					if (externalAddon(ability)) {
 						sender.sendMessage(color + (ChatColor.BOLD + ability.getName()) + ChatColor.WHITE + " (Addon Combo)");
 						sender.sendMessage(color + ability.getDescription());
 
-						if (!ability.getInstructions().isEmpty()) {
+						if (ability.getInstructions() != null && !ability.getInstructions().isBlank()) {
 							sender.sendMessage(ChatColor.WHITE + this.usage + ability.getInstructions());
 						}
 
@@ -159,47 +147,98 @@ public class HelpCommand extends BendingCommand {
 						sender.sendMessage(color + "- Version: " + ChatColor.WHITE + abil.getVersion());
 					} else {
 						sender.sendMessage(color + (ChatColor.BOLD + ability.getName()) + ChatColor.WHITE + " (Combo)");
-                        String description = ComboManager.getDescriptions().get(combo);
+                        String description = ComboManager.getDescriptions().getOrDefault(combo, ability.getDescription());
                         if (description != null && !description.isBlank()) sender.sendMessage(color + description);
-                        String instructions = ComboManager.getInstructions().get(combo);
+                        String instructions = ComboManager.getInstructions().getOrDefault(combo, ability.getInstructions());
                         if (instructions != null && !instructions.isBlank()) sender.sendMessage(ChatColor.WHITE + this.usage + instructions);
 					}
 
-                    sendRegisteredRecipe(sender, combo);
+                    for (String line : recipeLines(combo)) sender.sendMessage(ChatColor.WHITE + line);
                     return;
 				}
 			}
 
-			sender.sendMessage(ChatColor.RED + this.invalidTopic);
+			for (BendingCommand command : instances.values()) {
+                if (Arrays.asList(command.getAliases()).contains(arg)) {
+                    if (command.visibleTo(sender)) command.help(sender, true);
+					else ChatUtil.sendBrandingMessage(sender, this.noPermissionMessage);
+                    return;
+                }
+            }
+            sender.sendMessage(ChatColor.RED + this.invalidTopic);
 		}
 	}
 
 
-    private void sendRegisteredRecipe(CommandSender sender, String combo) {
+    // Spirit elements can register after the command and need not supply a language topic.
+    private void showElement(CommandSender sender, Element element) {
+        String topic = ConfigManager.languageConfig.get().getString("Commands.Help.Elements." + element.getName());
+        if (topic != null && !topic.isBlank()) {
+            String display = "/b display " + element.getName().toLowerCase(java.util.Locale.ROOT);
+            sender.sendMessage(element.getColor() + ChatUtil.multiline(ChatUtil.color(topic))
+                    .replaceAll("(?i)" + java.util.regex.Pattern.quote(display),
+                            java.util.regex.Matcher.quoteReplacement(element.getSubColor() + display + element.getColor())));
+            return;
+        }
+        var names = CoreAbility.getAbilitiesByName().stream()
+                .filter(a -> a.getElement() == element && a.isEnabled())
+                .filter(a -> !a.isHiddenAbility() || a instanceof PassiveAbility)
+                .map(CoreAbility::getName).distinct().sorted().toList();
+        if (names.isEmpty()) {
+            sender.sendMessage(ChatColor.RED + this.invalidTopic);
+            return;
+        }
+        var links = new net.md_5.bungee.api.chat.TextComponent(element.getName() + " · ");
+        links.setColor(element.getColor());
+        for (String name : names) {
+            if (!name.equals(names.getFirst())) links.addExtra(", ");
+            var link = new net.md_5.bungee.api.chat.TextComponent(name);
+            link.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/b help " + name));
+            links.addExtra(link);
+        }
+        sender.spigot().sendMessage(links);
+    }
+
+    private static boolean externalAddon(CoreAbility ability) {
+        return ability instanceof AddonAbility && !(ability instanceof com.projectsevenhavens.spirit.ability.api.SpiritAbility);
+    }
+
+    static String automatic(String combo) {
+        return switch (combo) {
+            case "TrueConnections" -> "Automatic when an eligible player has charged LightTether and DarkTether connections.";
+            case "PrimalLink" -> "Charge SpiritTether, LightTether and DarkTether on one player. Switch away to follow or wait for the combo window to close. Sneak to leave.";
+            default -> null;
+        };
+    }
+
+    static List<String> recipeLines(String combo) {
+        String automatic = automatic(combo);
+        if (automatic != null) return List.of(automatic);
+        var lines = new ArrayList<String>();
+        appendRecipe(lines, combo, false);
+        if (combo.equalsIgnoreCase("EarthDome")) appendRecipe(lines, "EarthDomeOthers", true);
+        if (combo.equalsIgnoreCase("PrimalLink2")) {
+            lines.add("Charge all three tethers on one player within four blocks. Both release sneak, then they right-click you to accept.");
+        }
+        return lines;
+    }
+
+    private static void appendRecipe(List<String> lines, String combo, boolean projected) {
         var config = ConfigManager.languageConfig.get();
         var recipe = ComboManager.getComboAbilities().get(combo);
         if (recipe == null) return;
-        sendRecipe(sender, config.getString("Commands.Help.Recipe", "Recipe: "), recipe.getAbilities());
-        if (!recipeText(recipe.getAbilities()).equals(recipeText(recipe.getAlternateAbilities()))) {
-            sendRecipe(sender, config.getString("Commands.Help.AlternateRecipe", "Alternate recipe: "), recipe.getAlternateAbilities());
+        String primary = recipeText(recipe.getAbilities());
+        String alternate = recipeText(recipe.getAlternateAbilities());
+        String prefix = projected ? config.getString("Commands.Help.ProjectedRecipe", "Projected recipe: ")
+                : config.getString("Commands.Help.Recipe", "Recipe: ");
+        if (!primary.isBlank()) lines.add(prefix + primary);
+        if (!alternate.isBlank() && !alternate.equals(primary)) {
+            lines.add(config.getString("Commands.Help.AlternateRecipe", "Alternate recipe: ") + alternate);
         }
-        if (combo.equalsIgnoreCase("EarthDome")) {
-            var projected = ComboManager.getComboAbilities().get("EarthDomeOthers");
-            if (projected != null) {
-                sendRecipe(sender, config.getString("Commands.Help.ProjectedRecipe", "Projected recipe: "), projected.getAbilities());
-                if (!recipeText(projected.getAbilities()).equals(recipeText(projected.getAlternateAbilities()))) {
-                    sendRecipe(sender, config.getString("Commands.Help.AlternateRecipe", "Alternate recipe: "), projected.getAlternateAbilities());
-                }
-            }
-        }
-    }
-
-    private static void sendRecipe(CommandSender sender, String prefix, List<ComboManager.AbilityInformation> steps) {
-        if (steps.isEmpty()) return;
-        sender.sendMessage(ChatColor.WHITE + prefix + recipeText(steps));
     }
 
     private static String recipeText(List<ComboManager.AbilityInformation> steps) {
+        if (steps == null) return "";
         return steps.stream().map(step -> step.getAbilityName() + " (" + switch (step.getClickType()) {
             case SHIFT_DOWN -> "press sneak";
             case SHIFT_UP -> "release sneak";
@@ -215,7 +254,7 @@ public class HelpCommand extends BendingCommand {
 
 	private void showCommands(CommandSender sender, int page) {
         var visible = instances.values().stream()
-                .filter(command -> sender.hasPermission("bending.command." + command.getName()))
+                .filter(command -> command.visibleTo(sender))
                 .sorted(java.util.Comparator.comparing(BendingCommand::getName)).toList();
         int pages = Math.max(1, (visible.size() + 7) / 8);
         if (page < 1 || page > pages) {
@@ -255,19 +294,11 @@ public class HelpCommand extends BendingCommand {
 			list.add(e.getName());
 		}
 
-		final List<String> abils = new ArrayList<>();
-		for (final CoreAbility coreAbil : CoreAbility.getAbilities()) {
-			if (!(sender instanceof Player) && (!coreAbil.isHiddenAbility()) && coreAbil.isEnabled() && !abils.contains(coreAbil.getName())) {
-				abils.add(coreAbil.getName());
-			} else if (sender instanceof Player) {
-				if ((!coreAbil.isHiddenAbility()) && coreAbil.isEnabled() && !abils.contains(coreAbil.getName())) {
-					abils.add(coreAbil.getName());
-				}
-			}
-		}
-
-		Collections.sort(abils);
-		list.addAll(abils);
+        instances.values().stream().map(BendingCommand::getName)
+                .filter(name -> instances.get(name).visibleTo(sender)).sorted().forEach(list::add);
+        CoreAbility.getAbilitiesByName().stream().filter(CoreAbility::isEnabled)
+                .filter(a -> !a.isHiddenAbility() || a instanceof PassiveAbility)
+                .map(CoreAbility::getName).distinct().sorted().forEach(list::add);
 		return list;
 	}
 }

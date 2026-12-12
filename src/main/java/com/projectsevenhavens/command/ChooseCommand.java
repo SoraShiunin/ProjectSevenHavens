@@ -1,13 +1,10 @@
 package com.projectsevenhavens.command;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 
 import com.projectsevenhavens.util.ChatUtil;
 import net.md_5.bungee.api.ChatColor;
-import org.bukkit.Bukkit;
-import org.bukkit.OfflinePlayer;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 
@@ -15,9 +12,7 @@ import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.Element;
 import com.projectsevenhavens.Element.SubElement;
 import com.projectsevenhavens.configuration.ConfigManager;
-import com.projectsevenhavens.event.PlayerChangeElementEvent;
 import com.projectsevenhavens.event.PlayerChangeElementEvent.Result;
-import com.projectsevenhavens.event.PlayerChangeSubElementEvent;
 import com.projectsevenhavens.util.TimeUtil;
 
 /**
@@ -49,200 +44,65 @@ public class ChooseCommand extends BendingCommand {
 
 	@Override
 	public void execute(final CommandSender sender, final List<String> args) {
-		if (!this.correctLength(sender, args.size(), 1, 2)) {
+		if (!correctLength(sender, args.size(), 1, 2)) return;
+		boolean admin = args.size() == 2;
+		if (admin) {
+			if (!sender.hasPermission("bending.admin.choose")) {
+				ChatUtil.sendBrandingMessage(sender, noPermissionMessage);
+				return;
+			}
+		} else if (!hasPermission(sender) || !isPlayer(sender)) return;
+
+		String key = args.getFirst().toLowerCase(java.util.Locale.ROOT);
+		Element element = switch (key) {
+			case "a" -> Element.AIR;
+			case "e" -> Element.EARTH;
+			case "f" -> Element.FIRE;
+			case "w" -> Element.WATER;
+			case "c" -> Element.CHI;
+			default -> Element.getElement(key);
+		};
+		if (element == null || element == Element.GLOBAL || element instanceof SubElement || admin && element == Element.AVATAR) {
+			ChatUtil.sendBrandingMessage(sender, ChatColor.RED + invalidElement);
 			return;
 		}
-		if (args.size() == 1) {
-			if (!this.hasPermission(sender) || !this.isPlayer(sender)) {
+		String permission = element.getName().toLowerCase(java.util.Locale.ROOT);
+		if (!admin && !hasPermission(sender, permission)) return;
+		editProfile(sender, admin ? args.get(1) : sender.getName(), playerNotFound, profile -> {
+			if (profile.isPermaRemoved()) {
+				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + ConfigManager.languageConfig.get().getString(
+						admin ? "Commands.Preset.Other.BendingPermanentlyRemoved" : "Commands.Preset.BendingPermanentlyRemoved"));
 				return;
 			}
-
-			//Don't need to bother with offline players here because the sender is always online
-			BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(sender.getName());
-			if (bPlayer.isPermaRemoved()) {
-				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + ConfigManager.languageConfig.get().getString("Commands.Preset.BendingPermanentlyRemoved"));
+			if (!admin && !profile.getElements().isEmpty() && !sender.hasPermission("bending.command.rechoose")) {
+				ChatUtil.sendBrandingMessage(sender, noPermissionMessage);
 				return;
 			}
-			if (!bPlayer.getElements().isEmpty() && !sender.hasPermission("bending.command.rechoose")) {
-				ChatUtil.sendBrandingMessage(sender, super.noPermissionMessage);
+			Player online = profile instanceof BendingPlayer active ? active.getPlayer() : null;
+			boolean exempt = online != null && (online.hasPermission("bending.command.choose.ignorecooldown")
+					|| online.hasPermission("bending.admin.choose"));
+			if (!admin && !exempt && profile.isOnCooldown("ChooseElement")) {
+				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + onCooldown.replace("%cooldown%",
+						TimeUtil.formatTime(profile.getCooldown("ChooseElement") - System.currentTimeMillis())));
 				return;
 			}
-			String element = args.get(0).toLowerCase();
-			if (element.equalsIgnoreCase("a")) {
-				element = "air";
-			} else if (element.equalsIgnoreCase("e")) {
-				element = "earth";
-			} else if (element.equalsIgnoreCase("f")) {
-				element = "fire";
-			} else if (element.equalsIgnoreCase("w")) {
-				element = "water";
-			} else if (element.equalsIgnoreCase("c")) {
-				element = "chi";
+			if (!ElementEdits.change(sender, profile, element, Result.CHOOSE, () -> currentProfile(sender, profile)
+					&& (admin ? sender.hasPermission("bending.admin.choose") : online == sender
+					&& sender.hasPermission("bending.command.choose") && sender.hasPermission("bending.command.choose." + permission)
+					&& (profile.getElements().isEmpty() || sender.hasPermission("bending.command.rechoose"))))) return;
+			if (!currentProfile(sender, profile)) return;
+			// Only a committed change starts recovery. A cancelled choice leaves the old deadline intact.
+			if (exempt) {
+				if (profile.isOnCooldown("ChooseElement")) profile.removeCooldown("ChooseElement");
+			} else if (cooldown > 0) {
+				profile.addCooldown("ChooseElement", cooldown, true);
+				if (online == null && com.projectsevenhavens.ProjectSevenHavens.isDatabaseCooldownsEnabled()) profile.saveCooldowns();
 			}
-			final Element targetElement = Element.getElement(element);
-			if (Arrays.asList(Element.getAllElements()).contains(targetElement)) {
-				if (!this.hasPermission(sender, element)) {
-					return;
-				}
-				if (bPlayer.isOnCooldown("ChooseElement")) {
-					if (sender.hasPermission("bending.command.choose.ignorecooldown") || sender.hasPermission("bending.admin.choose")) {
-						bPlayer.removeCooldown("ChooseElement");
-					} else {
-						ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.onCooldown.replace("%cooldown%", TimeUtil.formatTime(bPlayer.getCooldown("ChooseElement") - System.currentTimeMillis())));
-						return;
-					}
-				}
-
-				this.add(sender, (Player) sender, targetElement);
-
-				if (sender.hasPermission("bending.command.choose.ignorecooldown") || sender.hasPermission("bending.admin.choose")) {
-					return;
-				}
-
-				bPlayer.addCooldown("ChooseElement", this.cooldown, true);
-			} else {
-				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.invalidElement);
-			}
-		} else if (args.size() == 2) {
-			if (!sender.hasPermission("bending.admin.choose")) {
-				ChatUtil.sendBrandingMessage(sender, super.noPermissionMessage);
-				return;
-			}
-
-			this.getPlayer(args.get(1)).thenAccept((target) -> {
-				if (!target.hasPlayedBefore() && !target.isOnline()) {
-					ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.playerNotFound);
-					return;
-				}
-				String element = args.get(0).toLowerCase();
-				if (element.equalsIgnoreCase("a")) {
-					element = "air";
-				} else if (element.equalsIgnoreCase("e")) {
-					element = "earth";
-				} else if (element.equalsIgnoreCase("f")) {
-					element = "fire";
-				} else if (element.equalsIgnoreCase("w")) {
-					element = "water";
-				} else if (element.equalsIgnoreCase("c")) {
-					element = "chi";
-				}
-				final Element targetElement = Element.getElement(element);
-				if (Arrays.asList(Element.getAllElements()).contains(targetElement) && targetElement != Element.AVATAR) {
-					this.add(sender, target, targetElement);
-
-					if (target.isOnline()) {
-						if (((Player)target).hasPermission("bending.command.choose.ignorecooldown") || ((Player)target).hasPermission("bending.admin.choose")) {
-							return;
-						}
-					}
-
-					BendingPlayer.getOrLoadOfflineAsync(target).thenAccept(bPlayer -> {
-						bPlayer.addCooldown("ChooseElement", this.cooldown, true);
-					});
-				} else {
-					ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.invalidElement);
-				}
-			}).exceptionally(e -> {
-				e.printStackTrace();
-				return null;
-			});
-
-		}
-	}
-
-	/**
-	 * Adds the ability to bend the given element to the specified Player.
-	 *
-	 * @param sender The CommandSender who issued the command
-	 * @param target The Player to add the element to
-	 * @param element The element to add to the Player
-	 */
-	private void add(final CommandSender sender, final OfflinePlayer target, final Element element) {
-		BendingPlayer.getOrLoadOfflineAsync(target).thenAccept(bPlayer -> {
-			boolean online = bPlayer instanceof BendingPlayer;
-
-			if (element instanceof SubElement) {
-				final SubElement sub = (SubElement) element;
-				bPlayer.addSubElement(sub);
-				final ChatColor color = sub.getColor();
-				if (!(sender instanceof Player) || !((Player) sender).equals(target)) {
-					ChatUtil.sendBrandingMessage(sender, color + this.chosenOtherCFW.replace("{target}", ChatColor.DARK_AQUA + target.getName() + color).replace("{element}", sub.getName() + sub.getType().getBender()));
-				} else {
-					if (online) ChatUtil.sendBrandingMessage((Player) target, color + this.chosenCFW.replace("{element}", sub.getName() + sub.getType().getBender()));
-				}
-				bPlayer.saveSubElements();
-				if (online) {
-					((BendingPlayer) bPlayer).removeUnusableAbilities();
-				}
-				Bukkit.getServer().getPluginManager().callEvent(new PlayerChangeSubElementEvent(sender, target, sub, PlayerChangeSubElementEvent.Result.CHOOSE));
-			} else {
-				if (element == Element.AVATAR) {
-
-					PlayerChangeElementEvent event = new PlayerChangeElementEvent(sender, target, element, Result.CHOOSE);
-					Bukkit.getServer().getPluginManager().callEvent(event);
-					if (event.isCancelled()) return; //Do nothing if cancelled
-
-					bPlayer.getElements().clear();
-					for (Element e : new Element[] {Element.AIR, Element.EARTH, Element.FIRE, Element.WATER}) {
-						bPlayer.addElement(e);
-
-						if (online) {
-							for (final SubElement sub : Element.getSubElements(e)) {
-								if (((BendingPlayer) bPlayer).hasSubElementPermission(sub)) {
-									PlayerChangeSubElementEvent subEvent = new PlayerChangeSubElementEvent(sender, target, sub, PlayerChangeSubElementEvent.Result.CHOOSE);
-									Bukkit.getServer().getPluginManager().callEvent(subEvent);
-									if (subEvent.isCancelled()) continue; //Do nothing if cancelled
-									bPlayer.addSubElement(sub);
-								}
-							}
-						}
-					}
-				} else {
-					PlayerChangeElementEvent event = new PlayerChangeElementEvent(sender, target, element, Result.CHOOSE);
-					Bukkit.getServer().getPluginManager().callEvent(event);
-					if (event.isCancelled()) return; //Do nothing if cancelled
-
-					bPlayer.setElement(element);
-					bPlayer.getSubElements().clear();
-
-					if (online) {
-						for (final SubElement sub : Element.getSubElements(element)) {
-							if (((BendingPlayer) bPlayer).hasSubElementPermission(sub)) {
-								PlayerChangeSubElementEvent subEvent = new PlayerChangeSubElementEvent(sender, target, sub, PlayerChangeSubElementEvent.Result.CHOOSE);
-
-								Bukkit.getServer().getPluginManager().callEvent(subEvent);
-								if (subEvent.isCancelled()) continue; //Do nothing if cancelled
-
-								bPlayer.addSubElement(sub);
-							}
-						}
-					}
-				}
-
-				final ChatColor color = element.getColor();
-				if (!(sender instanceof Player) || !((Player) sender).equals(target)) {
-					if (element != Element.AIR && element != Element.EARTH) {
-						ChatUtil.sendBrandingMessage(sender, color + this.chosenOtherCFW.replace("{target}", ChatColor.DARK_AQUA + target.getName() + color).replace("{element}", element.getName() + element.getType().getBender()));
-					} else {
-						ChatUtil.sendBrandingMessage(sender, color + this.chosenOtherAE.replace("{target}", ChatColor.DARK_AQUA + target.getName() + color).replace("{element}", element.getName() + element.getType().getBender()));
-					}
-				} else {
-					if (element != Element.AIR && element != Element.EARTH) {
-						if (online) ChatUtil.sendBrandingMessage((Player) target, color + this.chosenCFW.replace("{element}", element.getName() + element.getType().getBender()));
-					} else {
-						if (online) ChatUtil.sendBrandingMessage((Player) target, color + this.chosenAE.replace("{element}", element.getName() + element.getType().getBender()));
-					}
-				}
-				bPlayer.saveElements();
-				bPlayer.saveSubElements();
-				if (online) {
-					((BendingPlayer)bPlayer).removeUnusableAbilities();
-				}
-
-			}
-		}).exceptionally(e -> {
-			e.printStackTrace();
-			return null;
+			boolean vowel = element == Element.AIR || element == Element.EARTH;
+			String message = online == sender ? (vowel ? chosenAE : chosenCFW) : (vowel ? chosenOtherAE : chosenOtherCFW);
+			ChatUtil.sendBrandingMessage(sender, element.getColor() + message
+					.replace("{target}", ChatColor.DARK_AQUA + profile.getName() + element.getColor())
+					.replace("{element}", element.getName() + element.getType().getBender()));
 		});
 	}
 
@@ -252,7 +112,7 @@ public class ChooseCommand extends BendingCommand {
 
 	@Override
 	protected List<String> getTabCompletion(final CommandSender sender, final List<String> args) {
-		if (args.size() >= 2 || !sender.hasPermission("bending.command.choose")) {
+		if (args.size() >= 2 || !sender.hasPermission("bending.command.choose") && !sender.hasPermission("bending.admin.choose")) {
 			return new ArrayList<>();
 		}
 
@@ -268,9 +128,7 @@ public class ChooseCommand extends BendingCommand {
 				l.add(e.getName());
 			}
 		} else {
-			for (final Player p : Bukkit.getOnlinePlayers()) {
-				l.add(p.getName());
-			}
+			if (sender.hasPermission("bending.admin.choose")) l.addAll(getOnlinePlayerNames(sender));
 		}
 		return l;
 	}

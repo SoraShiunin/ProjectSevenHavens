@@ -1,5 +1,7 @@
 package com.projectsevenhavens.spirit.utilities;
 
+import com.projectsevenhavens.board.BendingBoardManager;
+
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -37,9 +39,23 @@ public class Methods {
         if (target == caster || !target.isValid() || target.isDead() || target.getWorld() != caster.getWorld()
                 || com.projectsevenhavens.GeneralMethods.isRegionProtectedFromBuild(ability, target.getLocation())) return false;
         if (!(target instanceof Player other)) return true;
-        var team = caster.getScoreboard().getEntryTeam(caster.getName());
-        return caster.getWorld().getPVP() && (team == null || !team.hasEntry(other.getName()))
+        return caster.getWorld().getPVP() && !BendingBoardManager.isTeammate(caster, other)
                 && !com.projectsevenhavens.command.Commands.invincible.contains(other.getName());
+    }
+
+    /** Contact rules shared by hostile channels and summoned creatures. */
+    public static boolean canHarm(CoreAbility source, LivingEntity target) {
+        Player player = source.getPlayer();
+        if (player == null || target == null || target == player || !target.isValid() || target.isDead()
+                || target.getWorld() != player.getWorld() || target instanceof org.bukkit.entity.ArmorStand
+                || target.isInvulnerable() || target.hasMetadata("BendingImmunity") || !player.canSee(target)
+                || target instanceof Player other && (!other.isOnline() || other.getGameMode() == org.bukkit.GameMode.CREATIVE
+                    || other.getGameMode() == org.bukkit.GameMode.SPECTATOR)
+                || target instanceof org.bukkit.entity.Tameable tame && tame.getOwner() != null
+                    && player.getUniqueId().equals(tame.getOwner().getUniqueId())) return false;
+        return SpiritRelocation.allowed(source, target.getLocation())
+                && SpiritRelocation.allowed(source, target.getBoundingBox().getCenter().toLocation(player.getWorld()))
+                && canTargetOpponent(player, target, source);
     }
 
     private static final List<Class<? extends SpiritAbility>> AGILITY_MOVES = List.of(
@@ -129,29 +145,31 @@ public class Methods {
         }
     }
 
-    public static boolean blink(Player player, com.projectsevenhavens.ability.CoreAbility ability, double range) {
+    public static boolean blink(Player player, CoreAbility ability, double range) {
+        if (!Double.isFinite(range) || player.isInsideVehicle() || !player.getPassengers().isEmpty()) return false;
         Location start = player.getLocation();
         Location destination = null;
         Vector direction = start.getDirection();
-        var world = player.getWorld();
-        for (double d = .25; d <= Math.min(range, 16); d += .25) {
-            Vector offset = direction.clone().multiply(d);
-            Location at = start.clone().add(offset);
-            var box = player.getBoundingBox().shift(offset);
-            if (box.getMinY() < world.getMinHeight() || box.getMaxY() > world.getMaxHeight()
-                    || !world.getWorldBorder().isInside(at)
-                    || com.projectsevenhavens.GeneralMethods.isRegionProtectedFromBuild(ability, at)) break;
-            boolean blocked = false;
-            for (int x = (int) Math.floor(box.getMinX()); x < box.getMaxX() && !blocked; x++) {
-                for (int z = (int) Math.floor(box.getMinZ()); z < box.getMaxZ() && !blocked; z++) {
-                    if (!world.isChunkLoaded(x >> 4, z >> 4)) { blocked = true; break; }
-                    for (int y = (int) Math.floor(box.getMinY()); y < box.getMaxY(); y++) {
-                        if (!world.getBlockAt(x, y, z).isPassable()) { blocked = true; break; }
-                    }
+        double maximum = Math.min(range, 16);
+        Location feet = start.clone().add(0, .35, 0), eye = player.getEyeLocation();
+        double traveled = 0;
+        // Try the same half-block destinations as the cast, walking each intervening segment only once.
+        for (double d = maximum - Math.floor((maximum - .5) / .5) * .5; d <= maximum + 1e-8; d += .5) {
+            Vector segment = direction.clone().multiply(d - traveled);
+            if (!com.projectsevenhavens.airbending.AirMovementRoute.clear(ability, feet, segment, .35)
+                    || !com.projectsevenhavens.airbending.AirMovementRoute.clear(ability, eye, segment, .35)) break;
+            int samples = Math.max(1, (int) Math.ceil((d - traveled) / .2));
+            for (int step = 1; step <= samples; step++) {
+                double offset = traveled + (d - traveled) * step / samples;
+                var point = start.clone().add(direction.clone().multiply(offset));
+                if (!SpiritRelocation.canOccupy(ability, player, point)) {
+                    return destination != null && player.teleport(destination);
                 }
             }
-            if (blocked) break;
-            if (d >= .5) destination = at;
+            feet.add(segment);
+            eye.add(segment);
+            traveled = d;
+            destination = start.clone().add(direction.clone().multiply(d));
         }
         return destination != null && player.teleport(destination);
     }

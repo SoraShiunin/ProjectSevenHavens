@@ -14,7 +14,6 @@ import org.bukkit.util.Vector;
 
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.EarthAbility;
-import com.projectsevenhavens.ability.ElementalAbility;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.util.TempBlock;
 
@@ -64,6 +63,7 @@ public class EarthTunnel extends EarthAbility {
 
 	private EarthTunnel(final Player player, boolean punch) {
 		super(player);
+		if (bPlayer == null || hasAbility(player, EarthTunnel.class) || getAbilities(EarthTunnel.class).size() >= 128) return;
 
 		this.cooldown = getConfig().getLong("Abilities.Earth.EarthTunnel.Cooldown");
 		this.maxRadius = Math.clamp(getConfig().getDouble("Abilities.Earth.EarthTunnel.MaxRadius"), .05, 4);
@@ -78,38 +78,35 @@ public class EarthTunnel extends EarthAbility {
 		this.time = System.currentTimeMillis();
 
 		this.location = player.getEyeLocation().clone();
-		this.origin = player.getTargetBlock((HashSet<Material>) null, (int) this.range).getLocation();
-		this.block = this.origin.getBlock();
+		if (!this.bPlayer.canBend(this) || !EarthAim.loaded(location) || !Double.isFinite(range)
+				|| !Double.isFinite(radius) || !Double.isFinite(maxRadius)) return;
+		this.block = EarthAim.target(player, range);
+		this.origin = block == null ? location.clone() : block.getLocation();
 		this.direction = this.location.getDirection().clone().normalize();
 		final Vector axis = Math.abs(direction.getY()) > .95 ? new Vector(1, 0, 0) : new Vector(0, 1, 0);
 		this.right = direction.clone().crossProduct(axis).normalize();
 		this.up = right.clone().crossProduct(direction).normalize();
 		this.depth = 0;
-		if (this.origin.getWorld().equals(this.location.getWorld())) {
+		if (block != null) {
+			if (!block.isPassable() && !mayExcavate(block)) return;
+			if (GeneralMethods.isRegionProtectedFromBuild(this, origin)) return;
 			this.depth = Math.max(0, this.origin.clone().add(.5, .5, .5).distance(this.location) - 1);
 		}
 		this.angle = 0;
-
-		if (!this.bPlayer.canBend(this) || (!EarthAbility.isEarthbendable(player, this.block) && !ElementalAbility.isTransparent(player, "EarthTunnel", this.block))) {
-			return;
-		}
-		if (GeneralMethods.isRegionProtectedFromBuild(this, this.block.getLocation())) {
-			return;
-		}
 
 		this.radiusIncrement = this.radius;
 
 		if (punch && !hasBurstTarget()) return;
 		this.start(false);
-		if (punch && isStarted()) {
+		if (punch && isStarted() && !isRemoved()) {
 			burst();
-			if (!player.isSneaking()) remove();
+			if (!player.isSneaking() && !isRemoved()) remove();
 		}
 	}
 
 	@Override
 	public void progress() {
-		if (!this.bPlayer.canBend(this) || !player.isSneaking() || player.getWorld() != location.getWorld()
+		if (!this.bPlayer.canBendIgnoreBinds(this) || !player.isSneaking() || player.getWorld() != location.getWorld()
 				|| Math.toDegrees(player.getEyeLocation().getDirection().angle(direction)) > 20) {
 			finishDrill();
 			return;
@@ -127,7 +124,7 @@ public class EarthTunnel extends EarthAbility {
 				return;
 			}
 			Block cell = nextCell();
-			if (!loaded(cell)) {
+			if (cell == null || !loaded(cell)) {
 				finishDrill();
 				return;
 			}
@@ -148,9 +145,9 @@ public class EarthTunnel extends EarthAbility {
 
 	private Block nextCell() {
 		double radians = Math.toRadians(angle);
-		Block next = location.clone().add(direction.clone().multiply(depth))
+		Location next = location.clone().add(direction.clone().multiply(depth))
 				.add(right.clone().multiply(Math.cos(radians) * radius))
-				.add(up.clone().multiply(Math.sin(radians) * radius)).getBlock();
+				.add(up.clone().multiply(Math.sin(radians) * radius));
 		angle += 20;
 		if (angle >= 360) {
 			angle = 0;
@@ -160,7 +157,7 @@ public class EarthTunnel extends EarthAbility {
 				depth += .5;
 			}
 		}
-		return next;
+		return EarthAim.loaded(next) ? next.getBlock() : null;
 	}
 
 	private boolean commitExcavation() {
@@ -200,22 +197,22 @@ public class EarthTunnel extends EarthAbility {
 		return true;
 	}
 
-	private void finishDrill() {
+	void finishDrill() {
+		if (isRemoved()) return;
 		if (committed) bPlayer.addCooldown(this);
 		remove();
 	}
 
 	private Block burstTarget() {
-		return player.getTargetBlockExact((int)Math.clamp(range, 1, 8));
+		return EarthAim.target(player, Math.clamp(range, 1, 8));
 	}
 
 	private static boolean loaded(Block block) {
-		return block.getY() >= block.getWorld().getMinHeight() && block.getY() < block.getWorld().getMaxHeight()
-				&& block.getWorld().isChunkLoaded(block.getX() >> 4, block.getZ() >> 4);
+		return EarthAim.loaded(block.getLocation());
 	}
 
 	private boolean mayExcavate(Block cell) {
-		return loaded(cell) && EarthAbility.isEarthbendable(player, cell) && !shouldIgnoreBlock(cell)
+		return loaded(cell) && isEarthbendable(cell) && !shouldIgnoreBlock(cell)
 				&& !cell.isLiquid() && !TempBlock.isTempBlock(cell) && !(cell.getState() instanceof org.bukkit.block.TileState)
 				&& !GeneralMethods.isRegionProtectedFromBuild(this, cell.getLocation());
 	}
@@ -228,7 +225,8 @@ public class EarthTunnel extends EarthAbility {
 	private record Excavation(Block cell, BlockData before) {}
 
 	private void burst() {
-		if (isRemoved() || !bPlayer.canBend(this) || bPlayer.isOnCooldown("EarthTunnel Burst")) return;
+		if (isRemoved() || player.getWorld() != location.getWorld() || !bPlayer.canBend(this)
+				|| bPlayer.isOnCooldown("EarthTunnel Burst")) return;
 		final Block hit = burstTarget();
 		if (hit == null || !mayExcavate(hit)) return;
 		final Vector look = player.getEyeLocation().getDirection();

@@ -39,24 +39,27 @@ public final class WallRun extends CoreAbility implements PassiveAbility {
         final BendingPlayer bender = BendingPlayer.getBendingPlayer(player);
         if (bender == null || bender.isOnCooldown("WallRun")) return;
         final WallRun active = CoreAbility.getAbility(player, WallRun.class);
-        if (active != null) {
+        if (active != null && active.originWorld == player.getWorld()) {
             active.remove();
             return;
         }
+        if (active != null) active.remove();
         final WallRun burst = new WallRun(player);
         if (burst.canMove(player.getLocation())) burst.start(false);
     }
 
     private boolean canMove(final Location at) {
-        if (player.getWorld() != originWorld || !player.isOnline() || player.isDead() || player.isOnGround()
+        if (isRemoved() || originWorld == null || player.getWorld() != originWorld || !player.isOnline() || player.isDead() || player.isOnGround()
                 || !player.isSprinting() || player.isInsideVehicle() || player.isSwimming() || player.isGliding()
                 || player.isFlying() || bPlayer == null || bPlayer.isChiBlocked() || bPlayer.isParalyzed()
                 || bPlayer.isBloodbent() || MovementHandler.isStopped(player) || Suffocate.isBreathbent(player)
                 || !PassiveManager.hasPassive(player, this) || RegionProtection.isRegionProtected(this, at)) return false;
         final List<String> invalid = getConfig().getStringList(CONFIG + "InvalidBlocks");
         for (final BlockFace side : SIDES) {
-            final Block block = at.getBlock().getRelative(side);
-            if (!originWorld.isChunkLoaded(block.getX() >> 4, block.getZ() >> 4)) continue;
+            final int x = at.getBlockX() + side.getModX();
+            final int z = at.getBlockZ() + side.getModZ();
+            if (!originWorld.isChunkLoaded(x >> 4, z >> 4)) continue;
+            final Block block = originWorld.getBlockAt(x, at.getBlockY(), z);
             final Material type = block.getType();
             if (type.isSolid() && type != Material.BARRIER && !invalid.contains(type.name())
                     && !RegionProtection.isRegionProtected(this, block.getLocation())) return true;
@@ -99,7 +102,8 @@ public final class WallRun extends CoreAbility implements PassiveAbility {
         return destination.getBlockY() >= originWorld.getMinHeight() && destination.getBlockY() < originWorld.getMaxHeight()
                 && originWorld.isChunkLoaded(destination.getBlockX() >> 4, destination.getBlockZ() >> 4)
                 && originWorld.getWorldBorder().isInside(destination)
-                && !RegionProtection.isRegionProtected(this, destination);
+                && !RegionProtection.isRegionProtected(this, destination) && !isRemoved()
+                && player.getWorld() == originWorld && player.getLocation().distanceSquared(start) < .000001;
     }
 
     @Override public boolean isInstantiable() { return false; }

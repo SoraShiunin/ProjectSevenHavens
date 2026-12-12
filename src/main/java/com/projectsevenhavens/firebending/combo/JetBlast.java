@@ -41,7 +41,7 @@ public class JetBlast extends FireAbility implements ComboAbility {
 
 		start(false);
 		if (!isStarted() || isRemoved()) return;
-		fireJet = FireJet.claimCombo(this, speed, duration);
+		fireJet = FireJet.claimCombo(this, speed, duration, this::wakeAfterMovement);
 		if (fireJet == null) {
 			remove();
 			return;
@@ -72,6 +72,10 @@ public class JetBlast extends FireAbility implements ComboAbility {
 			return;
 		}
 
+	}
+
+	private void wakeAfterMovement() {
+		if (isRemoved() || fireJet == null || !fireJet.hasCombo(this)) return;
 		final Location feet = this.player.getLocation();
 		final Location tail = feet.clone().subtract(this.player.getEyeLocation().getDirection().multiply(0.5)).add(0, 0.5, 0);
 		playFirebendingParticles(tail, 8, 0.25, 0.25, 0.25);

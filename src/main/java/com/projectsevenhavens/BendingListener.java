@@ -23,6 +23,7 @@ import com.projectsevenhavens.ability.ElementalAbility;
 import com.projectsevenhavens.ability.FireAbility;
 import com.projectsevenhavens.ability.FlightAbility;
 import com.projectsevenhavens.ability.WaterAbility;
+import com.projectsevenhavens.ability.passive.WallRun;
 import com.projectsevenhavens.ability.util.ComboManager;
 import com.projectsevenhavens.ability.util.MultiAbilityManager;
 import com.projectsevenhavens.ability.util.PassiveManager;
@@ -52,10 +53,16 @@ import com.projectsevenhavens.chiblocking.RapidPunch;
 import com.projectsevenhavens.chiblocking.Smokescreen;
 import com.projectsevenhavens.chiblocking.SwiftKick;
 import com.projectsevenhavens.chiblocking.WarriorStance;
-import com.projectsevenhavens.spirit.ability.api.SpiritBeam;
+import com.projectsevenhavens.airbending.AirInput;
+import com.projectsevenhavens.airbending.combo.AirStream;
+import com.projectsevenhavens.chiblocking.ChiContact;
+import com.projectsevenhavens.earthbending.EarthInput;
+import com.projectsevenhavens.firebending.util.FirebendingManager;
+import com.projectsevenhavens.spirit.ability.api.SpiritInputs;
+import com.projectsevenhavens.spirit.ability.dark.DarkInputs;
+import com.projectsevenhavens.waterbending.WaterInputs;
 import com.projectsevenhavens.spirit.ability.api.TetherAbility;
 import com.projectsevenhavens.spirit.ability.api.SpiritBuffs;
-import com.projectsevenhavens.spirit.utilities.Methods;
 import com.projectsevenhavens.spirit.ability.dark.Berserker;
 import com.projectsevenhavens.chiblocking.passive.Acrobatics;
 import com.projectsevenhavens.chiblocking.passive.ChiPassive;
@@ -91,7 +98,6 @@ import com.projectsevenhavens.event.PlayerBindChangeEvent;
 import com.projectsevenhavens.event.PlayerChangeElementEvent;
 import com.projectsevenhavens.event.PlayerChangeSubElementEvent;
 import com.projectsevenhavens.event.PlayerJumpEvent;
-import com.projectsevenhavens.event.PlayerStanceChangeEvent;
 import com.projectsevenhavens.event.PlayerSwingEvent;
 import com.projectsevenhavens.event.WorldTimeEvent;
 import com.projectsevenhavens.firebending.Blaze;
@@ -214,6 +220,7 @@ import org.bukkit.event.player.PlayerChangedWorldEvent;
 import org.bukkit.event.player.PlayerDropItemEvent;
 import org.bukkit.event.player.PlayerGameModeChangeEvent;
 import org.bukkit.event.player.PlayerInteractAtEntityEvent;
+import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerItemDamageEvent;
 import org.bukkit.event.player.PlayerItemHeldEvent;
@@ -237,13 +244,74 @@ public class BendingListener implements Listener {
 	private static final HashMap<Entity, Ability> BENDING_ENTITY_DEATH = new HashMap<>(); // Entities killed by Bending.
 	private static final HashMap<Player, Pair<String, Player>> BENDING_PLAYER_DEATH = new HashMap<>(); // Player killed by Bending. Stores the victim (k), and a pair of the ability and killer (v)
 	private static final Set<UUID> RIGHT_CLICK_INTERACT = new HashSet<>(); // Player right click block.
-	private static final Set<Player> PLAYER_DROPPED_ITEM = new HashSet<>(); // Player dropped an item.
+	private static final Map<UUID, Long> DROPS = new HashMap<>();
+	private static final Map<UUID, Long> ENTITY_USES = new HashMap<>();
+	private final Set<UUID> pendingElementRefresh = new HashSet<>();
+
+	public BendingListener() {
+		// Reload cancels pending Bukkit tasks, including short-lived click suppression.
+		RIGHT_CLICK_INTERACT.clear();
+		DROPS.clear();
+		ENTITY_USES.clear();
+		BENDING_ENTITY_DEATH.clear();
+		BENDING_PLAYER_DEATH.clear();
+		JUMPS.clear();
+	}
 	private static final Map<Player, Integer> JUMPS = new HashMap<>();
 
 	/** Reserve ordinary binding gestures without cancelling vanilla input or active mode controls. */
 	public static boolean spiritInputReserved(final Player player, final String boundName) {
-		return Methods.agilityReserves(player, false) || SpiritBeam.reserves(player, boundName)
-				|| TetherAbility.reserves(player, boundName);
+		return inputReserved(player, boundName, false);
+	}
+
+	// Evaluate release gestures as if holds that end on this edge had already closed.
+	// Their actual cleanup runs at MONITOR, after cancellation has been resolved.
+	private static boolean inputReserved(Player player, String boundName, boolean releasing) {
+		return inputReserved(player, boundName, releasing, false);
+	}
+
+	private static boolean inputReserved(Player player, String boundName, boolean releasing, boolean twisterFinish) {
+		if (player == null) return false;
+		if (CoreAbility.hasAbility(player, RapidPunch.class) || SpiritInputs.reserves(player, boundName, releasing)) return true;
+		if (!releasing && (IceBullet.controlsInput(player) || WaterSpoutWave.preparingForeignPunch(player, boundName) != null)) return true;
+		if (releasing) {
+			return DarkInputs.reservesRelease(player, boundName) || FirebendingManager.reservesRelease(player, boundName)
+					|| EarthInput.reservesRelease(player, boundName) || WaterInputs.reservesRelease(player, boundName);
+		}
+		return DarkInputs.reserves(player, boundName) || AirInput.reserves(player, boundName, twisterFinish)
+				|| FirebendingManager.reserves(player, boundName) || EarthInput.reserves(player, boundName)
+				|| WaterInputs.reserves(player, boundName);
+	}
+
+	private static boolean useBlocked(Player player) {
+		return MovementHandler.isStopped(player) || Bloodbending.isBloodbent(player) || Suffocate.isBreathbent(player)
+				|| com.projectsevenhavens.spirit.utilities.PrimalConnectionLease.controlsCaster(player);
+	}
+
+	private static boolean iceInput(Player player, boolean right) {
+		var ice = CoreAbility.getAbility(player, IceBullet.class);
+		if (ice == null || !ice.ownsInput()) return false;
+		if (right) ice.doRightClick();
+		else ice.doLeftClick();
+		return true;
+	}
+
+	private static boolean reservedPunch(Player player, BendingPlayer profile, boolean contact) {
+		if (SpiritInputs.punch(player)) return true;
+		WallRun.punch(player);
+		if (iceInput(player, false)) return true;
+		String selected = profile.getBoundAbilityName();
+		var wave = WaterSpoutWave.preparingForeignPunch(player, selected);
+		if (wave == null) {
+			// A held Tornado reserves other binds. Only the exact configured Twister finish may pass.
+			if (!"AirBlast".equalsIgnoreCase(selected) || !CoreAbility.hasAbility(player, Tornado.class)) return false;
+			if (profile.canCurrentlyBendWithWeapons() && profile.canBendIgnoreCooldowns(profile.getBoundAbility())
+					&& !inputReserved(player, selected, false, true)) ComboManager.twisterFinish(player, contact);
+			return true;
+		}
+		if (wave.acceptsReservedIceWavePunch(selected) && profile.canCurrentlyBendWithWeapons()
+				&& !CoreAbility.hasAbility(player, RapidPunch.class)) ComboManager.punch(player, contact);
+		return true;
 	}
 
 	private static boolean allowsComboInput(final Player player, final BendingPlayer bPlayer) {
@@ -320,7 +388,7 @@ public class BendingListener implements Listener {
 		} else if (LavaFlow.isLavaFlowBlock(block)) {
 			LavaFlow.removeBlock(block);
 		} else if (EarthAbility.getMovedEarth().containsKey(block)) {
-			EarthAbility.removeRevertIndex(block);
+			return; // Retire the restore record only once protection handlers have accepted the break.
 		} else if (TempBlock.isTempBlock(block)) {
 			event.setCancelled(true);
 			TempBlock.revertBlock(block, Material.AIR);
@@ -428,7 +496,11 @@ public class BendingListener implements Listener {
 		//triggers that have already been added.
 		ComboManager.removeRecentType(player, ClickType.RIGHT_CLICK_BLOCK);
 
-		//When a player places a block that isn't fire, remove the temp block that was there
+	}
+
+	@EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+	public void confirmedPlacement(final BlockPlaceEvent event) {
+		if (!event.canBuild()) return;
 		Block block = event.getBlock();
 		Material heldType = event.getItemInHand().getType();
 		if (heldType != Material.FLINT_AND_STEEL && heldType != Material.FIRE_CHARGE) {
@@ -436,33 +508,31 @@ public class BendingListener implements Listener {
 		}
 	}
 
-	@EventHandler(priority = EventPriority.NORMAL)
+	@EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
 	public void onElementChange(final PlayerChangeElementEvent event) {
-		Player player = event.getTarget().getPlayer();
-        if (player == null) {
-            return;
-        }
+		refreshAfterElementEdit(event.getTarget());
+	}
 
-        if (ConfigManager.languageConfig.get().getBoolean("Chat.Enable")) {
-			// TODO: Abstract this as I've definitely seen something like this elsewhere and also the logic is different elsewhere (specifically for avatar that I noticed)
-			final BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(player);
-			final Element element = event.getElement();
-            String prefix;
-
-            if (bPlayer != null && bPlayer.getElements().size() > 1) {
-                prefix = Element.AVATAR.getPrefix();
-            } else if (element != null) {
-                prefix = element.getPrefix();
-            } else {
-                prefix = ChatColor.WHITE + ChatUtil.color(ConfigManager.languageConfig.get().getString("Chat.Prefixes.Nonbender")) + " ";
-            }
-            player.setDisplayName(prefix + ChatColor.RESET + player.getName());
-        }
-
-		BendingBoardManager.updateAllSlots(player);
-		PassiveManager.registerPassives(player);
-        FirePassive.handle(player);
-    }
+	// The event is sent before the edit so other plugins can veto it. Read the committed
+	// profile once on the next tick, including bulk grants and their child elements.
+	private void refreshAfterElementEdit(org.bukkit.OfflinePlayer target) {
+		if (!Bukkit.isPrimaryThread()) {
+			Bukkit.getScheduler().runTask(plugin, () -> refreshAfterElementEdit(target));
+			return;
+		}
+		Player player = target.getPlayer();
+		if (player == null || !pendingElementRefresh.add(player.getUniqueId())) return;
+		Bukkit.getScheduler().runTask(plugin, () -> {
+			pendingElementRefresh.remove(player.getUniqueId());
+			if (!player.isOnline()) return;
+			BendingPlayer profile = BendingPlayer.getBendingPlayer(player);
+			if (profile == null || profile.getPlayer() != player) return;
+			profile.updateDisplayPrefix();
+			BendingBoardManager.updateAllSlots(player);
+			PassiveManager.registerPassives(player);
+			FirePassive.handle(player);
+		});
+	}
 
 	@EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
 	public void onEntityChangeBlockEvent(final EntityChangeBlockEvent event) {
@@ -553,7 +623,14 @@ public class BendingListener implements Listener {
 		double multiplier = 1;
 		if (entity instanceof Player defender) {
 			EarthArmor armor = CoreAbility.getAbility(defender, EarthArmor.class);
-			if (armor != null && armor.isFormed()) multiplier *= armor.damageMultiplier();
+			if (combat && armor != null && armor.isFormed()) {
+				double reduced = armor.ward(event);
+				if (reduced <= 0) {
+					event.setDamage(0);
+					return;
+				}
+				multiplier *= reduced / event.getDamage();
+			}
 			if (combat) {
 				BendingPlayer bending = BendingPlayer.getBendingPlayer(defender);
 				if (bending != null && bending.getStance() instanceof WarriorStance stance) multiplier *= stance.damageMultiplier(false);
@@ -630,6 +707,11 @@ public class BendingListener implements Listener {
 		}
 	}
 
+	@EventHandler(priority = EventPriority.LOWEST)
+	public void onConfirmedDeath(EntityDeathEvent event) {
+		DamageHandler.confirmDeath(event.getEntity());
+	}
+
 	@EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
 	public void onEntityDeath(final EntityDeathEvent event) {
 		LivingEntity entity = event.getEntity();
@@ -644,17 +726,18 @@ public class BendingListener implements Listener {
 			}
 		}
 
-		if (BENDING_ENTITY_DEATH.get(entity) instanceof CoreAbility ability && (ability instanceof FireAbility || FireDamageTimer.isEnflamed(entity))) {
-			final List<ItemStack> newDrops = new ArrayList<>();
+		if (BENDING_ENTITY_DEATH.remove(entity) instanceof CoreAbility ability && (ability instanceof FireAbility || FireDamageTimer.isEnflamed(entity))) {
+			final List<ItemStack> newDrops = new ArrayList<>(drops.size());
 			for (ItemStack drop : drops) {
+				if (drop.hasItemMeta()) { newDrops.add(drop); continue; }
 				newDrops.add(switch(drop.getType()) {
-					case BEEF -> new ItemStack(Material.COOKED_BEEF);
-					case SALMON -> new ItemStack(Material.COOKED_SALMON);
-					case CHICKEN -> new ItemStack(Material.COOKED_CHICKEN);
-					case PORKCHOP -> new ItemStack(Material.COOKED_PORKCHOP);
-					case MUTTON -> new ItemStack(Material.COOKED_MUTTON);
-					case RABBIT -> new ItemStack(Material.COOKED_RABBIT);
-					case COD -> new ItemStack(Material.COOKED_COD);
+					case BEEF -> new ItemStack(Material.COOKED_BEEF, drop.getAmount());
+					case SALMON -> new ItemStack(Material.COOKED_SALMON, drop.getAmount());
+					case CHICKEN -> new ItemStack(Material.COOKED_CHICKEN, drop.getAmount());
+					case PORKCHOP -> new ItemStack(Material.COOKED_PORKCHOP, drop.getAmount());
+					case MUTTON -> new ItemStack(Material.COOKED_MUTTON, drop.getAmount());
+					case RABBIT -> new ItemStack(Material.COOKED_RABBIT, drop.getAmount());
+					case COD -> new ItemStack(Material.COOKED_COD, drop.getAmount());
 					default -> drop;
 				});
 			}
@@ -663,7 +746,12 @@ public class BendingListener implements Listener {
 		}
 	}
 
-	@EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+	@EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+	public void confirmedBreak(final BlockBreakEvent event) {
+		if (!BendingPlayer.isWorldDisabled(event.getBlock().getWorld())) EarthAbility.removeRevertIndex(event.getBlock());
+	}
+
+	@EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
 	public void onEntityExplode(final EntityExplodeEvent event) {
 		for (final Block block : event.blockList()) {
 			final EarthBlast blast = EarthBlast.getBlastFromSource(block);
@@ -785,11 +873,9 @@ public class BendingListener implements Listener {
 
 	@EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
 	public void onInventoryClick(final InventoryClickEvent event) {
-		for (final MetalClips clips : CoreAbility.getAbilities(MetalClips.class)) {
-			if (clips.getTargetEntity() != null && clips.getTargetEntity() == event.getWhoClicked()) {
-				event.setCancelled(true);
-				return;
-			}
+		if (MetalClips.isControlled(event.getWhoClicked())) {
+			event.setCancelled(true);
+			return;
 		}
 
 		for (int i = 0; i < 4; i++) {
@@ -808,48 +894,26 @@ public class BendingListener implements Listener {
 		String abilityName = ability.getName();
 		CoreAbility coreAbility = CoreAbility.getAbility(abilityName);
 		BENDING_ENTITY_DEATH.put(entity, ability);
+		Bukkit.getScheduler().runTask(plugin, () -> BENDING_ENTITY_DEATH.remove(entity, ability));
 
 		if (entity instanceof Player player) {
 			if (ConfigManager.languageConfig.get().getBoolean("DeathMessages.Enabled")) {
 				BENDING_PLAYER_DEATH.put(player, Pair.of(ability.getElement().getColor() + abilityName, attacker));
 				Bukkit.getScheduler().runTaskLater(plugin, () -> BENDING_PLAYER_DEATH.remove(player), 20L);
 			}
-			if (attacker != null && ProjectSevenHavens.isStatisticsEnabled()) {
+			if (attacker != null && coreAbility != null && ProjectSevenHavens.isStatisticsEnabled()) {
 				StatisticsMethods.addStatisticAbility(attacker.getUniqueId(), coreAbility, com.projectsevenhavens.util.Statistic.PLAYER_KILLS, 1);
 			}
 		}
-		if (attacker != null && ProjectSevenHavens.isStatisticsEnabled()) {
+		if (attacker != null && coreAbility != null && ProjectSevenHavens.isStatisticsEnabled()) {
 			StatisticsMethods.addStatisticAbility(attacker.getUniqueId(), coreAbility, com.projectsevenhavens.util.Statistic.TOTAL_KILLS, 1);
 		}
 	}
 
-	@EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
+	/** @deprecated The single registered chat handler is SpiritBendingListener. */
+	@Deprecated
 	public void onPlayerChat(final AsyncPlayerChatEvent event) {
-		final Player player = event.getPlayer();
-		final BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(player);
-
-		String elementKey = "Nonbender";
-		ChatColor color = ChatColor.WHITE;
-		if (bPlayer != null) {
-			if (player.hasPermission("bending.avatar") || bPlayer.getElements().stream().anyMatch(Element::isAvatarElement)) {
-				color = Element.AVATAR.getColor();
-				elementKey = Element.AVATAR.getName();
-			} else if (!bPlayer.getElements().isEmpty()) {
-				color = bPlayer.getElements().getFirst().getColor();
-				elementKey = bPlayer.getElements().getFirst().getName();
-			}
-		}
-		final String element = ConfigManager.languageConfig.get().getString("Chat.Prefixes." + elementKey);
-		event.setFormat(event.getFormat().replaceAll("(?i)\\{element}", color + element + ChatColor.RESET).replaceAll("(?i)\\{element_?color}", color + ""));
-
-		if (!ConfigManager.languageConfig.get().getBoolean("Chat.Enable") || bPlayer == null) {
-			return;
-		}
-
-		String format = ConfigManager.languageConfig.get().getString("Chat.Format");
-		format = format.replace("<message>", "%2$s");
-		format = format.replace("<name>", color + player.getDisplayName() + ChatColor.RESET);
-		event.setFormat(format);
+		com.projectsevenhavens.spirit.listeners.SpiritBendingListener.format(event);
 	}
 
 	@EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
@@ -866,9 +930,9 @@ public class BendingListener implements Listener {
 		DamageCause cause = event.getCause();
 		String boundAbility = bPlayer.getBoundAbilityName();
 
-		if (FlightMultiAbility.getFlyingPlayers().contains(player.getUniqueId())) {
-			final FlightMultiAbility flight = CoreAbility.getAbility(player, FlightMultiAbility.class);
-			flight.cancel("taking damage");
+		if (cause == DamageCause.FALL && FlightMultiAbility.getFlyingPlayers().contains(player.getUniqueId())) {
+			event.setCancelled(true);
+			return;
 		}
 
 		if (cause == DamageCause.FALL) {
@@ -889,21 +953,14 @@ public class BendingListener implements Listener {
 			List<CoreAbility> damagePrevention = java.util.Arrays.asList(
 					CoreAbility.getAbility(GracefulDescent.class),
 					CoreAbility.getAbility(DensityShift.class),
-					CoreAbility.getAbility(HydroSink.class),
-					CoreAbility.getAbility(Acrobatics.class)
+					CoreAbility.getAbility(HydroSink.class)
 			);
 			for (CoreAbility ability : damagePrevention) {
 				if (ability != null && ability.isEnabled() && bPlayer.hasElement(ability.getElement()) && bPlayer.canBendPassive(ability) && bPlayer.canUsePassive(ability) && PassiveManager.hasPassive(player, ability)) {
 					boolean cancelled = switch (ability) {
 						case DensityShift ignored -> DensityShift.softenLanding(player);
 						case HydroSink ignored -> HydroSink.applyNoFall(player);
-						case Acrobatics ignored -> {
-							final double damage = event.getDamage();
-							final double reducedDamage = event.getDamage() * Acrobatics.getFallReductionFactor();
-							final double finalDamage = damage - reducedDamage;
-							event.setDamage(finalDamage);
-							yield finalDamage <= 0;
-						}
+
 						default -> true;
 					};
 					if (cancelled) {
@@ -914,6 +971,15 @@ public class BendingListener implements Listener {
 			}
 
 			if (!event.isCancelled()) {
+				double factor = com.projectsevenhavens.spirit.listeners.Passives.fallMultiplier(bPlayer);
+				CoreAbility acrobatics = CoreAbility.getAbility(Acrobatics.class);
+				if (acrobatics != null && bPlayer.canBendPassive(acrobatics) && bPlayer.canUsePassive(acrobatics)
+						&& PassiveManager.hasPassive(player, acrobatics)) {
+					double reduction = Acrobatics.getFallReductionFactor();
+					if (Double.isFinite(reduction)) factor = Math.min(factor, 1 - Math.clamp(reduction, 0, 1));
+				}
+				if (factor < 1) event.setDamage(event.getDamage() * factor);
+				if (factor <= 0) event.setCancelled(true);
 				final Flight flight = Manager.getManager(FlightHandler.class).getInstance(player);
 				if (flight != null && flight.getPlayer() == flight.getSource()) {
 					event.setCancelled(true);
@@ -935,10 +1001,16 @@ public class BendingListener implements Listener {
 	@EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
 	public void onHealingPotionChanged(org.bukkit.event.entity.EntityPotionEffectEvent event) {
 		HealingWaters.potionChanged(event);
+		EarthArmor.absorptionChanged(event);
 		SpiritBuffs.potionChanged(event);
 	}
 
-	@EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+	@EventHandler(priority = EventPriority.MONITOR)
+	public void finishEarthWard(EntityDamageEvent event) {
+		EarthArmor.finishWard(event);
+	}
+
+	@EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
 	public void onPlayerDamageFinal(EntityDamageEvent event) {
 		if (event.getEntity() instanceof Player player) {
 			final BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(player);
@@ -948,10 +1020,17 @@ public class BendingListener implements Listener {
 			}
 
 			//Check if AvatarState will save them from death, or if AvatarState should activate due to low health
-			if (AvatarState.activateLowHealth(bPlayer, event.getFinalDamage(), player.getHealth() - event.getFinalDamage() < 0)) {
+			if (bPlayer != null && AvatarState.activateLowHealth(bPlayer, event.getFinalDamage(), event.getFinalDamage() >= player.getHealth())) {
 				event.setDamage(0D);
 				event.setCancelled(true);
-			} else if (event.getFinalDamage() > 0) {
+			}
+		}
+	}
+
+	@EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+	public void onCommittedCombustionHit(EntityDamageEvent event) {
+		if (event.getEntity() instanceof Player player) {
+			if (event.getFinalDamage() > 0) {
 				Combustion charge = CoreAbility.getAbility(player, Combustion.class);
 				if (charge != null) charge.destabilize();
 			}
@@ -994,36 +1073,68 @@ public class BendingListener implements Listener {
             return;
         }
 
+		if (com.projectsevenhavens.spirit.ability.spirit.SelfScale.ownsModeInput(sourcePlayer)
+				|| com.projectsevenhavens.spirit.ability.light.LightForm.ownsModeInput(sourcePlayer)) return;
+		if (!spiritInputReserved(sourcePlayer, bPLayer.getBoundAbilityName())) ChatUtil.castInput(sourcePlayer);
+		if (bPLayer.isChiBlocked() || Suffocate.isBreathbent(sourcePlayer)
+				|| Bloodbending.isBloodbent(sourcePlayer) && !"AvatarState".equalsIgnoreCase(bPLayer.getBoundAbilityName())
+				|| reservedPunch(sourcePlayer, bPLayer, entity instanceof LivingEntity)) return;
+		BlockSource.update(sourcePlayer, ClickType.LEFT_CLICK);
 		final boolean chi = !spiritInputReserved(sourcePlayer, bPLayer.getBoundAbilityName())
 				&& bPLayer.canCurrentlyBendWithWeapons() && bPLayer.isElementToggled(Element.CHI);
-        final CoreAbility ability = bPLayer.getBoundAbility();
-        if (chi && ability instanceof ChiAbility && !bPLayer.isOnCooldown(ability) && bPLayer.canBendPassive(ability)) {
-			if (ability instanceof Paralyze) {
-				new Paralyze(sourcePlayer, entity);
-			} else if (ability instanceof QuickStrike) {
+		final CoreAbility ability = bPLayer.getBoundAbility();
+		boolean chiCombo = ability instanceof QuickStrike || ability instanceof SwiftKick;
+		boolean consumed = chi && entity instanceof LivingEntity && chiCombo && ComboManager.addChiContact(sourcePlayer, entity);
+		if (consumed) {
+			event.setCancelled(true);
+			return;
+		}
+		if (!chiCombo && bPLayer.canCurrentlyBendWithWeapons() && allowsComboInput(sourcePlayer, bPLayer)
+				&& ComboManager.punch(sourcePlayer, entity instanceof LivingEntity)) return;
+		if (chi && ability instanceof ChiAbility && bPLayer.canBend(ability)) {
+			if (ability instanceof QuickStrike) {
 				QuickStrike strike = new QuickStrike(sourcePlayer, entity);
 				if (strike.isStarted() && !strike.isRemoved()) event.setCancelled(true);
 			} else if (ability instanceof SwiftKick) {
 				SwiftKick strike = new SwiftKick(sourcePlayer, entity);
-				if (strike.isStarted() && !strike.isRemoved()) event.setCancelled(true);
+				if (strike.isStarted()) event.setCancelled(true);
 			} else if (ability instanceof RapidPunch) {
 				RapidPunch strike = new RapidPunch(sourcePlayer, entity);
 				if (strike.isStarted() && !strike.isRemoved()) event.setCancelled(true);
 			}
-        } else if (chi && ability == null && entity instanceof Player target && ChiPassive.willChiBlock(sourcePlayer, target)) {
-			ChiPassive.blockChi(target);
 		}
 
-		PlayerSwingEvent swingEvent = new PlayerSwingEvent(sourcePlayer); //Allow addons to handle a swing without
+		PlayerSwingEvent swingEvent = new PlayerSwingEvent(sourcePlayer, entity); //Allow addons to handle a swing without
 		Bukkit.getPluginManager().callEvent(swingEvent);                  //needing to repeat the checks above themselves
 		if (swingEvent.isCancelled()) {
 			event.setCancelled(true);
 		}
     }
 
+	@EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+	public void onCommittedChiHit(final EntityDamageByEntityEvent event) {
+		if (event.getCause() != DamageCause.ENTITY_ATTACK || !(event.getDamager() instanceof Player source)
+				|| !(event.getEntity() instanceof LivingEntity target) || !(event.getFinalDamage() > 0)
+				|| GeneralMethods.isFakeEvent(event) || DamageHandler.isReceivingDamage(target)
+				|| BendingPlayer.isWorldDisabled(target.getWorld())) return;
+		BendingPlayer profile = BendingPlayer.getBendingPlayer(source);
+		if (profile == null || !profile.canBendInWorld()) return;
+		if (MultiAbilityManager.hasMultiAbilityBound(source)
+				|| com.projectsevenhavens.spirit.ability.spirit.SelfScale.ownsModeInput(source)
+				|| com.projectsevenhavens.spirit.ability.light.LightForm.ownsModeInput(source)) return;
+		if (useBlocked(source) || spiritInputReserved(source, profile.getBoundAbilityName()) || !profile.isElementToggled(Element.CHI)) return;
+		if (profile.getBoundAbility() instanceof Paralyze ability && profile.canCurrentlyBendWithWeapons() && profile.canBend(ability)) {
+			new Paralyze(source, target);
+		} else if (target instanceof Player victim && ChiPassive.canBlockOnContact(profile, source, victim)
+				&& ChiPassive.willChiBlock(source, victim)) {
+			ChiPassive.blockChi(victim);
+		}
+	}
+
 	@EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
 	public void onPlayerDeath(final PlayerDeathEvent event) {
 		Player player = event.getEntity();
+		endBoundInputs(player);
 		com.projectsevenhavens.waterbending.util.WaterReturn.discardRecoveredWater(player);
 		if (event.getKeepInventory()) {
 			for (final TempArmor armor : TempArmor.getTempArmorList(player)) {
@@ -1072,7 +1183,7 @@ public class BendingListener implements Listener {
 		Player player = event.getPlayer();
 		BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(player);
 		if (bPlayer != null && bPlayer.getBoundAbility() != null) {
-			PLAYER_DROPPED_ITEM.add(player);
+			DROPS.put(player.getUniqueId(), CoreAbility.getCurrentTick());
 		}
 	}
 
@@ -1082,8 +1193,9 @@ public class BendingListener implements Listener {
 		if (event.getAction() != Action.RIGHT_CLICK_AIR || event.getHand() != EquipmentSlot.HAND) return;
 		final Player player = event.getPlayer();
 		final BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(player);
-		if (bPlayer != null && bPlayer.canBendInWorld() && bPlayer.canCurrentlyBendWithWeapons() && allowsComboInput(player, bPlayer)
-				&& !MovementHandler.isStopped(player) && !Bloodbending.isBloodbent(player) && !Suffocate.isBreathbent(player)) {
+		if (bPlayer == null || !bPlayer.canBendInWorld() || useBlocked(player) || event.useItemInHand() == Event.Result.DENY
+				|| bPlayer.isChiBlocked() || !bPlayer.canCurrentlyBendWithWeapons() || iceInput(player, true)) return;
+		if (allowsComboInput(player, bPlayer)) {
 			ComboManager.addComboAbility(player, ClickType.RIGHT_CLICK);
 		}
 	}
@@ -1096,57 +1208,67 @@ public class BendingListener implements Listener {
 			return;
 		}
 
-		if (event.getAction() == Action.RIGHT_CLICK_BLOCK) {
-			final UUID uuid = player.getUniqueId();
-			if (RIGHT_CLICK_INTERACT.add(uuid)) { //Add if it isn't already in there. And if it isn't in there...
-				Bukkit.getScheduler().runTaskLater(plugin, () -> RIGHT_CLICK_INTERACT.remove(uuid), 2L);
-			}
-
-			if (event.getHand() == EquipmentSlot.HAND && bPlayer.canCurrentlyBendWithWeapons() && allowsComboInput(player, bPlayer)) {
-				ComboManager.addComboAbility(player, event.getClickedBlock() != null ? ClickType.RIGHT_CLICK_BLOCK : ClickType.RIGHT_CLICK);
-			}
-
-			if (bPlayer.getBoundAbilityName().equalsIgnoreCase("EarthSmash")) {
-				new EarthSmash(player, ClickType.RIGHT_CLICK);
-			}
+		if (event.getAction() != Action.RIGHT_CLICK_BLOCK) return;
+		if (useBlocked(player)) { event.setCancelled(true); return; }
+		if (event.getHand() != EquipmentSlot.HAND || bPlayer.isChiBlocked() || !bPlayer.canCurrentlyBendWithWeapons()) return;
+		final UUID uuid = player.getUniqueId();
+		if (RIGHT_CLICK_INTERACT.add(uuid)) {
+			Bukkit.getScheduler().runTaskLater(plugin, () -> RIGHT_CLICK_INTERACT.remove(uuid), 1L);
 		}
-
-		if (event.getAction() == Action.RIGHT_CLICK_BLOCK || event.getAction() == Action.RIGHT_CLICK_AIR) {
-			IceBullet iceBullet = CoreAbility.getAbility(player, IceBullet.class);
-			if (iceBullet != null) {
-				iceBullet.doRightClick();
-			}
-		}
-
-		if (MovementHandler.isStopped(player) || Bloodbending.isBloodbent(player) || Suffocate.isBreathbent(player)) {
-			event.setCancelled(true);
-		}
+		if (iceInput(player, true) || !allowsComboInput(player, bPlayer)) return;
+		ComboManager.addComboAbility(player, ClickType.RIGHT_CLICK_BLOCK, event.getClickedBlock());
+		if ("EarthSmash".equalsIgnoreCase(bPlayer.getBoundAbilityName())) new EarthSmash(player, ClickType.RIGHT_CLICK);
 	}
 
 	@EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
 	public void onPlayerInteractEntity(final PlayerInteractAtEntityEvent event) {
+		interactWithEntity(event);
+	}
+
+	@EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
+	public void onPlayerUseEntity(final PlayerInteractEntityEvent event) {
+		if (!(event instanceof PlayerInteractAtEntityEvent)) interactWithEntity(event);
+	}
+
+	private void interactWithEntity(PlayerInteractEntityEvent event) {
 		final Player player = event.getPlayer();
 		final BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(player);
 		if (bPlayer == null || !bPlayer.canBendInWorld()) {
 			return;
 		}
 
-		if (event.getHand() == EquipmentSlot.HAND && bPlayer.canCurrentlyBendWithWeapons() && allowsComboInput(player, bPlayer)) {
-			ComboManager.addComboAbility(player, ClickType.RIGHT_CLICK_ENTITY);
-		}
+		if (useBlocked(player)) { event.setCancelled(true); return; }
+		if (event.getHand() != EquipmentSlot.HAND) return;
 
+		if (com.projectsevenhavens.spirit.ability.primal.PrimalLink2.reservesAcceptance(player, event.getRightClicked(), event.getHand())) return;
+		// A client can send INTERACT_AT and INTERACT for the same gesture.
+		final UUID uuid = player.getUniqueId();
+		final long tick = CoreAbility.getCurrentTick();
+		if (Long.valueOf(tick).equals(ENTITY_USES.put(uuid, tick))) return;
 		Entity rightClicked = event.getRightClicked();
 		if (rightClicked.hasMetadata("earthgrab:trap")) {
 			final EarthGrab earthGrab = (EarthGrab) rightClicked.getMetadata("earthgrab:trap").getFirst().value();
 			earthGrab.damageTrap();
 			event.setCancelled(true);
 			return;
-		} else if (rightClicked.hasMetadata("temparmorstand") || MovementHandler.isStopped(player) || Bloodbending.isBloodbent(player) || Suffocate.isBreathbent(player)) {
+		} else if (rightClicked.hasMetadata("temparmorstand")) {
 			event.setCancelled(true);
 			return;
 		}
 
-		if (bPlayer.getBoundAbilityName().equalsIgnoreCase("HealingWaters") && event.getHand() == EquipmentSlot.HAND
+		if (bPlayer.isChiBlocked()) return;
+		if (rightClicked instanceof Player target && FlightMultiAbility.requestedCarry(player, target)) {
+			FlightMultiAbility.acceptCarryRequest(player, target, event);
+			return;
+		}
+		if (!bPlayer.canCurrentlyBendWithWeapons() || iceInput(player, true)) return;
+		if (rightClicked instanceof Player target && FlightMultiAbility.getFlyingPlayers().contains(uuid)) {
+			final FlightMultiAbility flight = CoreAbility.getAbility(player, FlightMultiAbility.class);
+			if (flight != null) flight.requestCarry(target);
+			return;
+		}
+		if (allowsComboInput(player, bPlayer)) ComboManager.addComboAbility(player, ClickType.RIGHT_CLICK_ENTITY);
+		if ("HealingWaters".equalsIgnoreCase(bPlayer.getBoundAbilityName())
 				&& !spiritInputReserved(player, bPlayer.getBoundAbilityName())) {
 			final HealingWaters instance = CoreAbility.getAbility(player, HealingWaters.class);
 			if (instance != null && instance.charged) {
@@ -1156,17 +1278,6 @@ public class BendingListener implements Listener {
 			}
 		}
 
-		final UUID uuid = player.getUniqueId();
-		if (!RIGHT_CLICK_INTERACT.contains(uuid) && rightClicked instanceof Player target) {
-			if (FlightMultiAbility.getFlyingPlayers().contains(uuid)) {
-				final FlightMultiAbility flight = CoreAbility.getAbility(player, FlightMultiAbility.class);
-				flight.requestCarry(target);
-				RIGHT_CLICK_INTERACT.add(uuid);
-				Bukkit.getScheduler().runTaskLater(plugin, () -> RIGHT_CLICK_INTERACT.remove(uuid), 2L);
-			} else if (FlightMultiAbility.getFlyingPlayers().contains(target.getUniqueId())) {
-				FlightMultiAbility.acceptCarryRequest(player, target);
-			}
-		}
 	}
 
 	@EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
@@ -1214,8 +1325,23 @@ public class BendingListener implements Listener {
 		}
 	}
 
+	private static void endBoundInputs(Player player) {
+		DROPS.remove(player.getUniqueId());
+		ENTITY_USES.remove(player.getUniqueId());
+		RIGHT_CLICK_INTERACT.remove(player.getUniqueId());
+		RegionProtection.invalidate(player);
+		BlockSource.forget(player);
+		ComboManager.forget(player);
+		ChiContact.leave(player);
+		FlightMultiAbility.stopFor(player);
+		AirInput.stop(player);
+		AirStream.stop(player);
+		SpiritInputs.leave(player);
+	}
+
 	@EventHandler
 	public void onPlayerChangeWorld(final PlayerChangedWorldEvent event) {
+		endBoundInputs(event.getPlayer());
 		TetherAbility.casterChangedWorld(event.getPlayer(), event.getFrom());
 		AirScooter.check(event.getPlayer());
 		AirSwipe.releaseCharge(event.getPlayer());
@@ -1262,7 +1388,8 @@ public class BendingListener implements Listener {
 		Location from = event.getFrom();
 		Location to = event.getTo();
         if (to != null && !(event instanceof org.bukkit.event.player.PlayerTeleportEvent)
-                && !FlightMultiAbility.permitsLevitationMove(player, from, to)) {
+                && (!FlightMultiAbility.permitsLevitationMove(player, from, to)
+                    || !SpiritInputs.permitsMove(player, to))) {
             event.setCancelled(true);
             return;
         }
@@ -1336,9 +1463,10 @@ public class BendingListener implements Listener {
 		}
 	}
 
-	@EventHandler
+	@EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
 	public void onPlayerGameModeChange(final PlayerGameModeChangeEvent event) {
 		final Player player = event.getPlayer();
+		SpiritInputs.gameModeChanged(player);
 		if (event.getNewGameMode() == GameMode.SPECTATOR) {
 			Commands.invincible.add(player.getName());
 		} else if (event.getNewGameMode() != GameMode.SPECTATOR) {
@@ -1348,6 +1476,8 @@ public class BendingListener implements Listener {
 
 	@EventHandler
 	public void onPlayerQuit(final PlayerQuitEvent event) {
+		com.projectsevenhavens.spirit.listeners.SpiritBendingListener.forget(event.getPlayer());
+		endBoundInputs(event.getPlayer());
 		DensityShift.revertOwned(event.getPlayer().getUniqueId());
 		com.projectsevenhavens.util.FootRestraint.release(event.getPlayer().getUniqueId());
 		final Player player = event.getPlayer();
@@ -1376,22 +1506,19 @@ public class BendingListener implements Listener {
 		MultiAbilityManager.remove(player);
 		JUMPS.remove(player);
 
-		for (final CoreAbility ability : CoreAbility.getAbilities()) {
-			CoreAbility instance = CoreAbility.getAbility(player, ability.getClass());
-			if (instance != null) {
-				instance.remove();
-			}
+		for (final CoreAbility ability : List.copyOf(CoreAbility.getAbilities())) {
+			for (CoreAbility instance : List.copyOf(CoreAbility.getAbilities(player, ability.getClass())))
+				if (!instance.isRemoved()) instance.remove();
 		}
+		Manager.getManager(FlightHandler.class).release(player);
 
 		if (bPlayer == null) {
 			return;
 		}
 
-		Bukkit.getScheduler().runTaskLater(plugin, //Run 1 tick later so they actually are offline
-				() -> {
-					if (ProjectSevenHavens.isDatabaseCooldownsEnabled()) {
-						bPlayer.saveCooldowns();
-					}
+		if (ProjectSevenHavens.isDatabaseCooldownsEnabled()) bPlayer.saveCooldowns();
+		Bukkit.getScheduler().runTaskLater(plugin, () -> {
+					if (BendingPlayer.getBendingPlayer(player) != bPlayer) return;
 					OfflineBendingPlayer converted = OfflineBendingPlayer.convertToOffline(bPlayer);
 					if (!converted.isOnline()) { //We test if they are still offline. If they relog by joining on a different client, they will be online now, and an error will be thrown otherwise.
 						converted.uncacheAfter(ConfigManager.defaultConfig.get().getLong("Properties.PlayerDataUnloadTime", 5 * 60 * 1000));
@@ -1412,17 +1539,13 @@ public class BendingListener implements Listener {
 		}
 
         if (com.projectsevenhavens.spirit.ability.spirit.SelfScale.ownsModeInput(player) || com.projectsevenhavens.spirit.ability.light.LightForm.ownsModeInput(player)) return;
-		final boolean sneaking = player.isSneaking();
-		// Held beams and soars release before the next combo input. Wait for MONITOR to end the actual casts.
-		boolean allowGesture = event.isSneaking() ? allowsComboInput(player, bPlayer)
-				: MultiAbilityManager.hasMultiAbilityBound(player) || (!Methods.agilityReserves(player, true)
-				&& !TetherAbility.reserves(player, bPlayer.getBoundAbilityName()));
-		if (bPlayer.canCurrentlyBendWithWeapons() && allowGesture) {
-			ComboManager.addComboAbility(player, sneaking ? ClickType.SHIFT_UP : ClickType.SHIFT_DOWN);
-		}
-
+		final boolean releasing = !event.isSneaking();
+		if (!releasing && SpiritInputs.sneak(player)) return;
 		final String abilityName = bPlayer.getBoundAbilityName();
-		if (!sneaking && Suffocate.isBreathbent(player)) {
+		boolean allowGesture = MultiAbilityManager.hasMultiAbilityBound(player)
+				|| !inputReserved(player, abilityName, releasing);
+		if (!releasing && allowGesture) ChatUtil.castInput(player, true);
+		if (!releasing && Suffocate.isBreathbent(player)) {
 			if (!(abilityName.equalsIgnoreCase("AirSwipe") || abilityName.equalsIgnoreCase("FireBlast")
 					|| abilityName.equalsIgnoreCase("EarthBlast") || abilityName.equalsIgnoreCase("WaterManipulation"))) {
 				event.setCancelled(true);
@@ -1430,7 +1553,7 @@ public class BendingListener implements Listener {
 			}
 		}
 
-		if (!sneaking && (MovementHandler.isStopped(player) || Bloodbending.isBloodbent(player))) {
+		if (!releasing && (MovementHandler.isStopped(player) || Bloodbending.isBloodbent(player))) {
 			event.setCancelled(true);
 			return;
 		} else if (bPlayer.isChiBlocked()) {
@@ -1438,20 +1561,23 @@ public class BendingListener implements Listener {
 			return;
 		}
 
-		if (!sneaking) {
-			BlockSource.update(player, ClickType.SHIFT_DOWN);
-		}
+		if (!releasing) BlockSource.update(player, ClickType.SHIFT_DOWN);
+		if (bPlayer.canCurrentlyBendWithWeapons() && allowGesture && ComboManager.sneak(player, releasing)) return;
 
 		final CoreAbility ability = bPlayer.getBoundAbility();
 		if (event.isSneaking() && PassiveManager.hasPassive(player, CoreAbility.getAbility(FerroControl.class))) {
 			new FerroControl(player);
 		}
-		if (!sneaking && !CoreAbility.hasAbility(player, FastSwim.class)
+		if (!releasing && !CoreAbility.hasAbility(player, FastSwim.class)
 				&& PassiveManager.hasPassive(player, CoreAbility.getAbility(FastSwim.class))) {
 			new FastSwim(player);
 		}
 
-		if (ability == null || ability instanceof AddonAbility || sneaking || spiritInputReserved(player, abilityName)
+		if (!releasing && ability != null && allowGesture && bPlayer.canCurrentlyBendWithWeapons()
+				&& bPlayer.canBendInWorld() && !MultiAbilityManager.hasMultiAbilityBound(player)) {
+			com.projectsevenhavens.spirit.listeners.Abilities.sneak(player, bPlayer);
+		}
+		if (ability == null || ability instanceof AddonAbility || releasing || spiritInputReserved(player, abilityName)
 				|| !bPlayer.canBendIgnoreCooldowns(ability)
 				|| !bPlayer.canCurrentlyBendWithWeapons() || !bPlayer.isElementToggled(ability.getElement())) {
 			return;
@@ -1536,12 +1662,14 @@ public class BendingListener implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onFireShotsSlotChange(final PlayerItemHeldEvent event) {
-        FireShots.slotChanged(event.getPlayer(), event.getNewSlot());
-        FireBlastCharged.slotChanged(event.getPlayer(), event.getNewSlot());
+        AirInput.slotChanged(event.getPlayer(), event.getNewSlot());
+		FirebendingManager.slotChanged(event.getPlayer(), event.getNewSlot());
+        EarthInput.slotChanged(event.getPlayer(), event.getNewSlot());
+        WaterInputs.slotChanged(event.getPlayer(), event.getNewSlot());
+        DarkInputs.slotChanged(event.getPlayer(), event.getNewSlot());
+        SpiritInputs.slotChanged(event.getPlayer(), event.getNewSlot());
         Suffocate.slotChanged(event.getPlayer(), event.getNewSlot());
         Mend.slotChanged(event.getPlayer(), event.getNewSlot());
-        TetherAbility.preparationSlotChanged(event.getPlayer(), event.getNewSlot());
-        Methods.neutralSlotChanged(event.getPlayer(), event.getNewSlot());
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -1552,15 +1680,17 @@ public class BendingListener implements Listener {
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onSpiritInputRelease(final PlayerToggleSneakEvent event) {
         if (event.isSneaking()) return;
-        SpiritBeam.release(event.getPlayer());
-        Methods.releaseSoar(event.getPlayer());
+        SpiritInputs.release(event.getPlayer());
+        DarkInputs.release(event.getPlayer());
+        WaterInputs.release(event.getPlayer());
+        EarthInput.release(event.getPlayer());
+        AirStream.stop(event.getPlayer());
+        AirInput.release(event.getPlayer());
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onChargedFireBlastRelease(final PlayerToggleSneakEvent event) {
-        if (!event.isSneaking()) FireBlastCharged.release(event.getPlayer());
-        if (!event.isSneaking()) FireBurst.releaseCharge(event.getPlayer());
-        if (!event.isSneaking()) Lightning.release(event.getPlayer());
+        if (!event.isSneaking()) FirebendingManager.release(event.getPlayer());
         if (!event.isSneaking()) Suffocate.remove(event.getPlayer());
     }
 
@@ -1614,6 +1744,10 @@ public class BendingListener implements Listener {
 	@EventHandler(priority = EventPriority.HIGHEST)
 	public void onPlayerSlotChange(final PlayerItemHeldEvent event) {
 		final Player player = event.getPlayer();
+		if (com.projectsevenhavens.spirit.ability.spirit.SelfScale.modeSlot(player, event.getNewSlot())) {
+			if (event.getNewSlot() >= 7) event.setCancelled(true);
+			return;
+		}
 		if (BendingPlayer.isWorldDisabled(player.getWorld())) {
 			return;
 		} else if (!MultiAbilityManager.canChangeSlot(player, event.getNewSlot())) {
@@ -1636,12 +1770,27 @@ public class BendingListener implements Listener {
 		Bukkit.getScheduler().runTaskLater(plugin, () -> Illumination.slotChange(player), 1L);
 	}
 
-	@EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
-	public void onOffhandPreset(final PlayerSwapHandItemsEvent event) {
+    /** Stop only the outgoing PSH casts, after the stored exchange succeeds. */
+    static void interruptLoadout(Player player) {
+        var outgoing = CoreAbility.getAbilitiesByInstances().stream()
+                .filter(cast -> cast.getPlayer() == player && !cast.isRemoved()
+                        && cast.getClass().getClassLoader() == ProjectSevenHavens.class.getClassLoader()
+                        && (!(cast instanceof com.projectsevenhavens.ability.PassiveAbility) || cast instanceof WallRun))
+                .toList();
+        ComboManager.forget(player);
+        BlockSource.forget(player);
+        MultiAbilityManager.remove(player);
+        for (CoreAbility cast : outgoing) {
+            if (!cast.isRemoved() && cast.getPlayer() == player) cast.remove();
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onOffhandPreset(final PlayerSwapHandItemsEvent event) {
         Player player = event.getPlayer();
         BendingPlayer bender = BendingPlayer.getBendingPlayer(player);
         if (bender == null || !bender.isToggled() || bender.getElements().isEmpty()
-                || BendingPlayer.isWorldDisabled(player.getWorld()) || MultiAbilityManager.hasMultiAbilityBound(player)
+                || player.isDead() || BendingPlayer.isWorldDisabled(player.getWorld())
                 || !player.hasPermission("bending.command.preset.bind")) return;
         if (Preset.swapOffhand(player, bender)) {
             player.spigot().sendMessage(net.md_5.bungee.api.ChatMessageType.ACTION_BAR,
@@ -1667,10 +1816,12 @@ public class BendingListener implements Listener {
 	@EventHandler(priority = EventPriority.NORMAL)
 	public void onPlayerInteract(final PlayerInteractEvent event) {
 		final Player player = event.getPlayer();
-		if (BendingPlayer.isWorldDisabled(player.getWorld()) || PLAYER_DROPPED_ITEM.remove(player) || event.getHand() != EquipmentSlot.HAND
+		if (BendingPlayer.isWorldDisabled(player.getWorld()) || event.getHand() != EquipmentSlot.HAND
 				|| (event.getAction() != Action.LEFT_CLICK_BLOCK && event.getAction() != Action.LEFT_CLICK_AIR)
 				|| (event.getAction() == Action.LEFT_CLICK_BLOCK && event.isCancelled())
-				|| RIGHT_CLICK_INTERACT.contains(player.getUniqueId())) {
+				|| (event.getAction() == Action.LEFT_CLICK_AIR
+					&& Long.valueOf(CoreAbility.getCurrentTick()).equals(DROPS.remove(player.getUniqueId())))
+				|| event.getAction() == Action.LEFT_CLICK_AIR && RIGHT_CLICK_INTERACT.contains(player.getUniqueId())) {
 			return;
 		}
 
@@ -1680,14 +1831,8 @@ public class BendingListener implements Listener {
 		}
 
         if (com.projectsevenhavens.spirit.ability.spirit.SelfScale.ownsModeInput(player) || com.projectsevenhavens.spirit.ability.light.LightForm.ownsModeInput(player)) return;
-		final Entity target = GeneralMethods.getTargetedEntity(player, 3);
-		final ClickType punch = target instanceof LivingEntity && player != target ? ClickType.LEFT_CLICK_ENTITY : ClickType.LEFT_CLICK;
-		final String boundName = bPlayer.getBoundAbilityName();
-		final WaterSpoutWave owningWave = WaterSpoutWave.preparingForeignPunch(player, boundName);
-		if (owningWave == null && bPlayer.canCurrentlyBendWithWeapons() && allowsComboInput(player, bPlayer)) {
-			ComboManager.addComboAbility(player, punch);
-		}
 
+		if (!spiritInputReserved(player, bPlayer.getBoundAbilityName())) ChatUtil.castInput(player);
 		if (Suffocate.isBreathbent(player)) {
 			event.setCancelled(true);
 			return;
@@ -1705,24 +1850,19 @@ public class BendingListener implements Listener {
 			return;
 		}
 
-		if (owningWave != null) {
-			if (owningWave.acceptsReservedIceWavePunch(boundName) && bPlayer.canCurrentlyBendWithWeapons()) {
-				ComboManager.addComboAbility(player, punch);
-			}
-			return;
-		}
+		if (reservedPunch(player, bPlayer, false)) return;
 		BlockSource.update(player, ClickType.LEFT_CLICK);
+		if (bPlayer.canCurrentlyBendWithWeapons() && allowsComboInput(player, bPlayer)
+				&& ComboManager.punch(player, false)) return;
 
 		PlayerSwingEvent swingEvent = new PlayerSwingEvent(event.getPlayer()); //Allow addons to handle a swing without
 		Bukkit.getPluginManager().callEvent(swingEvent);                       //needing to repeat the checks above themselves
 		if (swingEvent.isCancelled()) {
 			event.setCancelled(true);
-		} else {
-			com.projectsevenhavens.ability.passive.WallRun.punch(player);
 		}
 	}
 
-	@EventHandler
+	@EventHandler(ignoreCancelled = true)
 	public void onPlayerInteract(PlayerSwingEvent event) {
 		Player player = event.getPlayer();
 		BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(player);
@@ -1732,7 +1872,7 @@ public class BendingListener implements Listener {
 
 		final CoreAbility ability = bPlayer.getBoundAbility();
 		if (ability == null) {
-			if (MultiAbilityManager.hasMultiAbilityBound(player)) {
+			if (MultiAbilityManager.hasMultiAbilityBound(player) && bPlayer.canCurrentlyBendWithWeapons()) {
 				final String multiAbility = MultiAbilityManager.getBoundMultiAbility(player);
 				if (multiAbility.equalsIgnoreCase("WaterArms")) {
 					new WaterArms(player);
@@ -1755,6 +1895,7 @@ public class BendingListener implements Listener {
 			case AirSpout ignored -> new AirSpout(player);
 			case AirSwipe ignored -> new AirSwipe(player);
 			case FlightAbility ignored -> new FlightMultiAbility(player);
+			case WaterArms ignored -> new WaterArms(player);
 			case Bloodbending ignored -> Bloodbending.launch(player);
 			case IceBlast ignored -> IceBlast.activate(player);
 			case IceSpikeBlast ignored -> IceSpikeBlast.activate(player);
@@ -1848,12 +1989,6 @@ public class BendingListener implements Listener {
 			default -> {}
 		}
 
-		if (ability instanceof WaterAbility) {
-			IceBullet iceBullet = CoreAbility.getAbility(player, IceBullet.class);
-			if (iceBullet != null) {
-				iceBullet.doLeftClick();
-			}
-		}
 	}
 
 	@EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
@@ -1879,7 +2014,7 @@ public class BendingListener implements Listener {
 		}
 
 		if (FlightMultiAbility.getFlyingPlayers().contains(player.getUniqueId())) {
-			if (player.isGliding()) {
+			if (player.isGliding() && !FlightMultiAbility.isLevitating(player)) {
 				event.setCancelled(true);
 			}
 		} else if (ConfigManager.getConfig().getBoolean("Abilities.Fire.FireJet.ShowGliding") && CoreAbility.getAbility(player, FireJet.class) != null) {
@@ -2054,11 +2189,25 @@ public class BendingListener implements Listener {
 
 	@EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
 	public void onBendingSubElementChange(final PlayerChangeSubElementEvent event) {
-		Player player = event.getTarget().getPlayer();
-		if (player == null) return;
-		final BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(player);
-		if (bPlayer == null) return;
-		BendingBoardManager.updateAllSlots(player);
+		refreshAfterElementEdit(event.getTarget());
+	}
+
+	static void bindingChanged(Player player, int slot, String previous, String replacement) {
+		if (java.util.Objects.equals(previous, replacement)) return;
+		ComboManager.bindingChanged(player, previous, replacement);
+		TetherAbility.originalBindingChanged(player, slot, replacement);
+		SpiritInputs.bindingChanged(player, slot, replacement);
+		DarkInputs.bindingChanged(player, slot, previous, replacement);
+		ChiContact.bindingChanged(player, slot, previous, replacement);
+		AirInput.bindingChanged(player, slot, previous, replacement);
+		FirebendingManager.bindingChanged(player, slot, replacement);
+		EarthInput.originalBindingChanged(player, slot, previous, replacement);
+		WaterInputs.bindingChanged(player, slot, previous, replacement);
+	}
+
+	private static String bPlayerNameAt(Player player, int slot) {
+		BendingPlayer profile = BendingPlayer.getBendingPlayer(player);
+		return profile == null ? null : profile.getAbilities().get(slot);
 	}
 
 	@EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -2071,30 +2220,29 @@ public class BendingListener implements Listener {
 		if (event.isMultiAbility()) {
 			Bukkit.getScheduler().runTaskLater(plugin, () -> BendingBoardManager.updateAllSlots(player), 1L);
 		} else {
-			TetherAbility.originalBindingChanged(player, event.getSlot(), event.isBinding() ? event.getAbility() : null);
-			BendingBoardManager.updateBoard(player, event.isBinding() ? event.getAbility() : "", false, event.getSlot());
-		}
-	}
-
-	@EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
-	public void onPlayerStanceChange(final PlayerStanceChangeEvent event) {
-		final Player player = event.getPlayer();
-		if (!event.getOldStance().isEmpty()) {
-			BendingBoardManager.updateBoard(player, event.getOldStance(), false, 0);
-		}
-		if (!event.getNewStance().isEmpty()) {
-			BendingBoardManager.updateBoard(player, event.getNewStance(), false, 0);
+			int slot = event.getSlot();
+			var profile = BendingPlayer.getBendingPlayer(player);
+			if (profile == null || profile.editingSlot(slot) || slot < 1 || slot > 9) return;
+			String previous = bPlayerNameAt(player, slot);
+			// External callers may fire this event before changing their slot map.
+			Bukkit.getScheduler().runTask(plugin, () -> {
+				if (BendingPlayer.getBendingPlayer(player) != profile || !player.isOnline()
+						|| MultiAbilityManager.hasMultiAbilityBound(player)) return;
+				bindingChanged(player, slot, previous, bPlayerNameAt(player, slot));
+				BendingBoardManager.updateAllSlots(player);
+			});
 		}
 	}
 
 	@EventHandler
 	public void onPluginUnload(PluginDisableEvent event) {
-		RegionProtection.unloadPlugin((JavaPlugin) event.getPlugin());
-		BendingPlayer.BEND_HOOKS.remove((JavaPlugin) event.getPlugin());
-		BendingPlayer.BIND_HOOKS.remove((JavaPlugin) event.getPlugin());
+		if (!(event.getPlugin() instanceof JavaPlugin disabled)) return;
+		RegionProtection.unloadPlugin(disabled);
+		BendingPlayer.BEND_HOOKS.remove(disabled);
+		BendingPlayer.BIND_HOOKS.remove(disabled);
 	}
 
-	@EventHandler
+	@EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
 	public void onWorldUnload(WorldUnloadEvent event) {
 		TempBlock.removeAllInWorld(event.getWorld());
 	}

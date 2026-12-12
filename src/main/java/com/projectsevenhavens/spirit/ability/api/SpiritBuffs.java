@@ -8,7 +8,7 @@ import org.bukkit.event.entity.EntityPotionEffectEvent;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 
-/** Short-lived effects shared by tethers, connections, Float and LightSoar on the server thread. */
+/** Highest active Spirit grant wins. A foreign effect of any strength takes precedence. */
 public final class SpiritBuffs {
     private static final Map<LivingEntity, Map<PotionEffectType, Slot>> ACTIVE = new IdentityHashMap<>();
 
@@ -29,27 +29,31 @@ public final class SpiritBuffs {
 
     // Bukkit returns snapshots. Relinquish ownership on external changes, even for an identical replacement.
     public static void potionChanged(EntityPotionEffectEvent event) {
+        com.projectsevenhavens.spirit.utilities.WishShield.potionChanged(event);
         var slots = ACTIVE.get(event.getEntity());
         if (slots == null) return;
         Slot slot = slots.get(event.getModifiedType());
         if (slot == null) return;
         if (event.getAction() == EntityPotionEffectEvent.Action.CHANGED && !event.isOverride()) return;
-        if (!slot.updating || !java.util.Objects.equals(event.getNewEffect(), slot.pending)) {
-            slot.owned = null;
-            slot.interrupted = true;
+        // A nested plugin callback can submit a second, identical effect during our own add.
+        if (slot.updating && slot.pending != null && !slot.observed && slot.pending.equals(event.getNewEffect())) {
+            slot.observed = true;
+            return;
         }
+        slot.owned = null;
+        slot.interrupted = true;
     }
 
     private static final class Slot {
         final Map<Object, Integer> requests = new IdentityHashMap<>();
         PotionEffect owned, pending;
         int appliedAt;
-        boolean updating, interrupted, changed;
+        boolean updating, observed, interrupted, changed;
 
         boolean matches(LivingEntity target, PotionEffect current) {
             return owned != null && current != null && !current.isInfinite()
                     && current.getAmplifier() == owned.getAmplifier()
-                    && !current.isAmbient() && !current.hasParticles() && current.hasIcon()
+                    && !current.isAmbient() && !current.hasParticles() && current.hasIcon() == owned.hasIcon()
                     && Math.abs(current.getDuration() - (owned.getDuration() - (target.getTicksLived() - appliedAt))) <= 1;
         }
 
@@ -89,8 +93,9 @@ public final class SpiritBuffs {
             }
             if (desired < 0 || !target.isValid() || target.isDead()) return;
             int duration = type.equals(PotionEffectType.REGENERATION) ? 100 : 20;
-            pending = new PotionEffect(type, duration, desired, false, false, true);
+            pending = new PotionEffect(type, duration, desired, false, false, !type.equals(PotionEffectType.BLINDNESS));
             interrupted = false;
+            observed = false;
             if (target.addPotionEffect(pending) && !interrupted && pending.equals(target.getPotionEffect(type))) {
                 owned = pending;
                 appliedAt = target.getTicksLived();

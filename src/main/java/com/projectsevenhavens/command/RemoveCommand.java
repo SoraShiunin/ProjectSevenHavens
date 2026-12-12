@@ -4,9 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import com.projectsevenhavens.util.ChatUtil;
-import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
-import org.bukkit.OfflinePlayer;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 
@@ -14,9 +12,7 @@ import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.Element;
 import com.projectsevenhavens.Element.SubElement;
 import com.projectsevenhavens.configuration.ConfigManager;
-import com.projectsevenhavens.event.PlayerChangeElementEvent;
 import com.projectsevenhavens.event.PlayerChangeElementEvent.Result;
-import com.projectsevenhavens.event.PlayerChangeSubElementEvent;
 
 /**
  * Executor for /b remove. Extends {@link BendingCommand}.
@@ -46,215 +42,56 @@ public class RemoveCommand extends BendingCommand {
 
 	@Override
 	public void execute(final CommandSender sender, final List<String> args) {
-		if (!this.hasPermission(sender) || !this.correctLength(sender, args.size(), 1, 2)) {
+		if (!hasPermission(sender) || !correctLength(sender, args.size(), 1, 2)) return;
+		Element ownElement = args.size() == 1 ? Element.fromString(args.getFirst()) : null;
+		if (ownElement != null && !isPlayer(sender)) return;
+		boolean all = ownElement == null && (args.size() == 1 || args.get(1).equalsIgnoreCase("all"));
+		Element element = all ? null : ownElement != null ? ownElement : Element.fromString(args.get(1));
+		if (!all && (element == null || element == Element.GLOBAL)) {
+			ChatUtil.sendBrandingMessage(sender, ChatColor.RED + invalidElement);
 			return;
 		}
-
-		if (args.size() == 1 || args.get(1).equalsIgnoreCase("all")) {
-            final Element e = args.size() == 1 ? Element.fromString(args.get(0)) : null;
-			if (e == null) { //The first argument must be a playername instead
-				getPlayer(args.get(0)).thenAccept(player -> {
-					if (!player.isOnline() && !player.hasPlayedBefore()) { //Player not found
-						ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.playerNotFound);
-						return;
-					}
-
-					BendingPlayer.getOrLoadOfflineAsync(player).thenAccept(bPlayer -> {
-						boolean online = bPlayer instanceof BendingPlayer;
-
-						//If they have no elements
-						if (bPlayer.getElements().size() == 0) {
-							//If they still have temp elements
-							if (bPlayer.hasTempElements()) {
-								ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.noElementsTargetTemps.replace("{target}", player.getName()));
-							} else { //Tell them they have no elements
-								if (player != sender)
-									ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.noElementsTarget.replace("{target}", player.getName()));
-								else ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.noElements);
-							}
-							return;
-						}
-
-						bPlayer.getElements().clear();
-						bPlayer.getSubElements().clear();
-						bPlayer.saveElements();
-						bPlayer.saveSubElements();
-						if (online) ((BendingPlayer) bPlayer).removeUnusableAbilities();
-						if (!player.getName().equalsIgnoreCase(sender.getName())) {
-							ChatUtil.sendBrandingMessage(sender, ChatColor.YELLOW + this.succesfullyRemovedAllElementsTargetConfirm.replace("{target}", ChatColor.DARK_AQUA + player.getName() + ChatColor.YELLOW));
-						}
-
-						if (online) {
-							ChatUtil.sendBrandingMessage((Player) player, ChatColor.YELLOW + this.succesfullyRemovedAllElementsTarget.replace("{sender}", ChatColor.DARK_AQUA + sender.getName() + ChatColor.YELLOW));
-							Bukkit.getServer().getPluginManager().callEvent(new PlayerChangeElementEvent(sender, (Player) player, null, Result.REMOVE));
-						}
-					}).exceptionally(ex -> {
-						ex.printStackTrace();
-						return null;
-					});
-				}).exceptionally(ex -> {
-					ex.printStackTrace();
-					return null;
-				});
-			} else { //The first argument is an element
-				if (!(sender instanceof Player)) { //Make sure the sender is a player
-					help(sender, false);
+		editProfile(sender, ownElement == null ? args.getFirst() : sender.getName(), playerNotFound, profile -> {
+			if (!hasPermission(sender)) return;
+			Player online = profile instanceof BendingPlayer active ? active.getPlayer() : null;
+			boolean self = online == sender;
+			if (ownElement != null && !self) return;
+			if (all) {
+				if (profile.getElements().isEmpty() && profile.getSubElements().isEmpty()) {
+					String message = profile.hasTempElements() ? noElementsTargetTemps : self ? noElements : noElementsTarget;
+					ChatUtil.sendBrandingMessage(sender, ChatColor.RED + message.replace("{target}", profile.getName()));
 					return;
 				}
-
-				BendingPlayer senderBPlayer = BendingPlayer.getBendingPlayer((Player) sender);
-				Player player = (Player) sender;
-
-				//If it is a temp element, let the TempCommand handle it
-				if (senderBPlayer.hasTempElement(e)) {
-					TempCommand.TEMP_COMMAND.removeElement(e, senderBPlayer, sender, false);
-					return;
-				}
-
-				if (e instanceof SubElement) { //If it's a subelement
-					if (senderBPlayer.hasElement(e)) {
-						senderBPlayer.getSubElements().remove(e);
-						senderBPlayer.saveSubElements();
-						senderBPlayer.removeUnusableAbilities();
-						ChatUtil.sendBrandingMessage(sender, e.getColor() + this.succesfullyRemovedElementSelf.replace("{element}", e.toString() + e.getType().getBending()).replace("{sender}", ChatColor.DARK_AQUA + sender.getName() + e.getColor()));
-						Bukkit.getServer().getPluginManager().callEvent(new PlayerChangeSubElementEvent(sender, player, (SubElement) e, com.projectsevenhavens.event.PlayerChangeSubElementEvent.Result.REMOVE));
-					} else {
-						ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.wrongElementSelf);
-					}
-					return;
-				}
-
-				//If it's an element
-				if (senderBPlayer.hasElement(e)) {
-					senderBPlayer.getElements().remove(e);
-					for (final SubElement sub : Element.getSubElements(e)) {
-						if (!(sub instanceof Element.MultiSubElement)) senderBPlayer.getSubElements().remove(sub);
-						else {
-							Element.MultiSubElement multiSubElement = (Element.MultiSubElement) sub;
-							boolean keep = false;
-							for (Element parent : multiSubElement.getParentElements()) {
-								if (senderBPlayer.hasElement(parent)) {
-									keep = true;
-									break;
-								}
-							}
-							if (!keep) senderBPlayer.getSubElements().remove(sub);
-						}
-					}
-					senderBPlayer.saveElements();
-					senderBPlayer.saveSubElements();
-					senderBPlayer.removeUnusableAbilities();
-
-					ChatUtil.sendBrandingMessage(sender, e.getColor() + this.succesfullyRemovedElementSelf.replace("{element}", e.toString() + e.getType().getBending()));
-					Bukkit.getServer().getPluginManager().callEvent(new PlayerChangeElementEvent(sender, (Player) sender, e, Result.REMOVE));
-					return;
-				} else {
-					ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.wrongElementSelf);
-				}
-			}
-			return;
-		}
-
-		//2 arguments
-		getPlayer(args.get(0)).thenAccept(player -> {
-			if (!player.isOnline() && !player.hasPlayedBefore()) { //Player not found
-				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.playerNotFound);
+			} else if (profile.hasTempElement(element)
+					&& (profile.getTempElements().containsKey(element) || profile.getTempSubElements().containsKey(element))) {
+				TempCommand.TEMP_COMMAND.removeElement(element, profile, sender, false);
+				return;
+			} else if (!(element instanceof SubElement ? profile.getSubElements().contains(element) : profile.getElements().contains(element))) {
+				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + (self ? wrongElementSelf : wrongElementTarget)
+						.replace("{target}", profile.getName()));
 				return;
 			}
-
-			Element element = Element.fromString(args.get(1));
-			if (element == null) {
-				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.invalidElement);
-				return;
-			}
-
-			BendingPlayer.getOrLoadOfflineAsync(player).thenAccept(bPlayer -> {
-				boolean online = bPlayer instanceof BendingPlayer;
-				if (!bPlayer.hasElement(element)) {
-					ChatUtil.sendBrandingMessage(sender, ChatColor.DARK_RED + this.wrongElementTarget.replace("{target}", player.getName()));
-					return;
-				}
-
-				//If the element is a temp element that hasn't expired, remove it via the temp command (just saves repeating the same code)
-				if (bPlayer.hasTempElement(element)) {
-					TempCommand.TEMP_COMMAND.removeElement(element, bPlayer, sender, false);
-					return;
-				}
-
-				if (element instanceof SubElement) {
-					bPlayer.getSubElements().remove(element);
-					bPlayer.saveSubElements();
-				} else {
-					bPlayer.getElements().remove(element);
-					for (final SubElement sub : Element.getSubElements(element)) {
-						if (!(sub instanceof Element.MultiSubElement)) bPlayer.getSubElements().remove(sub);
-						else {
-							Element.MultiSubElement multiSubElement = (Element.MultiSubElement) sub;
-							boolean keep = false;
-							for (Element parent : multiSubElement.getParentElements()) {
-								if (bPlayer.hasElement(parent)) {
-									keep = true;
-									break;
-								}
-							}
-							if (!keep) bPlayer.getSubElements().remove(sub);
-						}
-					}
-					bPlayer.saveElements();
-					bPlayer.saveSubElements();
-				}
-				if (player != sender) ChatUtil.sendBrandingMessage(sender, element.getColor() + this.succesfullyRemovedElementTargetConfirm.replace("{element}", element.toString() + element.getType().getBending()).replace("{target}", ChatColor.DARK_AQUA + player.getName() + element.getColor()));
-
-				if (online) {
-					((BendingPlayer)bPlayer).removeUnusableAbilities();
-					ChatUtil.sendBrandingMessage((Player)player, element.getColor() + this.succesfullyRemovedElementTarget.replace("{element}", element.toString() + element.getType().getBending()).replace("{sender}", ChatColor.DARK_AQUA + sender.getName() + element.getColor()));
-					Bukkit.getServer().getPluginManager().callEvent(new PlayerChangeElementEvent(sender, (Player) player, element, Result.REMOVE));
-				}
-			}).exceptionally(ex -> {
-				ex.printStackTrace();
-				return null;
-			});
-		}).exceptionally(ex -> {
-			ex.printStackTrace();
-			return null;
+			if (!ElementEdits.change(sender, profile, element, Result.REMOVE, () -> currentProfile(sender, profile)
+					&& sender.hasPermission("bending.command.remove"))) return;
+			String color = all ? ChatColor.YELLOW.toString() : element.getColor().toString();
+			String label = all ? "" : element.toString() + element.getType().getBending();
+			if (!self) ChatUtil.sendBrandingMessage(sender, color + (all ? succesfullyRemovedAllElementsTargetConfirm : succesfullyRemovedElementTargetConfirm)
+					.replace("{element}", label).replace("{target}", ChatColor.DARK_AQUA + profile.getName() + color));
+			if (online != null) ChatUtil.sendBrandingMessage(online, color + (all ? succesfullyRemovedAllElementsTarget
+					: self ? succesfullyRemovedElementSelf : succesfullyRemovedElementTarget)
+					.replace("{element}", label).replace("{sender}", ChatColor.DARK_AQUA + sender.getName() + color));
 		});
 	}
 
 	@Override
 	protected List<String> getTabCompletion(final CommandSender sender, final List<String> args) {
-		if (args.size() >= 2 || !sender.hasPermission("bending.command.remove")) {
-			return new ArrayList<>();
+		if (args.size() >= 2 || !sender.hasPermission("bending.command.remove")) return new ArrayList<>();
+		List<String> result = args.isEmpty() ? getOnlinePlayerNames(sender) : new ArrayList<>();
+		if (!args.isEmpty()) result.add("all");
+		if (!args.isEmpty() || sender instanceof Player) {
+			for (Element element : Element.getAllElements()) if (element != Element.GLOBAL) result.add(element.getName());
+			for (SubElement child : Element.getAllSubElements()) result.add(child.getName());
 		}
-		final List<String> l = new ArrayList<>();
-		if (args.size() == 0) {
-			return getOnlinePlayerNames(sender);
-		} else {
-			l.add("Air");
-			l.add("Earth");
-			l.add("Fire");
-			l.add("Water");
-			l.add("Chi");
-			for (final Element e : Element.getAddonElements()) {
-				l.add(e.getName());
-			}
-
-			l.add("Blood");
-			l.add("Combustion");
-			l.add("Flight");
-			l.add("Healing");
-			l.add("Ice");
-			l.add("Lava");
-			l.add("Lightning");
-			l.add("Metal");
-			l.add("Plant");
-			l.add("Sand");
-			l.add("Spiritual");
-			l.add("BlueFire");
-
-			for (final SubElement e : Element.getAddonSubElements()) {
-				l.add(e.getName());
-			}
-		}
-		return l;
+		return result;
 	}
 }

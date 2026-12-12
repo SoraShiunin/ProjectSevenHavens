@@ -10,10 +10,8 @@ import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 
 import com.projectsevenhavens.BendingPlayer;
-import com.projectsevenhavens.ProjectSevenHavens;
 import com.projectsevenhavens.ability.util.MultiAbilityManager;
 import com.projectsevenhavens.configuration.ConfigManager;
-import com.projectsevenhavens.event.PlayerBindChangeEvent;
 
 /**
  * Executor for /b clear. Extends {@link BendingCommand}.
@@ -45,24 +43,22 @@ public class ClearCommand extends BendingCommand {
 			return;
 		}
 
-		BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(sender.getName());
+		BendingPlayer bPlayer = BendingPlayer.getBendingPlayer((Player) sender);
+        if (bPlayer == null) {
+            ChatUtil.sendBrandingMessage(sender, ChatColor.RED + ConfigManager.languageConfig.get()
+                    .getString("Commands.Bind.LoadingInfo", "Bending data is still loading."));
+            return;
+        }
 		if (args.size() == 0) {
+            boolean cancelled = false;
 			for (int i = 1; i <= 9; i++) {
 				if (!bPlayer.getAbilities().containsKey(i)) {
 					continue;
 				}
 
-				PlayerBindChangeEvent event = new PlayerBindChangeEvent(bPlayer.getPlayer(), bPlayer.getAbilities().get(i), i, false, false);
-				ProjectSevenHavens.plugin.getServer().getPluginManager().callEvent(event);
-				
-				if (event.isCancelled()) {
-					continue;
-				}
-
-				bPlayer.getAbilities().remove(i);
-				bPlayer.saveAbility(null, i);
+				if (!bPlayer.clearBinding(i)) cancelled = true;
 			}
-			ChatUtil.sendBrandingMessage(sender, ChatColor.YELLOW + this.cleared);
+			ChatUtil.sendBrandingMessage(sender, cancelled ? ChatColor.RED + "Some slots could not be cleared." : ChatColor.YELLOW + this.cleared);
 		} else if (args.size() == 1) {
 			try {
 				final int slot = Integer.parseInt(args.get(0));
@@ -72,15 +68,7 @@ public class ClearCommand extends BendingCommand {
 				}
 
 				if (bPlayer.getAbilities().get(slot) != null) {
-					PlayerBindChangeEvent event = new PlayerBindChangeEvent(bPlayer.getPlayer(), bPlayer.getAbilities().get(slot), slot, false, false);
-					ProjectSevenHavens.plugin.getServer().getPluginManager().callEvent(event);
-					
-					if (event.isCancelled()) {
-						return;
-					}
-
-					bPlayer.getAbilities().remove(slot);
-					bPlayer.saveAbility(null, slot);
+					if (!bPlayer.clearBinding(slot)) return;
 					ChatUtil.sendBrandingMessage(sender, ChatColor.YELLOW + this.clearedSlot.replace("{slot}", String.valueOf(slot)));
 				} else {
 					ChatUtil.sendBrandingMessage(sender, ChatColor.YELLOW + this.alreadyEmpty);

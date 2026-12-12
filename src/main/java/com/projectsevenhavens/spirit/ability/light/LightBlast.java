@@ -1,6 +1,9 @@
 package com.projectsevenhavens.spirit.ability.light;
 
+import com.projectsevenhavens.airbending.AirMovementRoute;
+import com.projectsevenhavens.airbending.AirShield;
 import org.bukkit.Color;
+import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Particle;
 import org.bukkit.entity.ArmorStand;
@@ -25,12 +28,11 @@ public class LightBlast extends LightAbility {
 
     private Particle.DustOptions white = new Particle.DustOptions(Color.fromRGB(255, 255, 255), 1);
     private Particle.DustOptions pink = new Particle.DustOptions(Color.fromRGB(255, 160, 160), 1);
-    private Entity target;
+    private LivingEntity target;
     private LightBlastType type;
-    private Location blast, location, origin;
-    private Vector direction, vector;
-
-    private boolean burst = true, canHeal, controllable, hasReached = false;
+    private Location location, origin;
+    private Vector direction;
+    private boolean burst = true, canHeal, controllable;
     @Attribute(Attribute.DAMAGE)
     private double damage;
     @Attribute(Attribute.SPEED)
@@ -43,7 +45,8 @@ public class LightBlast extends LightAbility {
     private double range;
     private int potionDuration, potionPower;
     @Attribute(Attribute.COOLDOWN)
-    private long cooldown, selectionDuration, time;
+    private long cooldown;
+    private long selectionDuration;
 
     public enum LightBlastType {
         SHIFT, CLICK
@@ -52,25 +55,20 @@ public class LightBlast extends LightAbility {
     public LightBlast(Player player, LightBlastType type) {
         super(player);
 
-        if (!bPlayer.canBend(this)) return;
-
-        if (type != null) this.type = type;
-
-        if (hasAbility(player, LightBlast.class) && type == LightBlastType.SHIFT) {
-            LightBlast lightBlast = getAbility(player, LightBlast.class);
-            if (lightBlast.target != null) {
-                // Makes sure the player is looking at their target.
-                Entity targetEntity = GeneralMethods.getTargetedEntity(player, lightBlast.range);
-                if (targetEntity == null || !targetEntity.equals(lightBlast.target)) return;
-
-                lightBlast.location = player.getLocation().add(0, 1, 0);
-                lightBlast.canHeal = true;
-            }
-        } else {
-            setFields();
-            start();
-            time = System.currentTimeMillis();
+        if (bPlayer == null || !bPlayer.canBend(this) || type == null) return;
+        this.type = type;
+        LightBlast active = getAbility(player, LightBlast.class);
+        if (active != null && type == LightBlastType.SHIFT) {
+            if (active.type != type || active.target == null || active.canHeal || !active.selected()
+                    || !active.target.equals(GeneralMethods.getTargetedEntity(player, active.range))) return;
+            active.location = player.getLocation().add(0, 1, 0);
+            active.canHeal = true;
+            return;
         }
+        setFields();
+        if (!validFlight() || !AirMovementRoute.permitted(this, location, new Vector())) return;
+        start();
+        if (isStarted() && !isRemoved() && type == LightBlastType.CLICK && cooldown > 0) bPlayer.addCooldown(this);
     }
 
     private void setFields() {
@@ -89,110 +87,103 @@ public class LightBlast extends LightAbility {
         this.origin = player.getLocation().add(0, 1, 0);
         this.location = origin.clone();
 
-        this.vector = new Vector(1, 0, 0);
+    }
 
-        this.canHeal = false;
+    private boolean validFlight() {
+        return Double.isFinite(range) && range > 0 && Double.isFinite(blastRadius) && blastRadius >= 0
+                && Double.isFinite(initialBlastSpeed) && initialBlastSpeed > 0
+                && (type == LightBlastType.CLICK || Double.isFinite(finalBlastSpeed) && finalBlastSpeed > 0);
+    }
+
+    private boolean validTarget(LivingEntity victim) {
+        if (victim == player || victim instanceof ArmorStand || !victim.isValid() || victim.isDead()
+                || victim.getWorld() != origin.getWorld() || player.getWorld() != origin.getWorld()
+                || GeneralMethods.isRegionProtectedFromBuild(this, victim.getLocation())) return false;
+        if (victim instanceof Player other && (!other.isOnline() || !player.canSee(other)
+                || other.getGameMode() == GameMode.SPECTATOR
+                || type == LightBlastType.CLICK && other.getGameMode() == GameMode.CREATIVE)) return false;
+        return type == LightBlastType.SHIFT || !victim.isInvulnerable() && !victim.hasMetadata("BendingImmunity")
+                && Methods.canTargetOpponent(player, victim, this);
+    }
+
+    private boolean selected() {
+        return validTarget(target) && player.getLocation().distanceSquared(target.getLocation()) <= range * range
+                && origin.distanceSquared(target.getLocation()) <= range * range
+                && (canHeal || getRunningTicks() * 50L <= selectionDuration);
     }
 
     @Override
     public void progress() {
-        if (!bPlayer.canBend(this)) {
+        if (!player.isOnline() || player.isDead() || origin.getWorld() != player.getWorld() || !validFlight()
+                || !bPlayer.canBendIgnoreCooldowns(this)) {
             remove();
             return;
         }
-
-        if (type == LightBlastType.CLICK)
-            shootDamagingBlast();
-        else if (type == LightBlastType.SHIFT)
-            shootSelectionBlast();
-
-        showSelectedTarget();
-
-        if (canHeal)
-            shootHomingBlast();
-    }
-
-    private void shootDamagingBlast() {
-        if (controllable)
-            this.direction = player.getLocation().getDirection();
-
-        this.blast = Methods.advanceLocationToDirection(direction, location, this.initialBlastSpeed);
-
-        genericBlast(blast, false);
-
-        if (origin.distance(blast) > range || GeneralMethods.isSolid(blast.getBlock()) || blast.getBlock().isLiquid()) {
-            remove();
+        if (target != null) {
+            if (!selected() || canHeal && !player.isSneaking()) { remove(); return; }
+            showSelectedTarget();
+            if (!canHeal) return;
+            Vector offset = target.getBoundingBox().getCenter().subtract(location.toVector());
+            if (offset.lengthSquared() <= .000001) {
+                healEntity();
+                return;
+            }
+            double distance = Math.min(finalBlastSpeed, offset.length());
+            advance(offset.normalize(), distance);
             return;
         }
-
-        for (Entity target : GeneralMethods.getEntitiesAroundPoint(blast, this.blastRadius)) {
-            if (target instanceof LivingEntity && !target.getUniqueId().equals(player.getUniqueId()) &&
-                    !(target instanceof ArmorStand)) {
-                DamageHandler.damageEntity(target, this.damage, this);
-                player.getWorld().spawnParticle(Particle.FIREWORK, target.getLocation().add(0, 1, 0), 10, 0, 0, 0, 0.2);
-                remove();
-            }
-        }
+        if (controllable) direction = player.getLocation().getDirection();
+        advance(direction, initialBlastSpeed);
     }
 
-    private void shootSelectionBlast() {
-        if (target == null) {
-            if (controllable)
-                this.direction = player.getLocation().getDirection();
-
-            this.blast = Methods.advanceLocationToDirection(direction, location, this.initialBlastSpeed);
-
-            genericBlast(blast, true);
-
-            if (origin.distance(blast) > range || GeneralMethods.isSolid(blast.getBlock()) || blast.getBlock().isLiquid()) {
-                remove();
-                return;
-            }
-
-            for (Entity target : GeneralMethods.getEntitiesAroundPoint(blast, this.blastRadius)) {
-                if (target instanceof LivingEntity && !target.getUniqueId().equals(player.getUniqueId())) {
-                    this.target = target;
-                }
-            }
-        } else {
-            if (player.getLocation().distance(target.getLocation()) > this.range ||
-                    (System.currentTimeMillis() > time + selectionDuration && !canHeal)) {
-                remove();
-            }
+    private void advance(Vector aim, double speed) {
+        double distance = Math.min(64, speed);
+        int steps = Math.max(1, (int) Math.ceil(distance / .2));
+        Vector motion = aim.clone().multiply(distance / steps);
+        for (int step = 0; step < steps; step++) {
+            Location next = location.clone().add(motion);
+            if (origin.distanceSquared(next) > range * range || !AirMovementRoute.clear(this, location, motion, .04)
+                    || next.getBlock().isLiquid() || AirShield.blocksAttack(this, location, next)) { remove(); return; }
+            location = next;
+            if (canHeal) {
+                if (contact(target)) { healEntity(); return; }
+            } else if (contactNearby()) return;
         }
+        if (canHeal) player.getWorld().spawnParticle(Particle.DUST, location, 2, .1, .1, .1, 0, pink);
+        else genericBlast(location, type == LightBlastType.SHIFT);
     }
 
-    private void shootHomingBlast() {
-        if (!hasReached) {
-            this.blast = Methods.advanceLocationToPoint(vector, location, target.getLocation().add(0, 1,0), this.finalBlastSpeed);
-
-            player.getWorld().spawnParticle(Particle.DUST, location, 2, 0.1, 0.1, 0.1, 0, pink);
-
-            if (player.getLocation().distance(target.getLocation()) > this.range ||
-                    origin.distance(target.getLocation()) > this.range ||
-                    GeneralMethods.isSolid(blast.getBlock()) || blast.getBlock().isLiquid() ||
-                    !player.isSneaking()) {
-                remove();
-                return;
-            }
-
-            for (Entity entity : GeneralMethods.getEntitiesAroundPoint(blast, blastRadius)) {
-                if (target.getUniqueId().equals(entity.getUniqueId())) {
-                    hasReached = true;
-                }
-            }
-        } else {
-            this.healEntity(target);
-        }
+    private boolean contact(LivingEntity victim) {
+        if (!validTarget(victim)) return false;
+        Vector delta = victim.getBoundingBox().getCenter().subtract(location.toVector());
+        return delta.lengthSquared() <= blastRadius * blastRadius && AirMovementRoute.clear(this, location, delta, .04);
     }
 
-    private void healEntity(Entity entity) {
-        if (entity instanceof LivingEntity && !(entity instanceof ArmorStand)) {
-            LivingEntity livingEntity = (LivingEntity)entity;
-            livingEntity.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION,
-                    20 * this.potionDuration, this.potionPower, false, true, false));
-            remove();
+    private boolean contactNearby() {
+        boolean hit = false;
+        double radius = Math.min(16, blastRadius);
+        for (Entity entity : location.getWorld().getNearbyEntities(location, radius, radius, radius)) {
+            if (!(entity instanceof LivingEntity living) || !contact(living)) continue;
+            if (type == LightBlastType.SHIFT) {
+                target = living;
+                return true;
+            }
+            hit = true;
+            player.getWorld().spawnParticle(Particle.FIREWORK, living.getLocation().add(0, 1, 0), 10, 0, 0, 0, .2);
+            DamageHandler.damageEntity(living, damage, this);
+            if (isRemoved()) return true;
         }
+        if (hit) remove();
+        return hit;
+    }
+
+    private void healEntity() {
+        if (selected() && contact(target)) {
+            target.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION,
+                    20 * Math.clamp(potionDuration, 1, 3600), Math.clamp(potionPower, 0, 254), false, true, false));
+            if (cooldown > 0) bPlayer.addCooldown(this);
+        }
+        if (!isRemoved()) remove();
     }
 
     private void genericBlast(Location location, boolean healing) {
@@ -213,11 +204,6 @@ public class LightBlast extends LightAbility {
             player.getWorld().spawnParticle(
                     Particle.DUST, target.getLocation().add(0, 1, 0),
                     2, 0.5, 1, 0.5, 0, white);
-    }
-
-    @Override
-    public void remove() {
-        super.remove();
     }
 
     @Override

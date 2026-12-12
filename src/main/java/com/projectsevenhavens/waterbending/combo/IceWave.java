@@ -1,8 +1,6 @@
 package com.projectsevenhavens.waterbending.combo;
 
 import java.util.ArrayList;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 
 import com.projectsevenhavens.ability.util.ComboUtil;
 import com.projectsevenhavens.attribute.markers.DayNightFactor;
@@ -21,33 +19,40 @@ import com.projectsevenhavens.waterbending.WaterSpoutWave;
 
 public class IceWave extends IceAbility implements ComboAbility {
 
-	private static final Map<Block, TempBlock> FROZEN_BLOCKS = new ConcurrentHashMap<>();
 
 	@Attribute(Attribute.COOLDOWN) @DayNightFactor(invert = true)
 	private long cooldown;
 	private Location origin;
 	private WaterSpoutWave attachedWave;
+    private WaterSpoutWave reservedWave;
+    private boolean attaching;
+    private static final java.util.Set<java.util.UUID> STARTING = new java.util.HashSet<>();
+    // Maximum configured radius is eight and SHRINK removes 0.20 per tick.
+    private static final long SHRINK_LIMIT = 40;
 
 	public IceWave(final Player player) {
 		super(player);
 
-		if (!hasAbility(player, WaterSpoutWave.class) || hasAbility(player, IceWave.class)) {
-			return;
-		}
-
-		if (!this.bPlayer.canBendIgnoreBindsCooldowns(this)) {
-			return;
-		}
-
-		if (this.bPlayer.isOnCooldown("IceWave") && !this.bPlayer.isAvatarState()) {
-			this.remove();
-			return;
-		}
-
-		this.cooldown = getConfig().getLong("Abilities.Water.IceWave.Cooldown");
-
-		this.start();
-	}
+        if (bPlayer == null || hasAbility(player, IceWave.class) || getAbilities(IceWave.class).size() >= 128
+                || !STARTING.add(player.getUniqueId())) return;
+        try {
+            if (!bPlayer.canBendIgnoreBindsCooldowns(this)
+                    || bPlayer.isOnCooldown("IceWave") && !bPlayer.isAvatarState()) return;
+            for (WaterSpoutWave wave : WaterSpoutWave.getType(player, WaterSpoutWave.AbilityType.RELEASE)) {
+                if (wave.acceptsIceWave(player)) {
+                    reservedWave = wave;
+                    break;
+                }
+            }
+            if (reservedWave == null) return;
+            origin = player.getLocation();
+            cooldown = getConfig().getLong("Abilities.Water.IceWave.Cooldown");
+            start(false);
+            if (isStarted() && !isRemoved()) progress();
+        } finally {
+            STARTING.remove(player.getUniqueId());
+        }
+    }
 
 	@Override
 	public String getName() {
@@ -56,51 +61,67 @@ public class IceWave extends IceAbility implements ComboAbility {
 
 	@Override
 	public void progress() {
-		if (this.player.isDead() || !this.player.isOnline()) {
+		if (this.player.isDead() || !this.player.isOnline() || !bPlayer.canBendIgnoreBindsCooldowns(this)
+				|| origin != null && origin.getWorld() != player.getWorld()) {
 			this.remove();
 			return;
 		}
 
-		if (this.attachedWave == null) {
-			final var rides = WaterSpoutWave.getType(this.player, WaterSpoutWave.AbilityType.RELEASE);
-			if (rides.isEmpty()) {
-				// PSH's combo can be queued during the release gesture, before the ride progresses.
-				if (!hasAbility(this.player, WaterSpoutWave.class)) this.remove();
-				return;
-			}
-			final WaterSpoutWave wave = rides.get(0);
-			if (wave.isRemoved() || wave.isIceWave()) {
-				this.remove();
-				return;
-			}
-			this.bPlayer.addCooldown("IceWave", this.cooldown);
-			this.origin = this.player.getLocation();
-			this.attachedWave = wave;
-			wave.setIceWave(true);
+        if (this.attachedWave == null) {
+            if (attaching || isRemoved()) return;
+            WaterSpoutWave wave = reservedWave;
+            if (wave == null || getRunningTicks() > SHRINK_LIMIT || !wave.acceptsIceWave(player)
+                    || isRemoved() || bPlayer.isOnCooldown("IceWave") && !bPlayer.isAvatarState()) {
+                if (!isRemoved()) remove();
+                return;
+            }
+            if (wave.getAnimation() == WaterSpoutWave.AnimateState.SHRINK) return;
+            attaching = true;
+            try {
+                if (!com.projectsevenhavens.ability.util.Stamina.spend(this, false)
+                        || isRemoved() || !wave.acceptsIceWave(player) || isRemoved()) {
+                    if (!isRemoved()) remove();
+                    return;
+                }
+                attachedWave = wave;
+                reservedWave = null;
+                wave.setIceWave(true);
+                bPlayer.addCooldown("IceWave", cooldown);
+            } finally {
+                attaching = false;
+            }
 		} else if (this.attachedWave.isRemoved() && !this.attachedWave.maintainIceSpheres()) {
 			this.remove();
 		}
 	}
 
+	public boolean ownsRide(WaterSpoutWave ride) {
+		return !isRemoved() && attachedWave == ride && origin != null && origin.getWorld() == player.getWorld();
+	}
+
+	@Override public boolean consumesSustainedStamina() { return attachedWave != null && !attachedWave.isRemoved(); }
+
 	public static boolean canThaw(final Block block) {
-		return FROZEN_BLOCKS.containsKey(block);
+		return WaterSpoutWave.canThaw(block);
 	}
 
 	public static void thaw(final Block block) {
-		if (FROZEN_BLOCKS.containsKey(block)) {
-			FROZEN_BLOCKS.get(block).revertBlock();
-			FROZEN_BLOCKS.remove(block);
-		}
+		WaterSpoutWave.thaw(block);
 	}
 
 	@Override
 	public void remove() {
+		if (isRemoved()) return;
+		reservedWave = null;
 		super.remove();
-        if (attachedWave != null) {
-            for (TempBlock ice : WaterSpoutWave.getFrozenBlocks().values()) {
-                if (ice.getAbility().orElse(null) == attachedWave) ice.revertBlock();
-            }
-        }
+		if (attachedWave != null) {
+			attachedWave.setIceWave(false);
+			for (TempBlock ice : WaterSpoutWave.getFrozenBlocks().values()) {
+				if (ice.getAbility().orElse(null) == attachedWave)
+					com.projectsevenhavens.waterbending.util.WaterSourceVolume.releaseLayer(ice);
+			}
+			attachedWave = null;
+		}
 	}
 
 	@Override
@@ -132,8 +153,10 @@ public class IceWave extends IceAbility implements ComboAbility {
 	}
 
 	@Override
-	public Object createNewComboInstance(final Player player) {
-		return new IceWave(player);
+	public IceWave createNewComboInstance(final Player player) {
+        IceWave combo = new IceWave(player);
+        return combo.isStarted() && !combo.isRemoved()
+                && (combo.attachedWave != null || combo.reservedWave != null) ? combo : null;
 	}
 
 	@Override

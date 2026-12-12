@@ -1,13 +1,14 @@
 package com.projectsevenhavens.storage;
 
 import java.sql.Connection;
-import java.sql.DatabaseMetaData;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.logging.Logger;
 
-import org.bukkit.scheduler.BukkitRunnable;
+import java.util.ArrayDeque;
+import java.util.concurrent.CompletableFuture;
+import java.util.logging.Level;
 
 import com.projectsevenhavens.ProjectSevenHavens;
 
@@ -67,163 +68,172 @@ public abstract class Database {
     }
 
 	/**
-	 * Close connection to Database.
+	 * Keep player writes in submission order. A server reload cancels Bukkit jobs,
+	 * so the connection owns the queue and close drains it before disconnecting.
+	 * Work must only touch JDBC and captured values, never wait on the server thread.
 	 */
-	public void close() {
-		if (this.connection != null) {
+	@FunctionalInterface
+	public interface Work<T> {
+		T run(Connection connection) throws SQLException;
+	}
+
+	private final ArrayDeque<Runnable> pending = new ArrayDeque<>();
+	private boolean scheduled;
+	private volatile boolean closed;
+
+	public <T> CompletableFuture<T> submit(Work<T> action) {
+		CompletableFuture<T> result = new CompletableFuture<>();
+		synchronized (pending) {
+			if (closed) return CompletableFuture.failedFuture(new SQLException("Database closed"));
+			pending.add(() -> {
+				try {
+					result.complete(action.run(connected()));
+				} catch (SQLException | RuntimeException failure) {
+					log.log(Level.SEVERE, dbprefix + "Database operation failed", failure);
+					result.completeExceptionally(failure);
+				}
+			});
+			if (scheduled) return result;
+			scheduled = true;
+		}
+		if (ProjectSevenHavens.plugin.isEnabled()) {
 			try {
-				this.connection.setAutoCommit(false);
-				this.connection.commit(); //Force all uncommitted changes to be written before closing
-				this.connection.close();
-			} catch (final SQLException e) {
-				e.printStackTrace();
+				ProjectSevenHavens.plugin.getServer().getScheduler().runTaskAsynchronously(ProjectSevenHavens.plugin, this::flush);
+				return result;
+			} catch (org.bukkit.plugin.IllegalPluginAccessException stopping) {
+				// Plugin shutdown can start between the enabled check and scheduling.
 			}
-		} else {
-			this.printErr("There was no SQL connection open.", false);
+		}
+		flush();
+		return result;
+	}
+
+	public synchronized void flush() {
+		while (true) {
+			Runnable task;
+			synchronized (pending) {
+				task = pending.poll();
+				if (task == null) {
+					scheduled = false;
+					return;
+				}
+			}
+			task.run();
 		}
 	}
 
-	/**
-	 * Queries the Database, for queries which modify data. Run async by
-	 * default.
-	 *
-	 * @param query Query to run
-	 */
+	private Connection connected() throws SQLException {
+		if (connection == null || connection.isClosed()) {
+			if (closed || open() == null) throw new SQLException("No open database connection");
+		}
+		return connection;
+	}
+
+	public synchronized void close() {
+		synchronized (pending) {
+			if (closed) return;
+			closed = true;
+		}
+		flush();
+		if (connection != null) {
+			try {
+				connection.close();
+			} catch (SQLException e) {
+				log.log(Level.SEVERE, dbprefix + "Could not close connection", e);
+			}
+		}
+	}
+
 	public void modifyQuery(final String query, final Object... args) {
-		this.modifyQueryAsync(query, args);
+		modifyQueryAsync(query, args);
 	}
 
-	/**
-	 * Queries the Databases, for queries which modify data. Run asynchronously.
-	 *
-	 * @param query Query to run
-	 */
 	public void modifyQueryAsync(final String query, final Object... args) {
-		new BukkitRunnable() {
-			@Override
-			public void run() {
-				Database.this.doQuery(query, args);
+		Object[] values = args == null ? null : args.clone();
+		submit(db -> {
+			try (PreparedStatement statement = prepare(db, query, values)) {
+				return statement.execute();
 			}
-		}.runTaskAsynchronously(ProjectSevenHavens.plugin);
+		});
 	}
 
-	/**
-	 * Queries the Databases, for queries which modify data. Run synchronously.
-	 *
-	 * @param query Query to run
-	 */
-	public void modifyQuerySync(final String query, final Object... args) {
-		this.doQuery(query, args);
+	public synchronized void modifyQuerySync(final String query, final Object... args) {
+		flush();
+		try (PreparedStatement statement = prepare(connected(), query, args)) {
+			statement.execute();
+		} catch (SQLException e) {
+			log.log(Level.SEVERE, dbprefix + "Could not save data", e);
+		}
 	}
 
-	/**
-	 * Queries the Database, for queries which return results.
-	 *
-	 * @param query Query to run
-	 * @return Result set of ran query
-	 */
-	public ResultSet readQuery(final String query, final Object... args) {
+	private static PreparedStatement prepare(Connection db, String sql, Object[] args) throws SQLException {
+		PreparedStatement statement = db.prepareStatement(sql);
 		try {
-			if (this.connection == null || this.connection.isClosed()) {
-				this.open();
-			}
-			final PreparedStatement stmt = this.connection.prepareStatement(query);
-			if (args != null && args.length > 0) {
+			if (args != null) {
 				for (int i = 0; i < args.length; i++) {
-					if (args[i] != null) {
-						switch (args[i]) {
-							case String s -> stmt.setString(i + 1, s);
-							case Integer integer -> stmt.setInt(i + 1, integer);
-							case Long l -> stmt.setLong(i + 1, l);
-							case Float v -> stmt.setFloat(i + 1, v);
-							case Double v -> stmt.setDouble(i + 1, v);
-							case Boolean b -> stmt.setBoolean(i + 1, b);
-							case null, default -> stmt.setObject(i + 1, args[i]);
-						}
-					} else {
-						stmt.setNull(i + 1, java.sql.Types.NULL);
-					}
+					if (args[i] == null) statement.setNull(i + 1, java.sql.Types.NULL);
+					else statement.setObject(i + 1, args[i]);
 				}
 			}
-			final ResultSet rs = stmt.executeQuery();
+			return statement;
+		} catch (SQLException | RuntimeException failure) {
+			statement.close();
+			throw failure;
+		}
+	}
 
-			return rs;
-		} catch (final SQLException e) {
-			e.printStackTrace();
+	/** Callers must close the returned result. */
+	public synchronized ResultSet readQuery(final String query, final Object... args) {
+		flush();
+		try {
+			PreparedStatement statement = prepare(connected(), query, args);
+			try {
+				statement.closeOnCompletion();
+				return statement.executeQuery();
+			} catch (SQLException failure) {
+				statement.close();
+				throw failure;
+			}
+		} catch (SQLException e) {
+			log.log(Level.SEVERE, dbprefix + "Could not read data", e);
 			return null;
 		}
 	}
 
-	/**
-	 * Check database to see if a table exists.
-	 *
-	 * @param table Table name to check
-	 * @return true if table exists, else false
-	 */
-	public boolean tableExists(final String table) {
+	/** JDBC treats '_' and '%' as metadata wildcards. Only a literal table in this catalog counts. */
+	public synchronized boolean tableExists(String table) {
+		if (table == null) return false;
 		try {
-			if (this.connection == null || this.connection.isClosed()) {
-				this.open();
-			}
-			final DatabaseMetaData dmd = this.connection.getMetaData();
-			final ResultSet rs = dmd.getTables(null, null, table, null);
-
-			return rs.next();
-		} catch (final Exception e) {
-			e.printStackTrace();
-			return false;
-		}
-	}
-
-	/**
-	 * Check database to see if column exists within table.
-	 *
-	 * @param table Table name to check
-	 * @param column Column name to check
-	 * @return true if column exists within table, else false
-	 */
-	public boolean columnExists(final String table, final String column) {
-		try {
-			if (this.connection == null || this.connection.isClosed()) {
-				this.open();
-			}
-			final DatabaseMetaData dmd = this.connection.getMetaData();
-			final ResultSet rs = dmd.getColumns(null, null, table, column);
-			return rs.next();
-		} catch (final Exception e) {
-			e.printStackTrace();
-			return false;
-		}
-	}
-
-	private synchronized void doQuery(final String query, final Object... args) {
-		try {
-			if (this.connection == null || this.connection.isClosed()) {
-				this.open();
-			}
-			final PreparedStatement stmt = this.connection.prepareStatement(query);
-			if (args != null && args.length > 0) {
-				for (int i = 0; i < args.length; i++) {
-					if (args[i] != null) {
-                        switch (args[i]) {
-                            case String s -> stmt.setString(i + 1, s);
-                            case Integer integer -> stmt.setInt(i + 1, integer);
-                            case Long l -> stmt.setLong(i + 1, l);
-                            case Float v -> stmt.setFloat(i + 1, v);
-                            case Double v -> stmt.setDouble(i + 1, v);
-							case Boolean b -> stmt.setBoolean(i + 1, b);
-                            case null, default -> stmt.setObject(i + 1, args[i]);
-                        }
-					} else {
-						stmt.setNull(i + 1, java.sql.Types.NULL);
-					}
+			Connection db = connected();
+			try (ResultSet rows = db.getMetaData().getTables(db.getCatalog(), null, table, null)) {
+				while (rows.next()) {
+					if (table.equalsIgnoreCase(rows.getString("TABLE_NAME"))) return true;
 				}
 			}
-			stmt.execute();
-			stmt.close();
-		} catch (final SQLException e) {
-			e.printStackTrace();
+		} catch (SQLException e) {
+			log.log(Level.SEVERE, dbprefix + "Could not check table", e);
+		}
+		return false;
+	}
+
+	/** Migration callers must distinguish a missing column from a failed metadata query. */
+	static boolean columnExists(Connection db, String table, String column) throws SQLException {
+		if (table == null || column == null) return false;
+		try (ResultSet rows = db.getMetaData().getColumns(db.getCatalog(), null, table, column)) {
+			while (rows.next()) {
+				if (table.equalsIgnoreCase(rows.getString("TABLE_NAME"))
+						&& column.equalsIgnoreCase(rows.getString("COLUMN_NAME"))) return true;
+			}
+			return false;
 		}
 	}
 
+	public synchronized boolean columnExists(String table, String column) {
+		try {
+			return columnExists(connected(), table, column);
+		} catch (SQLException e) {
+			log.log(Level.SEVERE, dbprefix + "Could not check column", e);
+			return false;
+		}
+	}
 }

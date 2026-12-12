@@ -1,6 +1,8 @@
 package com.projectsevenhavens.airbending.combo;
 
 import com.projectsevenhavens.airbending.AirShield;
+import com.projectsevenhavens.airbending.AirMovementRoute;
+import com.projectsevenhavens.airbending.AirWallImpact;
 
 import java.util.ArrayList;
 
@@ -61,7 +63,7 @@ public class Twister extends AirAbility implements ComboAbility {
 			return;
 		}
 
-		if (this.bPlayer.isOnCooldown(this)) {
+		if (this.bPlayer.isOnCooldown(this) || hasAbility(player, Twister.class) || getAbilities(Twister.class).size() >= 256) {
 			return;
 		}
 
@@ -77,7 +79,10 @@ public class Twister extends AirAbility implements ComboAbility {
 		this.recalculateAttributes();
 		if (!this.setTravelPath()) return;
 		this.start();
-		if (isStarted() && !isRemoved()) this.bPlayer.addCooldown(this);
+		if (isStarted() && !isRemoved()) {
+			com.projectsevenhavens.airbending.Tornado.release(player);
+			this.bPlayer.addCooldown(this);
+		}
 	}
 
 	@Override
@@ -88,7 +93,7 @@ public class Twister extends AirAbility implements ComboAbility {
 	@Override
 	public void progress() {
 		if (this.player.isDead() || !this.player.isOnline() || getRunningTicks() > 2400
-				|| !this.allowedCenter(this.currentLoc)) {
+				|| player.getWorld() != currentLoc.getWorld() || !this.allowedCenter(this.currentLoc)) {
 			this.remove();
 			return;
 		}
@@ -122,21 +127,24 @@ public class Twister extends AirAbility implements ComboAbility {
 		for (int i = 0; i < height; i += 3) {
 			Location slice = this.currentLoc.clone().add(0, i, 0);
 			if (!loaded(slice)) continue;
+			int seen = 0;
 			for (final Entity entity : slice.getWorld().getNearbyEntities(slice, radius * .75, radius * .75, radius * .75)) {
-				if (affectedEntities.size() >= 64) break;
-				if (canLift(entity)) {
+				if (++seen > 128 || affectedEntities.size() >= 64) break;
+				if (exposed(entity, slice.clone().add(0, .1, 0))) {
 					this.affectedEntities.add(entity);
 				}
 			}
 		}
 
-		affectedEntities.removeIf(entity -> !canLift(entity));
-		for (final Entity entity : this.affectedEntities) {
-			if (GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation()) || ((entity instanceof Player) && Commands.invincible.contains(((Player) entity).getName()))) {
-				continue;
-			}
-			final Vector forceDir = GeneralMethods.getDirection(entity.getLocation(), this.currentLoc.clone().add(0, height, 0));
-			GeneralMethods.setVelocity(this, entity, forceDir.clone().normalize().multiply(0.3));
+		Location top = currentLoc.clone().add(0, height, 0);
+		affectedEntities.removeIf(entity -> !exposed(entity, top));
+		for (Entity entity : java.util.List.copyOf(affectedEntities)) {
+			Vector lift = top.toVector().subtract(entity.getLocation().toVector());
+			if (lift.lengthSquared() < 1e-10) continue;
+			GeneralMethods.trySetVelocity(this, entity, lift.normalize().multiply(.3), (affected, actual) ->
+					affected == entity && !isRemoved() && exposed(entity, top)
+							&& AirMovementRoute.permitted(this, entity.getLocation(), actual));
+			if (isRemoved()) return;
 		}
 	}
 
@@ -209,8 +217,19 @@ public class Twister extends AirAbility implements ComboAbility {
 		return loaded(at) && !GeneralMethods.isRegionProtectedFromBuild(this, at);
 	}
 
+	private boolean exposed(Entity entity, Location from) {
+		if (!canLift(entity) || from.getWorld() != entity.getWorld()) return false;
+		Location contact = entity.getBoundingBox().getCenter().toLocation(entity.getWorld());
+		return !AirShield.blocksAttack(this, contact)
+				&& AirMovementRoute.clear(this, from, contact.toVector().subtract(from.toVector()), .1);
+	}
+
 	private boolean canLift(Entity entity) {
-		if (!entity.isValid() || entity.equals(player) || entity.isInsideVehicle() || !entity.getWorld().equals(player.getWorld())
+		if (!entity.isValid() || entity.isDead() || entity.hasMetadata("BendingImmunity") || !entity.getPassengers().isEmpty()
+				|| entity instanceof Player target && (target.getGameMode() == org.bukkit.GameMode.SPECTATOR || Commands.invincible.contains(target.getName()))
+				|| entity instanceof org.bukkit.entity.Projectile projectile && projectile.getShooter() instanceof Player shooter
+						&& (shooter == player || !AirWallImpact.allowed(this, shooter))
+				|| entity.equals(player) || entity.isInsideVehicle() || !entity.getWorld().equals(player.getWorld())
 				|| entity.getLocation().distanceSquared(player.getLocation()) > 128 * 128
 				|| GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation())) return false;
 		String type = entity.getType().name();

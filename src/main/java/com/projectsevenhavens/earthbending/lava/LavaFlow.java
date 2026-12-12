@@ -1,5 +1,7 @@
 package com.projectsevenhavens.earthbending.lava;
 
+import com.projectsevenhavens.board.BendingBoardManager;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -192,18 +194,12 @@ public class LavaFlow extends LavaAbility {
 				this.removeSlowly();
 				return;
 			}
-			if (!this.player.isSneaking() && !this.removing) {
-				if (!this.affectedBlocks.isEmpty() || naturalCells > 0) {
-					this.removeOnDelay();
-					this.removing = true;
-					this.bPlayer.addCooldown("LavaFlow", this.shiftCooldown);
-				} else {
-					this.removeSlowly();
-				}
+			if (!this.player.isSneaking()) {
+				releaseRadial();
 				return;
 			}
 
-			if (!this.bPlayer.canBendIgnoreCooldowns(this)) {
+			if (!this.bPlayer.canBendIgnoreBindsCooldowns(this)) {
 				this.removeSlowly();
 				return;
 			} else if (this.origin == null) {
@@ -555,8 +551,7 @@ public class LavaFlow extends LavaAbility {
             event.setCancelled(true);
             return;
         }
-        var team = player.getScoreboard().getEntryTeam(player.getName());
-        if (team != null && team.hasEntry(victim instanceof Player ? victim.getName() : victim.getUniqueId().toString())) {
+        if (BendingBoardManager.isTeammate(player, victim)) {
             event.setCancelled(true);
             return;
         }
@@ -606,8 +601,19 @@ public class LavaFlow extends LavaAbility {
 				LavaFlow.this.removeSlowly();
 			}
 		};
-		br.runTaskLater(ProjectSevenHavens.plugin, (long) (this.shiftRemoveDelay / 1000.0 * 20.0));
+		br.runTaskLater(ProjectSevenHavens.plugin, Math.max(1L, ticks(this.shiftRemoveDelay) - ageTicks + 1));
 		this.tasks.add(br);
+	}
+
+	public void releaseRadial() {
+		if (type != AbilityType.SHIFT || isRemoved() || removing) return;
+		if (affectedBlocks.isEmpty() && naturalCells == 0) {
+			removeSlowly();
+			return;
+		}
+		removing = true;
+		removeOnDelay();
+		if (paid) bPlayer.addCooldown("LavaFlow", shiftCooldown);
 	}
 
 	/**
@@ -622,7 +628,7 @@ public class LavaFlow extends LavaAbility {
 		super.remove();
 		for (BukkitRunnable task : tasks) task.cancel();
 		tasks.clear();
-        if (paid && type == AbilityType.SHIFT) bPlayer.addCooldown("LavaFlow", shiftCooldown);
+        if (paid && type == AbilityType.SHIFT && !removing) bPlayer.addCooldown("LavaFlow", shiftCooldown);
         if (affectedBlocks.isEmpty()) return;
         double speed = Math.clamp(shiftRemoveSpeed, .01, 2);
         new BukkitRunnable() {

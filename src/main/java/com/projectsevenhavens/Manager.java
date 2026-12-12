@@ -115,7 +115,14 @@ public abstract class Manager implements Listener {
 	 * Deactivates and clears all {@link Manager} instances
 	 */
 	public static void shutdown() {
-		MANAGERS.values().forEach(Manager::deactivate);
+		suspend();
 		MANAGERS.clear();
+	}
+	static void suspend() {
+		MANAGERS.values().forEach(Manager::deactivate);
+	}
+
+	static void resume() {
+		MANAGERS.values().forEach(Manager::activate);
 	}
 }

@@ -1,5 +1,7 @@
 package com.projectsevenhavens.waterbending.ice;
 
+import com.projectsevenhavens.board.BendingBoardManager;
+
 import java.util.ArrayList;
 import java.util.Random;
 
@@ -32,6 +34,8 @@ import com.projectsevenhavens.waterbending.util.WaterReturn;
 public class IceBlast extends IceAbility {
 
 	private boolean prepared;
+	private int preparedSlot;
+	private org.bukkit.block.data.BlockData selectedData;
 	private boolean settingUp;
 	private boolean progressing;
 	private boolean lifting;
@@ -81,6 +85,8 @@ public class IceBlast extends IceAbility {
 		if (oldAbil != null) {
 			if (oldAbil.prepared && sourceBlock != null && !GeneralMethods.isRegionProtectedFromBuild(this, sourceBlock.getLocation())) {
 				oldAbil.sourceBlock = sourceBlock;
+				oldAbil.selectedData = sourceBlock.getBlockData();
+				oldAbil.preparedSlot = player.getInventory().getHeldItemSlot();
 				oldAbil.location = sourceBlock.getLocation();
 			}
 			return;
@@ -103,6 +109,8 @@ public class IceBlast extends IceAbility {
 		}
 
 		this.sourceBlock = block;
+		this.selectedData = block.getBlockData();
+		this.preparedSlot = player.getInventory().getHeldItemSlot();
 		this.location = this.sourceBlock.getLocation();
 		this.prepared = true;
 
@@ -174,11 +182,28 @@ public class IceBlast extends IceAbility {
         location.getWorld().spawnParticle(Particle.BLOCK, location, 8, .25, .25, .25, 0,
                 Material.BLUE_ICE.createBlockData());
     }
+	public static void slotChanged(Player player, int slot) {
+		IceBlast cast = getAbility(player, IceBlast.class);
+		if (cast != null && cast.prepared && slot != cast.preparedSlot) cast.remove();
+	}
+
+	public static void bindingChanged(Player player, int slot) {
+		IceBlast cast = getAbility(player, IceBlast.class);
+		if (cast != null && cast.prepared && slot == cast.preparedSlot + 1) cast.remove();
+	}
+
+	private boolean readySource() {
+		return sourceBlock != null && sourceBlock.getWorld() == player.getWorld()
+				&& player.getInventory().getHeldItemSlot() == preparedSlot
+				&& getName().equalsIgnoreCase(bPlayer.getBoundAbilityName())
+				&& isLoaded(sourceBlock.getLocation()) && sourceBlock.getBlockData().equals(selectedData)
+				&& (isIce(sourceBlock) || allowSnow && isSnow(sourceBlock))
+				&& !GeneralMethods.isRegionProtectedFromBuild(this, sourceBlock.getLocation());
+	}
+
 	private void throwIce() {
 		if (!this.prepared) return;
-		if (this.sourceBlock == null || this.sourceBlock.getWorld() != player.getWorld()
-				|| !isLoaded(this.sourceBlock.getLocation()) || !this.bPlayer.canBendIgnoreBindsCooldowns(this)
-				|| !(isIce(this.sourceBlock) || this.allowSnow && isSnow(this.sourceBlock))) {
+		if (!readySource() || !this.bPlayer.canBendIgnoreBindsCooldowns(this)) {
 			remove();
 			return;
 		}
@@ -273,12 +298,7 @@ public class IceBlast extends IceAbility {
 			return;
 		}
 
-		if (!this.bPlayer.getBoundAbilityName().equalsIgnoreCase(this.getName()) && this.prepared) {
-			this.remove();
-			return;
-		}
-		if (this.prepared && (this.sourceBlock == null || !isLoaded(this.sourceBlock.getLocation())
-				|| !(isIce(this.sourceBlock) || allowSnow && isSnow(this.sourceBlock)))) {
+		if (this.prepared && !readySource()) {
 			this.remove();
 			return;
 		}
@@ -309,8 +329,7 @@ public class IceBlast extends IceAbility {
 					if (!(entity instanceof LivingEntity living) || living == player || living.isDead()
                             || GeneralMethods.isRegionProtectedFromBuild(this, living.getLocation())) continue;
                     if (living instanceof Player recipient) {
-                        var team = player.getScoreboard().getEntryTeam(player.getName());
-                        if (!recipient.getWorld().getPVP() || (team != null && team.hasEntry(recipient.getName()))
+                        if (!recipient.getWorld().getPVP() || BendingBoardManager.isTeammate(player, recipient)
                                 || com.projectsevenhavens.command.Commands.invincible.contains(recipient.getName())) continue;
                     }
 					Vector line = living.getEyeLocation().toVector().subtract(location.toVector());

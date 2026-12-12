@@ -52,7 +52,7 @@ import com.projectsevenhavens.ability.util.MultiAbilityManager.MultiAbilityInfo;
 import com.projectsevenhavens.ability.util.PassiveManager;
 import com.projectsevenhavens.configuration.ConfigManager;
 import com.projectsevenhavens.ability.util.Stamina;
-import com.projectsevenhavens.earthbending.Ripple;
+import com.projectsevenhavens.util.ChatUtil;
 import com.projectsevenhavens.event.AbilityEndEvent;
 import com.projectsevenhavens.event.AbilityProgressEvent;
 import com.projectsevenhavens.event.AbilityStartEvent;
@@ -93,6 +93,7 @@ public abstract class CoreAbility implements Ability {
 	protected BendingPlayer bPlayer;
 	protected FlightHandler flightHandler;
 
+	private boolean starting;
 	private boolean started;
 	private boolean removed;
 	private boolean hidden;
@@ -172,38 +173,40 @@ public abstract class CoreAbility implements Ability {
 
 	/** Preparation and child projectiles can delegate their stamina cost to the releasing cast. */
 	protected final void start(boolean chargeActivation) {
-		if (this.player == null || !this.isEnabled()) {
-			return;
+		if (player == null || starting || removed || !isEnabled()) return;
+		starting = true;
+		try {
+			final var origin = player.getWorld();
+			final AbilityStartEvent event = new AbilityStartEvent(this);
+			Bukkit.getPluginManager().callEvent(event);
+			// A protection or addon callback may have ended this very instance or retired its session.
+			if (!started && event.isCancelled()) ChatUtil.castCancelled(this);
+			if (removed) return;
+			// Afterglow starts at the confirmed death location and owns its own finite pulse task.
+			boolean deathPassive = this instanceof com.projectsevenhavens.spirit.ability.lightspirit.passive.Afterglow;
+			if (event.isCancelled() || !player.isOnline() || player.isDead() && !deathPassive || origin != player.getWorld()
+					|| bPlayer != BendingPlayer.getBendingPlayer(player) || bPlayer != null && bPlayer.isPermaRemoved()
+					|| (!started && !(this instanceof PassiveAbility) && Stamina.exhausted(player))
+					|| (!started && chargeActivation && !Stamina.spend(this, false))) {
+				remove();
+				return;
+			}
+			if (removed) return;
+			boolean first = !started;
+			started = true;
+			startTime = System.currentTimeMillis();
+			startTick = getCurrentTick();
+			recalculateAttributes();
+			if (removed) return;
+			final Class<? extends CoreAbility> clazz = getClass();
+			INSTANCES_BY_PLAYER.computeIfAbsent(clazz, ignored -> new ConcurrentHashMap<>())
+					.computeIfAbsent(player.getUniqueId(), ignored -> new ConcurrentHashMap<>()).put(id, this);
+			INSTANCES_BY_CLASS.computeIfAbsent(clazz, ignored -> ConcurrentHashMap.newKeySet()).add(this);
+			INSTANCES.add(this);
+			if (first && chargeActivation && !(this instanceof PassiveAbility)) ChatUtil.castStarted(this);
+		} finally {
+			starting = false;
 		}
-		final AbilityStartEvent event = new AbilityStartEvent(this);
-		Bukkit.getServer().getPluginManager().callEvent(event);
-		if (event.isCancelled() || (!this.started && !(this instanceof PassiveAbility) && Stamina.exhausted(this.player))
-				|| (!this.started && chargeActivation && !Stamina.spend(this, false))) {
-			this.remove();
-			return;
-		}
-
-		this.started = true;
-		this.startTime = System.currentTimeMillis();
-		this.startTick = getCurrentTick();
-		final Class<? extends CoreAbility> clazz = this.getClass();
-		final UUID uuid = this.player.getUniqueId();
-
-		if (!INSTANCES_BY_PLAYER.containsKey(clazz)) {
-			INSTANCES_BY_PLAYER.put(clazz, new ConcurrentHashMap<UUID, Map<Integer, CoreAbility>>());
-		}
-		if (!INSTANCES_BY_PLAYER.get(clazz).containsKey(uuid)) {
-			INSTANCES_BY_PLAYER.get(clazz).put(uuid, new ConcurrentHashMap<Integer, CoreAbility>());
-		}
-		if (!INSTANCES_BY_CLASS.containsKey(clazz)) {
-			INSTANCES_BY_CLASS.put(clazz, Collections.newSetFromMap(new ConcurrentHashMap<CoreAbility, Boolean>()));
-		}
-
-		this.recalculateAttributes();
-
-		INSTANCES_BY_PLAYER.get(clazz).get(uuid).put(this.id, this);
-		INSTANCES_BY_CLASS.get(clazz).add(this);
-		INSTANCES.add(this);
 	}
 
 	/**
@@ -217,12 +220,9 @@ public abstract class CoreAbility implements Ability {
 	 */
 	@Override
 	public void remove() {
-		if (this.player == null) {
-			return;
-		}
-
-		Bukkit.getServer().getPluginManager().callEvent(new AbilityEndEvent(this));
+		if (this.player == null || this.removed) return;
 		this.removed = true;
+		Bukkit.getPluginManager().callEvent(new AbilityEndEvent(this));
 
 		final Map<UUID, Map<Integer, CoreAbility>> classMap = INSTANCES_BY_PLAYER.get(this.getClass());
 		if (classMap != null) {
@@ -239,7 +239,7 @@ public abstract class CoreAbility implements Ability {
 			}
 		}
 
-		for (AttributeCache cache : ATTRIBUTE_FIELDS.get(this.getClass()).values()) {
+		for (AttributeCache cache : ATTRIBUTE_FIELDS.getOrDefault(this.getClass(), Map.of()).values()) {
 			cache.getInitialValues().remove(this);
 			cache.getCurrentModifications().remove(this);
 		}
@@ -259,6 +259,7 @@ public abstract class CoreAbility implements Ability {
 	public static void progressAll() {
 		for (final Set<CoreAbility> setAbils : INSTANCES_BY_CLASS.values()) {
 			for (final CoreAbility abil : setAbils) {
+				if (abil.isRemoved()) continue;
 				if (abil instanceof PassiveAbility) {
 					if (!((PassiveAbility) abil).isProgressable()) {
 						continue;
@@ -384,7 +385,7 @@ public abstract class CoreAbility implements Ability {
 	 * @return a "fake" CoreAbility instance, or null if no such ability exists
 	 */
 	public static CoreAbility getAbility(final String abilityName) {
-		return abilityName != null ? ABILITIES_BY_NAME.get(abilityName.toLowerCase()) : null;
+		return abilityName != null ? ABILITIES_BY_NAME.get(abilityName.toLowerCase(java.util.Locale.ROOT)) : null;
 	}
 
 	/**
@@ -513,14 +514,15 @@ public abstract class CoreAbility implements Ability {
 		if (!ABILITIES_BY_CLASS.containsKey(clazz)) {
 			return;
 		}
-		final String name = ABILITIES_BY_CLASS.get(clazz).getName();
-		for (final CoreAbility abil : INSTANCES) {
-			if (abil.getName() == name) {
-				abil.remove();
-			}
+		final CoreAbility prototype = ABILITIES_BY_CLASS.get(clazz);
+		final String name = prototype.getName();
+		for (final CoreAbility abil : List.copyOf(getAbilities(clazz))) abil.remove();
+		ABILITIES_BY_CLASS.remove(clazz, prototype);
+		if (prototype instanceof PassiveAbility passive) {
+			PassiveManager.getPassives().remove(name, prototype);
+			PassiveManager.getPassiveClasses().remove(passive);
 		}
-		ABILITIES_BY_CLASS.remove(clazz);
-		ABILITIES_BY_NAME.remove(name);
+		ABILITIES_BY_NAME.remove(name.toLowerCase(java.util.Locale.ROOT), prototype);
 		ProjectSevenHavens.log.info("Unloaded ability: " + name);
 	}
 
@@ -554,6 +556,8 @@ public abstract class CoreAbility implements Ability {
 	public static void registerAbilities() {
 		ABILITIES_BY_NAME.clear();
 		ABILITIES_BY_CLASS.clear();
+		PassiveManager.getPassives().clear();
+		PassiveManager.getPassiveClasses().clear();
 		String corePackage = ProjectSevenHavens.class.getPackageName();
         String spiritAbilities = com.projectsevenhavens.spirit.SpiritModule.class.getPackageName() + ".ability";
         registerPluginAbilities(ProjectSevenHavens.plugin, corePackage);
@@ -562,6 +566,25 @@ public abstract class CoreAbility implements Ability {
         }
 		registerAddonAbilities("/Abilities/");
 	}
+
+	// Internal implementations share a cast name. Keep their class prototypes for mechanics
+	// and attributes, but never let jar entry order decide which move owns a bind or /b help.
+	private static final Set<Class<? extends CoreAbility>> SHARED_NAME_HELPERS = Set.of(
+			com.projectsevenhavens.earthbending.CollapseWall.class,
+			com.projectsevenhavens.earthbending.RaiseEarthWall.class,
+			com.projectsevenhavens.earthbending.Ripple.class,
+			com.projectsevenhavens.firebending.BlazeArc.class,
+			com.projectsevenhavens.firebending.BlazeRing.class,
+			com.projectsevenhavens.firebending.FireBlastCharged.class,
+			com.projectsevenhavens.spirit.ability.dark.DarkSoar.class,
+			com.projectsevenhavens.spirit.ability.light.LightSoar.class,
+			com.projectsevenhavens.spirit.ability.spirit.PaintChangeColor.class,
+			com.projectsevenhavens.spirit.ability.spirit.Soar.class,
+			com.projectsevenhavens.waterbending.SurgeWave.class,
+			com.projectsevenhavens.waterbending.TorrentWave.class,
+			com.projectsevenhavens.waterbending.WaterSpoutWave.class,
+			com.projectsevenhavens.waterbending.ice.IceSpikePillar.class,
+			com.projectsevenhavens.waterbending.ice.IceSpikePillarField.class);
 
 	/**
 	 * Scans a JavaPlugin and registers CoreAbility class files.
@@ -581,8 +604,9 @@ public abstract class CoreAbility implements Ability {
 		}
 
 		for (final CoreAbility coreAbil : loadedAbilities) {
-			// Ripple is a Shockwave terrain child. Keep its class prototype without shadowing the bindable cast name.
-			if (!coreAbil.isEnabled() || coreAbil.getClass() == Ripple.class) {
+			boolean helper = SHARED_NAME_HELPERS.contains(coreAbil.getClass());
+			if (helper) coreAbil.setHiddenAbility(true);
+			if (helper || !coreAbil.isEnabled()) {
 				ABILITIES_BY_CLASS.put(coreAbil.getClass(), coreAbil);
 				continue;
 			}
@@ -595,7 +619,7 @@ public abstract class CoreAbility implements Ability {
 			}
 
 			try {
-				ABILITIES_BY_NAME.put(name.toLowerCase(), coreAbil);
+				ABILITIES_BY_NAME.put(name.toLowerCase(java.util.Locale.ROOT), coreAbil);
 				ABILITIES_BY_CLASS.put(coreAbil.getClass(), coreAbil);
 
 				if (coreAbil instanceof MultiAbility) {
@@ -621,7 +645,7 @@ public abstract class CoreAbility implements Ability {
 			} catch (Exception | Error e) {
 				plugin.getLogger().warning("The ability " + coreAbil.getName() + " was not able to load, if this message shows again please remove it!");
 				e.printStackTrace();
-				ABILITIES_BY_NAME.remove(name.toLowerCase());
+				ABILITIES_BY_NAME.remove(name.toLowerCase(java.util.Locale.ROOT));
 				ABILITIES_BY_CLASS.remove(coreAbil.getClass());
 			}
 		}
@@ -667,7 +691,7 @@ public abstract class CoreAbility implements Ability {
 
 			try {
 				addon.load();
-				ABILITIES_BY_NAME.put(name.toLowerCase(), coreAbil);
+				ABILITIES_BY_NAME.put(name.toLowerCase(java.util.Locale.ROOT), coreAbil);
 				ABILITIES_BY_CLASS.put(coreAbil.getClass(), coreAbil);
 
 				if (coreAbil instanceof ComboAbility) {
@@ -716,7 +740,7 @@ public abstract class CoreAbility implements Ability {
 				} catch (Exception e1) {
 					e1.printStackTrace();
 				}
-				ABILITIES_BY_NAME.remove(name.toLowerCase());
+				ABILITIES_BY_NAME.remove(name.toLowerCase(java.util.Locale.ROOT));
 				ABILITIES_BY_CLASS.remove(coreAbil.getClass());
 			}
 		}
@@ -1008,7 +1032,7 @@ public abstract class CoreAbility implements Ability {
 
 		if (!attributeValuesCached) { //Cache initial values
 			try {
-				for (AttributeCache cache : ATTRIBUTE_FIELDS.get(this.getClass()).values()) { //Get all attributes for this ability and cache initial values
+				for (AttributeCache cache : ATTRIBUTE_FIELDS.getOrDefault(this.getClass(), Map.of()).values()) { //Get all attributes for this ability and cache initial values
 					cache.getInitialValues().put(this, cache.getField().get(this));
 				}
 			} catch (IllegalAccessException e) {
@@ -1018,7 +1042,7 @@ public abstract class CoreAbility implements Ability {
 		}
 
 		attribute_loop:
-		for (AttributeCache cache : ATTRIBUTE_FIELDS.get(this.getClass()).values()) {
+		for (AttributeCache cache : ATTRIBUTE_FIELDS.getOrDefault(this.getClass(), Map.of()).values()) {
 			String attribute = cache.getAttribute();
 			Object initialValue = cache.getInitialValues().get(this);
 

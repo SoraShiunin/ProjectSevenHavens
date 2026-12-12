@@ -1,5 +1,7 @@
 package com.projectsevenhavens.earthbending.combo;
 
+import com.projectsevenhavens.board.BendingBoardManager;
+
 import com.projectsevenhavens.ability.ComboAbility;
 import com.projectsevenhavens.ability.util.ComboManager;
 import com.projectsevenhavens.ability.util.ComboUtil;
@@ -36,7 +38,7 @@ public class EarthDomeOthers extends EarthAbility implements ComboAbility {
 	public EarthDomeOthers(final Player player) {
 		super(player);
 
-		if (bPlayer == null || !bPlayer.canBendIgnoreBinds(this)) {
+		if (bPlayer == null || EarthDome.atCapacity() || !bPlayer.canBendIgnoreBinds(this)) {
 			return;
 		}
 
@@ -114,8 +116,7 @@ public class EarthDomeOthers extends EarthAbility implements ComboAbility {
 					|| entity.equals(this.player) || GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation())) continue;
 			if (entity instanceof Player target && (!player.getWorld().getPVP() || target.getGameMode() == GameMode.CREATIVE
 					|| target.getGameMode() == GameMode.SPECTATOR || com.projectsevenhavens.command.Commands.invincible.contains(target.getName()))) continue;
-			final var team = player.getScoreboard().getEntryTeam(player.getName());
-			if (team != null && team.hasEntry(entity instanceof Player ? entity.getName() : entity.getUniqueId().toString())) continue;
+			if (BendingBoardManager.isTeammate(player, entity)) continue;
 			new EarthDome(this.player, entity.getLocation().clone().subtract(0, 1, 0), true);
 			this.remove(false);
 			return;

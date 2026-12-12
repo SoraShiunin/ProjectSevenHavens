@@ -11,17 +11,16 @@ import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.attribute.AttributeCache;
 import com.projectsevenhavens.attribute.AttributeModification;
 import com.projectsevenhavens.board.BendingBoardManager;
+import com.projectsevenhavens.chiblocking.StanceEffects;
 import com.projectsevenhavens.configuration.ConfigManager;
 import com.projectsevenhavens.util.ChatUtil;
 import org.bukkit.*;
 import org.bukkit.entity.Player;
-import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 
 import com.projectsevenhavens.ability.AvatarAbility;
 import com.projectsevenhavens.attribute.Attribute;
 import org.bukkit.potion.PotionEffectTypeWrapper;
-import org.jetbrains.annotations.NotNull;
 
 public class AvatarState extends AvatarAbility {
 
@@ -40,6 +39,7 @@ public class AvatarState extends AvatarAbility {
 	private boolean darkAvatar = false;
 	private boolean scaleCooldown, ownsGlow, closing;
 	private World castWorld;
+	private final StanceEffects activeEffects = new StanceEffects(30);
 
 	public AvatarState(final Player player) {
 		super(player);
@@ -83,7 +83,7 @@ public class AvatarState extends AvatarAbility {
 		this.castWorld = player.getWorld();
 		this.start();
 		if (!isStarted() || isRemoved()) return;
-		if (!this.inCastWorld()) {
+		if (!this.inCastWorld() || !player.isOnline() || player.isDead()) {
 			this.remove();
 			return;
 		}
@@ -114,7 +114,8 @@ public class AvatarState extends AvatarAbility {
 
 	@Override
 	public void progress() {
-		if (!this.inCastWorld() || !this.bPlayer.canBendIgnoreBindsCooldowns(this)) {
+		if (closing || isRemoved()) return;
+		if (!player.isOnline() || player.isDead() || !this.inCastWorld() || !this.bPlayer.canBendIgnoreBindsCooldowns(this)) {
 			this.remove();
 			return;
 		}
@@ -132,7 +133,7 @@ public class AvatarState extends AvatarAbility {
 		}
 
 		this.addPotionEffects();
-		this.showParticles();
+		if (!isRemoved() && inCastWorld()) this.showParticles();
 	}
 
 	private void showParticles() {
@@ -149,7 +150,9 @@ public class AvatarState extends AvatarAbility {
 		}
 	}
 
-	public static boolean activateLowHealth(@NotNull BendingPlayer player, double damage, boolean willDie) {
+	public static boolean activateLowHealth(BendingPlayer player, double damage, boolean willDie) {
+		if (player == null || !Double.isFinite(damage) || damage <= 0 || !player.getPlayer().isOnline()
+				|| player.getPlayer().isDead()) return false;
 		if (!player.getAbilities().containsValue("AvatarState")) return false;
 		if (player.isOnCooldown("AvatarState") || CoreAbility.hasAbility(player.getPlayer(), AvatarState.class)) return false;
 
@@ -169,18 +172,18 @@ public class AvatarState extends AvatarAbility {
 				AvatarState activated = new AvatarState(player.getPlayer());
 				if (!activated.isStarted() || activated.isRemoved()) return false;
 
-				if (boostHealth) {
+				if (boostHealth && amount > 0) {
 					//Delay by 1 tick so the event doesn't override our changes
 					Bukkit.getScheduler().runTaskLater(ProjectSevenHavens.plugin, () -> {
 						final Player owner = player.getPlayer();
 						if (!owner.isOnline() || owner.isDead() || activated.closing || activated.isRemoved() || !activated.inCastWorld()
 								|| getAbility(owner, AvatarState.class) != activated) return;
 						if (yellowHearts) {
-							if (willDie) player.getPlayer().setHealth(0.5);
-							player.getPlayer().setAbsorptionAmount(amount);
+							if (willDie) owner.setHealth(Math.min(0.5, owner.getMaxHealth()));
+							owner.setAbsorptionAmount(Math.max(owner.getAbsorptionAmount(), amount));
 						} else {
-							if (willDie) player.getPlayer().setHealth(amount);
-							else player.getPlayer().setHealth(Math.min(currentHealth + amount, player.getPlayer().getMaxHealth()));
+							// Preserve healing and damage received since the triggering event.
+							owner.setHealth(Math.min(willDie ? amount : owner.getHealth() + amount, owner.getMaxHealth()));
 						}
 					}, 1L);
 				}
@@ -196,12 +199,16 @@ public class AvatarState extends AvatarAbility {
 		if (this.closing || isRemoved()) return;
 		this.closing = true;
 		try {
-			if (isStarted()) {
-				this.bPlayer.addCooldown(this, true);
-				if (ownsGlow) this.player.setGlowing(false);
+			try {
+				if (isStarted()) {
+					if (ownsGlow) this.player.setGlowing(false);
+					activeEffects.clear(player);
+					this.bPlayer.addCooldown(this, true);
+				}
+			} finally {
+				super.remove();
+				if (isStarted()) BendingBoardManager.updateAllSlots(player);
 			}
-			super.remove();
-			if (isStarted()) BendingBoardManager.updateAllSlots(player);
 		} finally {
 			this.closing = false;
 		}
@@ -209,19 +216,8 @@ public class AvatarState extends AvatarAbility {
 
 	private void addPotionEffects() {
 		for (PotionEffectType type : this.potionEffects.keySet()) {
-			final int power = this.potionEffects.get(type);
-
-			if (!this.player.hasPotionEffect(type) || this.player.getPotionEffect(type).getAmplifier() < power
-					|| (this.player.getPotionEffect(type).getAmplifier() == power && this.player.getPotionEffect(type).getDuration() == 1)) {
-				addProgressPotionEffect(type, power);
-			}
-		}
-	}
-
-	private void addProgressPotionEffect(final PotionEffectType effect, final int power) {
-		if (!this.player.hasPotionEffect(effect) || this.player.getPotionEffect(effect).getAmplifier() < power
-				|| (this.player.getPotionEffect(effect).getAmplifier() == power && this.player.getPotionEffect(effect).getDuration() == 1)) {
-			this.player.addPotionEffect(new PotionEffect(effect, 30, power, true, false), true);
+			if (closing || isRemoved() || !inCastWorld()) return;
+			activeEffects.maintain(player, type, potionEffects.get(type));
 		}
 	}
 

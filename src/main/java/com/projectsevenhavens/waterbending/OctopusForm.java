@@ -123,24 +123,38 @@ public class OctopusForm extends WaterAbility {
 
 		this.time = System.currentTimeMillis();
 
-		if (supplied != null) {
-            borrowedRecovered = com.projectsevenhavens.waterbending.util.WaterSourceVolume.hasRecovered(this);
-            if (!borrowedRecovered && !WaterReturn.hasPortableWater(player)) return;
-            this.sourceBlock = supplied;
-        } else if (!player.isSneaking()) {
-			recalculateAttributes(); //Apply night and avatarstate factors before checking the select range
-			this.sourceBlock = BlockSource.getWaterSourceBlock(player, this.selectRange, ClickType.LEFT_CLICK, true, true, this.bPlayer.canPlantbend());
-		}
+        borrowedRecovered = com.projectsevenhavens.waterbending.util.WaterSourceVolume.hasRecovered(this);
+        if (supplied == null && !borrowedRecovered && !player.isSneaking()) {
+            recalculateAttributes();
+            sourceBlock = BlockSource.getWaterSourceBlock(player, selectRange, ClickType.LEFT_CLICK, true, true, bPlayer.canPlantbend());
+        }
+        if (sourceBlock == null) {
+            Location eye = player.getEyeLocation();
+            Location at = supplied != null ? supplied.getLocation() : eye.clone().add(eye.getDirection());
+            if (!loaded(at) || !at.getBlock().getType().isAir() || TempBlock.isTempBlock(at.getBlock())
+                    || GeneralMethods.isRegionProtectedFromBuild(this, at)
+                    || !com.projectsevenhavens.waterbending.util.WaterSourceVolume.selectPortable(this)) return;
+            portable = true;
+            sourceBlock = at.getBlock();
+        }
 
 		if (this.sourceBlock != null) {
 			this.sourceLocation = this.sourceBlock.getLocation();
 			this.sourceSelected = true;
-			this.start();
+			this.selectedData = this.sourceBlock.getBlockData();
+			this.start(false);
 		}
 	}
 
     private boolean borrowedBottle;
     private boolean borrowedRecovered;
+    private org.bukkit.block.data.BlockData selectedData;
+
+    @Override public boolean consumesSustainedStamina() { return !sourceSelected; }
+
+    private boolean pay() {
+        return !isRemoved() && com.projectsevenhavens.ability.util.Stamina.spend(this, false);
+    }
 
 	private void incrementStep() {
 		if (this.sourceSelected) {
@@ -162,28 +176,32 @@ public class OctopusForm extends WaterAbility {
 			oldForm.form();
         } else {
             Location eye = player.getEyeLocation();
-            Block block = eye.clone().add(eye.getDirection()).getBlock();
-            if (!block.isPassable() || TempBlock.isTempBlock(block)) return;
+            Location at = eye.clone().add(eye.getDirection());
+            if (!loaded(at)) return;
+            Block block = at.getBlock();
             OctopusForm form = new OctopusForm(player, block);
             if (!form.isStarted()) return;
-            if (!form.borrowedRecovered && !WaterReturn.consumePortableWater(player)) {
-                form.remove();
-                return;
-            }
-            form.borrowedBottle = !form.borrowedRecovered;
             form.form();
         }
     }
 
+    private boolean portable;
+
     private void form() {
         if (!sourceSelected || sourceBlock == null || sourceBlock.getWorld() != player.getWorld()) return;
-        boolean drawn = borrowedRecovered
-                ? com.projectsevenhavens.waterbending.util.WaterSourceVolume.useRecovered(this, () -> true)
-                : borrowedBottle || com.projectsevenhavens.waterbending.util.WaterSourceVolume.draw(this, sourceBlock, 8, () -> true);
+        if (!sourceBlock.getWorld().isChunkLoaded(sourceBlock.getX() >> 4, sourceBlock.getZ() >> 4)
+                || !sourceBlock.getBlockData().equals(selectedData)
+                || GeneralMethods.isRegionProtectedFromBuild(this, sourceBlock.getLocation())) { remove(); return; }
+        boolean drawn = portable
+                ? com.projectsevenhavens.waterbending.util.WaterSourceVolume.usePortable(this, this::pay)
+                : com.projectsevenhavens.waterbending.util.WaterSourceVolume.draw(this, sourceBlock,
+                    com.projectsevenhavens.waterbending.util.WaterSourceVolume.RING_UNITS, this::pay);
         if (!drawn) {
             remove();
             return;
         }
+        if (isRemoved()) return;
+        borrowedBottle = portable;
         incrementStep();
         source = new TempBlock(sourceBlock, isCauldron(sourceBlock) ? sourceBlock.getBlockData() : GeneralMethods.getWaterData(0), this);
     }
@@ -282,7 +300,8 @@ public class OctopusForm extends WaterAbility {
 			this.bPlayer.addCooldown(this);
 			this.remove();
 			return;
-		} else if (!isWaterbendable(this.sourceBlock) && !this.settingUp && !this.forming && !this.formed) {
+		} else if (sourceSelected && (portable ? !com.projectsevenhavens.waterbending.util.WaterSourceVolume.available(this)
+                : !isWaterbendable(this.sourceBlock))) {
 			this.remove();
 			return;
 		}
@@ -518,6 +537,8 @@ public class OctopusForm extends WaterAbility {
 
 	@Override
 	public void remove() {
+		if (isRemoved()) return;
+        com.projectsevenhavens.waterbending.util.WaterSourceVolume.releasePortable(this);
 		super.remove();
 		this.returnWater();
 
@@ -531,7 +552,12 @@ public class OctopusForm extends WaterAbility {
 	}
 
 	private void returnWater() {
-        if (!borrowedBottle) return;
+        if (!borrowedBottle || sourceBlock == null || sourceBlock.getWorld() != player.getWorld()) return;
+        borrowedBottle = false;
+        if (borrowedRecovered || !WaterReturn.canRefill(player)) {
+            com.projectsevenhavens.waterbending.util.WaterSourceVolume.recover(this, () -> true);
+            return;
+        }
 		if (this.source != null) {
 			this.source.revertBlock();
 			new WaterReturn(this.player, this.source.getLocation().getBlock());

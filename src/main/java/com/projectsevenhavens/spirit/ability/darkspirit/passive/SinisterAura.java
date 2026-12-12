@@ -40,7 +40,7 @@ public class SinisterAura extends DarkAbility implements PassiveAbility {
 	public SinisterAura(Player player) {
 		super(player);
 		
-		if (!bPlayer.hasElement(SpiritElement.DARK)) {
+		if (bPlayer == null || !bPlayer.hasElement(SpiritElement.DARK)) {
 			return;
 		}
 		
@@ -51,8 +51,8 @@ public class SinisterAura extends DarkAbility implements PassiveAbility {
 		
 		duration = (int) Math.clamp(config.getDouble(path + "EffectDuration") * 20, 1, 1200);
 		
-		if (isEnabled()) {
-			start();
+		if (isEnabled() && Double.isFinite(range)) {
+			start(false);
 		}
 	}
     
@@ -105,19 +105,19 @@ public class SinisterAura extends DarkAbility implements PassiveAbility {
             remove();
             return;
         }
-        size = Math.min(range, size + Math.clamp(config.getDouble(path + "ExpansionSpeed", .5), .05, 2));
+        double speed = config.getDouble(path + "ExpansionSpeed", .5);
+        size = Math.min(range, size + (Double.isFinite(speed) ? Math.clamp(speed, .05, 2) : .5));
         rotation++;
         for (int angle = -180; angle < 180; angle += 40) {
             double theta = Math.toRadians(angle) + rotation;
             Location point = center.clone().add(size * Math.cos(theta), 0, size * Math.sin(theta));
-            if (GeneralMethods.isRegionProtectedFromBuild(this, point)) continue;
+            if (!com.projectsevenhavens.spirit.utilities.SpiritRelocation.allowed(this, point)) continue;
             if (locations.size() < 2304) locations.add(point);
             Methods.spawnParticle(Particle.SMOKE, point, 1, .16F, .16F, .16F, 0);
             Methods.spawnParticle(Particle.WITCH, point, 1, .16F, .16F, .16F, 0);
         }
 
         if (locations.isEmpty()) {
-            bPlayer.addCooldown(this);
             remove();
             return;
         }
@@ -125,7 +125,7 @@ public class SinisterAura extends DarkAbility implements PassiveAbility {
         double extent = Math.min(48, center.distance(origin) + range + 3);
         int checked = 0;
         for (Entity entity : origin.getWorld().getNearbyEntities(origin, extent, extent, extent)) {
-            if (!(entity instanceof LivingEntity target) || !Methods.canTargetOpponent(player, target, this)) continue;
+            if (!(entity instanceof LivingEntity target) || !Methods.canHarm(this, target)) continue;
             if (++checked > 128) break;
             Location contact = null;
             double closest = 4;
@@ -141,17 +141,15 @@ public class SinisterAura extends DarkAbility implements PassiveAbility {
             if (contact == null) continue;
             Location rayOrigin = contact.clone().add(0, .2, 0);
             var ray = targetCenter.toVector().subtract(rayOrigin.toVector());
-            double distance = ray.length();
-            if (distance > 0 && target.getWorld().rayTraceBlocks(rayOrigin, ray, distance,
-                    org.bukkit.FluidCollisionMode.NEVER, true) != null) continue;
+            if (!com.projectsevenhavens.airbending.AirMovementRoute.clear(this, rayOrigin, ray, .05)) continue;
             for (PotionEffectType effect : new PotionEffectType[]{PotionEffectType.SLOWNESS,
                     PotionEffectType.MINING_FATIGUE, PotionEffectType.WEAKNESS,
                     PotionEffectType.BLINDNESS, PotionEffectType.NAUSEA}) {
+                if (isRemoved() || !Methods.canHarm(this, target)) break;
                 target.addPotionEffect(new PotionEffect(effect, duration, power));
             }
         }
         if (size >= range) {
-            bPlayer.addCooldown(this);
             remove();
         }
     }

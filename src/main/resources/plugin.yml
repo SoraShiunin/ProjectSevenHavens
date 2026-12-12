@@ -13,6 +13,9 @@ commands:
     usage: /paintcolor <#RRGGBB>
     permission: bending.ability.paint
 permissions:
+  bending.command.stats:
+    description: View bending totals and rankings when statistics are enabled.
+    default: true
   bending.global.passive:
     description: Allows use of global physical passives when their individual ability permission is granted.
     default: true
@@ -35,7 +38,14 @@ permissions:
       bending.command.add: true
       bending.command.rechoose: true
       bending.command.cooldown: true
+      bending.command.cooldown.view: true
+      bending.command.cooldown.set: true
+      bending.command.cooldown.reset: true
       bending.command.temp: true
+      bending.command.temp.add: true
+      bending.command.temp.remove: true
+      bending.command.temp.extend: true
+      bending.command.temp.reduce: true
       bending.admin.choose: true
       bending.command.choose.ignorecooldown: true
       bending.ability.AvatarState: true
@@ -98,7 +108,8 @@ permissions:
       bending.command.add.flight: true
       bending.command.add.spiritual: true
       bending.command.choose.air: true
-      bending.ability.AirBlast: true 
+      bending.ability.AirBlast: true
+      bending.ability.AirBreath: true
       bending.ability.AirBurst: true
       bending.ability.AirScooter: true
       bending.ability.AirShield: true
@@ -133,6 +144,7 @@ permissions:
       bending.ability.Torrent: true
       bending.ability.WaterBubble: true
       bending.ability.WaterManipulation: true
+      bending.ability.FrostBreath: true
       bending.ability.WaterSpout: true
       bending.ability.WaterSpout.Wave: true
       bending.ability.WaterCombo: true
@@ -300,6 +312,8 @@ permissions:
     description: Grants access to all earth passives.
     children:
       bending.ability.DensityShift: true
+      bending.metal.passive: true
+      bending.ability.FerroControl: true
       bending.ability.SandAgility: true
   bending.fire.passive:
     default: false

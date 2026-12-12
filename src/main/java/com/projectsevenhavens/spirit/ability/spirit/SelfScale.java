@@ -51,19 +51,25 @@ public final class SelfScale extends SpiritAbility {
         oldSlot = player == null ? -1 : player.getInventory().getHeldItemSlot();
         cooldown = integer("Cooldown", 2000, 0, 60000);
         var manager = SpiritModule.getSizeLeases();
-        if (manager == null || bPlayer == null || !bPlayer.canBend(this) || hasAbility(player, SelfScale.class) || hasAbility(player, com.projectsevenhavens.spirit.ability.light.LightForm.class)
+        if (manager == null || bPlayer == null || !bPlayer.canCurrentlyBendWithWeapons() || !bPlayer.canBend(this)
+                || hasAbility(player, SelfScale.class) || hasAbility(player, com.projectsevenhavens.spirit.ability.light.LightForm.class)
                 || MultiAbilityManager.hasMultiAbilityBound(player)) return;
         body = manager.acquire(player, this::allowed);
         if (body == null) return;
         start();
         if (!isStarted() || isRemoved()) { if (body != null) body.close(); return; }
+        if (body == null || !body.isActive() || player.getWorld() != origin || !bPlayer.canBend(this)
+                || player.getInventory().getHeldItemSlot() != oldSlot || MultiAbilityManager.hasMultiAbilityBound(player)
+                || hasAbility(player, com.projectsevenhavens.spirit.ability.light.LightForm.class)) { remove(); return; }
         attributes = new SpiritFormAttributes(player);
         player.getInventory().setHeldItemSlot(0);
         ActionBar.sendActionBar("SelfScale | 1 Huge • 2 Jump • 3 Break • 4 Synergize • 5 EnergyRelease • 6 Tiny • 7 Exit", player);
     }
 
     private boolean allowed(Location at) {
-        return at.getWorld() == origin && !GeneralMethods.isRegionProtectedFromBuild(this, at);
+        return at.getWorld() == origin && at.getBlockY() >= origin.getMinHeight() && at.getBlockY() < origin.getMaxHeight()
+                && origin.getWorldBorder().isInside(at) && origin.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4)
+                && !GeneralMethods.isRegionProtectedFromBuild(this, at);
     }
 
     private Mode mode() {
@@ -74,16 +80,24 @@ public final class SelfScale extends SpiritAbility {
     private boolean live() {
         return body != null && body.isActive() && attributes != null && player.isOnline() && !player.isDead()
                 && player.getWorld() == origin && !MultiAbilityManager.hasMultiAbilityBound(player)
+                && getName().equalsIgnoreCase(bPlayer.getAbilities().get(oldSlot + 1))
                 && bPlayer.canBendIgnoreBindsCooldowns(this) && allowed(player.getLocation());
     }
 
     public static boolean ownsModeInput(Player player) {
         var form = getAbility(player, SelfScale.class);
-        return form != null && form.mode() != Mode.NONE;
+        return form != null && form.attributes != null && !form.isRemoved();
+    }
+
+    /** The seventh action is Exit. Slots eight and nine never expose ordinary bindings. */
+    public static boolean modeSlot(Player player, int slot) {
+        if (!ownsModeInput(player)) return com.projectsevenhavens.spirit.ability.light.LightForm.modeSlot(player, slot);
+        if (slot >= 0 && slot < 7) ActionBar.sendActionBar("SelfScale · " + Mode.values()[slot], player);
+        return true;
     }
 
     private void punch() {
-        if (!live() || beamAt >= 0) return;
+        if (!live() || beamAt >= 0 || exitRequested) return;
         Mode mode = mode();
         if (mode == Mode.EXIT) {
             exitRequested = true;
@@ -96,11 +110,12 @@ public final class SelfScale extends SpiritAbility {
                 if (jumpedAt >= 0 || !player.isOnGround() || bPlayer.isOnCooldown(JUMP)) return;
                 Vector velocity = horizontal(player.getEyeLocation().getDirection()).multiply(.4)
                         .setY(number("JumpVelocity", 1.6, .5, 3));
-                if (!allowed(player.getLocation().add(velocity)) || !Stamina.spendForAction(this, "Jump")) return;
+                if (!GeneralMethods.trySetVelocity(this, player, velocity, (affected, impulse) -> affected == player
+                        && live() && Double.isFinite(impulse.lengthSquared()) && allowed(player.getLocation().add(impulse))
+                        && Stamina.spendForAction(this, "Jump"))) return;
                 bPlayer.addCooldown(JUMP, integer("JumpCooldown", 8000, 0, 60000), false);
                 jumpedAt = tick;
                 jumpAirborne = false;
-                GeneralMethods.setVelocity(this, player, velocity);
             }
             case BREAK -> {
                 if (breakingAt < 0 && !bPlayer.isOnCooldown(BREAK) && Stamina.spendForAction(this, "Break")) {
@@ -153,18 +168,21 @@ public final class SelfScale extends SpiritAbility {
                 breakingAt = -1;
             }
         }
-        if (mode == Mode.ENERGY_RELEASE && player.isSneaking() && body.factor() > 1 && !bPlayer.isOnCooldown(RELEASE)) {
+        if (mode == Mode.ENERGY_RELEASE && player.isSneaking() && body.factor() > 1) {
             if (chargeAt < 0) chargeAt = tick;
-            Methods.spawnParticle(Particle.END_ROD, player.getEyeLocation(), 2, .25, .25, .25, 0);
-            if (tick - chargeAt >= integer("BeamChargeTicks", 20, 1, 200)) {
+            double progress = Math.min(1, (double) (tick - chargeAt) / integer("BeamChargeTicks", 20, 1, 200));
+            double spread = .5 * (1 - progress);
+            Methods.spawnParticle(Particle.END_ROD, player.getEyeLocation(), 2, spread, spread, spread, 0);
+            if (progress >= 1 && !bPlayer.isOnCooldown(RELEASE)) {
                 double stored = body.factor();
-                if (body.restoreBody()) {
+                if (body.restoreBody() && live()) {
                     beamGrowth = stored;
                     changeHealth(false);
                     attributes.set(Attribute.MOVEMENT_SPEED, 1);
                     jumpedAt = breakingAt = -1;
                     beamAt = tick;
                     bPlayer.addCooldown(RELEASE, integer("BeamCooldown", 120000, 0, 300000), false);
+                    bPlayer.addCooldown(this);
                 }
             }
         } else chargeAt = -1;
@@ -185,11 +203,12 @@ public final class SelfScale extends SpiritAbility {
             Vector offset = target.getBoundingBox().getCenter().subtract(center.toVector());
             if (offset.lengthSquared() > radius * radius || forward && horizontal(offset).dot(aim) <= .4
                     || !clear(center, offset)) continue;
-            double health = target.getHealth();
-            if (damage > 0) DamageHandler.damageEntity(target, damage, this);
-            if (target.isValid() && !target.isDead() && target.getHealth() < health) {
+            if (damage > 0 && !DamageHandler.damageEntityConfirmed(target, damage, this)) continue;
+            if (!isRemoved() && target.isValid() && !target.isDead() && hostile(target)) {
                 Vector impulse = offset.lengthSquared() > EPS ? offset.normalize().multiply(.8).add(new Vector(0, .4, 0)) : new Vector(0, .4, 0);
-                if (allowed(target.getLocation().add(impulse))) GeneralMethods.setVelocity(this, target, impulse);
+                GeneralMethods.trySetVelocity(this, target, impulse, (affected, velocity) -> affected == target
+                        && !isRemoved() && hostile(target) && Double.isFinite(velocity.lengthSquared())
+                        && allowed(target.getLocation().add(velocity)));
             }
         }
         for (int i = 0; i < 24; i++) {
@@ -205,16 +224,18 @@ public final class SelfScale extends SpiritAbility {
         Location eye = player.getEyeLocation();
         Vector aim = eye.getDirection().normalize();
         double range = number("BeamRange", 20, 1, 32);
-        var intercept = origin.rayTraceBlocks(eye, aim, range, FluidCollisionMode.NEVER, true);
-        if (intercept != null) range = intercept.getHitPosition().distance(eye.toVector());
-        if (tick % 2 == 0) for (int i = 1; i <= 24; i++) {
+        Location end = eye;
+        for (int i = 1; i <= 24; i++) {
             var spot = eye.clone().add(aim.clone().multiply(range * i / 24));
-            if (!allowed(spot)) break;
-            Methods.spawnParticle(Particle.END_ROD, spot, 1, .15, .15, .15, 0);
+            if (!allowed(spot) || !clear(end, spot.toVector().subtract(end.toVector()))
+                    || com.projectsevenhavens.airbending.AirShield.blocksAttack(this, end, spot)) break;
+            end = spot;
+            if (tick % 2 == 0) Methods.spawnParticle(Particle.END_ROD, spot, 1, .15, .15, .15, 0);
         }
+        range = end.distance(eye);
         if ((tick - beamAt) % 10 != 0 || range < EPS) return;
         int scanned = 0;
-        for (var candidate : origin.getNearbyEntities(eye, range, range, range)) {
+        for (var candidate : origin.getNearbyEntities(org.bukkit.util.BoundingBox.of(eye, end).expand(.3))) {
             if (++scanned > 128) break;
             if (!(candidate instanceof LivingEntity target) || !hostile(target)) continue;
             var hit = target.getBoundingBox().clone().expand(.3).rayTrace(eye.toVector(), aim, range);
@@ -227,7 +248,9 @@ public final class SelfScale extends SpiritAbility {
     }
 
     private boolean hostile(LivingEntity target) {
-        return !(target instanceof ArmorStand) && !target.isInvulnerable()
+        return !(target instanceof ArmorStand) && !target.isInvulnerable() && player.canSee(target)
+                && (!(target instanceof Player other) || other.getGameMode() != org.bukkit.GameMode.CREATIVE
+                    && other.getGameMode() != org.bukkit.GameMode.SPECTATOR)
                 && !target.hasMetadata("BendingImmunity") && Methods.canTargetOpponent(player, target, this);
     }
 
@@ -242,12 +265,13 @@ public final class SelfScale extends SpiritAbility {
     }
 
     @Override public void remove() {
+        if (isRemoved()) return;
         if (attributes != null) {
             attributes.close();
             attributes = null;
             if (player.isOnline() && !MultiAbilityManager.hasMultiAbilityBound(player) && oldSlot >= 0)
                 player.getInventory().setHeldItemSlot(oldSlot);
-            if (bPlayer != null) bPlayer.addCooldown(this);
+            if (bPlayer != null && beamAt < 0) bPlayer.addCooldown(this);
         }
         if (body != null) { body.close(); body = null; }
         super.remove();
@@ -278,6 +302,7 @@ public final class SelfScale extends SpiritAbility {
         public void onAnimation(PlayerAnimationEvent event) {
             if (event.getAnimationType() != PlayerAnimationType.ARM_SWING) return;
             Player player = event.getPlayer();
+            if (com.projectsevenhavens.spirit.ability.light.LightForm.ownsModeInput(player)) return;
             var active = getAbility(player, SelfScale.class);
             if (active != null) { if (active.mode() != Mode.NONE) active.punch(); return; }
             var bender = com.projectsevenhavens.BendingPlayer.getBendingPlayer(player);
@@ -299,10 +324,14 @@ public final class SelfScale extends SpiritAbility {
                     : damager instanceof Projectile shot && shot.getShooter() instanceof Player p ? p : null;
             if (player == null) return;
             var active = getAbility(player, SelfScale.class);
-            if (active == null || active.body == null) return;
+            if (active == null || active.body == null) {
+                var leases = SpiritModule.getSizeLeases();
+                if (leases != null && leases.awaitingTinyReturn(player)) event.setCancelled(true);
+                return;
+            }
             double scale = active.body.factor();
             if (scale <= TINY + EPS) { event.setCancelled(true); return; }
-            if (scale >= 7 - EPS && event.getCause() == EntityDamageEvent.DamageCause.ENTITY_ATTACK
+            if (scale >= 7 - EPS && damager == player && event.getCause() == EntityDamageEvent.DamageCause.ENTITY_ATTACK
                     && player.getInventory().getItemInMainHand().getType().isAir()
                     && event.getEntity() instanceof LivingEntity target && active.live() && active.hostile(target)
                     && !DamageHandler.isReceivingDamage(target)) event.setDamage(event.getDamage() * 3);

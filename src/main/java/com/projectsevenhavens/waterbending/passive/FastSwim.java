@@ -73,7 +73,23 @@ public class FastSwim extends WaterAbility implements PassiveAbility {
 		if (destination.getBlockY() < world.getMinHeight() || destination.getBlockY() >= world.getMaxHeight()
 				|| !world.isChunkLoaded(destination.getBlockX() >> 4, destination.getBlockZ() >> 4)
 				|| RegionProtection.isRegionProtected(this, destination)) return;
-		if (WaterSpout.clearTravelPath(eye, motion, .2)) GeneralMethods.setVelocity(this, player, motion);
+		if (WaterSpout.clearTravelPath(eye, motion, .2)) GeneralMethods.trySetVelocity(this, player, motion,
+				(entity, actual) -> entity == player && !isRemoved() && player.getWorld() == world
+						&& allowedSwim(actual));
+	}
+
+	private boolean allowedSwim(org.bukkit.util.Vector motion) {
+		if (!Double.isFinite(motion.lengthSquared()) || motion.lengthSquared() > 49) return false;
+		Location start = player.getLocation();
+		var world = start.getWorld();
+		int steps = Math.max(1, (int) Math.ceil(motion.length() * 4));
+		for (int i = 0; i <= steps; i++) {
+			Location at = start.clone().add(motion.clone().multiply(i / (double) steps));
+			if (at.getBlockY() < world.getMinHeight() || at.getBlockY() >= world.getMaxHeight()
+					|| !world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4)
+					|| RegionProtection.isRegionProtected(this, at)) return false;
+		}
+		return WaterSpout.clearTravelPath(player.getEyeLocation(), motion, .2);
 	}
 
 	private void finishHold() {

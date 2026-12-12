@@ -17,6 +17,11 @@ import com.projectsevenhavens.util.ClickType;
 
 public class Collapse extends EarthAbility {
 
+	private boolean independent = true;
+
+	@Override
+	public boolean consumesSustainedStamina() { return independent; }
+
 	private int distance;
 	@Attribute(Attribute.HEIGHT)
 	private int height;
@@ -65,6 +70,7 @@ public class Collapse extends EarthAbility {
 
 	Collapse(Player player, Location origin, boolean chargeActivation) {
 		super(player);
+		this.independent = chargeActivation;
 		this.setFields();
 		this.origin = origin;
 		this.player = player;

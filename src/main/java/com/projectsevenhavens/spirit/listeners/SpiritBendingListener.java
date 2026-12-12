@@ -1,97 +1,86 @@
 package com.projectsevenhavens.spirit.listeners;
 
-import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
-import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.AsyncPlayerChatEvent;
-import org.bukkit.plugin.RegisteredListener;
 
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.Element;
-import com.projectsevenhavens.BendingListener;
 import com.projectsevenhavens.configuration.ConfigManager;
-import com.projectsevenhavens.storage.DBConnection;
-
 import com.projectsevenhavens.spirit.SpiritElement;
-import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.utilities.Methods;
+
 import net.md_5.bungee.api.ChatColor;
 
-
+/** Resolve permissions, element grants and owner templates on the main thread. */
 public class SpiritBendingListener implements Listener {
+	private static final Map<Player, String> FORMATS = Collections.synchronizedMap(new IdentityHashMap<>());
+	private static final Pattern ELEMENT = Pattern.compile("(?i)\\{element}");
+	private static final Pattern COLOR = Pattern.compile("(?i)\\{element_?color}");
+	private static final Pattern PERCENT = Pattern.compile("%%|%(?:[12]\\$)?s|%");
 
+	public static void refresh(Player player) {
+		var language = ConfigManager.languageConfig.get();
+		BendingPlayer profile = BendingPlayer.getBendingPlayer(player);
+		if (!language.getBoolean("Chat.Enable") || profile == null || profile.getPlayer() != player || !player.isOnline()) {
+			forget(player);
+			return;
+		}
+		String name = "Nonbender";
+		ChatColor color = ChatColor.WHITE;
+		if (!profile.isPermaRemoved()) {
+			var elements = new ArrayList<>(profile.getElements());
+			elements.remove(SpiritElement.NEUTRAL);
+			Element selected = null;
+			if (Methods.isAvatar(profile)) selected = Element.AVATAR;
+			else if (elements.size() == 2 && profile.hasElement(SpiritElement.DARK)
+					&& profile.hasElement(SpiritElement.LIGHT)) selected = SpiritElement.NEUTRAL;
+			else if (!elements.isEmpty()) selected = elements.getFirst();
+			else if (profile.hasElement(SpiritElement.NEUTRAL)) selected = SpiritElement.NEUTRAL;
+			else for (Element candidate : Element.getAllElements()) {
+				if (profile.hasTempElement(candidate)) { selected = candidate; break; }
+			}
+			if (selected != null) {
+				name = selected.getName();
+				color = selected.getColor();
+			}
+		}
 
-    public SpiritBendingListener() {
-        //Unregister the bending listener for the Async chat event, since we are inserting our own prefixes.
-        // **laughs manically in hackiness**
-        for (RegisteredListener listener : AsyncPlayerChatEvent.getHandlerList().getRegisteredListeners()) {
-            if (listener.getListener().getClass().equals(BendingListener.class)) {
-                AsyncPlayerChatEvent.getHandlerList().unregister(listener.getListener());
-            }
-        }
-    }
+		// Spigot supplies the display name and message. Neither belongs inside the format string.
+		String template = language.getString("Chat.Format", "<name>: <message>");
+		String format = PERCENT.matcher(template).replaceAll(match ->
+				Matcher.quoteReplacement(match.group().equals("%") ? "%%" : match.group()));
+		format = format.replace("<message>", "%2$s").replace("<name>", color + "%1$s" + ChatColor.RESET);
+		String prefix = language.getString("Chat.Prefixes." + name, "").replace("%", "%%");
+		format = ELEMENT.matcher(format).replaceAll(Matcher.quoteReplacement(color + prefix + ChatColor.RESET));
+		format = COLOR.matcher(format).replaceAll(Matcher.quoteReplacement(color.toString()));
+		FORMATS.put(player, format);
+	}
 
-    @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
-    public void onPlayerChat(final AsyncPlayerChatEvent event) {
-        final Player player = event.getPlayer();
-        final BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(player);
+	public static void forget(Player player) {
+		FORMATS.remove(player);
+	}
 
-        if (!ConfigManager.languageConfig.get().getBoolean("Chat.Enable") || bPlayer == null) {
-            return;
-        }
+	public static void clear() {
+		FORMATS.clear();
+	}
 
-        boolean avatar = Methods.isAvatar(bPlayer);;
-        ArrayList<Element> elements = new ArrayList<>(bPlayer.getElements());
-        elements.remove(SpiritElement.NEUTRAL);
-        String name = "Nonbender";
-        ChatColor c = ChatColor.WHITE;
+	@EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
+	public void onPlayerChat(final AsyncPlayerChatEvent event) {
+		format(event);
+	}
 
-        if (avatar) {
-            c = Element.AVATAR.getColor();
-            name = Element.AVATAR.getName();
-        } else if (elements.size() == 2 && bPlayer.hasElement(SpiritElement.DARK)
-                && bPlayer.hasElement(SpiritElement.LIGHT)) {
-            c = SpiritElement.NEUTRAL.getColor();
-            name = SpiritElement.NEUTRAL.getName();
-        } else if (elements.size() > 0) {
-            c = elements.get(0).getColor();
-            name = elements.get(0).getName();
-        }
-        final String element = ConfigManager.languageConfig.get().getString("Chat.Prefixes." + name);
-        event.setFormat(event.getFormat().replace("{element}", c + element + ChatColor.RESET)
-                .replace("{ELEMENT}", c + element + ChatColor.RESET)
-                .replace("{elementcolor}", c + "").replace("{ELEMENTCOLOR}", c + ""));
-
-        if (avatar) {
-            c = ChatColor.of(ConfigManager.languageConfig.get().getString("Chat.Colors.Avatar"));
-        }
-
-        String format = ConfigManager.languageConfig.get().getString("Chat.Format");
-        format = format.replace("<message>", "%2$s");
-        format = format.replace("<name>", c + player.getDisplayName() + ChatColor.RESET);
-        event.setFormat(format);
-    }
-
-    /**
-     * Forcefully saves elements this instant. Makes the database commit
-     * @param bPlayer The bending player
-     */
-    private void saveElements(BendingPlayer bPlayer) {
-        Bukkit.getScheduler().runTaskAsynchronously(SpiritModule.plugin, () -> {
-            try {
-                DBConnection.sql.getConnection().setAutoCommit(false);
-                DBConnection.sql.getConnection().commit(); //Force the existing async stuff to commit
-                bPlayer.saveElements();
-                DBConnection.sql.getConnection().commit(); //Commit our element change
-                DBConnection.sql.getConnection().setAutoCommit(true); //Turn autosync back on
-            } catch (SQLException e) {
-                e.printStackTrace();
-            }
-        });
-    }
+	public static void format(AsyncPlayerChatEvent event) {
+		String format = FORMATS.get(event.getPlayer());
+		if (format != null) event.setFormat(format);
+	}
 }

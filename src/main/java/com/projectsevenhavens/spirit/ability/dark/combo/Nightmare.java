@@ -47,6 +47,10 @@ public class Nightmare extends DarkAbility implements ComboAbility {
 	
 	private int count;
 	private int releaseAge = -1;
+    private org.bukkit.World castWorld;
+    private boolean released, closing;
+    public boolean holding() { return !released && !closing && !isRemoved(); }
+    public void release() { released = true; }
 	private double size;
 	private int rotation;
 	private long time;
@@ -57,34 +61,37 @@ public class Nightmare extends DarkAbility implements ComboAbility {
 	public Nightmare(Player player) {
 		super(player);
 
-		if (!bPlayer.canBendIgnoreBinds(this)) {
+		if (bPlayer == null || !bPlayer.canBendIgnoreBinds(this) || hasAbility(player, Nightmare.class)
+                || getAbilities(Nightmare.class).size() >= 256 || GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) {
 			return;
 		}
 		
 		cooldown = config.getLong(path + "Cooldown");
 		radius = config.getDouble(path + "Radius");
 		effectDuration = config.getInt(path + "EffectDuration");
-		effectPower = config.getInt(path + "EffectAmplifier");
+		effectPower = Math.clamp(config.getInt(path + "EffectAmplifier"), 0, 10);
 		damage = config.getDouble(path + "Damage");
 		
 		potionDuration = (int) Math.clamp(effectDuration / 50, 1L, 1200L);
 		
+        castWorld = player.getWorld();
+        if (!Double.isFinite(radius)) return;
 		start();
 		if (!isStarted() || isRemoved()) return;
 		player.getWorld().playSound(player.getLocation(), Sound.ENTITY_ELDER_GUARDIAN_AMBIENT, 2F, .5F);
-		bPlayer.addCooldown(this);
 		double reach = Math.clamp(radius, 0, 16);
         for (Entity entity : player.getWorld().getNearbyEntities(player.getLocation(), reach, reach, reach)) {
-			if (entities.size() == 64) break;
+			if (isRemoved() || entities.size() == 64) break;
 			if (entity instanceof LivingEntity living && eligible(living)) {
-				double health = living.getHealth();				double absorption = living.getAbsorptionAmount();				DamageHandler.damageEntity(living, damage, this);
-				if (living.getHealth() < health || living.getAbsorptionAmount() < absorption) entities.add(living);
+				double health = living.getHealth() + living.getAbsorptionAmount();
+                if (damage > 0 && DamageHandler.damageEntityConfirmed(living, damage, this)
+                        && living.getHealth() + living.getAbsorptionAmount() < health) entities.add(living);
 			}
 		}
 	}
 
 	private boolean eligible(LivingEntity victim) {
-		return Methods.canTargetOpponent(player, victim, this) && player.hasLineOfSight(victim);
+		return com.projectsevenhavens.spirit.ability.dark.DarkInputs.opponent(this, victim) && player.hasLineOfSight(victim);
 	}
 	@Override
 	public long getCooldown() {
@@ -108,17 +115,19 @@ public class Nightmare extends DarkAbility implements ComboAbility {
 
 	@Override
 	public void progress() {
-		if (!player.isOnline() || player.isDead()) {
+		if (!player.isOnline() || player.isDead() || player.getWorld() != castWorld || !bPlayer.canBendIgnoreBindsCooldowns(this)
+                || GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) {
 			remove();
 			return;
 		}
 		
-		if (releaseAge < 0 && player.isSneaking()) {
+		if (holding() && player.isSneaking()) {
 			if (getRunningTicks() >= 200) { remove(); return; }
 			animateNightmare();
 			Methods.spawnParticle(Particle.WITCH, player.getLocation().add(0, 1, 0), 5, .2F, .2F, .2F, .1F);
 			return;
 		}
+		release();
 		releaseAge++;
 		if (releaseAge >= Math.clamp(config.getLong(path + "CurseDuration", effectDuration) / 50, 1L, 1200L)) { remove(); return; }
 		for (Entity entity : entities) {
@@ -131,7 +140,13 @@ public class Nightmare extends DarkAbility implements ComboAbility {
 			}
 		}
 	}
-	private void animateNightmare() {
+	@Override public void remove() {
+        if (closing || isRemoved()) return;
+        closing = true;
+        if (isStarted()) bPlayer.addCooldown(this);
+        super.remove();
+    }
+    private void animateNightmare() {
 		rotation++;
 	
 		size = Math.min(Math.clamp(radius, 0, 16), size + .1);

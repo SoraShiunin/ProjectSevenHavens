@@ -47,6 +47,9 @@ public final class SpiritModule {
     public static void reloadConfig() {
         if (sizes != null) sizes.closeAll();
         com.projectsevenhavens.spirit.ability.primal.PrimalLink2.closeAll();
+        com.projectsevenhavens.spirit.utilities.WishShield.clear();
+        com.projectsevenhavens.spirit.utilities.SpiritSummons.closeAll();
+        com.projectsevenhavens.spirit.listeners.SpiritReactions.clear();
         TetherAbility.cleanupAll();
         com.projectsevenhavens.spirit.ability.spirit.combo.Skyrocket.clearDebris();
         settings.reload();
@@ -86,21 +89,21 @@ public final class SpiritModule {
         manager.registerEvents(new Shelter.DamageWatch(), plugin);
         manager.registerEvents(new TetherHealthListener(), plugin);
         manager.registerEvents(new com.projectsevenhavens.spirit.ability.primal.PrimalLink2.Controls(), plugin);
-        Bukkit.getScheduler().runTaskTimer(plugin, () -> {
-            com.projectsevenhavens.spirit.ability.primal.PrimalLink2.cleanOffers();
-            com.projectsevenhavens.spirit.ability.primal.PrimalLink.pulse();
-        }, 4L, 4L);
-        manager.registerEvents(new com.projectsevenhavens.spirit.ability.primal.CallingRift2.Controls(), plugin);
-        Bukkit.getScheduler().runTaskTimer(plugin, com.projectsevenhavens.spirit.ability.spirit.combo.TrueConnections::pulse, 4L, 4L);
-        if (sizes == null) {
-            sizes = new com.projectsevenhavens.spirit.utilities.SpiritSizeLeases(plugin);
-            manager.registerEvents(sizes, plugin);
-            Bukkit.getScheduler().runTaskTimer(plugin, sizes::retry, 4L, 4L);
-        }
+        Bukkit.getScheduler().runTaskTimer(plugin, com.projectsevenhavens.spirit.ability.primal.PrimalLink2::cleanOffers, 1L, 1L);
+        Bukkit.getScheduler().runTaskTimer(plugin, com.projectsevenhavens.spirit.ability.primal.PrimalLink::pulse, 5L, 5L);
+        manager.registerEvents(new com.projectsevenhavens.spirit.utilities.SpiritSummons(), plugin);
+        Bukkit.getScheduler().runTaskTimer(plugin, com.projectsevenhavens.spirit.utilities.SpiritSummons::tick, 1L, 1L);
+        Bukkit.getScheduler().runTaskTimer(plugin, com.projectsevenhavens.spirit.utilities.WishShield::tick, 1L, 1L);
+        Bukkit.getScheduler().runTaskTimer(plugin, com.projectsevenhavens.spirit.ability.spirit.combo.TrueConnections::pulse, 1L, 1L);
+        if (sizes == null) sizes = new com.projectsevenhavens.spirit.utilities.SpiritSizeLeases(plugin);
+        // Reload unregisters all listeners and cancels all repeating tasks. Keep any outstanding restores.
+        manager.registerEvents(sizes, plugin);
+        Bukkit.getScheduler().runTaskTimer(plugin, sizes::retry, 4L, 4L);
         manager.registerEvents(new com.projectsevenhavens.spirit.ability.spirit.SelfScale.Controls(), plugin);
         manager.registerEvents(new com.projectsevenhavens.spirit.ability.light.LightForm.Controls(), plugin);
         manager.registerEvents(new com.projectsevenhavens.spirit.ability.spirit.Scale.Controls(), plugin);
         manager.registerEvents(new Abilities(), plugin);
+        manager.registerEvents(new com.projectsevenhavens.spirit.listeners.SpiritReactions(), plugin);
         manager.registerEvents(new Passives(), plugin);
         manager.registerEvents(new SpiritBendingListener(), plugin);
     }
@@ -120,6 +123,9 @@ public final class SpiritModule {
             sizes = null;
         }
         com.projectsevenhavens.spirit.ability.primal.PrimalLink2.closeAll();
+        com.projectsevenhavens.spirit.utilities.WishShield.clear();
+        com.projectsevenhavens.spirit.utilities.SpiritSummons.closeAll();
+        com.projectsevenhavens.spirit.listeners.SpiritReactions.clear();
         TetherAbility.cleanupAll();
         com.projectsevenhavens.spirit.ability.spirit.combo.Skyrocket.clearDebris();
         if (unregisterPlaceholder != null) {

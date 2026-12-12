@@ -106,6 +106,8 @@ public class BendingManager implements Runnable {
 
 		CoreAbility.progressAll();
 		Stamina.tick();
+		com.projectsevenhavens.firebending.FireBlastCharged.cleanupExplosions();
+		com.projectsevenhavens.util.LightManager.get().tick();
 		if (CoreAbility.getCurrentTick() % 10 == 0) {
 			BendingBoardManager.refreshStatus();
 		}
@@ -145,13 +147,18 @@ public class BendingManager implements Runnable {
 	public static class TempElementsRunnable implements Runnable {
 		@Override
 		public void run() {
+			for (Player owner : Bukkit.getOnlinePlayers()) {
+				com.projectsevenhavens.earthbending.metal.MetalClips.returnPendingIron(owner);
+				com.projectsevenhavens.spirit.listeners.SpiritBendingListener.refresh(owner);
+			}
 			//Manage Temp elements
 			while (!BendingPlayer.TEMP_ELEMENTS.isEmpty()) { //We use a while loop so if multiple expire in the same tick, all are done together
 				Pair<Player, Long> pair = BendingPlayer.TEMP_ELEMENTS.peek();
 
 				if (System.currentTimeMillis() > pair.getRight()) { //Check if the top temp element has expired
 					BendingPlayer.TEMP_ELEMENTS.poll(); //And if it has, remove from the queue, and recalculate temp elements for that player
-					BendingPlayer.getBendingPlayer(pair.getLeft()).recalculateTempElements(false);
+					BendingPlayer current = BendingPlayer.getBendingPlayer(pair.getLeft());
+					if (current != null && current.getPlayer() == pair.getLeft()) current.recalculateTempElements(false);
 				} else {
 					break; //Break the loop if the top element hasn't expired, as all elements below it won't have either
 				}

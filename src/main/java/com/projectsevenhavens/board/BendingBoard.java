@@ -106,6 +106,15 @@ public class BendingBoard {
 	protected final Objective bendingSlots;
 	protected int selectedSlot;
 	private Scoreboard previousBoard;
+	private String regionLine;
+
+	void showInitially() {
+		if (previousBoard == null) show();
+	}
+
+	Scoreboard gameplayScoreboard() {
+		return isVisible() ? previousBoard : player.getScoreboard();
+	}
 
 	protected String prefix, emptySlot, miscSeparator;
 	protected ChatColor selectedColor, altColor;
@@ -166,7 +175,7 @@ public class BendingBoard {
 	}
 
 	public void hide() {
-		if (isVisible()) {
+		if (player.isOnline() && isVisible()) {
 			player.setScoreboard(previousBoard == null ? Bukkit.getScoreboardManager().getMainScoreboard() : previousBoard);
 		}
 	}
@@ -248,6 +257,10 @@ public class BendingBoard {
                 + ChatColor.GRAY + slot + " · ", suffix);
     }
 
+    public static String cooldownLabel(String key) {
+        return boardTimer(key, 0).label();
+    }
+
     private static BoardTimer boardTimer(String key, long remaining) {
         String owner = switch (key) {
             case "BlazeArc", "BlazeRing" -> "Blaze";
@@ -261,6 +274,7 @@ public class BendingBoard {
             case "SpoutHop", "WaterSpoutWave" -> "WaterSpout";
             case "OctopusAttack" -> "OctopusForm";
             case "Dash", "Soar" -> "Agility";
+            case "Agility2Dash", "Agility2Soar" -> "Agility2";
             case "DarkDash", "DarkSoar" -> "DarkAgility";
             case "LightDash", "LightSoar" -> "LightAgility";
             default -> "";
@@ -282,7 +296,6 @@ public class BendingBoard {
         CoreAbility ability = CoreAbility.getAbility(owner);
         if (ability == null) return new BoardTimer(key, key, "", remaining);
         lane = lane.trim();
-        if (lane.equalsIgnoreCase("source")) lane = "";
         if (!lane.isEmpty()) {
             lane = lane.replace('-', ' ').replace('_', ' ').replaceAll("(?<=[a-z])(?=[A-Z])", " ");
             lane = Character.toUpperCase(lane.charAt(0)) + lane.substring(1);
@@ -311,10 +324,22 @@ public class BendingBoard {
 		setSlot(newSlot, bendingPlayer.getAbilities().get(newSlot), false);
 	}
 
-	public void setAbilityCooldown(String name, boolean cooldown) {
-		bendingPlayer.getAbilities().entrySet().stream().filter(entry -> name.equals(entry.getValue())).forEach(entry -> setSlot(entry.getKey(), name, cooldown));
-	}
-	
+    public void setAbilityCooldown(String name, boolean cooldown) {
+        if (name == null || !isVisible() || BendingPlayer.getBendingPlayer(player) != bendingPlayer) return;
+        // A child timer can expire before the next periodic refresh. Update its owning slot
+        // immediately, but never strike out a whole ability for just one cooling action.
+        BoardTimer changed = boardTimer(name, 0);
+        List<BoardTimer> timers = readTimers();
+        for (int slot = 1; slot <= slots.length; slot++) {
+            String bound = bendingPlayer.getAbilities().get(slot);
+            boolean direct = name.equalsIgnoreCase(bound);
+            if (direct || changed.owner().equalsIgnoreCase(bound)) {
+                setSlot(slot, bound, direct && cooldown, timers);
+            }
+        }
+        drawTimers(timers);
+    }
+
     public void updateMisc(String name, ChatColor color, boolean cooldown) {
         if (cooldown) {
             extraColors.put(name, color);
@@ -325,13 +350,29 @@ public class BendingBoard {
     }
 
     public void refreshStatus() {
-        if (!isVisible()) {
+        if (!isVisible() || BendingPlayer.getBendingPlayer(player) != bendingPlayer) {
             return;
         }
+        // A timer change alone does not require another call into third-party region hooks.
+        regionLine = null;
+        if (ConfigManager.ownerSettings().getBoolean("Properties.BendingBoardShowRegion", true)) {
+            var language = ConfigManager.languageConfig.get();
+            boolean protectedRegion = RegionProtection.isRegionProtected(player, player.getLocation());
+            String region = language.getString(protectedRegion ? "Board.RegionProtected" : "Board.RegionOpen",
+                    protectedRegion ? "Protected" : "Open");
+            String format = language.getString("Board.Region", "&bRegion &7· &f{status}");
+            regionLine = ChatColor.translateAlternateColorCodes('&', format.replace("{status}", region));
+        }
+        if (!isVisible() || BendingPlayer.getBendingPlayer(player) != bendingPlayer) return;
+        selectedSlot = player.getInventory().getHeldItemSlot() + 1;
         List<BoardTimer> timers = readTimers();
         for (int slot = 1; slot <= slots.length; slot++) {
             setSlot(slot, bendingPlayer.getAbilities().get(slot), false, timers);
         }
+        drawTimers(timers);
+    }
+
+    private void drawTimers(List<BoardTimer> timers) {
         var unique = new java.util.TreeMap<String, BoardTimer>(String.CASE_INSENSITIVE_ORDER);
         for (BoardTimer timer : timers) {
             unique.merge(timer.label(), timer, (first, second) -> first.remaining() >= second.remaining() ? first : second);
@@ -341,33 +382,27 @@ public class BendingBoard {
         if (!cooldowns.isEmpty()) {
             status[row++].update("", miscSeparator);
         }
-        if (ConfigManager.ownerSettings().getBoolean("Properties.BendingBoardShowRegion", true)) {
-            var language = ConfigManager.languageConfig.get();
-            boolean protectedRegion = RegionProtection.isRegionProtected(player, player.getLocation());
-            String region = language.getString(protectedRegion ? "Board.RegionProtected" : "Board.RegionOpen",
-                    protectedRegion ? "Protected" : "Open");
-            String format = language.getString("Board.Region", "&bRegion &7· &f{status}");
-            status[row++].update("", ChatColor.translateAlternateColorCodes('&', format.replace("{status}", region)));
-        }
+        if (regionLine != null) status[row++].update("", regionLine);
         long now = System.currentTimeMillis();
-                int capacity = status.length - row;
+        int capacity = status.length - row;
         int pages = Math.max(1, (cooldowns.size() + capacity - 1) / capacity);
         int start = (int) (now / 3000 % pages) * capacity;
         for (int i = start; i < cooldowns.size() && row < status.length; i++) {
             BoardTimer timer = cooldowns.get(i);
             CoreAbility ability = CoreAbility.getAbility(timer.owner());
-            ChatColor color = extraColors.getOrDefault(timer.key(),
-                    ability == null ? ChatColor.GRAY : ability.getElement().getColor());
+            ChatColor color = extraColors.getOrDefault(timer.key(), BendingBoardManager.cooldownColor(timer.key(),
+                    ability == null ? ChatColor.GRAY : ability.getElement().getColor()));
             status[row++].update("", color + timer.label() + ChatColor.GRAY + " · "
                     + remainingTime(timer.remaining()));
-                }
+        }
         while (row < status.length) {
             String entry = status[row++].entry;
             if (bendingSlots.getScore(entry).isScoreSet()) bendingBoard.resetScores(entry);
         }
     }
 
-    public static String staminaLine(Player player) {
+    /** Legacy formatter for addons. The built-in sidebar leaves stamina to the boss bar. */
+	public static String staminaLine(Player player) {
         String format = ConfigManager.languageConfig.get().getString("Board.Stamina", "&bStamina &f{current}&7/&f{maximum}");
         return ChatColor.translateAlternateColorCodes('&', format
                 .replace("{current}", Long.toString((long) Math.ceil(Stamina.remaining(player))))

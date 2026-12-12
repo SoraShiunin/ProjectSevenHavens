@@ -77,7 +77,7 @@ public class FireManipulation extends FireAbility {
 		this.castWorld = this.player == null ? null : this.player.getWorld();
 		this.castSlot = this.player == null ? -1 : this.player.getInventory().getHeldItemSlot();
 		if (fireManipulationType != FireManipulationType.SHIFT || !ownsCast()
-				|| hasAbility(player, FireManipulation.class) || !bPlayer.canBend(this) || !ownsCast()) return;
+				|| getAbilities(FireManipulation.class).size() >= 128 || hasAbility(player, FireManipulation.class) || !bPlayer.canBend(this) || !ownsCast()) return;
 
 		this.fireManipulationType = fireManipulationType;
 		this.setFields();
@@ -214,12 +214,28 @@ public class FireManipulation extends FireAbility {
 		}
 	}
 
-	private void progressStream() {
-		if (streamSneaking && !player.isSneaking()) {
+	public boolean isPreparing() {
+		return !isRemoved() && !firing;
+	}
+
+	public void slotChanged(int newSlot) {
+		if (!isRemoved() && newSlot != castSlot) remove();
+	}
+
+	public void release() {
+		if (isRemoved()) return;
+		if (!firing || player.getWorld() != castWorld) {
+			remove();
+		} else if (streamSneaking) {
 			streamSneaking = false;
 			streamReleasedTick = getRunningTicks();
 			streamSneakDirection = player.getEyeLocation().getDirection();
 		}
+	}
+
+	private void progressStream() {
+		if (streamSneaking && !player.isSneaking()) release();
+		if (isRemoved()) return;
 		if (!streamSneaking && getRunningTicks() - streamReleasedTick > 20
 				|| !shotPoint.getWorld().equals(player.getWorld())) {
 			remove();
@@ -306,7 +322,7 @@ public class FireManipulation extends FireAbility {
 	}
 	@Override
 	public void remove() {
-		if (committed && !isRemoved()) bPlayer.addCooldown(this, charging || firing ? streamCooldown : shieldCooldown);
+		if (committed && !isRemoved()) bPlayer.addCooldown(this, charging || firing ? Math.max(streamCooldown, shieldCooldown) : shieldCooldown);
 		super.remove();
 	}
 

@@ -37,7 +37,7 @@ public class BindCommand extends BendingCommand {
 
 		this.abilityDoesntExist = ConfigManager.languageConfig.get().getString("Commands.Bind.AbilityDoesntExist");
 		this.wrongNumber = ConfigManager.languageConfig.get().getString("Commands.Bind.WrongNumber");
-		this.loadingInfo = ConfigManager.languageConfig.get().getString("Commands.Bind.LoadingInfo");
+		this.loadingInfo = ConfigManager.languageConfig.get().getString("Commands.Bind.LoadingInfo", "Bending data is still loading.");
 		this.toggledElementOff = ConfigManager.languageConfig.get().getString("Commands.Bind.ElementToggledOff");
 		this.noElement = ConfigManager.languageConfig.get().getString("Commands.Bind.NoElement");
 		this.noElementAE = ConfigManager.languageConfig.get().getString("Commands.Bind.NoElementAE");
@@ -88,6 +88,9 @@ public class BindCommand extends BendingCommand {
 		if (bPlayer == null) {
 			ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.loadingInfo);
 			return;
+		} else if (com.projectsevenhavens.ability.util.MultiAbilityManager.hasMultiAbilityBound((Player) sender)) {
+			ChatUtil.sendBrandingMessage(sender, ChatColor.RED + ConfigManager.languageConfig.get().getString("Commands.Bind.CantEditBinds"));
+			return;
 		} else if (coreAbil == null || !bPlayer.canBind(coreAbil)) {
 			if (coreAbil != null && coreAbil.getElement() != Element.AVATAR && !bPlayer.hasElement(coreAbil.getElement())) {
 				if (coreAbil.getElement() instanceof SubElement) {
@@ -118,11 +121,12 @@ public class BindCommand extends BendingCommand {
 		}
 
 		List<String> abilities = new ArrayList<String>();
-		final BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(sender.getName());
+		final BendingPlayer bPlayer = BendingPlayer.getBendingPlayer((Player) sender);
+		if (com.projectsevenhavens.ability.util.MultiAbilityManager.hasMultiAbilityBound((Player) sender)) return List.of();
 		if (args.size() == 0) {
 			if (bPlayer != null) {
-				for (final CoreAbility coreAbil : CoreAbility.getAbilities()) {
-					if (!coreAbil.isHiddenAbility() && bPlayer.canBind(coreAbil) && !(coreAbil instanceof PassiveAbility || coreAbil instanceof ComboAbility) && !abilities.contains(coreAbil.getName())) {
+				for (final CoreAbility coreAbil : CoreAbility.getAbilitiesByName()) {
+					if (coreAbil.isEnabled() && !coreAbil.isHiddenAbility() && !(coreAbil instanceof PassiveAbility || coreAbil instanceof ComboAbility) && bPlayer.canBindPreview(coreAbil)) {
 						abilities.add(coreAbil.getName());
 					}
 				}

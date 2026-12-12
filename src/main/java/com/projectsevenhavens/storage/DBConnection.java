@@ -1,6 +1,6 @@
 package com.projectsevenhavens.storage;
 
-import java.sql.DatabaseMetaData;
+import java.sql.Connection;
 import java.sql.SQLException;
 
 import com.projectsevenhavens.GeneralMethods;
@@ -9,7 +9,7 @@ import com.projectsevenhavens.configuration.ConfigManager;
 
 public class DBConnection {
 
-	public static Database sql;
+	public static volatile Database sql;
 
 	private static String host;
 	private static int port;
@@ -17,9 +17,15 @@ public class DBConnection {
 	private static String user;
 	private static String pass;
 	private static String properties;
-	private static boolean isOpen = false;
+	private static volatile boolean isOpen = false;
+
+	public static void close() {
+		isOpen = false;
+		if (sql != null) sql.close();
+	}
 
 	public static void init() {
+		isOpen = false;
 		DBConnection.host = ConfigManager.getConfig().getString("Storage.MySQL.host");
 		DBConnection.port = ConfigManager.getConfig().getInt("Storage.MySQL.port");
 		DBConnection.pass = ConfigManager.getConfig().getString("Storage.MySQL.pass");
@@ -27,7 +33,7 @@ public class DBConnection {
 		DBConnection.user = ConfigManager.getConfig().getString("Storage.MySQL.user");
 		DBConnection.properties = ConfigManager.getConfig().getString("Storage.MySQL.properties");
 
-		if (ProjectSevenHavens.plugin.getConfig().getString("Storage.engine").equalsIgnoreCase("mysql")) {
+		if ("mysql".equalsIgnoreCase(ConfigManager.getConfig().getString("Storage.engine"))) {
 			sql = new MySQL(ProjectSevenHavens.log, host, port, user, pass, db, properties);
 			if (((MySQL) sql).open() == null) {
 				ProjectSevenHavens.log.severe("Disabling due to database error");
@@ -41,21 +47,8 @@ public class DBConnection {
 				ProjectSevenHavens.log.info("Creating psh_players table");
 				final String query = "CREATE TABLE `psh_players` (" + "`uuid` varchar(36) NOT NULL," + "`player` varchar(16) NOT NULL," + "`element` varchar(255)," + "`subelement` varchar(255)," + "`permaremoved` varchar(5)," + "`slot1` varchar(255)," + "`slot2` varchar(255)," + "`slot3` varchar(255)," + "`slot4` varchar(255)," + "`slot5` varchar(255)," + "`slot6` varchar(255)," + "`slot7` varchar(255)," + "`slot8` varchar(255)," + "`slot9` varchar(255)," + " PRIMARY KEY (uuid));";
 				sql.modifyQuerySync(query);
-			} else {
-				try {
-					final DatabaseMetaData md = sql.connection.getMetaData();
-					if (!md.getColumns(null, null, "psh_players", "subelement").next()) {
-						ProjectSevenHavens.log.info("Updating Database with subelements...");
-						sql.getConnection().setAutoCommit(false);
-						sql.modifyQuerySync("ALTER TABLE `psh_players` ADD subelement varchar(255);");
-						sql.getConnection().commit();
-						sql.modifyQuerySync("UPDATE psh_players SET subelement = '-';");
-						sql.getConnection().setAutoCommit(true);
-						ProjectSevenHavens.log.info("Database Updated.");
-					}
-				} catch (final SQLException e) {
-					e.printStackTrace();
-				}
+			} else if (!ensureSubelements(true)) {
+				return;
 			}
 			if (!sql.tableExists("psh_presets")) {
 				ProjectSevenHavens.log.info("Creating psh_presets table");
@@ -91,22 +84,8 @@ public class DBConnection {
 				ProjectSevenHavens.log.info("Creating psh_players table.");
 				final String query = "CREATE TABLE `psh_players` (" + "`uuid` TEXT(36) PRIMARY KEY," + "`player` TEXT(16)," + "`element` TEXT(255)," + "`subelement` TEXT(255)," + "`permaremoved` TEXT(5)," + "`slot1` TEXT(255)," + "`slot2` TEXT(255)," + "`slot3` TEXT(255)," + "`slot4` TEXT(255)," + "`slot5` TEXT(255)," + "`slot6` TEXT(255)," + "`slot7` TEXT(255)," + "`slot8` TEXT(255)," + "`slot9` TEXT(255));";
 				sql.modifyQuerySync(query);
-			} else {
-				try {
-					final DatabaseMetaData md = sql.connection.getMetaData();
-					if (!md.getColumns(null, null, "psh_players", "subelement").next()) {
-						ProjectSevenHavens.log.info("Updating Database with subelements...");
-						sql.getConnection().setAutoCommit(false);
-						sql.modifyQuerySync("ALTER TABLE `psh_players` ADD subelement TEXT(255);");
-						sql.getConnection().commit();
-						sql.modifyQuerySync("UPDATE psh_players SET subelement = '-';");
-						sql.getConnection().setAutoCommit(true);
-						ProjectSevenHavens.log.info("Database Updated.");
-					}
-
-				} catch (final SQLException e) {
-					e.printStackTrace();
-				}
+			} else if (!ensureSubelements(false)) {
+				return;
 			}
 			if (!sql.tableExists("psh_presets")) {
 				ProjectSevenHavens.log.info("Creating psh_presets table");
@@ -132,6 +111,27 @@ public class DBConnection {
 		}
 	}
 
+
+	/** SQL NULL already means an empty grant list. Never rewrite existing profiles during migration. */
+	private static boolean ensureSubelements(boolean mysql) {
+		Connection connection = sql.getConnection();
+		try {
+			if (Database.columnExists(connection, "psh_players", "subelement")) return true;
+			try (var statement = connection.createStatement()) {
+				statement.executeUpdate(mysql ? "ALTER TABLE psh_players ADD subelement varchar(255)"
+						: "ALTER TABLE psh_players ADD subelement TEXT(255)");
+			} catch (SQLException failure) {
+				// Another instance may have finished the same migration.
+				if (!Database.columnExists(connection, "psh_players", "subelement")) throw failure;
+			}
+			return true;
+		} catch (SQLException failure) {
+			isOpen = false;
+			ProjectSevenHavens.log.log(java.util.logging.Level.SEVERE, "Unable to initialize player subelements", failure);
+			GeneralMethods.stopPlugin();
+			return false;
+		}
+	}
 
 	public static boolean isOpen() {
 		return isOpen;

@@ -1,5 +1,7 @@
 package com.projectsevenhavens.earthbending;
 
+import com.projectsevenhavens.board.BendingBoardManager;
+
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.TileState;
@@ -72,13 +74,14 @@ final class EarthColumnGuard {
 
     static boolean canLift(EarthAbility ability, org.bukkit.entity.Entity entity) {
         var caster = ability.getPlayer();
+        if (ability.isRemoved() || entity.getWorld() != caster.getWorld() || !entity.isValid() || entity.isDead()) return false;
         if (entity instanceof org.bukkit.entity.Player other && !entity.equals(caster)) {
-            var team = caster.getScoreboard().getEntryTeam(caster.getName());
-            if (!caster.getWorld().getPVP() || (team != null && team.hasEntry(other.getName()))
+            if (!caster.getWorld().getPVP() || !caster.canSee(other) || other.getGameMode() == org.bukkit.GameMode.CREATIVE
+                    || other.getGameMode() == org.bukkit.GameMode.SPECTATOR || BendingBoardManager.isTeammate(caster, other)
                     || com.projectsevenhavens.command.Commands.invincible.contains(other.getName())) return false;
         }
         var room = entity.getLocation().add(0, entity.getHeight() + .6, 0);
-        return room.getBlock().isPassable() && !entity.hasMetadata("BendingImmunity")
+        return EarthAim.loaded(room) && room.getBlock().isPassable() && !entity.hasMetadata("BendingImmunity")
                 && !GeneralMethods.isRegionProtectedFromBuild(ability, entity.getLocation())
                 && !GeneralMethods.isRegionProtectedFromBuild(ability, room);
     }

@@ -58,7 +58,7 @@ public class AirSweep extends AirAbility implements ComboAbility {
 			return;
 		}
 
-		if (this.bPlayer.isOnCooldown(this)) {
+		if (this.bPlayer.isOnCooldown(this) || getAbilities(AirSweep.class).size() >= 256) {
 			return;
 		}
 
@@ -70,7 +70,10 @@ public class AirSweep extends AirAbility implements ComboAbility {
 		this.radius = getConfig().getDouble("Abilities.Air.AirSweep.Radius");
 
 		this.start();
-		if (isStarted() && !isRemoved()) this.bPlayer.addCooldown(this);
+		if (isStarted() && !isRemoved()) {
+			com.projectsevenhavens.airbending.AirBurst.discardCharge(player);
+			this.bPlayer.addCooldown(this);
+		}
 	}
 
 	@Override
@@ -244,9 +247,11 @@ public class AirSweep extends AirAbility implements ComboAbility {
                 if (knockback > 0) {
                     Vector force = stream.getDirection().clone().normalize().multiply(Math.clamp(knockback, 0, 32));
                     if (allowedPath(living.getLocation(), force, false, false)) {
-                        GeneralMethods.setVelocity(this, living, force);
-                        if (living.getVelocity().distanceSquared(force) <= .000001) {
-                            AirWallImpact.track(this, living, force, 0);
+                        if (GeneralMethods.trySetVelocity(this, living, force, (affected, actual) ->
+                                affected == living && !isRemoved() && living.isValid() && !living.hasMetadata("BendingImmunity")
+                                        && AirWallImpact.allowed(this, living) && actual.lengthSquared() > .000001
+                                        && allowedPath(living.getLocation(), actual, false, false))) {
+                            AirWallImpact.track(this, living, living.getVelocity(), 0);
                             living.setFallDistance(0);
                         }
                     }

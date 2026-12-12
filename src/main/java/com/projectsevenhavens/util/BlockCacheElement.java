@@ -8,12 +8,14 @@ public class BlockCacheElement {
 
 	private Player player;
 	private Block block;
+	private final Block origin;
 	private CoreAbility ability;
 	private boolean allowed;
 	private long time;
 
 	public BlockCacheElement(final Player player, final Block block, final CoreAbility ability, final boolean allowed, final long time) {
 		this.player = player;
+		this.origin = player.getLocation().getBlock();
 		this.block = block;
 		this.ability = ability;
 		this.allowed = allowed;
@@ -23,6 +25,8 @@ public class BlockCacheElement {
 	public CoreAbility getAbility() {
 		return this.ability;
 	}
+
+	public Block getOrigin() { return this.origin; }
 
 	public Block getBlock() {
 		return this.block;

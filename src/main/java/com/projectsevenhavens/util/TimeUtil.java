@@ -47,7 +47,8 @@ public class TimeUtil {
 			formatted += String.valueOf(seconds) + (longFormat ? " second(s) " : "s");
 		}
 		if (ms > 0 && (formatted.equals("") || formatted.equals("-"))) {
-			formatted += "0." + String.valueOf(ms / 100) + (longFormat ? " second(s) " : "s");;
+			String fraction = String.format(Locale.ROOT, "%03d", ms).replaceFirst("0+$", "");
+			formatted += "0." + fraction + (longFormat ? " second(s) " : "s");
 		}
 		if (formatted.isEmpty()) return longFormat ? "0 seconds" : "0s";
 		return formatted.trim();
@@ -60,31 +61,42 @@ public class TimeUtil {
 	 * @return Formatted time in milliseconds
 	 */
 	public static long unformatTime(String formattedTime) {
-		long time = 0;
-		formattedTime = formattedTime.toLowerCase();
-		if (formattedTime.contains("d")) {
-			time += TimeUnit.DAYS.toMillis(Integer.parseInt(formattedTime.split("d")[0].trim()));
-			formattedTime = formattedTime.split("d", -1)[1].trim();
+		if (formattedTime == null || formattedTime.isBlank() || formattedTime.length() > 128) {
+			throw new NumberFormatException("Missing or excessive duration");
 		}
-		if (formattedTime.contains("h")) {
-			time += TimeUnit.HOURS.toMillis(Integer.parseInt(formattedTime.split("h")[0].trim()));
-			formattedTime = formattedTime.split("h", -1)[1].trim();
+		String input = formattedTime.trim().toLowerCase(Locale.ROOT);
+		boolean negative = input.startsWith("-");
+		if (negative || input.startsWith("+")) input = input.substring(1);
+		if (input.isEmpty()) throw new NumberFormatException("Missing duration");
+		var part = DURATION_PART.matcher(input);
+		long total = 0;
+		long previous = Long.MAX_VALUE;
+		int offset = 0;
+		try {
+			while (offset < input.length()) {
+				if (!part.region(offset, input.length()).lookingAt()) throw new NumberFormatException("Invalid duration");
+				long scale = switch (part.group(2)) {
+					case "d" -> 86_400_000;
+					case "h" -> 3_600_000;
+					case "m" -> 60_000;
+					case "s" -> 1_000;
+					default -> 1;
+				};
+				if (scale >= previous || part.group(2).isEmpty() && part.end() != input.length()) {
+					throw new NumberFormatException("Unexpected duration unit");
+				}
+				long amount = new java.math.BigDecimal(part.group(1)).multiply(java.math.BigDecimal.valueOf(scale)).longValueExact();
+				total = Math.addExact(total, amount);
+				previous = scale;
+				offset = part.end();
+			}
+		} catch (ArithmeticException invalid) {
+			throw new NumberFormatException("Duration exceeds millisecond precision or range");
 		}
-		if (formattedTime.contains("ms")) {
-			time += Long.parseLong(formattedTime.split("ms")[0].trim());
-			formattedTime = formattedTime.split("ms", -1)[1].trim();
-		}
-		if (formattedTime.contains("m")) {
-			time += TimeUnit.MINUTES.toMillis(Integer.parseInt(formattedTime.split("m")[0].trim()));
-			formattedTime = formattedTime.split("m", -1)[1].trim();
-		}
-		if (formattedTime.contains("s")) {
-			time += TimeUnit.SECONDS.toMillis(Integer.parseInt(formattedTime.split("s")[0].trim()));
-			formattedTime = formattedTime.split("s", -1)[1].trim();
-		}
-		if (!formattedTime.equals(""))
-			time += Long.parseLong(formattedTime.trim());
-		return time;
+		return negative ? -total : total;
 	}
+
+	private static final java.util.regex.Pattern DURATION_PART =
+			java.util.regex.Pattern.compile("(\\d+(?:\\.\\d+)?)\\s*(ms|[dhms]|)\\s*");
 
 }

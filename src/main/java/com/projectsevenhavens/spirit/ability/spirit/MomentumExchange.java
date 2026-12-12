@@ -1,29 +1,25 @@
 package com.projectsevenhavens.spirit.ability.spirit;
 
-import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.util.Stamina;
 import com.projectsevenhavens.event.AbilityVelocityAffectEntityEvent;
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.SpiritAbility;
-import com.projectsevenhavens.spirit.utilities.Methods;
-import java.util.UUID;
+import com.projectsevenhavens.spirit.utilities.SpiritRelocation;
+import com.projectsevenhavens.airbending.AirMovementRoute;
 import org.bukkit.Bukkit;
-import org.bukkit.FluidCollisionMode;
-import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Particle;
 import org.bukkit.World;
-import org.bukkit.entity.ArmorStand;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
-import org.bukkit.entity.Tameable;
 import org.bukkit.util.Vector;
 
 /** Select two opponents and exchange their current movement, not their positions. */
 public final class MomentumExchange extends SpiritAbility {
     private static final String CONFIG = "Abilities.Spirits.Neutral.MomentumExchange.";
     private World world;
-    private UUID first;
+    private LivingEntity first;
+    private boolean resolving;
     private double range, maxSpeed, maxVertical;
     private int timeout;
     private long cooldown;
@@ -40,8 +36,8 @@ public final class MomentumExchange extends SpiritAbility {
         cooldown = Math.max(0, cfg.getLong(CONFIG + "Cooldown", 6000));
         LivingEntity target = aimedTarget();
         if (target == null) return;
-        first = target.getUniqueId();
-        start(false);
+        first = target;
+        if (beginSelection() && !live()) remove();
     }
 
     public static void punch(Player player) {
@@ -56,24 +52,16 @@ public final class MomentumExchange extends SpiritAbility {
     }
 
     private boolean canSelect() {
-        return player.isOnline() && !player.isDead() && (world == null || player.getWorld() == world)
-                && "MomentumExchange".equalsIgnoreCase(bPlayer.getBoundAbilityName())
-                && !GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation());
+        return selectedAtOrigin(world == null ? player.getWorld() : world)
+                && SpiritRelocation.allowed(this, player.getLocation());
     }
 
     private boolean valid(LivingEntity target, Location eye) {
-        if (target instanceof ArmorStand || target.isInsideVehicle() || !target.getPassengers().isEmpty()
-                || target.hasMetadata("BendingImmunity") || !Methods.canTargetOpponent(player, target, this)) return false;
-        if (target instanceof Player other
-                && (other.getGameMode() == GameMode.CREATIVE || other.getGameMode() == GameMode.SPECTATOR)) return false;
-        if (target instanceof Tameable tame && tame.getOwner() != null
-                && tame.getOwner().getUniqueId().equals(player.getUniqueId())) return false;
+        if (!SpiritRelocation.opponent(this, target)) return false;
         var center = target.getBoundingBox().getCenter().toLocation(world);
         var delta = center.toVector().subtract(eye.toVector());
-        double distance = delta.length();
-        return distance <= range && (distance < 1e-6
-                || world.rayTraceBlocks(eye, delta, distance, FluidCollisionMode.NEVER, true) == null)
-                && !GeneralMethods.isRegionProtectedFromBuild(this, center);
+        return delta.lengthSquared() <= range * range && SpiritRelocation.allowed(this, center)
+                && AirMovementRoute.clear(this, eye, delta, .1);
     }
 
     private LivingEntity aimedTarget() {
@@ -83,7 +71,7 @@ public final class MomentumExchange extends SpiritAbility {
         double nearestDistance = Double.POSITIVE_INFINITY;
         for (var candidate : world.getNearbyEntities(eye, range, range, range)) {
             if (!(candidate instanceof LivingEntity living) || living.equals(player)
-                    || living.getUniqueId().equals(first)) continue;
+                    || living == first) continue;
             var center = living.getBoundingBox().getCenter().subtract(eye.toVector());
             double distance = center.lengthSquared();
             if (distance >= nearestDistance || distance > range * range
@@ -95,56 +83,79 @@ public final class MomentumExchange extends SpiritAbility {
         return nearest;
     }
 
-    private LivingEntity firstTarget() {
-        return first != null && Bukkit.getEntity(first) instanceof LivingEntity living ? living : null;
+    private boolean live() {
+        return canSelect() && getRunningTicks() <= timeout && bPlayer.canBend(this)
+                && valid(first, player.getEyeLocation()) && !isRemoved() && getAbility(player, MomentumExchange.class) == this;
     }
 
     @Override public void progress() {
-        var selected = firstTarget();
-        if (!canSelect() || !bPlayer.canBend(this) || getRunningTicks() > timeout
-                || selected == null || !valid(selected, player.getEyeLocation())) {
+        if (!live()) {
             remove();
             return;
         }
-        if (getRunningTicks() % 10 == 0) player.spawnParticle(Particle.END_ROD,
-                selected.getLocation().add(0, selected.getHeight() + .2, 0), 1, 0, 0, 0, 0);
+        if (getRunningTicks() % 10 == 0) {
+            var cue = first.getLocation().add(0, first.getHeight() + .2, 0);
+            if (SpiritRelocation.allowed(this, cue)) player.spawnParticle(Particle.END_ROD, cue, 1, 0, 0, 0, 0);
+        }
     }
 
     private void finish() {
-        var one = firstTarget();
-        if (!canSelect() || !bPlayer.canBend(this) || getRunningTicks() > timeout
-                || one == null || !valid(one, player.getEyeLocation())) {
-            remove();
-            return;
+        if (resolving) return;
+        resolving = true;
+        boolean attempted = false;
+        try {
+            if (!live()) {
+                remove();
+                return;
+            }
+            var second = aimedTarget();
+            if (second == null) return; // A miss leaves the first selection intact.
+            attempted = true;
+            Vector toFirst = Motion.bound(second.getVelocity(), maxSpeed, maxVertical);
+            Vector toSecond = Motion.bound(first.getVelocity(), maxSpeed, maxVertical);
+            if (!impulse(first, toFirst) || !impulse(second, toSecond)) return;
+            var moveOne = new AbilityVelocityAffectEntityEvent(this, first, toFirst);
+            var moveTwo = new AbilityVelocityAffectEntityEvent(this, second, toSecond);
+            Bukkit.getPluginManager().callEvent(moveOne);
+            if (moveOne.isCancelled() || isRemoved()) return;
+            Bukkit.getPluginManager().callEvent(moveTwo);
+            if (moveOne.isCancelled() || moveTwo.isCancelled() || moveOne.getAffected() != first
+                    || moveTwo.getAffected() != second || !finiteMotion(moveOne.getVelocity())
+                    || !finiteMotion(moveTwo.getVelocity())) return;
+            // Hooks may change both movements or terminate this exact preparation.
+            toFirst = Motion.bound(moveOne.getVelocity(), maxSpeed, maxVertical);
+            toSecond = Motion.bound(moveTwo.getVelocity(), maxSpeed, maxVertical);
+            if (!live() || !valid(second, player.getEyeLocation()) || !impulse(first, toFirst)
+                    || !impulse(second, toSecond) || isRemoved() || !Stamina.spend(this, false)) return;
+            first.setVelocity(toFirst);
+            second.setVelocity(toSecond);
+            bPlayer.addCooldown(this);
+            if (first.getWorld() != world || second.getWorld() != world) return;
+            var origin = first.getLocation().add(0, 1, 0);
+            var delta = second.getLocation().add(0, 1, 0).subtract(origin).toVector();
+            for (int i = 1; i <= 6; i++) {
+                var point = origin.clone().add(delta.clone().multiply(i / 6d));
+                if (SpiritRelocation.allowed(this, point)) world.spawnParticle(Particle.ENCHANT, point, 1, 0, 0, 0, 0);
+            }
+        } finally {
+            resolving = false;
+            if (attempted && !isRemoved()) remove();
         }
-        var two = aimedTarget();
-        if (two == null) return;
-        var originalOne = one.getVelocity();
-        var originalTwo = two.getVelocity();
-        var moveOne = new AbilityVelocityAffectEntityEvent(this, one, Motion.bound(originalTwo, maxSpeed, maxVertical));
-        var moveTwo = new AbilityVelocityAffectEntityEvent(this, two, Motion.bound(originalOne, maxSpeed, maxVertical));
-        Bukkit.getPluginManager().callEvent(moveOne);
-        if (!moveOne.isCancelled()) Bukkit.getPluginManager().callEvent(moveTwo);
-        var proposedOne = moveOne.getVelocity();
-        var proposedTwo = moveTwo.getVelocity();
-        if (moveOne.isCancelled() || moveTwo.isCancelled() || proposedOne == null || proposedTwo == null
-                || !Double.isFinite(proposedOne.lengthSquared()) || !Double.isFinite(proposedTwo.lengthSquared())
-                || !canSelect() || !bPlayer.canBend(this) || !valid(one, player.getEyeLocation())
-                || !valid(two, player.getEyeLocation()) || !Stamina.spend(this, false)) {
-            remove();
-            return;
+    }
+
+    private static boolean finiteMotion(Vector velocity) {
+        return velocity != null && Double.isFinite(velocity.lengthSquared());
+    }
+
+    private boolean impulse(LivingEntity target, Vector velocity) {
+        if (!finiteMotion(velocity) || !SpiritRelocation.opponent(this, target)) return false;
+        Location from = target.getLocation();
+        int steps = Math.max(1, (int) Math.ceil(velocity.length() / .2));
+        for (int i = 0; i <= steps; i++) {
+            var point = from.clone().add(velocity.clone().multiply(i / (double) steps));
+            if (!SpiritRelocation.allowed(this, point)) return false;
         }
-        bPlayer.addCooldown(this);
-        one.setVelocity(Motion.bound(proposedOne, maxSpeed, maxVertical));
-        two.setVelocity(Motion.bound(proposedTwo, maxSpeed, maxVertical));
-        var origin = one.getLocation().add(0, 1, 0);
-        var delta = two.getLocation().add(0, 1, 0).subtract(origin).toVector();
-        for (int i = 1; i <= 6; i++) {
-            var point = origin.clone().add(delta.clone().multiply(i / 6d));
-            if (!GeneralMethods.isRegionProtectedFromBuild(this, point))
-                world.spawnParticle(Particle.ENCHANT, point, 1, 0, 0, 0, 0);
-        }
-        remove();
+        return true;
     }
 
     private static double finite(double value, double fallback, double min, double max) {

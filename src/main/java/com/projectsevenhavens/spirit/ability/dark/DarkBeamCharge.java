@@ -1,7 +1,5 @@
 package com.projectsevenhavens.spirit.ability.dark;
 
-import java.util.Random;
-
 import org.bukkit.Particle;
 import org.bukkit.Location;
 import org.bukkit.configuration.file.FileConfiguration;
@@ -16,7 +14,7 @@ import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.DarkAbility;
 import com.projectsevenhavens.spirit.ability.api.SpiritAbility;
 
-public class DarkBeamCharge extends DarkAbility {
+public class DarkBeamCharge extends DarkAbility implements SpiritBeam.Held {
 	
 	private static String path = "Abilities.Spirits.DarkSpirit.DarkBeam.";
 	FileConfiguration config = SpiritModule.getConfig();
@@ -28,7 +26,17 @@ public class DarkBeamCharge extends DarkAbility {
 	
 	public boolean charged;
 	
-	Random rand = new Random();
+	private boolean closing;
+
+	@Override
+	public SpiritBeam.CastOrigin beamOrigin() { return origin; }
+
+	@Override
+	public void remove() {
+		if (closing || isRemoved()) return;
+		closing = true;
+		super.remove();
+	}
 
 	public DarkBeamCharge(Player player) {
 		super(player);

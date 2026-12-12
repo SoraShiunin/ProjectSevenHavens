@@ -1,5 +1,7 @@
 package com.projectsevenhavens.firebending.combo;
 
+import com.projectsevenhavens.board.BendingBoardManager;
+
 import java.util.ArrayList;
 
 import com.projectsevenhavens.ability.CoreAbility;
@@ -84,6 +86,7 @@ public class JetBlaze extends FireAbility implements ComboAbility {
 		final Location tail = feet.clone().subtract(this.player.getEyeLocation().getDirection().multiply(0.5)).add(0, 0.5, 0);
 		playFirebendingParticles(tail, 8, 0.25, 0.25, 0.25);
 		this.age++;
+		lastHit.values().removeIf(tick -> age - tick >= 10);
 		feet.getWorld().spawnParticle(Particle.LARGE_SMOKE, tail, 3, 0.25, 0.25, 0.25, 0);
 		for (var entity : feet.getWorld().getNearbyEntities(feet, 2, 2, 2)) {
 			if (!(entity instanceof LivingEntity target) || target.equals(player) || !target.isValid() || target.isDead()
@@ -92,10 +95,13 @@ public class JetBlaze extends FireAbility implements ComboAbility {
 					|| !player.hasLineOfSight(target)
 					|| com.projectsevenhavens.firebending.FireShield.isWithinShield(target.getLocation(), player)
 					|| com.projectsevenhavens.airbending.AirShield.blocksAttack(this, target.getLocation())) continue;
+			var center = target.getBoundingBox().getCenter().toLocation(feet.getWorld());
+			if (com.projectsevenhavens.GeneralMethods.isRegionProtectedFromBuild(this, center)
+					|| com.projectsevenhavens.firebending.FireShield.isWithinShield(center, player)
+					|| com.projectsevenhavens.airbending.AirShield.blocksAttack(this, center)) continue;
 			if (target instanceof Player && (!player.getWorld().getPVP()
 					|| com.projectsevenhavens.command.Commands.invincible.contains(target.getName()))) continue;
-			var team = player.getScoreboard().getEntryTeam(player.getName());
-			if (team != null && team.hasEntry(target instanceof Player ? target.getName() : target.getUniqueId().toString())) continue;
+			if (BendingBoardManager.isTeammate(player, target)) continue;
 			double healthBefore = target.getHealth() + target.getAbsorptionAmount();
 			com.projectsevenhavens.util.DamageHandler.damageEntity(target, damage, this);
 			if (!fireJet.hasCombo(this)) return;
@@ -104,7 +110,10 @@ public class JetBlaze extends FireAbility implements ComboAbility {
 					|| com.projectsevenhavens.GeneralMethods.isRegionProtectedFromBuild(this, target.getLocation())) continue;
 			lastHit.put(target.getUniqueId(), age);
 			if (!affectedEntities.contains(target)) affectedEntities.add(target);
-			target.setFireTicks(Math.max(target.getFireTicks(), Math.clamp((int) (fireTicks * 20), 1, 1200)));
+			if (fireTicks > 0) {
+				target.setFireTicks(Math.max(target.getFireTicks(), Math.clamp((int) (fireTicks * 20), 1, 1200)));
+				new com.projectsevenhavens.firebending.util.FireDamageTimer(target, player, this);
+			}
 		}
 	}
 

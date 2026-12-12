@@ -1,6 +1,13 @@
 package com.projectsevenhavens.spirit.ability.primal;
 
 import java.util.ArrayList;
+import java.util.HashSet;
+import com.projectsevenhavens.spirit.ability.api.TetherAbility;
+import org.bukkit.World;
+import org.bukkit.event.inventory.InventoryOpenEvent;
+import org.bukkit.event.player.PlayerGameModeChangeEvent;
+import org.bukkit.event.player.PlayerItemConsumeEvent;
+import org.bukkit.event.player.PlayerMoveEvent;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -10,6 +17,7 @@ import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.utilities.PrimalConnectionLease;
 import com.projectsevenhavens.util.ClickType;
 import org.bukkit.entity.Player;
+import org.bukkit.entity.Entity;
 import org.bukkit.entity.Projectile;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -22,42 +30,94 @@ import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.entity.ProjectileLaunchEvent;
 import org.bukkit.event.player.PlayerChangedWorldEvent;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
+import org.bukkit.event.player.PlayerInteractAtEntityEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.event.player.PlayerToggleSneakEvent;
 import org.bukkit.inventory.EquipmentSlot;
 
-/** Distinct consent-based Wilds link; an offer never grants a capability until accepted. */
+/** A pending offer reserves both players but grants no access. */
 public final class PrimalLink2 extends PrimalLink {
-    private record Offer(UUID recipient, long expiry) {}
+    private static final class Offer {
+        final Player caster, recipient;
+        final World world;
+        final long expiry;
+        long acceptAt = Long.MAX_VALUE;
+
+        Offer(Player caster, Player recipient, int ticks) {
+            this.caster = caster;
+            this.recipient = recipient;
+            this.world = caster.getWorld();
+            this.expiry = getCurrentTick() + ticks;
+        }
+
+        boolean ready() {
+            if (getCurrentTick() >= expiry || caster.getWorld() != world
+                    || !PrimalConnectionLease.available(caster, recipient, true)) return false;
+            var profile = BendingPlayer.getBendingPlayer(caster);
+            var combo = getAbility(PrimalLink2.class);
+            return profile != null && combo != null && profile.canBendIgnoreBinds(combo)
+                    && TetherAbility.tripleTargets(caster).contains(recipient);
+        }
+
+        boolean close() {
+            boolean held = OFFERS.remove(caster.getUniqueId(), this);
+            return OFFERS.remove(recipient.getUniqueId(), this) && held;
+        }
+    }
+
     private static final Map<UUID, Offer> OFFERS = new HashMap<>();
 
     public PrimalLink2(Player caster) { super(caster); }
-    static boolean awaiting(Player caster) {
-        Offer offer = OFFERS.get(caster.getUniqueId());
-        return offer != null && System.nanoTime() - offer.expiry() < 0;
+    public static boolean awaiting(Player participant) {
+        if (participant == null) return false;
+        var offer = OFFERS.get(participant.getUniqueId());
+        return offer != null && (offer.caster == participant || offer.recipient == participant);
     }
+
+    /** Both Bukkit entity-interact paths reserve the exact offer before ordinary right-click routing. */
+    public static boolean reservesAcceptance(Player recipient, Entity target, EquipmentSlot hand) {
+        if (hand != EquipmentSlot.HAND || !(target instanceof Player caster)) return false;
+        var offer = OFFERS.get(caster.getUniqueId());
+        return offer != null && offer.caster == caster && offer.recipient == recipient
+                && OFFERS.get(recipient.getUniqueId()) == offer && getCurrentTick() < offer.expiry;
+    }
+
     public static void cleanOffers() {
-        long now = System.nanoTime();
-        OFFERS.values().removeIf(offer -> now - offer.expiry() >= 0);
+        PrimalConnectionLease.retryDismounts();
+        if (OFFERS.isEmpty()) return;
+        for (var offer : new HashSet<>(OFFERS.values())) {
+            if (!offer.ready()) { offer.close(); continue; }
+            if (getCurrentTick() < offer.acceptAt || !offer.close()) continue;
+            if (!offer.caster.isSneaking() && !offer.recipient.isSneaking() && offer.recipient.hasLineOfSight(offer.caster))
+                new PrimalLink2(offer.caster).begin(offer.recipient, true);
+        }
     }
+
     public static void closeAll() {
         OFFERS.clear();
         PrimalConnectionLease.closeAll();
     }
-    @Override public Object createNewComboInstance(Player caster) {
-        var profile = BendingPlayer.getBendingPlayer(caster);
-        if (profile == null || PrimalConnectionLease.occupied(caster) || !profile.canBendIgnoreBinds(this)) return null;
-        Player recipient = closest(caster, 6);
-        if (recipient == null) return null;
-        cleanOffers();
-        UUID key = caster.getUniqueId();
-        if (OFFERS.size() >= 64 && !OFFERS.containsKey(key)) return null;
+
+    public boolean offer(Player caster) {
+        if (OFFERS.containsKey(caster.getUniqueId()) || OFFERS.size() >= 256 || PrimalConnectionLease.occupied(caster)) return false;
+        Player recipient = closest(caster, 4);
+        if (recipient == null) return false;
         int ticks = Math.clamp(SpiritModule.getConfig().getInt(path() + "ConsentTicks", 200), 20, 600);
-        OFFERS.put(key, new Offer(recipient.getUniqueId(), System.nanoTime() + ticks * 50_000_000L));
-        caster.sendMessage("PrimalLink2 offered to " + recipient.getName() + ".");
-        recipient.sendMessage(caster.getName() + " offers PrimalLink2. Right-click them to accept.");
+        var offer = new Offer(caster, recipient, ticks);
+        if (!offer.ready() || OFFERS.containsKey(caster.getUniqueId()) || OFFERS.containsKey(recipient.getUniqueId())
+                || OFFERS.size() >= 256) return false;
+        OFFERS.put(caster.getUniqueId(), offer);
+        OFFERS.put(recipient.getUniqueId(), offer);
+        caster.sendMessage("PrimalLink2 offered to " + recipient.getName() + ". Release sneak and wait for acceptance.");
+        recipient.sendMessage(caster.getName() + " offers PrimalLink2. Both release sneak, then right-click them within "
+                + (ticks / 20.0) + " seconds. Sneak again to leave.");
+        return true;
+    }
+
+    @Override public Object createNewComboInstance(Player caster) {
+        offer(caster);
         return null;
     }
     @Override public ArrayList<AbilityInformation> getCombination() {
@@ -73,25 +133,33 @@ public final class PrimalLink2 extends PrimalLink {
     }
     @Override public boolean consumesSustainedStamina() { return PrimalConnectionLease.controlsCaster(player); }
 
+    private static void forgetOffer(Player player) {
+        Offer offer = OFFERS.get(player.getUniqueId());
+        if (offer != null && (offer.caster == player || offer.recipient == player)) offer.close();
+    }
+
     private static void forget(Player player) {
-        UUID id = player.getUniqueId();
-        OFFERS.remove(id);
-        OFFERS.values().removeIf(offer -> offer.recipient().equals(id));
+        forgetOffer(player);
         PrimalConnectionLease.cancelFor(player);
     }
 
     public static final class Controls implements Listener {
         @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+        public void acceptAt(PlayerInteractAtEntityEvent event) {
+            accept(event);
+        }
+
+        @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
         public void accept(PlayerInteractEntityEvent event) {
             Player recipient = event.getPlayer();
             if (PrimalConnectionLease.controlsCaster(recipient)) { event.setCancelled(true); return; }
-            if (event.getHand() != EquipmentSlot.HAND || !(event.getRightClicked() instanceof Player caster)) return;
+            if (!reservesAcceptance(recipient, event.getRightClicked(), event.getHand())) return;
+            Player caster = (Player) event.getRightClicked();
             Offer offer = OFFERS.get(caster.getUniqueId());
-            if (offer == null || !awaiting(caster) || !offer.recipient().equals(recipient.getUniqueId())
-                    || recipient.getWorld() != caster.getWorld()
-                    || recipient.getLocation().distanceSquared(caster.getLocation()) > 9) return;
-            OFFERS.remove(caster.getUniqueId(), offer);
-            if (new PrimalLink2(caster).begin(recipient, true)) event.setCancelled(true);
+            event.setCancelled(true);
+            if (offer.acceptAt != Long.MAX_VALUE || !offer.ready() || !recipient.hasLineOfSight(caster)
+                    || OFFERS.get(caster.getUniqueId()) != offer || OFFERS.get(recipient.getUniqueId()) != offer) return;
+            offer.acceptAt = getCurrentTick() + 1;
         }
         @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
         public void sneak(PlayerToggleSneakEvent event) {
@@ -101,7 +169,24 @@ public final class PrimalLink2 extends PrimalLink {
         @EventHandler public void death(PlayerDeathEvent event) { forget(event.getEntity()); }
         @EventHandler public void changedWorld(PlayerChangedWorldEvent event) { forget(event.getPlayer()); }
         @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
-        public void teleport(PlayerTeleportEvent event) { PrimalConnectionLease.cancelFor(event.getPlayer()); }
+        public void teleport(PlayerTeleportEvent event) {
+            forgetOffer(event.getPlayer());
+            PrimalConnectionLease.teleported(event);
+        }
+        @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+        public void mode(PlayerGameModeChangeEvent event) { forget(event.getPlayer()); }
+        @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+        public void move(PlayerMoveEvent event) {
+            PrimalConnectionLease.checkHostMove(event.getPlayer(), event.getFrom(), event.getTo());
+        }
+        @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+        public void inventory(InventoryOpenEvent event) {
+            if (event.getPlayer() instanceof Player caster && PrimalConnectionLease.controlsCaster(caster)) event.setCancelled(true);
+        }
+        @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+        public void consume(PlayerItemConsumeEvent event) {
+            if (PrimalConnectionLease.controlsCaster(event.getPlayer())) event.setCancelled(true);
+        }
 
         @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
         public void attack(EntityDamageByEntityEvent event) {

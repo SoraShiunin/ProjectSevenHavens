@@ -2,11 +2,10 @@ package com.projectsevenhavens.util;
 
 import java.util.HashMap;
 
-import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.region.RegionProtection;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.block.Block;
-import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.entity.Player;
 
 import com.projectsevenhavens.BendingPlayer;
@@ -37,9 +36,49 @@ public class BlockSource {
 	}
 
 	private static HashMap<Player, HashMap<BlockSourceType, HashMap<ClickType, BlockSourceInformation>>> playerSources = new HashMap<Player, HashMap<BlockSourceType, HashMap<ClickType, BlockSourceInformation>>>();
-	private static FileConfiguration config = ConfigManager.defaultConfig.get();
-	// The player should never need to grab source blocks from farther than this.
-	private static double MAX_RANGE = config.getDouble("Abilities.Water.WaterManipulation.SelectRange");
+	private static final double MAX_RANGE = 32;
+
+	public static void forget(Player player) {
+		playerSources.remove(player);
+	}
+
+	public static void clear() {
+		playerSources.clear();
+	}
+
+	public static boolean loaded(Location at) {
+		var world = at == null ? null : at.getWorld();
+		return world != null && at.getBlockY() >= world.getMinHeight() && at.getBlockY() < world.getMaxHeight()
+				&& world.getWorldBorder().isInside(at) && world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4);
+	}
+
+	/** Stop at the first outline or fluid. A ray never enters a missing chunk, even at a diagonal corner. */
+	public static Block aimed(Player player, double range) {
+		Location eye = player.getEyeLocation();
+		if (!Double.isFinite(range) || range <= 0 || !loaded(eye)) return null;
+		var world = eye.getWorld();
+		var direction = eye.getDirection();
+		range = Math.min(range, 128);
+		double reach = 0;
+		Location prior = eye;
+		while (reach < range) {
+			double distance = Math.min(range, reach + .25);
+			Location next = eye.clone().add(direction.clone().multiply(distance));
+			if (!loaded(next) || !world.isChunkLoaded(next.getBlockX() >> 4, prior.getBlockZ() >> 4)
+					|| !world.isChunkLoaded(prior.getBlockX() >> 4, next.getBlockZ() >> 4)) break;
+			reach = distance;
+			prior = next;
+		}
+		if (reach == 0) return null;
+		var hit = world.rayTraceBlocks(eye, direction, reach, org.bukkit.FluidCollisionMode.ALWAYS, false);
+		return hit == null ? null : hit.getHitBlock();
+	}
+
+	public static boolean permitted(Player player, Block block) {
+		var profile = BendingPlayer.getBendingPlayer(player);
+		return profile != null && profile.getPlayer() == player && block != null && block.getWorld() == player.getWorld()
+				&& loaded(block.getLocation()) && !RegionProtection.isRegionProtected(player, block.getLocation(), profile.getBoundAbility());
+	}
 
 	/**
 	 * Updates all of the player's sources.
@@ -59,45 +98,29 @@ public class BlockSource {
 			return;
 		}
 
-		if (coreAbil instanceof WaterAbility) {
-			final Block waterBlock = WaterAbility.getWaterSourceBlock(player, MAX_RANGE, true);
-			if (waterBlock != null) {
-				putSource(player, waterBlock, BlockSourceType.WATER, clickType);
-				if (ElementalAbility.isPlant(waterBlock)) {
-					putSource(player, waterBlock, BlockSourceType.PLANT, clickType);
-				}
-				if (ElementalAbility.isIce(waterBlock)) {
-					putSource(player, waterBlock, BlockSourceType.ICE, clickType);
-				}
-				if (WaterAbility.isSnow(waterBlock) || (WaterAbility.isCauldron(waterBlock.getType()) && waterBlock.getType() == Material.getMaterial("POWDER_SNOW_CAULDRON"))) {
-					putSource(player, waterBlock, BlockSourceType.SNOW, clickType);
-				}
-				if (ElementalAbility.isMud(waterBlock)) {
-					putSource(player, waterBlock, BlockSourceType.MUD, clickType);
-				}
-			}
+		if (!(coreAbil instanceof WaterAbility) && !(coreAbil instanceof EarthAbility)) return;
+		Block block = aimed(player, MAX_RANGE);
+		if (!permitted(player, block)) return;
+		if (coreAbil instanceof WaterAbility && WaterAbility.isSource(player, block)) {
+			if (ElementalAbility.isPlant(block)) putSource(player, block, BlockSourceType.PLANT, clickType);
+			else if (snow(block)) putSource(player, block, BlockSourceType.SNOW, clickType);
+			else if (ElementalAbility.isIce(block)) putSource(player, block, BlockSourceType.ICE, clickType);
+			else if (ElementalAbility.isMud(block)) putSource(player, block, BlockSourceType.MUD, clickType);
+			else putSource(player, block, BlockSourceType.WATER, clickType);
 		} else if (coreAbil instanceof EarthAbility) {
-			final Block earthBlock = EarthAbility.getEarthSourceBlock(player, null, MAX_RANGE);
-			if (earthBlock != null) {
-				putSource(player, earthBlock, BlockSourceType.EARTH, clickType);
-				if (ElementalAbility.isMetal(earthBlock)) {
-					putSource(player, earthBlock, BlockSourceType.METAL, clickType);
-				}
-				if (ElementalAbility.isMud(earthBlock)) {
-					putSource(player, earthBlock, BlockSourceType.MUD, clickType);
-				}
-			}
-
-			// We need to handle lava differently, since getEarthSourceBlock doesn't account for lava.
-			// We should only select the lava source if it is closer than the earth.
-			final Block lavaBlock = EarthAbility.getLavaSourceBlock(player, MAX_RANGE);
-			final double earthDist = earthBlock != null ? earthBlock.getLocation().distanceSquared(player.getLocation()) : Double.MAX_VALUE;
-			final double lavaDist = lavaBlock != null ? lavaBlock.getLocation().distanceSquared(player.getLocation()) : Double.MAX_VALUE;
-			if (lavaBlock != null && lavaDist <= earthDist) {
+			if (EarthAbility.isLavabendable(player, block)) {
 				putSource(player, null, BlockSourceType.EARTH, clickType);
-				putSource(player, lavaBlock, BlockSourceType.LAVA, clickType);
+				putSource(player, block, BlockSourceType.LAVA, clickType);
+			} else if (EarthAbility.isEarthbendable(player, coreAbil.getName(), block)) {
+				putSource(player, block, BlockSourceType.EARTH, clickType);
+				if (ElementalAbility.isMetal(block)) putSource(player, block, BlockSourceType.METAL, clickType);
+				if (ElementalAbility.isMud(block)) putSource(player, block, BlockSourceType.MUD, clickType);
 			}
 		}
+	}
+
+	private static boolean snow(Block block) {
+		return WaterAbility.isSnow(block) || block.getType() == Material.POWDER_SNOW_CAULDRON;
 	}
 
 	/**
@@ -251,38 +274,27 @@ public class BlockSource {
 	 * @return a valid Water bendable block, or null if none was found.
 	 */
 	public static Block getWaterSourceBlock(final Player player, final double range, final ClickType clickType, final boolean allowWater, final boolean allowIce, final boolean allowPlant, final boolean allowSnow, final boolean allowWaterBottles) {
-		Block sourceBlock = null;
-		if (allowWaterBottles) {
-			// Check the block in front of the player's eyes, it may have been created by a WaterBottle.
-			sourceBlock = WaterAbility.getWaterSourceBlock(player, range, allowPlant);
-			if (sourceBlock == null || (sourceBlock.getWorld().equals(player.getWorld()) && sourceBlock.getLocation().distance(player.getEyeLocation()) > 3)) {
-				sourceBlock = null;
-			}
+		if (!Double.isFinite(range) || range <= 0) return null;
+		Block aimed = WaterAbility.getWaterSourceBlock(player, range, allowPlant);
+		if (aimed != null && !allowedFamily(aimed, allowWater, allowIce, allowPlant, allowSnow)) aimed = null;
+		if (!ConfigManager.getConfig().getBoolean("Properties.Water.DynamicSourcing")
+				|| allowWaterBottles && aimed != null && aimed.getLocation().add(.5, .5, .5).distanceSquared(player.getEyeLocation()) <= 9) return aimed;
+		BlockSourceInformation recent = null;
+		for (var family : new BlockSourceType[] { BlockSourceType.WATER, BlockSourceType.ICE, BlockSourceType.SNOW,
+				BlockSourceType.PLANT, BlockSourceType.MUD }) {
+			var choice = getValidBlockSourceInformation(player, range, family, clickType);
+			if (choice == null || !allowedFamily(choice.getBlock(), allowWater, allowIce, allowPlant, allowSnow)
+					|| !WaterAbility.isSource(player, choice.getBlock())) continue;
+			if (recent == null || choice.getCreationTime() > recent.getCreationTime()) recent = choice;
 		}
-		final boolean dynamic = ConfigManager.getConfig().getBoolean("Properties.Water.DynamicSourcing");
-		if (dynamic && sourceBlock == null) {
-			if (allowWater && sourceBlock == null) {
-				sourceBlock = getSourceBlock(player, range, BlockSourceType.WATER, clickType);
-			}
-			if (allowIce && sourceBlock == null) {
-				sourceBlock = getSourceBlock(player, range, BlockSourceType.ICE, clickType);
-			}
-			if (allowPlant && sourceBlock == null) {
-				sourceBlock = getSourceBlock(player, range, BlockSourceType.PLANT, clickType);
-			}
-			if (allowSnow && sourceBlock == null) {
-				sourceBlock = getSourceBlock(player, range, BlockSourceType.SNOW, clickType);
-			}
-		} else {
-			sourceBlock = WaterAbility.getWaterSourceBlock(player, range, allowPlant);
-		}
-		if (sourceBlock != null && !ElementalAbility.isAir(sourceBlock.getType()) && (ElementalAbility.isWater(sourceBlock) || ElementalAbility.isPlant(sourceBlock) || WaterAbility.isSnow(sourceBlock) || ElementalAbility.isIce(sourceBlock) || WaterAbility.isCauldron(sourceBlock) || WaterAbility.isMud(sourceBlock) || WaterAbility.isSponge(sourceBlock))) {
-			if (TempBlock.isTempBlock(sourceBlock) && !WaterAbility.isBendableWaterTempBlock(sourceBlock)) {
-				return null;
-			}
-			return sourceBlock;
-		}
-		return null;
+		return recent == null ? aimed : recent.getBlock();
+	}
+
+	private static boolean allowedFamily(Block block, boolean water, boolean ice, boolean plant, boolean allowSnow) {
+		if (snow(block)) return allowSnow;
+		if (ElementalAbility.isIce(block)) return ice;
+		if (ElementalAbility.isPlant(block)) return plant;
+		return water;
 	}
 
 	/**
@@ -322,7 +334,7 @@ public class BlockSource {
 				return null;
 			}
 			final Block tempBlock = blockInfo.getBlock();
-			if (tempBlock == null) {
+			if (tempBlock == null || tempBlock.getWorld() != player.getWorld() || !loaded(tempBlock.getLocation())) {
 				return null;
 			}
 
@@ -393,13 +405,17 @@ public class BlockSource {
 			return false;
 		} else if (!info.getPlayer().getWorld().equals(info.getBlock().getWorld())) {
 			return false;
-		} else if (Math.abs(info.getPlayer().getLocation().distance(info.getBlock().getLocation())) > range) {
+		} else if (!Double.isFinite(range) || range < 0 || !permitted(info.getPlayer(), info.getBlock())
+				|| info.getPlayer().getEyeLocation().distanceSquared(info.getBlock().getLocation().add(.5, .5, .5)) > range * range) {
 			return false;
-		} else if (info.getSourceType() == BlockSourceType.WATER && !WaterAbility.isWaterbendable(info.getPlayer(), null, info.getBlock())) {
+		} else if (info.getSourceType() == BlockSourceType.WATER && (!WaterAbility.isSource(info.getPlayer(), info.getBlock())
+				|| ElementalAbility.isPlant(info.getBlock()) || ElementalAbility.isIce(info.getBlock()) || snow(info.getBlock()) || ElementalAbility.isMud(info.getBlock()))) {
+			return false;
+		} else if (info.getSourceType() == BlockSourceType.SNOW && !snow(info.getBlock())) {
 			return false;
 		} else if (info.getSourceType() == BlockSourceType.ICE && !WaterAbility.isIcebendable(info.getPlayer(), info.getBlock().getType(), false)) {
 			return false;
-		} else if (info.getSourceType() == BlockSourceType.PLANT && (!ElementalAbility.isPlant(info.getBlock()) || !WaterAbility.isWaterbendable(info.getPlayer(), null, info.getBlock()))) {
+		} else if (info.getSourceType() == BlockSourceType.PLANT && (!ElementalAbility.isPlant(info.getBlock()) || !WaterAbility.isSource(info.getPlayer(), info.getBlock()))) {
 			return false;
 		} else if (info.getSourceType() == BlockSourceType.EARTH && !EarthAbility.isEarthbendable(info.getPlayer(), info.getBlock())) {
 			return false;
@@ -407,7 +423,8 @@ public class BlockSource {
 			return false;
 		} else if (info.getSourceType() == BlockSourceType.LAVA && (!ElementalAbility.isLava(info.getBlock()) || !EarthAbility.isLavabendable(info.getPlayer(), info.getBlock()))) {
 			return false;
-		} else if (info.getSourceType() == BlockSourceType.MUD && (!ElementalAbility.isMud(info.getBlock()) || (!EarthAbility.isEarthbendable(info.getPlayer(), info.getBlock())) || !WaterAbility.isWaterbendable(info.getPlayer(), null, info.getBlock()))) {
+		} else if (info.getSourceType() == BlockSourceType.MUD && (!ElementalAbility.isMud(info.getBlock())
+				|| !EarthAbility.isEarthbendable(info.getPlayer(), info.getBlock()) && !WaterAbility.isSource(info.getPlayer(), info.getBlock()))) {
 			return false;
 		}
 		return true;

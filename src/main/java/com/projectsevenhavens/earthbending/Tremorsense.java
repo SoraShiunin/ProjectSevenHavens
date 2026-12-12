@@ -1,16 +1,28 @@
 package com.projectsevenhavens.earthbending;
 
+import java.util.ArrayList;
+import java.util.Comparator;
+
+import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.chiblocking.Smokescreen;
 import com.projectsevenhavens.configuration.ConfigManager;
 
 import com.projectsevenhavens.region.RegionProtection;
+import org.bukkit.Color;
 import org.bukkit.Effect;
+import org.bukkit.FluidCollisionMode;
+import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.Particle;
 import org.bukkit.Server;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.data.type.Slab;
+import org.bukkit.entity.ArmorStand;
+import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
+import org.bukkit.potion.PotionEffectType;
 
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.ability.EarthAbility;
@@ -19,6 +31,8 @@ import com.projectsevenhavens.attribute.Attribute;
 
 public class Tremorsense extends EarthAbility {
 
+	private static final Particle.DustOptions FOOTSTEP = new Particle.DustOptions(Color.fromRGB(214, 174, 108), .65f);
+	private long senseUntil = -1;
 	private byte lightThreshold;
 	@Attribute("Depth")
 	private int maxDepth;
@@ -44,10 +58,15 @@ public class Tremorsense extends EarthAbility {
 		if (!loaded(feet) || !player.isOnGround() || feet.getBlock().getLightLevel() >= this.lightThreshold
 				|| !this.validSupport(feet.clone().subtract(0, 1, 0).getBlock())) return;
 
+		final boolean alreadySensing = hasAbility(player, Tremorsense.class);
 		this.start();
 		if (clicked && this.isStarted() && !this.isRemoved()) {
-			this.bPlayer.addCooldown(this);
-			this.activate();
+			try {
+				this.bPlayer.addCooldown(this);
+				this.activate();
+			} finally {
+				if (alreadySensing) this.remove();
+			}
 		}
 	}
 
@@ -78,7 +97,7 @@ public class Tremorsense extends EarthAbility {
 						earth = true;
 						smokeBlock = blocki;
 					} else if (!this.isEarthbendable(blocki) && earth) {
-						foundAir = true;
+						foundAir = ElementalAbility.isAir(blocki.getType());
 						break;
 					} else if (!this.isEarthbendable(blocki) && !earth && !ElementalAbility.isAir(blocki.getType())) {
 						break;
@@ -107,7 +126,8 @@ public class Tremorsense extends EarthAbility {
 	}
 
 	private boolean canGlow() {
-		return this.isEnabled() && this.bPlayer != null && this.bPlayer.isTremorSensing() && this.bPlayer.canBendPassive(this)
+		return this.player.isOnline() && this.player.isValid() && !this.player.isDead() && this.player.getGameMode() != GameMode.SPECTATOR
+				&& this.isEnabled() && this.bPlayer != null && this.bPlayer.isTremorSensing() && this.bPlayer.canBendPassive(this)
 				&& this.bPlayer.canBind(this) && this.bPlayer.isElementToggled(this.getElement())
 				&& (this.bPlayer.isToggled()
 					|| !ConfigManager.defaultConfig.get().getBoolean("Properties.TogglePassivesWithAllBending"))
@@ -144,8 +164,81 @@ public class Tremorsense extends EarthAbility {
 	}
 
 	private void discardGlowBlock() {
+		this.senseUntil = -1;
 		this.revertGlowBlock();
 		this.block = null;
+	}
+
+	// Only mark feet that are already visible to this viewer. No client outlines or cached targets.
+	private void sense(final Location feet) {
+		if (!this.glowing || this.block == null || !this.block.equals(feet.clone().subtract(0, .06, 0).getBlock())
+				|| this.player.hasPotionEffect(PotionEffectType.DARKNESS)
+				|| Smokescreen.getBlindedToAbility().containsKey(this.player.getName())) {
+			this.senseUntil = -1;
+			return;
+		}
+		final long now = this.getRunningTicks();
+		final boolean blind = this.player.hasPotionEffect(PotionEffectType.BLINDNESS);
+		if (blind || this.player.isSneaking()) this.senseUntil = now + 15;
+		if (now > this.senseUntil || (now + this.player.getEntityId()) % 3 != 0 || this.radius <= 0) return;
+		if (!grounded(this.player, feet)) return;
+		// Cap the blind multiplier at near visibility, even with a large configured scan radius.
+		final double range = Math.min(blind ? 4 : 16, this.radius * (blind ? 5.0 : 1.0) * (isSand(this.block) ? .4 : 1));
+		final var filter = GeneralMethods.getEntityFilter();
+		final var candidates = new ArrayList<LivingEntity>();
+		int inspected = 0;
+		for (var entity : feet.getWorld().getNearbyEntities(feet, range, range, range)) {
+			if (++inspected > 128) break;
+			if (!(entity instanceof LivingEntity target) || target == this.player || target instanceof ArmorStand
+					|| !filter.test(target) || target.isDead() || target.isInvisible() || target.hasMetadata("NPC")
+					|| target instanceof Player other && other.getGameMode() == GameMode.CREATIVE
+					|| target.getLocation().distanceSquared(feet) > range * range) continue;
+			candidates.add(target);
+		}
+		candidates.sort(Comparator.comparingDouble(target -> target.getLocation().distanceSquared(feet)));
+		int shown = 0;
+		for (int i = 0; i < Math.min(candidates.size(), 16) && shown < 8; i++) {
+			final var target = candidates.get(i);
+			final Location at = target.getLocation();
+			if (this.isRemoved() || feet.getWorld() != this.player.getWorld()) return;
+			if (at.getWorld() != feet.getWorld() || !this.player.canSee(target) || !target.getTrackedBy().contains(this.player)
+					|| !grounded(target, at)) continue;
+			final Location marker = at.clone().add(0, .12, 0);
+			if (!clearSight(marker) || !this.player.hasLineOfSight(target) || this.isRemoved()) continue;
+			this.player.spawnParticle(Particle.DUST, marker, 1, .08, .02, .08, 0, FOOTSTEP);
+			shown++;
+		}
+	}
+
+	private boolean grounded(LivingEntity body, Location at) {
+		if (!body.isOnGround() || !EarthAim.loaded(at) || RegionProtection.isRegionProtected(this, at)) return false;
+		final Location below = at.clone().subtract(0, .06, 0);
+		if (!EarthAim.loaded(below)) return false;
+		final Block floor = below.getBlock();
+		if (!EarthColumnGuard.canCaptureDrySource(this, floor)) return false;
+		final var bounds = body.getBoundingBox().expand(.08);
+		for (var shape : floor.getCollisionShape().getBoundingBoxes()) {
+			if (shape.clone().shift(floor.getX(), floor.getY(), floor.getZ()).overlaps(bounds)) return true;
+		}
+		return false;
+	}
+
+	private boolean clearSight(Location marker) {
+		final Location eye = this.player.getEyeLocation();
+		if (eye.getWorld() != marker.getWorld() || !EarthAim.loaded(eye) || !EarthAim.loaded(marker)
+				|| RegionProtection.isRegionProtected(this, marker)) return false;
+		final var direction = marker.toVector().subtract(eye.toVector());
+		final double distance = direction.length();
+		if (distance < .01 || distance > 18) return false;
+		// Avoid ray traces loading adjacent chunks, including at a diagonal corner.
+		final int maxX = Math.max(eye.getBlockX(), marker.getBlockX()) >> 4;
+		final int maxZ = Math.max(eye.getBlockZ(), marker.getBlockZ()) >> 4;
+		for (int x = Math.min(eye.getBlockX(), marker.getBlockX()) >> 4; x <= maxX; x++) {
+			for (int z = Math.min(eye.getBlockZ(), marker.getBlockZ()) >> 4; z <= maxZ; z++) {
+				if (!eye.getWorld().isChunkLoaded(x, z)) return false;
+			}
+		}
+		return eye.getWorld().rayTraceBlocks(eye, direction, distance, FluidCollisionMode.ALWAYS, false) == null;
 	}
 
 	public boolean canBreak() {
@@ -193,10 +286,12 @@ public class Tremorsense extends EarthAbility {
 	@Override
 	public void progress() {
 		final Location feet = this.player.getLocation();
-		if (!this.canGlow() || !loaded(feet) || feet.getBlock().getLightLevel() > this.lightThreshold) {
+		if (!this.canGlow() || !EarthAim.loaded(feet) || feet.getBlock().getLightLevel() > this.lightThreshold
+				|| RegionProtection.isRegionProtected(this, feet)) {
 			this.remove();
 		} else {
 			this.tryToSetGlowBlock();
+			if (!this.isRemoved()) this.sense(feet);
 		}
 	}
 

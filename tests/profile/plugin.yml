@@ -1,0 +1,9 @@
+name: PSHProfileCheck
+version: '1'
+api-version: '1.21.11'
+main: checks.ProfileCheck
+depend: [ProjectSevenHavens]
+commands:
+  profilecheck:
+    description: Run the disposable two-player regression checks from the local console.
+    usage: /profilecheck <start|reconnect>

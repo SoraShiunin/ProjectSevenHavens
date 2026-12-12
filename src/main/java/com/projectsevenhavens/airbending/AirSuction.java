@@ -107,8 +107,16 @@ public class AirSuction extends AirAbility {
 				&& world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4);
 	}
 
+	static void selectionChanged(Player player, int slot, boolean rebinding) {
+		for (var selected : java.util.List.copyOf(getAbilities(player, AirSuction.class))) {
+			if (!selected.isProgressing() && (selected.preparedSlot == slot) == rebinding) selected.remove();
+		}
+	}
+
 	private boolean ownsSelection() {
 		return this.origin != null && loaded(this.origin) && this.origin.getWorld() == player.getWorld()
+				&& getRunningTicks() <= 600 && origin.distanceSquared(player.getEyeLocation()) <= range * range
+				&& !RegionProtection.isRegionProtected(this, origin)
 				&& this.preparedSlot == player.getInventory().getHeldItemSlot() + 1
 				&& getName().equalsIgnoreCase(bPlayer.getAbilities().get(preparedSlot));
 	}
@@ -267,7 +275,7 @@ public class AirSuction extends AirAbility {
                         com.projectsevenhavens.util.DamageHandler.damageEntity(living, damage, this);
                     }
                 }
-				entity.setFallDistance(0);
+				if (moved) entity.setFallDistance(0);
 
 				if (entity != this.player && entity.getFireTicks() > 0) {
 					entity.getWorld().playEffect(entity.getLocation(), Effect.EXTINGUISH, 0);
@@ -286,9 +294,6 @@ public class AirSuction extends AirAbility {
 			} else if (!ownsSelection() || !bPlayer.canBendIgnoreCooldowns(this)) {
 				remove();
 				return;
-			} else if (getRunningTicks() > 600 || origin.distanceSquared(player.getLocation()) > this.range * this.range) {
-				remove();
-				return;
 			}
 
 			playAirbendingParticles(this.origin, getConfig().getInt("Abilities.Air.AirSuction.SelectParticles", 6), 0.5, 0.5, 0.5);
@@ -296,7 +301,12 @@ public class AirSuction extends AirAbility {
 	}
 
 	public void shoot() {
+		if (progressing || isRemoved() || AirInput.gustLimitReached()) return;
 		Location eye = player.getEyeLocation();
+        if (!loaded(eye) || eye.getBlock().isLiquid() || !bPlayer.canBend(this)) {
+            remove();
+            return;
+        }
         Location target = aimed(this.range);
         double reach = eye.distance(target);
         var hit = reach <= .001 ? null : player.getWorld().rayTraceEntities(eye, eye.getDirection(), reach, 0,
@@ -314,10 +324,12 @@ public class AirSuction extends AirAbility {
 		this.location = target.clone();
 		this.direction = GeneralMethods.getDirection(this.location, this.origin).normalize();
 		this.progressing = true;
+		com.projectsevenhavens.util.ChatUtil.castStarted(this);
 		this.bPlayer.addCooldown(this);
 	}
 
 	public static void shoot(final Player player) {
+		if (AirInput.gustLimitReached()) return;
 		AirSuction suc = null;
 
 		if (CoreAbility.hasAbility(player, AirSuction.class)) {

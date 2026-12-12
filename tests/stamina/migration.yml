@@ -1,0 +1,7 @@
+# Starting state for StaminaCheck. Use only in an empty disposable server directory.
+ConfigVersion:
+  AbilityDefaults: 1
+Abilities:
+  Air:
+    AirBlast:
+      Range: 17.75

@@ -2,17 +2,19 @@ package com.projectsevenhavens.waterbending.ice;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Random;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 import com.projectsevenhavens.attribute.markers.DayNightFactor;
 import org.bukkit.Location;
-import org.bukkit.Material;
+import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
-import org.bukkit.util.Vector;
+import com.projectsevenhavens.ability.util.Stamina;
 
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.ElementalAbility;
@@ -34,10 +36,18 @@ public class IceSpikePillarField extends IceAbility {
 	@Attribute(Attribute.KNOCKUP) @DayNightFactor
 	private double knockup;
 
+	private static final java.util.Set<java.util.UUID> OPENING = new java.util.HashSet<>();
+	private final World castWorld;
+	private boolean selecting;
+	private boolean paid;
+	private boolean failed;
+
 	public IceSpikePillarField(final Player player) {
 		super(player);
 
-		if (this.bPlayer.isOnCooldown("IceSpikePillarField")) {
+		this.castWorld = player == null ? null : player.getWorld();
+		if (this.bPlayer == null || this.bPlayer.isOnCooldown("IceSpikePillarField")
+				|| hasAbility(player, IceSpikePillarField.class) || OPENING.contains(player.getUniqueId())) {
 			return;
 		}
 
@@ -48,10 +58,14 @@ public class IceSpikePillarField extends IceAbility {
 
 		this.numberOfSpikes = (int) (((this.radius) * (this.radius)) / 4);
 
-		this.recalculateAttributes();
-
-		this.numberOfSpikes = (int) (((this.radius) * (this.radius)) / 4);
-		this.start();
+		if (!OPENING.add(player.getUniqueId())) return;
+		try {
+			if (bPlayer.canBend(this)) this.start(false);
+		} finally {
+			OPENING.remove(player.getUniqueId());
+		}
+		if (!this.isStarted() || this.isRemoved()) return;
+		this.numberOfSpikes = (int) (this.radius * this.radius / 4);
 	}
 
 	@Override
@@ -60,74 +74,82 @@ public class IceSpikePillarField extends IceAbility {
 	}
 
 	@Override
+	public boolean consumesSustainedStamina() { return false; }
+
+	private boolean valid() {
+		return !failed && isStarted() && !isRemoved() && player.isOnline() && !player.isDead()
+				&& player.getWorld() == castWorld && !bPlayer.isOnCooldown("IceSpikePillarField")
+				&& bPlayer.canBend(this) && !isRemoved();
+	}
+
+	/** The first accepted, fully validated child pays for this entire field. */
+	boolean commitPillar(IceSpikePillar pillar) {
+		if (!selecting || !valid() || pillar.isRemoved() || !pillar.isStarted() || pillar.getPlayer() != player) return false;
+		if (paid) return true;
+		paid = Stamina.spend(this, false);
+		failed = !paid;
+		return paid && !isRemoved();
+	}
+
+	@Override
 	public void progress() {
-		final Random random = new Random();
-		final int locX = this.player.getLocation().getBlockX();
-		final int locY = this.player.getLocation().getBlockY();
-		final int locZ = this.player.getLocation().getBlockZ();
-		final List<Block> iceBlocks = new ArrayList<Block>();
+		if (selecting) return;
+		selecting = true;
+		try {
+			if (!valid() || !Double.isFinite(radius) || radius < 1 || numberOfSpikes <= 0) return;
+			placeField();
+		} finally {
+			try {
+				if (paid) bPlayer.addCooldown("IceSpikePillarField", cooldown);
+			} finally {
+				remove();
+			}
+		}
+	}
 
-		for (int x = (int) -(this.radius - 1); x <= (this.radius - 1); x++) {
-			z_loop:
-			for (int z = (int) -(this.radius - 1); z <= (this.radius - 1); z++) {
+	private static long column(int x, int z) {
+		return ((long) x << 32) ^ (z & 0xffffffffL);
+	}
+
+	private void placeField() {
+		final Location center = player.getLocation();
+		final int extent = (int) Math.min(radius - 1, 63);
+		final Map<Long, Block> ice = new LinkedHashMap<>();
+		for (int x = center.getBlockX() - extent; x <= center.getBlockX() + extent; x++) {
+			for (int z = center.getBlockZ() - extent; z <= center.getBlockZ() + extent; z++) {
+				if (!castWorld.isChunkLoaded(x >> 4, z >> 4)) continue;
 				for (int y = -1; y <= 1; y++) {
-					final Block testBlock = this.player.getWorld().getBlockAt(locX + x, locY + y, locZ + z);
-					final Location dummyPlayerLoc = this.player.getLocation().add(0, y, 0);
-
-					if ((WaterAbility.isIcebendable(this.player, testBlock.getType(), false) &&
-							(!TempBlock.isTempBlock(testBlock) || (TempBlock.isTempBlock(testBlock) && (WaterAbility.isBendableWaterTempBlock(testBlock) || TempBlock.get(testBlock).isBendableSource())))
-							&& ElementalAbility.isAir(testBlock.getRelative(BlockFace.UP).getType())
-							&& dummyPlayerLoc.distance(testBlock.getLocation()) > 1.5)) { // Prevents the player from bending the block they are standing on
-						iceBlocks.add(testBlock);
-						continue z_loop; //No need to keep iterating through y if we've already found a block
-					}
+					int level = center.getBlockY() + y;
+					if (level < castWorld.getMinHeight() || level + 1 >= castWorld.getMaxHeight()) continue;
+					Block base = castWorld.getBlockAt(x, level, z);
+					if (!WaterAbility.isIcebendable(player, base.getType(), false)
+							|| !ElementalAbility.isAir(base.getRelative(BlockFace.UP).getType())
+							|| center.clone().add(0, y, 0).distanceSquared(base.getLocation()) <= 2.25) continue;
+					TempBlock layer = TempBlock.get(base);
+					if (layer != null && (!layer.isExposed() || !(layer.isBendableSource() || WaterAbility.isBendableWaterTempBlock(layer)))) continue;
+					ice.put(column(x, z), base);
+					break;
 				}
 			}
 		}
-
-		int pillars;
-
-		final List<Entity> entities = GeneralMethods.getEntitiesAroundPoint(this.player.getLocation(), this.radius);
-		for (pillars = 0; pillars < this.numberOfSpikes; pillars++) {
-			if (iceBlocks.isEmpty()) {
-				break;
-			}
-
-			Entity target = null;
-			Block targetBlock = null;
-			entity_loop:
-			for (final Entity entity : entities) {
-				if (entity instanceof LivingEntity && entity.getEntityId() != this.player.getEntityId()) {
-					for (final Block block : iceBlocks) {
-						if (block.getX() == entity.getLocation().getBlockX() && block.getZ() == entity.getLocation().getBlockZ()) {
-							target = entity;
-							targetBlock = block;
-							playIcebendingSound(targetBlock.getLocation());
-							break entity_loop;
-						}
-					}
-				}
-			}
-
-			if (target != null) {
-				entities.remove(target);
-			} else {
-				targetBlock = iceBlocks.get(random.nextInt(iceBlocks.size()));
-			}
-
-			if (targetBlock.getRelative(BlockFace.UP).getType() != Material.ICE) {
-				final IceSpikePillar pillar = new IceSpikePillar(this.player, targetBlock.getLocation(), (int) this.damage, this.knockup, this.cooldown);
-				pillar.inField = true;
-				iceBlocks.remove(targetBlock);
-			} else {
-				pillars--;
-			}
+		if (ice.isEmpty()) return;
+		// Prefer a column under a living target, then try the rest once each in random order.
+		final List<Block> candidates = new ArrayList<>();
+		for (Entity entity : GeneralMethods.getEntitiesAroundPoint(center, Math.min(radius, 64))) {
+			if (!(entity instanceof LivingEntity) || entity == player) continue;
+			var at = entity.getLocation();
+			Block base = ice.remove(column(at.getBlockX(), at.getBlockZ()));
+			if (base != null) candidates.add(base);
 		}
-
-		if (pillars > 0) {
-			this.bPlayer.addCooldown("IceSpikePillarField", this.cooldown);
+		final List<Block> other = new ArrayList<>(ice.values());
+		Collections.shuffle(other);
+		candidates.addAll(other);
+		int placed = 0;
+		for (Block candidate : candidates) {
+			if (placed >= numberOfSpikes || !valid() || getAbilities(IceSpikePillar.class).size() >= 128) break;
+			var pillar = new IceSpikePillar(this, candidate.getLocation(), damage, knockup, cooldown);
+			if (pillar.isStarted() && !pillar.isRemoved()) placed++;
 		}
-		this.remove();
 	}
 
 	@Override

@@ -1,0 +1,9 @@
+name: WaterChecks
+main: checks.WaterCheck
+version: 1
+api-version: 1.21.11
+depend: [ProjectSevenHavens]
+commands:
+  watercheck:
+    usage: /watercheck start
+    description: Run the console-only disposable two-player water integration checks once.

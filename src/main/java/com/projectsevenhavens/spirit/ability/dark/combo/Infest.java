@@ -59,16 +59,14 @@ public class Infest extends DarkAbility implements ComboAbility {
     public Infest(Player player) {
         super(player);
 
-        if (bPlayer == null || !bPlayer.canBendIgnoreBinds(this) || hasAbility(player, Infest.class)
+        if (bPlayer == null || !bPlayer.canBendIgnoreBinds(this)
                 || GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) {
             return;
         }
         setFields();
-        if (player.getWorld() != null) {
-            player.getWorld().playSound(player.getLocation(), Sound.ENTITY_WITHER_SPAWN, 0.3F, 0.1F);
-        }
-        start();
-        if (isStarted() && !isRemoved()) bPlayer.addCooldown(this);
+        if (!Double.isFinite(radius) || radius <= 0 || !SpiritFieldTargets.begin(this)) return;
+        player.getWorld().playSound(player.getLocation(), Sound.ENTITY_WITHER_SPAWN, 0.3F, 0.1F);
+        bPlayer.addCooldown(this);
     }
 
     @Override
@@ -96,7 +94,7 @@ public class Infest extends DarkAbility implements ComboAbility {
 
     @Override
     public void progress() {
-        if (!player.isOnline() || player.isDead() || !bPlayer.canBendIgnoreBindsCooldowns(this) || !player.getWorld().equals(circleCenter.getWorld()) || GeneralMethods.isRegionProtectedFromBuild(this, circleCenter)) {
+        if (!player.isOnline() || player.isDead() || !bPlayer.canBendIgnoreBindsCooldowns(this) || !player.getWorld().equals(circleCenter.getWorld()) || !SpiritFieldTargets.allowed(this, circleCenter)) {
             remove();
             return;
         }
@@ -105,7 +103,7 @@ public class Infest extends DarkAbility implements ComboAbility {
             return;
         }
         spawnCircle();
-        grabEntities();
+        if (!isRemoved()) grabEntities();
     }
 
     private final java.util.List<org.bukkit.entity.BlockDisplay> roots = new java.util.ArrayList<>();
@@ -129,6 +127,7 @@ public class Infest extends DarkAbility implements ComboAbility {
                 anchor.setYaw(0);
                 anchor.setPitch(0);
                 var root = anchor.getWorld().spawn(anchor, org.bukkit.entity.BlockDisplay.class);
+                if (isRemoved()) { root.remove(); return; }
                 root.setPersistent(false);
                 root.setBlock((i % 3 == 0 ? org.bukkit.Material.CRYING_OBSIDIAN : org.bukkit.Material.BLACKSTONE).createBlockData());
                 root.setInterpolationDuration(2);
@@ -136,7 +135,11 @@ public class Infest extends DarkAbility implements ComboAbility {
             }
             if (length < .00001) continue;
             Location left = circleCenter.clone().add(from), right = circleCenter.clone().add(from.clone().add(span));
-            if (GeneralMethods.isRegionProtectedFromBuild(this, left) || GeneralMethods.isRegionProtectedFromBuild(this, right)) {
+            boolean blocked = GeneralMethods.isRegionProtectedFromBuild(this, left);
+            if (isRemoved()) return;
+            if (!blocked) blocked = GeneralMethods.isRegionProtectedFromBuild(this, right);
+            if (isRemoved()) return;
+            if (blocked) {
                 roots.get(i).setTransformation(new org.bukkit.util.Transformation(new org.joml.Vector3f(),
                         new org.joml.Quaternionf(), new org.joml.Vector3f(0), new org.joml.Quaternionf()));
                 continue;
@@ -160,12 +163,10 @@ public class Infest extends DarkAbility implements ComboAbility {
     }
     private void grabEntities() {
         if (!Double.isFinite(radius) || radius <= 0) return;
-        if (SpiritFieldTargets.within(this, circleCenter, radius, player, true)) infestEntities(player);
-        int checked = 0;
-        for (Entity entity : circleCenter.getWorld().getNearbyEntities(circleCenter, radius, radius, radius)) {
-            if (entity == player) continue;
-            if (++checked > 128) break;
-            if (entity instanceof LivingEntity living && SpiritFieldTargets.within(this, circleCenter, radius, living, false)) infestEntities(living);
+        if (SpiritFieldTargets.within(this, circleCenter, radius, player, true) && !isRemoved()) infestEntities(player);
+        for (LivingEntity living : SpiritFieldTargets.candidates(circleCenter, radius, player)) {
+            if (isRemoved()) return;
+            if (SpiritFieldTargets.within(this, circleCenter, radius, living, false) && !isRemoved()) infestEntities(living);
         }
     }
 
@@ -174,7 +175,7 @@ public class Infest extends DarkAbility implements ComboAbility {
             if (entity instanceof Player) {
                 Player ePlayer = (Player) entity;
                 BendingPlayer bEntity = BendingPlayer.getBendingPlayer(ePlayer);
-                if (bEntity != null && bEntity.hasElement(Element.getElement("DarkSpirit"))) {
+                if (bEntity != null && bEntity.hasElement(com.projectsevenhavens.spirit.SpiritElement.DARK)) {
                     if (healDarkSpirits) {
                         LivingEntity le = (LivingEntity)entity;
                         le.addPotionEffect(new PotionEffect(PotionEffectType.RESISTANCE, resistanceDuration, resistancePower));
@@ -184,8 +185,8 @@ public class Infest extends DarkAbility implements ComboAbility {
                         Methods.spawnParticle(Particle.SOUL, entity.getLocation().add(0, 2, 0), 1, 0, 0, 0, 0);
                     }
                 } else {
-                    if (!Methods.canTargetOpponent(player, ePlayer, this)) return;
-                    DamageHandler.damageEntity(entity, damage, this);
+                    if (!(damage > 0) || !com.projectsevenhavens.spirit.ability.dark.DarkInputs.opponent(this, ePlayer)
+                            || !DamageHandler.damageEntityConfirmed(ePlayer, damage, this)) return;
                     Methods.spawnParticle(Particle.PORTAL, entity.getLocation().add(0, 1, 0), 0, 0, 0, 1.5F, 5);
                 }
 
@@ -193,8 +194,9 @@ public class Infest extends DarkAbility implements ComboAbility {
                 LivingEntity le = (LivingEntity)entity;
                 le.addPotionEffect(new PotionEffect(PotionEffectType.RESISTANCE, resistanceDuration, resistancePower));
                 Methods.spawnParticle(Particle.ANGRY_VILLAGER, entity.getLocation().add(0, 1, 0), 1, 0, 0, 0, 0);
-            } else if (entity instanceof LivingEntity living && damageEntities && Methods.canTargetOpponent(player, living, this)) {
-                DamageHandler.damageEntity(entity, damage, this);
+            } else if (entity instanceof LivingEntity living && damageEntities && damage > 0
+                    && com.projectsevenhavens.spirit.ability.dark.DarkInputs.opponent(this, living)
+                    && DamageHandler.damageEntityConfirmed(living, damage, this)) {
                 Methods.spawnParticle(Particle.PORTAL, entity.getLocation().add(0, 1, 0),0, 0, 0, 1.5F, 5);
 
             }

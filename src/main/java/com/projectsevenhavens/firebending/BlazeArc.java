@@ -26,6 +26,7 @@ public class BlazeArc extends FireAbility {
 
 	private long time;
 	private long interval;
+	private long lastStep;
 	@Attribute(Attribute.RANGE) @DayNightFactor
 	private double range;
 	@Attribute(Attribute.SPEED) @DayNightFactor
@@ -37,8 +38,8 @@ public class BlazeArc extends FireAbility {
 	public BlazeArc(final Player player, final Location location, final Vector direction, final double range) {
 		super(player);
 		this.range = range;
-		this.speed = getConfig().getLong("Abilities.Fire.Blaze.Speed");
-		this.interval = (long) Math.max(50, Math.ceil(1000.0 / Math.clamp(this.speed, 1, 200)));
+		this.speed = getConfig().getDouble("Abilities.Fire.Blaze.Speed");
+		this.interval = (long) Math.max(50, Math.ceil(1000.0 / Math.clamp(this.speed, .1, 200)));
 
 		/*if(bPlayer.canUseSubElement(SubElement.BLUE_FIRE)) {
 			this.range += BlueFireAbility.getRangeFactor() * range - range;
@@ -70,12 +71,13 @@ public class BlazeArc extends FireAbility {
 
 	@Override
 	public void progress() {
-		if (!this.player.isOnline() || this.player.isDead() || this.player.getWorld() != this.origin.getWorld()
+		if (getRunningTicks() > 1200 || !this.player.isOnline() || this.player.isDead() || this.player.getWorld() != this.origin.getWorld()
 				|| !this.bPlayer.canBendIgnoreBindsCooldowns(this)) {
 			this.remove();
 			return;
 		}
-		if (System.currentTimeMillis() - this.time < this.interval) return;
+		if (getRunningTicks() - lastStep < Math.clamp(Math.ceil(interval / 50.0), 1, 400)) return;
+		lastStep = getRunningTicks();
 
 		final Location next = this.location.clone().add(this.direction);
 		this.time = System.currentTimeMillis();
@@ -172,12 +174,18 @@ public class BlazeArc extends FireAbility {
 		return false;
 	}
 
+	@Override
+	public boolean consumesSustainedStamina() {
+		return false; // The fan or ring pays once, independently of its branch count.
+	}
+
 	public long getTime() {
 		return this.time;
 	}
 
 	public void setTime(final long time) {
 		this.time = time;
+		lastStep = getRunningTicks() - (System.currentTimeMillis() - Math.max(0L, time)) / 50;
 	}
 
 	public long getInterval() {

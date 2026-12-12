@@ -24,6 +24,10 @@ import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.command.Commands;
 
 import com.projectsevenhavens.spirit.utilities.Methods;
+import com.projectsevenhavens.spirit.utilities.SpiritSummons;
+import com.projectsevenhavens.spirit.utilities.SpiritRelocation;
+import com.projectsevenhavens.airbending.AirMovementRoute;
+import com.projectsevenhavens.airbending.AirShield;
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.PrimalAbility;
 import net.md_5.bungee.api.ChatColor;
@@ -43,7 +47,6 @@ public class CallingRift extends PrimalAbility {
 	private long selfDamage;
 	private Entity target;
 	public Entity SpiritSummon;
-	private long time;
 	Random rand = new Random();
 	private Location origin;
 	private ArrayList<Entity> entities = new ArrayList<Entity>();
@@ -58,8 +61,7 @@ public class CallingRift extends PrimalAbility {
 
     public CallingRift(Player player, boolean largeRift) {
         super(player);
-		time = System.currentTimeMillis();
-		if (this.bPlayer == null || !this.bPlayer.canBend(this)) {
+		if (this.bPlayer == null || !this.bPlayer.canBend(this) || hasAbility(player, CallingRift.class)) {
 			return;
 		}
 		this.target = player;
@@ -90,7 +92,7 @@ public class CallingRift extends PrimalAbility {
         var currentMaximum = player.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH);
         double committedHealth = player.getHealth();
         if (!player.isOnline() || player.isDead() || currentMaximum == null
-                || player.getWorld() != origin.getWorld() || !loaded(origin)
+                || player.getWorld() != origin.getWorld() || !loaded(origin) || !bPlayer.canBend(this) || isRemoved()
                 || (bigRift ? committedHealth < Math.max(1, currentMaximum.getValue() - selfDamage)
                             : committedHealth < selfDamage + 1)) {
             remove();
@@ -102,25 +104,22 @@ public class CallingRift extends PrimalAbility {
     }
 	@Override
 	public void progress() {
-		if (!bPlayer.canBendIgnoreBindsCooldowns(this)) {
-			bPlayer.addCooldown(this);
-			remove();
-			return;
-		}
-		
-		if (!player.isOnline() || player.isDead() || !origin.getWorld().equals(player.getWorld()) || !loaded(origin)) {
-			remove();
-			return;
-		}
-		
-		if (System.currentTimeMillis() > time + duration + 500) {
-			remove();
-			return;
-		} else {
-			startCallingRiftloop();
-		}
-		
-	}
+		if (!player.isOnline() || player.isDead() || player.getWorld() != origin.getWorld() || !loaded(origin)
+                || !bPlayer.canBendIgnoreBindsCooldowns(this) || GeneralMethods.isRegionProtectedFromBuild(this, origin)
+                || getRunningTicks() > Math.clamp(duration / 50, 1, 1200) + 10) {
+            remove();
+            return;
+        }
+        startCallingRiftloop();
+    }
+
+    private boolean eligible(LivingEntity victim) {
+        if (!SpiritSummons.canHunt(this, victim)) return false;
+        int range = Math.clamp(attackRadius, 0, 48);
+        var center = player.getLocation();
+        return Math.abs(victim.getLocation().getY() - center.getY()) <= Math.clamp(attackYRadius, 0, 32)
+                && victim.getBoundingBox().overlaps(org.bukkit.util.BoundingBox.of(center, range, range, range));
+    }
 
     private static boolean loaded(Location at) {
         var world = at.getWorld();
@@ -147,16 +146,21 @@ public class CallingRift extends PrimalAbility {
 			for (int i = 0; i < amount; i++) {
 				Location at = origin.clone().add(rand.nextDouble() * 3 - 1.5, 1, rand.nextDouble() * 3 - 1.5);
 				if (!summonSpace(at)) continue;
-				Mob spirit = (Mob) at.getWorld().spawnEntity(at, bigRift ? EntityType.WARDEN : EntityType.WITHER);
+				int ticks = Math.clamp(duration / 50, 1, 1200) + 10;
+                Mob spirit = bigRift
+                        ? SpiritSummons.spawn(this, at, org.bukkit.entity.Warden.class, ticks, this::eligible, mob -> {
+                            // Vanilla darkness and sonic displacement bypass the summon damage event.
+                            mob.setAI(false);
+                            mob.setCollidable(false);
+                        })
+                        : SpiritSummons.spawn(this, at, org.bukkit.entity.Wither.class, ticks, this::eligible, mob -> {});
+                if (isRemoved()) return;
+                if (spirit == null) continue;
 				entities.add(spirit);
 				SpiritSummon = spirit;
-				spirit.setPersistent(false);
-				if (spiritDamage > 0) {
-					spirit.addPotionEffect(new PotionEffect(PotionEffectType.STRENGTH,
-							(int) Math.clamp(duration / 50 + 10, 1, Integer.MAX_VALUE), Math.min(255, spiritDamage)));
-				}
+                spirit.addPotionEffect(new PotionEffect(PotionEffectType.STRENGTH, ticks, Math.clamp(spiritDamage, 0, 255)));
+                if (isRemoved()) return;
 				spirit.setCustomName(ChatColor.AQUA + "" + ChatColor.BOLD + (bigRift ? "Dark Terror" : "Light Terror"));
-				player.addPotionEffect(new PotionEffect(PotionEffectType.GLOWING, 15, 1));
 				Methods.spawnParticle(Particle.PORTAL, at, 4, .2F, .2F, .2F, .2F);
 				Methods.spawnParticle(Particle.NAUTILUS, at, 2, .2F, .2F, .2F, .2F);
 				at.getWorld().playSound(at, Sound.ENTITY_ENDERMAN_TELEPORT, 1F, .5F);
@@ -164,26 +168,69 @@ public class CallingRift extends PrimalAbility {
 		}
 		entities.removeIf(entity -> !entity.isValid());
 		if (entities.isEmpty()) { remove(); return; }
-		if (targetTicks++ % 20 != 0) return;
-		List<Entity> nearby = player.getNearbyEntities(Math.clamp(attackRadius, 0, 48), Math.clamp(attackYRadius, 0, 32), Math.clamp(attackRadius, 0, 48));
-		for (Entity entity : entities) {
+		boolean acquire = targetTicks++ % 20 == 0;
+		int range = Math.clamp(attackRadius, 0, 48);
+        List<LivingEntity> nearby = acquire ? player.getWorld().getNearbyEntities(player.getLocation(), range, range, range).stream()
+                .filter(LivingEntity.class::isInstance).map(LivingEntity.class::cast)
+                .filter(this::eligible).limit(128).toList() : List.of();
+		for (Entity entity : List.copyOf(entities)) {
+            if (isRemoved()) return;
 			Mob spirit = (Mob) entity;
 			LivingEntity nearest = null;
 			double best = Double.POSITIVE_INFINITY;
-			for (Entity candidate : nearby) {
-				if (!(candidate instanceof LivingEntity living) || entities.contains(living)
-                        || (living instanceof Player candidatePlayer && (!candidatePlayer.isOnline()
-                        || candidatePlayer.getGameMode() == org.bukkit.GameMode.SPECTATOR
-                        || candidatePlayer.getGameMode() == org.bukkit.GameMode.CREATIVE))
-                        || !Methods.canTargetOpponent(player, living, this)) continue;
+			for (LivingEntity living : nearby) {
+                if (spirit.getWorld() != living.getWorld()) continue;
 				double distance = spirit.getLocation().distanceSquared(living.getLocation());
 				if (distance < best) { best = distance; nearest = living; }
 			}
-			spirit.setTarget(nearest);
+			if (acquire) SpiritSummons.direct(spirit, nearest);
+			else nearest = SpiritSummons.maintainFocus(this, spirit);
+			if (bigRift && nearest != null && !isRemoved() && SpiritSummons.focused(this, spirit, nearest))
+				pursue(spirit, nearest);
 		}
+	}
+
+	/** Keep the named Warden mortal, with attacks confined to its authorized focus. */
+	private void pursue(Mob spirit, LivingEntity victim) {
+		Location from = spirit.getLocation();
+		Location eye = spirit.getEyeLocation();
+		Location at = victim.getBoundingBox().getCenter().toLocation(from.getWorld());
+		var ray = at.toVector().subtract(eye.toVector());
+		double square = ray.lengthSquared();
+		if (!Double.isFinite(square) || square < .0001) return;
+		boolean melee = square <= 9;
+		if (!melee && targetTicks % 2 == 0) {
+			var step = victim.getLocation().toVector().subtract(from.toVector()).setY(0);
+			if (step.lengthSquared() > .25) {
+				step.normalize().multiply(.36);
+				Location next = from.clone().add(step);
+				next.setDirection(ray);
+				if (SpiritRelocation.canOccupy(this, spirit, next) && !isRemoved()) {
+					if (!spirit.teleport(next)) return;
+					if (isRemoved() || !spirit.isValid()) return;
+					if (spirit.getWorld() != next.getWorld() || !SpiritRelocation.canOccupy(this, spirit, spirit.getLocation())
+							|| spirit.getLocation().distanceSquared(next) > .25) {
+						SpiritSummons.release(spirit);
+						return;
+					}
+				}
+			}
+		}
+		if (targetTicks % (melee ? 20 : 60) != 0 || square > 15 * 15 || !SpiritSummons.focused(this, spirit, victim)) return;
+		eye = spirit.getEyeLocation();
+		at = victim.getBoundingBox().getCenter().toLocation(eye.getWorld());
+		if (eye.distanceSquared(at) > (melee ? 9 : 15 * 15)
+				|| !AirMovementRoute.clear(this, eye, at.toVector().subtract(eye.toVector()), .08)
+				|| AirShield.blocksAttack(this, eye, at)) return;
+		var attack = spirit.getAttribute(org.bukkit.attribute.Attribute.ATTACK_DAMAGE);
+		double damage = melee && attack != null ? attack.getValue() : 10;
+		if (!melee) eye.getWorld().spawnParticle(Particle.SONIC_BOOM, eye, 1, 0, 0, 0, 0);
+		if (Double.isFinite(damage) && damage > 0 && SpiritSummons.focused(this, spirit, victim))
+			strike(victim, Math.min(20, damage));
 	}
 	@Override
 	public void remove() {
+		if (isRemoved()) return;
 		super.remove();
 
 		for (Entity entity : entities) {
@@ -191,7 +238,7 @@ public class CallingRift extends PrimalAbility {
 			Methods.spawnParticle(Particle.PORTAL, entity.getLocation(), 3, 0.2F, 0.2F, 0.2F);
 			entity.getWorld().playSound(entity.getLocation(), Sound.ENTITY_ENDERMAN_TELEPORT, 0.5F, 0.2F);
 			
-			entity.remove();
+			SpiritSummons.release(entity);
 		}
 	}
 	
@@ -229,12 +276,9 @@ public class CallingRift extends PrimalAbility {
 	}
 
 	public void strike(Entity victim, double damage) {
-        if (!(victim instanceof LivingEntity living) || !player.isOnline() || player.isDead()
-                || entities.contains(living) || (living instanceof Player candidatePlayer && (!candidatePlayer.isOnline()
-                        || candidatePlayer.getGameMode() == org.bukkit.GameMode.SPECTATOR
-                        || candidatePlayer.getGameMode() == org.bukkit.GameMode.CREATIVE))
-                        || !Methods.canTargetOpponent(player, living, this)) return;
-		com.projectsevenhavens.util.DamageHandler.damageEntity(living, player, damage, this);
+		if (!(victim instanceof LivingEntity living) || !player.isOnline() || player.isDead()
+                || isRemoved() || !eligible(living)) return;
+        com.projectsevenhavens.util.DamageHandler.damageEntity(living, player, damage, this);
 	}
 
 	public Entity getTarget() {

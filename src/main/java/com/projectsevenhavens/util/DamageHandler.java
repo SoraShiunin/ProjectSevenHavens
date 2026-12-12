@@ -2,6 +2,8 @@ package com.projectsevenhavens.util;
 
 import com.projectsevenhavens.Element;
 import com.projectsevenhavens.ProjectSevenHavens;
+import com.projectsevenhavens.spirit.ability.api.TetherAbility;
+import com.projectsevenhavens.spirit.listeners.TetherHealthListener;
 import org.bukkit.Bukkit;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.damage.DamageSource;
@@ -10,7 +12,6 @@ import org.bukkit.entity.ArmorStand;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
-import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityDamageEvent;
 
 import com.projectsevenhavens.ability.Ability;
@@ -32,6 +33,16 @@ public class DamageHandler {
 	private static final HashMap<Integer, Double> ARMOR_PERCENTAGE_BY_ENTITY_ID = new HashMap<>();
 	private static final String IGNORE_ARMOR_PREFIX = "Properties.IgnoreArmorPercentage.";
 	private static final Set<LivingEntity> BEING_DAMAGED = new HashSet<>();
+	private static final Set<Entity> PREPARING = new HashSet<>();
+	private record Hit(Ability ability, Player attacker, double amount) {}
+	private static final HashMap<LivingEntity, Hit> HITS = new HashMap<>();
+
+	/** Spigot fires death during damage(). A lethal estimate can still be absorbed, vetoed or survived. */
+	public static void confirmDeath(LivingEntity victim) {
+		Hit hit = HITS.remove(victim);
+		if (hit != null) Bukkit.getPluginManager().callEvent(
+				new EntityBendingDeathEvent(victim, hit.amount(), hit.ability(), hit.attacker()));
+	}
 
 	private static boolean checkTicks(LivingEntity entity, double damage) {
 		return entity.getNoDamageTicks() > entity.getMaximumNoDamageTicks() / 2.0f && damage <= entity.getLastDamage();
@@ -122,6 +133,7 @@ public class DamageHandler {
 
 		if (event.getEntity() instanceof ArmorStand) return; //ArmorStands produce errors when we modify the armor damage, so ignore them.
 
+		if (!event.isApplicable(EntityDamageEvent.DamageModifier.ARMOR) || !event.isApplicable(EntityDamageEvent.DamageModifier.MAGIC)) return;
 		if (ignorePercentage >= 1) {
 			event.setDamage(EntityDamageEvent.DamageModifier.ARMOR, 0); //Bypass armor points
 			event.setDamage(EntityDamageEvent.DamageModifier.MAGIC, 0); //Bypass protection enchantments
@@ -141,7 +153,7 @@ public class DamageHandler {
 
 	/**
 	 * Damages an Entity by amount of damage specified. Starts a
-	 * {@link EntityDamageByEntityEvent}.
+	 * {@link org.bukkit.event.entity.EntityDamageByEntityEvent}.
 	 *
 	 * @param ability The ability that is used to damage the entity
 	 * @param entity The entity that is receiving the damage
@@ -158,9 +170,16 @@ public class DamageHandler {
 
 	private static boolean applyDamage(final Entity entity, Player source, double damage, final Ability ability,
 			boolean ignoreArmor, boolean doSourcelessDamage, boolean confirmHit) {
-		if (ability == null) {
-			return false;
+		if (entity == null || ability == null || !Double.isFinite(damage) || damage < 0 || !PREPARING.add(entity)) return false;
+		try {
+			return applyOnce(entity, source, damage, ability, ignoreArmor, doSourcelessDamage, confirmHit);
+		} finally {
+			PREPARING.remove(entity);
 		}
+	}
+
+	private static boolean applyOnce(final Entity entity, Player source, double damage, final Ability ability,
+			boolean ignoreArmor, boolean doSourcelessDamage, boolean confirmHit) {
 
 		if (entity.hasMetadata("BendingImmunity")) return false;
 		
@@ -191,12 +210,11 @@ public class DamageHandler {
 		if (entity instanceof LivingEntity && !damageEvent.isCancelled()) {
 			LivingEntity lent = (LivingEntity) entity;
 			damage = Math.max(0, damageEvent.getDamage());
+			if (!Double.isFinite(damage) || lent.isDead() || BEING_DAMAGED.contains(lent)) return false;
 
-			if (lent.getHealth() - damage <= 0 && !entity.isDead()) {
-				final EntityBendingDeathEvent event = new EntityBendingDeathEvent(entity, damage, ability);
-				Bukkit.getServer().getPluginManager().callEvent(event);
-			}
-
+			if (!lent.isValid() || lent.hasMetadata("BendingImmunity")
+					|| lent instanceof Player p && Commands.invincible.contains(p.getName())) return false;
+			final var links = TetherAbility.healthLinks(lent);
 			// Preparing the event call back
 			if (damage > 0) {
 				if (damageEvent.doesIgnoreArmor()) {
@@ -211,7 +229,7 @@ public class DamageHandler {
 			}
 
 			final DamageSource damageSource;
-			if (doSourcelessDamage) {
+			if (doSourcelessDamage || source == null) {
 				damageSource = null;
 			} else {
 				damageSource = DamageSource.builder(DamageType.GENERIC)
@@ -222,23 +240,36 @@ public class DamageHandler {
 
 			final double prevHealth = lent.getHealth();
 			final double prevAbsorption = confirmHit ? lent.getAbsorptionAmount() : 0;
-			BEING_DAMAGED.add(lent); //Stops StackOverflows
-			if (damageSource == null) {
-				lent.damage(damage);
-				entity.setLastDamageCause(new EntityDamageByEntityEvent(source, entity, EntityDamageEvent.DamageCause.ENTITY_ATTACK, damage));
-			} else {
-				lent.damage(damage, damageSource);
+			if (!BEING_DAMAGED.add(lent)) return false;
+			HITS.put(lent, new Hit(ability, source, damage));
+			try {
+				if (damageSource == null) {
+					lent.damage(damage);
+				} else {
+					lent.damage(damage, damageSource);
+				}
+			} finally {
+				HITS.remove(lent);
+				BEING_DAMAGED.remove(lent);
+				// A refused or event-less hit must not change the armor handling of the next hit.
+				ARMOR_PERCENTAGE_BY_ENTITY_ID.remove(lent.getEntityId());
 			}
-			BEING_DAMAGED.remove(lent);
 			final double nextHealth = lent.getHealth();
+			TetherHealthListener.committedDamage(lent, links, prevHealth - nextHealth);
+			if (lent instanceof Player victim && nextHealth < prevHealth) {
+				com.projectsevenhavens.spirit.listeners.SpiritReactions.committed(victim, prevHealth - nextHealth);
+			}
 			final boolean confirmed = confirmHit && nextHealth + lent.getAbsorptionAmount() < prevHealth + prevAbsorption;
 
-			if (prevHealth != nextHealth) {
-				if (entity instanceof Player) {
-					StatisticsMethods.addStatisticAbility(source.getUniqueId(), CoreAbility.getAbility(ability.getName()), Statistic.PLAYER_DAMAGE, (long) damage);
+			if (nextHealth < prevHealth && source != null && ProjectSevenHavens.isStatisticsEnabled()) {
+				CoreAbility definition = CoreAbility.getAbility(ability.getName());
+				long dealt = (long) (prevHealth - nextHealth);
+				if (definition != null && dealt > 0) {
+					if (entity instanceof Player) StatisticsMethods.addStatisticAbility(source.getUniqueId(), definition, Statistic.PLAYER_DAMAGE, dealt);
+					StatisticsMethods.addStatisticAbility(source.getUniqueId(), definition, Statistic.TOTAL_DAMAGE, dealt);
 				}
-				StatisticsMethods.addStatisticAbility(source.getUniqueId(), CoreAbility.getAbility(ability.getName()), Statistic.TOTAL_DAMAGE, (long) damage);
 			}
+
 			return confirmed;
 		}
 

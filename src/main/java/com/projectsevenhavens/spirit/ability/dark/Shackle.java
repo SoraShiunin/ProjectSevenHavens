@@ -34,6 +34,7 @@ import com.projectsevenhavens.util.MovementHandler;
 
 /** The registered Wilds OriginalShackle: a through-cover tendril with a short foot restraint. */
 public class Shackle extends DarkAbility {
+    final DarkInputs.Binding binding = DarkInputs.Binding.take(player);
     private static final String CONFIG = "Abilities.Spirits.DarkSpirit.Shackle.";
     private static final Map<UUID, Shackle> RESTRAINTS = new HashMap<>();
 
@@ -45,6 +46,7 @@ public class Shackle extends DarkAbility {
     @Attribute(Attribute.COOLDOWN) private long cooldown;
     @Attribute(Attribute.DURATION) private long duration;
     private long captured;
+    private boolean closing;
 
     private final List<BlockDisplay> strand = new ArrayList<>();
     private final List<BlockDisplay> coil = new ArrayList<>();
@@ -58,7 +60,7 @@ public class Shackle extends DarkAbility {
 
     public Shackle(Player player) {
         super(player);
-        if (!bPlayer.canBend(this)) return;
+        if (bPlayer == null || !bPlayer.canBend(this) || hasAbility(player, Shackle.class) || getAbilities(Shackle.class).size() >= 256) return;
         var cfg = SpiritModule.getConfig();
         cooldown = Math.max(0, cfg.getLong(CONFIG + "Cooldown", 3500));
         duration = Math.clamp(cfg.getLong(CONFIG + "Duration", 1800), 50, 60000);
@@ -70,13 +72,12 @@ public class Shackle extends DarkAbility {
         direction = player.getLocation().getDirection().normalize();
         start();
         if (isStarted() && !isRemoved()) {
-            bPlayer.addCooldown(this);
             player.getWorld().playSound(origin, Sound.ENTITY_ENDER_EYE_DEATH, 1, .5f);
         }
     }
 
     private boolean casterValid() {
-        return player.isOnline() && !player.isDead() && player.getWorld() == origin.getWorld()
+        return binding.valid(this) && player.isOnline() && !player.isDead() && player.getWorld() == origin.getWorld()
                 && bPlayer.canBendIgnoreBindsCooldowns(this)
                 && !GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation());
     }
@@ -86,7 +87,7 @@ public class Shackle extends DarkAbility {
                 && !victim.hasMetadata("BendingImmunity") && !MovementHandler.isStopped(victim)
                 && (!(victim instanceof Player p) || p.isOnline() && p.getGameMode() != GameMode.CREATIVE
                         && p.getGameMode() != GameMode.SPECTATOR)
-                && Methods.canTargetOpponent(player, victim, this)
+                && DarkInputs.opponent(this, victim)
                 && !GeneralMethods.isRegionProtectedFromBuild(this, at);
     }
 
@@ -123,6 +124,7 @@ public class Shackle extends DarkAbility {
                 || GeneralMethods.isRegionProtectedFromBuild(this, location)
                 || AirShield.blocksAttack(this, previous, location)) { remove(); return; }
         drawTether(location, false);
+        if (closing) return;
         blastSpiral(location);
         if (RESTRAINTS.size() >= 1024) return;
         double reach = Math.min(4, radius);
@@ -228,11 +230,12 @@ public class Shackle extends DarkAbility {
 
     private void segment(java.util.List<org.bukkit.entity.BlockDisplay> pool, int i, Location from, Location to, float width) {
         Vector span = to.toVector().subtract(from.toVector());
-        if (span.lengthSquared() < .000001) return;
+        if (closing || span.lengthSquared() < .000001) return;
         Location anchor = from.clone().setDirection(span);
         if (pool.size() < i) return;
         if (pool.size() == i) {
             var link = anchor.getWorld().spawn(anchor, org.bukkit.entity.BlockDisplay.class);
+            if (closing) { link.remove(); return; }
             link.setPersistent(false);
             link.setBlock((i % 2 == 0 ? org.bukkit.Material.OBSIDIAN : org.bukkit.Material.CRYING_OBSIDIAN).createBlockData());
             pool.add(link);
@@ -273,6 +276,9 @@ public class Shackle extends DarkAbility {
     }
 
     @Override public void remove() {
+        if (isRemoved() || closing) return;
+        closing = true;
+        if (isStarted()) bPlayer.addCooldown(this);
         if (target != null) RESTRAINTS.remove(target.getUniqueId(), this);
         strand.forEach(Entity::remove);
         coil.forEach(Entity::remove);

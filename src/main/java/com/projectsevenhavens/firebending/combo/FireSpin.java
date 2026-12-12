@@ -45,7 +45,8 @@ public class FireSpin extends FireAbility implements ComboAbility {
 	public FireSpin(final Player player) {
 		super(player);
 
-		if (!this.bPlayer.canBendIgnoreBindsCooldowns(this)) {
+		if (bPlayer == null || !bPlayer.canBendIgnoreBindsCooldowns(this) || !FireComboStream.ribbonAvailable()
+				|| bPlayer.isOnCooldown(this) && !bPlayer.isAvatarState()) {
 			return;
 		}
 
@@ -62,20 +63,26 @@ public class FireSpin extends FireAbility implements ComboAbility {
 		this.knockback = getConfig().getDouble("Abilities.Fire.FireSpin.Knockback");
 		this.speed = getConfig().getDouble("Abilities.Fire.FireSpin.Speed");
 
+		destination = player.getLocation().add(0, 1.0, 0);
+		aim = player.getEyeLocation().getDirection();
+		if (!validOrigin()) return;
 		this.start();
+		if (isStarted() && !isRemoved()) player.getWorld().playSound(destination, Sound.ITEM_FIRECHARGE_USE, .55F, .85F);
+	}
+
+	private boolean validOrigin() {
+		var world = destination.getWorld();
+		return world == player.getWorld() && destination.getBlockY() >= world.getMinHeight()
+				&& destination.getBlockY() < world.getMaxHeight()
+				&& world.isChunkLoaded(destination.getBlockX() >> 4, destination.getBlockZ() >> 4)
+				&& !GeneralMethods.isRegionProtectedFromBuild(this, destination);
 	}
 
 	@Override
 	public void progress() {
 		this.tasks.removeIf(task -> task instanceof FireComboStream stream && stream.isCancelled());
-		if (destination == null) {
-			if (bPlayer.isOnCooldown(this) && !bPlayer.isAvatarState()) { remove(); return; }
-			bPlayer.addCooldown(this);
-			destination = player.getLocation().add(0, 1.0, 0);
-			aim = player.getEyeLocation().getDirection();
-			player.getWorld().playSound(destination, Sound.ITEM_FIRECHARGE_USE, .55F, .85F);
-		}
-		if (++age > 180 || !destination.getWorld().equals(player.getWorld()) || GeneralMethods.isRegionProtectedFromBuild(this, destination)) { remove(); return; }
+		age = (int) getRunningTicks();
+		if (age > 180 || !bPlayer.canBendIgnoreBindsCooldowns(this) || !validOrigin()) { remove(); return; }
 		if (age <= 2) { playFirebendingParticles(destination, 3, .08, .08, .08); return; }
 		int due = Math.min(32, (int) Math.ceil(32 * (age - 2) / 12.0));
 		while (emitted < due) {
@@ -94,7 +101,9 @@ public class FireSpin extends FireAbility implements ComboAbility {
 
 	@Override
 	public void remove() {
+		if (isRemoved()) return;
 		super.remove();
+		if (isStarted()) bPlayer.addCooldown(this);
 		for (final BukkitRunnable task : this.tasks) {
 			task.cancel();
 		}

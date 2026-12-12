@@ -160,7 +160,7 @@ public class ToggleCommand extends BendingCommand {
 
 		} else if (sender instanceof Player && args.size() == 2 && Element.fromString(args.get(0)) != null && !(Element.fromString(args.get(0)) instanceof SubElement)) {
 			Element e = Element.fromString(args.get(0));
-			final Player target = Bukkit.getPlayer(args.get(1));
+			final Player target = Bukkit.getPlayerExact(args.get(1));
 			if (!this.hasAdminPermission(sender)) {
 				return;
 			}

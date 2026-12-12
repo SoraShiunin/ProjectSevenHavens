@@ -50,11 +50,24 @@ public final class Alleviate extends LightAbility {
     private long nextHeal;
     private Particle.DustOptions dust;
 
+    private boolean closing;
+
+    public static void bindingChanged(Player player, int slotOneBased, String replacement) {
+        Alleviate cast = getAbility(player, Alleviate.class);
+        if (cast != null && !cast.isRemoved() && cast.castSlot == slotOneBased
+                && !cast.getName().equalsIgnoreCase(replacement)) cast.remove();
+    }
+
+    public static void release(Player player) {
+        Alleviate cast = getAbility(player, Alleviate.class);
+        if (cast != null && !cast.isRemoved()) cast.remove();
+    }
+
     public Alleviate(Player player) {
         super(player);
         castSlot = bPlayer == null ? 0 : bPlayer.getCurrentSlot() + 1;
         castWorld = player == null ? null : player.getWorld();
-        if (bPlayer == null || hasAbility(player, Alleviate.class) || !bPlayer.canBend(this)) return;
+        if (bPlayer == null || getAbilities(Alleviate.class).size() >= 256 || hasAbility(player, Alleviate.class) || !bPlayer.canBend(this)) return;
         var cfg = SpiritModule.getConfig();
         range = finite(cfg.getDouble(PATH + "Others.Range", 5), .1, 16, 5);
         var target = findRecipient();
@@ -73,7 +86,7 @@ public final class Alleviate extends LightAbility {
         cleanseSelf = cfg.getBoolean(PATH + "Self.RemoveNegativePotionEffects", true);
         strength = cfg.getBoolean(PATH + "StrengthEnabled", true);
         dust = new Particle.DustOptions(Color.fromRGB(color("Red"), color("Green"), color("Blue")), 1);
-        start(false);
+        beginSelection();
     }
 
     private static int toTicks(long value, int lower, int upper) {
@@ -124,7 +137,8 @@ public final class Alleviate extends LightAbility {
         if (!loaded(eye)) return false;
         var offset = point.toVector().subtract(eye.toVector());
         double distance = offset.length();
-        return distance <= range && (distance < .05 || eye.getWorld().rayTraceBlocks(eye, offset.normalize(),
+        return distance <= range && com.projectsevenhavens.airbending.AirMovementRoute.permitted(this, eye, offset)
+                && (distance < .05 || eye.getWorld().rayTraceBlocks(eye, offset.normalize(),
                 distance - .05, FluidCollisionMode.NEVER, true) == null);
     }
 
@@ -151,7 +165,7 @@ public final class Alleviate extends LightAbility {
     }
 
     private boolean ownsChannel() {
-        if (bPlayer == null || castWorld == null || castWorld != player.getWorld()) return false;
+        if (closing || isRemoved() || !player.isOnline() || player.isDead() || bPlayer == null || castWorld == null || castWorld != player.getWorld()) return false;
         var saved = MultiAbilityManager.playerAbilities.get(player);
         var binds = saved != null ? saved : bPlayer.getAbilities();
         return getName().equalsIgnoreCase(binds.get(castSlot));
@@ -165,51 +179,66 @@ public final class Alleviate extends LightAbility {
         long tick = getRunningTicks();
         Location point = self ? player.getLocation() : recipient.getBoundingBox().getCenter().toLocation(recipient.getWorld());
         if (begun < 0) {
+            if (tick > Math.max(200, charge)) { remove(); return; }
             if (tick < charge) { point.getWorld().spawnParticle(Particle.END_ROD, point, 2, .3, .3, .3, 0); return; }
             if (!self && player.getHealth() < RESERVED_HEALTH + healthCost || !Stamina.spend(this, false)
                     || !self && !debitHealth()) { remove(); return; }
             begun = tick;
             nextHeal = begun + interval;
-            bPlayer.addCooldown(this);
             point.getWorld().playSound(point, Sound.ENTITY_ENDER_EYE_DEATH, .5F, 1F);
             if (!self) heal(recipient);
             else if (nightVision > 0) effect(recipient, PotionEffectType.NIGHT_VISION, nightVision, 0);
             cleanse(recipient, self);
             bless(recipient, self);
         }
-        if (tick - begun >= duration || !Stamina.spend(this, true)) { remove(); return; }
+        if (tick - begun >= duration || !ownsChannel() || !canReach(recipient)) { remove(); return; }
         if (!self && tick >= nextHeal) {
             if (!debitHealth()) { remove(); return; }
             heal(recipient);
             bless(recipient, false);
             nextHeal = tick + interval;
         }
+        if (closing) return;
         if (tick % 10 == 0) {
             cleanse(recipient, self);
             effect(recipient, PotionEffectType.REGENERATION, 15, 0);
         }
-        if (tick % 3 == 0) {
+        if (!closing && tick % 3 == 0) {
             point.getWorld().spawnParticle(Particle.END_ROD, point, 3, .3, .3, .3, 0);
             if (!self) {
                 Location eye = player.getEyeLocation();
-                var step = point.toVector().subtract(eye.toVector()).multiply(.125);
-                for (int i = 0; i < 8; i++) {
+                var step = point.toVector().subtract(eye.toVector());
+                int steps = Math.clamp((int) Math.ceil(step.length() / .25), 1, 64);
+                step.multiply(1.0 / steps);
+                for (int i = 0; i < steps; i++) {
                     eye.add(step);
-                    if (GeneralMethods.isRegionProtectedFromBuild(this, eye)) break;
+                    if (!loaded(eye) || GeneralMethods.isRegionProtectedFromBuild(this, eye)) break;
                     eye.getWorld().spawnParticle(Particle.DUST, eye, 1, 0, 0, 0, 0, dust);
                 }
             }
         }
     }
 
-    private static void effect(LivingEntity entity, PotionEffectType type, int ticks, int level) {
-        if (entity.isValid() && !entity.isDead()) entity.addPotionEffect(new PotionEffect(type, ticks, level));
+    @Override public boolean consumesSustainedStamina() { return begun >= 0; }
+
+    @Override public void remove() {
+        if (closing) return;
+        closing = true;
+        try {
+            if (begun >= 0) bPlayer.addCooldown(this);
+        } finally {
+            super.remove();
+        }
+    }
+
+    private void effect(LivingEntity entity, PotionEffectType type, int ticks, int level) {
+        if (ownsChannel() && canReach(entity)) entity.addPotionEffect(new PotionEffect(type, ticks, level));
     }
 
     private void cleanse(LivingEntity recipient, boolean self) {
         if (self && !cleanseSelf || !canReach(recipient)) return;
         for (PotionEffect active : new ArrayList<>(recipient.getActivePotionEffects()))
-            if (active.getType().getCategory() == org.bukkit.potion.PotionEffectTypeCategory.HARMFUL)
+            if (ownsChannel() && canReach(recipient) && active.getType().getCategory() == org.bukkit.potion.PotionEffectTypeCategory.HARMFUL)
                 recipient.removePotionEffect(active.getType());
     }
 

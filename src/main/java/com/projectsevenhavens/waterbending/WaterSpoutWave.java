@@ -1,5 +1,7 @@
 package com.projectsevenhavens.waterbending;
 
+import com.projectsevenhavens.board.BendingBoardManager;
+
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.Map;
@@ -87,6 +89,7 @@ public class WaterSpoutWave extends WaterAbility {
 	private int rideTicks;
 	private AnimateState animation;
 	private Block sourceBlock;
+	private WaterSourceVolume.Selection selected;
 	private Vector direction;
 	private Location origin;
 	private Location location;
@@ -179,7 +182,8 @@ public class WaterSpoutWave extends WaterAbility {
 				}
 
 				this.origin = this.sourceBlock.getLocation();
-				if (!this.isWaterbendable(this.sourceBlock) || GeneralMethods.isRegionProtectedFromBuild(this, this.origin)) {
+				this.selected = WaterSourceVolume.Selection.capture(sourceBlock);
+				if (!isSource(player, sourceBlock) || GeneralMethods.isRegionProtectedFromBuild(this, this.origin)) {
 					this.remove();
 					return;
 				} else if (this.iceOnly && !(this.isIcebendable(this.sourceBlock) || isSnow(this.sourceBlock))) {
@@ -188,8 +192,8 @@ public class WaterSpoutWave extends WaterAbility {
 				}
 			}
 
-			if (!loaded(this.origin) || this.player.getLocation().distanceSquared(this.origin) > this.selectRange * this.selectRange || !isWaterbendable(this.sourceBlock)
-                    || WaterSourceVolume.isFinite(this, sourceBlock) && !WaterSourceVolume.canDraw(this, sourceBlock, 12)) {
+			if (!validSelection() || !WaterSourceVolume.canDraw(this, sourceBlock, WaterSourceVolume.LARGE_DRAW_UNITS)) {
+                if (loaded(this.origin)) WaterSourceVolume.shortDraw(this, sourceBlock);
 				this.remove();
 				return;
 			} else if (this.player.isSneaking()) {
@@ -213,19 +217,15 @@ public class WaterSpoutWave extends WaterAbility {
 					return;
 				}
 
-                Block source = this.origin.getBlock();
-                if (!loaded(this.origin)) { remove(); return; }
-                TempBlock borrowed = TempBlock.get(source);
-                if (!isWaterbendable(source) || GeneralMethods.isRegionProtectedFromBuild(this, this.origin)
-                        || borrowed != null && !Torrent.getFrozenBlocks().containsKey(borrowed) && !isBendableWaterTempBlock(borrowed)) {
-                    remove();
-                    return;
-                }
-                boolean finite = WaterSourceVolume.isFinite(this, source);
-                boolean paid = finite ? WaterSourceVolume.draw(this, source, 12,
-                        () -> com.projectsevenhavens.ability.util.Stamina.spend(this, false))
-                        : com.projectsevenhavens.ability.util.Stamina.spend(this, false);
-                if (!paid) {
+				if (!validSelection()) {
+					remove();
+					return;
+				}
+				Block source = this.sourceBlock;
+				TempBlock borrowed = selected.layer();
+				boolean paid = WaterSourceVolume.draw(this, source, WaterSourceVolume.LARGE_DRAW_UNITS,
+						() -> ownsWave() && com.projectsevenhavens.ability.util.Stamina.spend(this, false));
+				if (!paid || isRemoved()) {
                     remove();
                     return;
                 }
@@ -234,8 +234,8 @@ public class WaterSpoutWave extends WaterAbility {
                 this.time = System.currentTimeMillis();
                 this.animation = AnimateState.RISE;
                 this.location = this.origin.clone().add(.5, .5, .5);
-                if (!finite && (isCauldron(source) || isTransformableBlock(source))) updateSourceBlock(source);
-                if (borrowed != null && Torrent.getFrozenBlocks().containsKey(borrowed)) Torrent.massThaw(borrowed);
+				if (borrowed != null && borrowed.isExposed() && Torrent.getFrozenBlocks().containsKey(borrowed))
+					Torrent.massThaw(borrowed);
             }
 
 			this.removeOldType(this.player, AbilityType.CLICK);
@@ -307,6 +307,8 @@ public class WaterSpoutWave extends WaterAbility {
 				if (isRemoved() || player.getWorld() != castWorld) return;
 
 				if (this.iceWave && this.progressCounter % 3 == 0) {
+					final IceWave iceOwner = CoreAbility.getAbility(player, IceWave.class);
+					if (iceOwner == null || !iceOwner.ownsRide(this)) { iceWave = false; return; }
 					for (final Entity entity : GeneralMethods.getEntitiesAroundPoint(this.player.getLocation().add(0, -1, 0), this.waveRadius * 1.5)) {
 						if (entity instanceof LivingEntity living && iceTarget(living) && !this.affectedEntities.contains(entity)
 								&& this.affectedEntities.size() < 128) {
@@ -314,7 +316,7 @@ public class WaterSpoutWave extends WaterAbility {
 							this.affectedEntities.add(entity);
 							boolean confirmed = false;
 							try {
-								confirmed = DamageHandler.damageEntityConfirmed(living, this.damage, CoreAbility.getAbility(this.player, IceWave.class));
+								confirmed = DamageHandler.damageEntityConfirmed(living, this.damage, iceOwner);
 							} finally {
 								if (!confirmed) this.affectedEntities.remove(entity);
 							}
@@ -326,7 +328,8 @@ public class WaterSpoutWave extends WaterAbility {
 								@Override
 								public void run() {
 									pendingIceSpheres--;
-									if (player.isOnline() && player.getWorld() == castWorld && iceTarget(living)) {
+									if (player.isOnline() && !player.isDead() && player.getWorld() == castWorld
+											&& iceOwner.ownsRide(WaterSpoutWave.this) && iceTarget(living)) {
 										WaterSpoutWave.this.createIceSphere(player, living, iceSphereRadius);
 									}
 								}
@@ -439,6 +442,7 @@ public class WaterSpoutWave extends WaterAbility {
 
 	@Override
 	public void remove() {
+		if (isRemoved()) return;
 		super.remove();
 		if (this.charging) {
 			this.bPlayer.addCooldown("WaterSpoutWave", getCooldown());
@@ -477,7 +481,7 @@ public class WaterSpoutWave extends WaterAbility {
 		if (!loaded(block.getLocation()) || affectedBlocks.size() >= 128 || affectedBlocks.containsKey(block) || TempBlock.isTempBlock(block)
 				|| !block.isPassable() || block.getState() instanceof org.bukkit.block.TileState
 				|| RegionProtection.isRegionProtected(this, block.getLocation())) return;
-		TempBlock tb = new TempBlock(block, mat.createBlockData(), lifetime);
+		TempBlock tb = new TempBlock(block, mat.createBlockData(), lifetime, this);
 		tb.setRevertTask(() -> this.affectedBlocks.remove(block, tb));
 		this.affectedBlocks.put(block, tb);
 	}
@@ -488,17 +492,17 @@ public class WaterSpoutWave extends WaterAbility {
 
 	private void releaseBlock(Block block, TempBlock lease) {
 		if (!affectedBlocks.remove(block, lease)) return;
-		// Do not ever use the coordinate-only revert; it would release other abilities' layers.
-		final var layers = TempBlock.getAll(block);
-		if (!lease.isReverted() && layers != null && layers.contains(lease)) lease.revertBlock();
+		WaterSourceVolume.releaseLayer(lease);
 	}
 
     private boolean iceTarget(LivingEntity target) {
         if (target == player || !target.isValid() || target.isDead() || target.getWorld() != player.getWorld()
+                || target instanceof org.bukkit.entity.ArmorStand || target.hasMetadata("BendingImmunity")
                 || RegionProtection.isRegionProtected(this, target.getLocation())) return false;
         if (!(target instanceof Player other)) return true;
-        var team = player.getScoreboard().getEntryTeam(player.getName());
-        return other.getWorld().getPVP() && (team == null || !team.hasEntry(other.getName()))
+        return other.isOnline() && other.getGameMode() != org.bukkit.GameMode.CREATIVE
+                && other.getGameMode() != org.bukkit.GameMode.SPECTATOR && player.canSee(other)
+                && other.getWorld().getPVP() && !BendingBoardManager.isTeammate(player, other)
                 && !Commands.invincible.contains(other.getName());
     }
 
@@ -515,12 +519,10 @@ public class WaterSpoutWave extends WaterAbility {
             TempBlock ice = entry.getValue();
             if (ice.getAbility().orElse(null) != this) continue;
             Block block = entry.getKey();
-            if (TempBlock.get(block) != ice) {
-                FROZEN_BLOCKS.remove(block, ice);
-            } else if (block.getWorld() != player.getWorld()
-                    || block.getLocation().distanceSquared(player.getLocation()) >= thawRadius * thawRadius
-                    || RegionProtection.isRegionProtected(this, block.getLocation())) {
-                ice.revertBlock();
+			if (!ice.isExposed() || block.getWorld() != player.getWorld()
+					|| block.getLocation().distanceSquared(player.getLocation()) >= thawRadius * thawRadius
+					|| RegionProtection.isRegionProtected(this, block.getLocation())) {
+				releaseSphere(block, ice);
             } else {
                 any = true;
             }
@@ -558,11 +560,24 @@ public class WaterSpoutWave extends WaterAbility {
 		}
 	}
 
+	private boolean validSelection() {
+		return origin != null && loaded(origin) && selected != null && selected.matches(sourceBlock)
+				&& player.getLocation().distanceSquared(origin) <= selectRange * selectRange
+				&& (plant || !isPlant(sourceBlock)) && (!iceOnly || isIcebendable(sourceBlock) || isSnow(sourceBlock))
+				&& isSource(player, sourceBlock) && !GeneralMethods.isRegionProtectedFromBuild(this, origin);
+	}
+
 	private boolean ownsWave() {
 		return !isRemoved() && player.isOnline() && !player.isDead() && player.getWorld() == castWorld
 				&& player.hasPermission("bending.ability.WaterSpout.Wave")
 				&& getName().equalsIgnoreCase(bPlayer.getAbilities().get(preparedSlot))
 				&& bPlayer.canBendIgnoreBindsCooldowns(this) && !isRemoved();
+	}
+
+	static void bindingChanged(Player player, int editedSlot) {
+		for (WaterSpoutWave wave : java.util.List.copyOf(getAbilities(player, WaterSpoutWave.class))) {
+			if ((editedSlot == -1 || wave.preparedSlot == editedSlot) && !wave.isRemoved()) wave.remove();
+		}
 	}
 
 	private void releaseHeldWave() {
@@ -589,6 +604,13 @@ public class WaterSpoutWave extends WaterAbility {
 		}
 		return null;
 	}
+
+	/** Only an accepted, already paid release can be reserved by IceWave. */
+    public boolean acceptsIceWave(Player caster) {
+        return player == caster && isStarted() && charging && !iceWave && type == AbilityType.RELEASE
+                && (animation == AnimateState.SHRINK || animation == null)
+                && rideTicks < Math.max(1, Math.round(flightDuration / 50.0)) && ownsWave();
+    }
 
 	public boolean acceptsReservedIceWavePunch(final String boundName) {
 		return "PhaseChange".equalsIgnoreCase(boundName) && !this.iceWave
@@ -635,29 +657,24 @@ public class WaterSpoutWave extends WaterAbility {
 		return false;
 	}
 
+	private static void releaseSphere(Block block, TempBlock ice) {
+		if (FROZEN_BLOCKS.remove(block, ice)) WaterSourceVolume.releaseLayer(ice);
+	}
+
 	public static void progressAllCleanup() {
-		for (final Block block : FROZEN_BLOCKS.keySet()) {
-			final TempBlock tb = FROZEN_BLOCKS.get(block);
-			if (block.getType() != Material.ICE) {
-				FROZEN_BLOCKS.remove(block);
-				continue;
-			}
-			if (tb == null || !TempBlock.isTempBlock(block)) {
-				FROZEN_BLOCKS.remove(block);
-				continue;
-			}
+		for (var entry : FROZEN_BLOCKS.entrySet()) {
+			if (!entry.getValue().isExposed()) releaseSphere(entry.getKey(), entry.getValue());
 		}
 	}
 
 	public static boolean canThaw(final Block block) {
-		return FROZEN_BLOCKS.containsKey(block);
+		TempBlock ice = FROZEN_BLOCKS.get(block);
+		return ice != null && ice.isExposed();
 	}
 
 	public static void thaw(final Block block) {
-		if (FROZEN_BLOCKS.containsKey(block)) {
-			FROZEN_BLOCKS.get(block).revertBlock();
-			FROZEN_BLOCKS.remove(block);
-		}
+		TempBlock ice = FROZEN_BLOCKS.get(block);
+		if (ice != null && ice.isExposed()) releaseSphere(block, ice);
 	}
 
 	@Override

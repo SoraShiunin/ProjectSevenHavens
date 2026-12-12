@@ -1,6 +1,5 @@
 package com.projectsevenhavens.spirit.listeners;
 
-import org.bukkit.entity.EntityType;
 import org.bukkit.entity.Mob;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -14,7 +13,7 @@ import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.ability.CoreAbility;
 
 import com.projectsevenhavens.spirit.SpiritElement;
-import com.projectsevenhavens.spirit.SpiritModule;
+import com.projectsevenhavens.spirit.ability.darkspirit.passive.DarkAlliance;
 import com.projectsevenhavens.spirit.ability.dark.Corruption;
 import com.projectsevenhavens.spirit.ability.darkspirit.passive.EtherealBody;
 import com.projectsevenhavens.spirit.ability.lightspirit.passive.EphemeralBody;
@@ -33,29 +32,31 @@ public class Passives implements Listener {
         return passive != null && passive.isEnabled() && player.canUsePassive(passive) && player.canBendPassive(passive);
     }
 
+    /** Fall reductions compete with Acrobatics, so all of them are applied together. */
+    public static double fallMultiplier(BendingPlayer profile) {
+        double factor = 1;
+        if (profile.hasElement(SpiritElement.DARK) && available(profile, EtherealBody.class))
+            factor = strongestReduction(factor, EtherealBody.getFallDamageModifier2());
+        if (profile.hasElement(SpiritElement.LIGHT) && available(profile, EphemeralBody.class))
+            factor = strongestReduction(factor, EphemeralBody.getFallDamageModifier3());
+        if (profile.hasElement(SpiritElement.NEUTRAL) && available(profile, SpiritualBody.class))
+            factor = strongestReduction(factor, SpiritualBody.getFallDamageModifier());
+        return factor;
+    }
+
     @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
     public void onDamageEventTriggered(EntityDamageEvent event) {
-        if (!(event.getEntity() instanceof Player player)) return;
+        if (!(event.getEntity() instanceof Player player) || com.projectsevenhavens.GeneralMethods.isFakeEvent(event)) return;
         BendingPlayer profile = BendingPlayer.getBendingPlayer(player);
         if (profile == null) return;
         double factor;
         switch (event.getCause()) {
-            case FALL -> {
-                factor = 1;
-                if (profile.hasElement(SpiritElement.DARK) && available(profile, EtherealBody.class))
-                    factor = strongestReduction(factor, EtherealBody.getFallDamageModifier2());
-                if (profile.hasElement(SpiritElement.LIGHT) && available(profile, EphemeralBody.class))
-                    factor = strongestReduction(factor, EphemeralBody.getFallDamageModifier3());
-                if (profile.hasElement(SpiritElement.NEUTRAL) && available(profile, SpiritualBody.class))
-                    factor = strongestReduction(factor, SpiritualBody.getFallDamageModifier());
-                if (factor == 1) return;
-            }
             case ENTITY_ATTACK -> {
                 if (!(event instanceof org.bukkit.event.entity.EntityDamageByEntityEvent hit)
                         || !(hit.getDamager() instanceof org.bukkit.entity.LivingEntity)
                         || com.projectsevenhavens.util.DamageHandler.isReceivingDamage(player)
                         || !profile.hasElement(SpiritElement.DARK) || !available(profile, EtherealBody.class)) return;
-                                factor = EtherealBody.getAttackDamageModifier();
+                factor = EtherealBody.getAttackDamageModifier();
             }
             case MAGIC -> {
                 if (!profile.hasElement(SpiritElement.LIGHT) || !available(profile, EphemeralBody.class)) return;
@@ -71,78 +72,22 @@ public class Passives implements Listener {
 
     @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
     public void onTarget(EntityTargetLivingEntityEvent event) {
-        if (!(event.getEntity() instanceof Mob) || !(event.getTarget() instanceof Player)) {
-        	return;
+        if (!(event.getEntity() instanceof Mob mob) || !(event.getTarget() instanceof Player player)) return;
+        BendingPlayer profile = BendingPlayer.getBendingPlayer(player);
+        if (profile != null && profile.hasElement(SpiritElement.DARK) && available(profile, DarkAlliance.class)) {
+            event.setCancelled(true);
+            event.setTarget(null);
+            return;
         }
-        if (event.getTarget() instanceof Player) {
-        	Player player = (Player) event.getTarget();
-        	BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(player);
-            if (bPlayer == null) {
-                // Handle case when BendingPlayer is null
-                return;
-            }
-        	boolean darkallianceenabled = SpiritModule.getConfig().getBoolean("Abilities.Spirits.DarkSpirit.Passive.DarkAlliance.Enabled");
-        	
-        	if (darkallianceenabled) {
-        		if (bPlayer.hasElement(SpiritElement.DARK)) {
-            		event.setCancelled(true);
-                    event.setTarget(null);
-                    return;
-            	}
-        	}
-        	
-        	if (bPlayer.hasElement(SpiritElement.DARK) && bPlayer.getBoundAbilityName().equalsIgnoreCase("Corruption") && CoreAbility.hasAbility(player, Corruption.class) || event.getTarget().getType() == EntityType.CAVE_SPIDER) 
-        	{
-        		event.setCancelled(true);
-        		// System.out.println("NULL VEX TARGET" + " " + event.getTarget().getName());
-               
-        	}
-        	//Can prbly delete one of these
-        	if (bPlayer.hasElement(SpiritElement.DARK) && bPlayer.getBoundAbilityName().equalsIgnoreCase("Corruption") && event.getEntity().getName().contains("DarkSpirit") && event.getTarget().getName() == player.getName() /*&& event.getTarget().getName() == bPlayer.getName() && bPlayer.getBoundAbility().toString() == "Calling"*/)
-        	{
-        		if (CoreAbility.hasAbility(player, Corruption.class)) {
-            			event.setCancelled(true);
-        		}
-                    //System.out.println("NULL TARGET" + " " + event.getTarget().getName());
-            		//System.out.println("CASTER NAME" + " " + player.getName());
-            		
-            }
-        	if (bPlayer.hasElement(SpiritElement.NEUTRAL) && bPlayer.getBoundAbilityName().equalsIgnoreCase("Calling") && CoreAbility.hasAbility(player, Calling.class) || event.getTarget().getType() == EntityType.VEX) 
-        	{
-        		event.setCancelled(true);
-        		// System.out.println("NULL VEX TARGET" + " " + event.getTarget().getName());
-               
-        	}
-        	
-        	if (bPlayer.hasElement(SpiritElement.NEUTRAL) && bPlayer.getBoundAbilityName().equalsIgnoreCase("Calling") && event.getEntity().getName().contains("Spirit") && event.getTarget().getName() == player.getName() /*&& event.getTarget().getName() == bPlayer.getName() && bPlayer.getBoundAbility().toString() == "Calling"*/)
-        	{
-        		if (CoreAbility.hasAbility(player, Calling.class)) {
-            			event.setCancelled(true);
-        		}
-                    //System.out.println("NULL TARGET" + " " + event.getTarget().getName());
-            		//System.out.println("CASTER NAME" + " " + player.getName());
-            		
-            }
-        		
-            	
-            	if (bPlayer.hasElement(SpiritElement.PRIMAL) && bPlayer.getBoundAbilityName().equalsIgnoreCase("CallingRift") && CoreAbility.hasAbility(player, CallingRift.class) || event.getTarget().getType() == EntityType.VEX) 
-            	{
-            		event.setCancelled(true);
-            		// System.out.println("NULL VEX TARGET" + " " + event.getTarget().getName());
-                   
-            	}
-            	if (bPlayer.hasElement(SpiritElement.PRIMAL) && bPlayer.getBoundAbilityName().equalsIgnoreCase("CallingRift") && event.getEntity().getName().contains("Spirit") && event.getTarget().getName() == player.getName() /*&& event.getTarget().getName() == bPlayer.getName() && bPlayer.getBoundAbility().toString() == "Calling"*/)
-            	{
-                		
-                	if (CoreAbility.hasAbility(player, CallingRift.class)) {
-                		event.setCancelled(true);
-                	}
-                        //System.out.println("NULL TARGET" + " " + event.getTarget().getName());
-                		//System.out.println("CASTER NAME" + " " + player.getName());
-                		
-                	}
-        		
-        	}
+        // Only the caster's own summons are prevented from targeting them.
+        var corruption = Corruption.forSpider(mob);
+        var calling = Calling.forSummon(mob);
+        var rift = CallingRift.forSummon(mob);
+        if (corruption != null && corruption.getPlayer() == player
+                || calling != null && calling.getPlayer() == player
+                || rift != null && rift.getPlayer() == player) {
+            event.setCancelled(true);
+            event.setTarget(null);
         }
     }
-	
+}

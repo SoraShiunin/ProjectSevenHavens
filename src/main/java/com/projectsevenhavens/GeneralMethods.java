@@ -1031,7 +1031,19 @@ public class GeneralMethods {
         };
 	}
 
+	private static boolean reloading;
+
 	public static void reloadPlugin(final CommandSender sender) {
+		if (reloading) return;
+		reloading = true;
+		try {
+			reloadState(sender);
+		} finally {
+			reloading = false;
+		}
+	}
+
+	private static void reloadState(CommandSender sender) {
 		ProjectSevenHavens.log.info("Reloading Project Seven Havens and configuration");
 		final BendingReloadEvent event = new BendingReloadEvent(sender);
 		Bukkit.getServer().getPluginManager().callEvent(event);
@@ -1039,13 +1051,15 @@ public class GeneralMethods {
 			sender.sendMessage(ChatColor.RED + "Reload event cancelled");
 			return;
 		}
-		if (DBConnection.isOpen()) {
-			DBConnection.sql.close();
+		if (!ConfigManager.preflight()) {
+			sender.sendMessage(ChatColor.RED + "Reload stopped. Correct the configuration errors listed in the console.");
+			return;
 		}
 		stopBending();
-
-		// Reverts all active lights, then restarts the light revert scheduler
 		LightManager.get().restart();
+		OfflineBendingPlayer.prepareForShutdown();
+		Manager.suspend();
+		DBConnection.close();
 
 		ConfigManager.defaultConfig.reload();
 		ConfigManager.reloadOwnerSettings();
@@ -1062,14 +1076,7 @@ public class GeneralMethods {
 		EarthTunnel.clearBendableMaterials();
 
 		Bukkit.getScheduler().cancelTasks(plugin);
-		plugin.getServer().getScheduler().scheduleSyncRepeatingTask(plugin, new BendingManager(), 0, 1);
-		plugin.getServer().getScheduler().scheduleSyncRepeatingTask(plugin, new AirbendingManager(plugin), 0, 1);
-		plugin.getServer().getScheduler().scheduleSyncRepeatingTask(plugin, new WaterbendingManager(plugin), 0, 1);
-		plugin.getServer().getScheduler().scheduleSyncRepeatingTask(plugin, new EarthbendingManager(plugin), 0, 1);
-		plugin.getServer().getScheduler().scheduleSyncRepeatingTask(plugin, new FirebendingManager(plugin), 0, 1);
-		plugin.getServer().getScheduler().scheduleSyncRepeatingTask(plugin, new ChiblockingManager(plugin), 0, 1);
-		plugin.getServer().getScheduler().scheduleSyncRepeatingTask(plugin, new BendingManager.TempElementsRunnable(), 20, 20);
-		plugin.revertChecker = plugin.getServer().getScheduler().runTaskTimerAsynchronously(plugin, new RevertChecker(plugin), 0, 200);
+		plugin.scheduleManagers();
 
 		EarthTunnel.setupBendableMaterials();
 		Bloodbending.loadBloodlessFromConfig();
@@ -1086,6 +1093,7 @@ public class GeneralMethods {
 		CoreAbility.registerAbilities(); //Register all abilities again
 		reloadAddonPlugins();  //Register all addons and addon listeners again
         com.projectsevenhavens.spirit.SpiritModule.registerListeners();
+		com.projectsevenhavens.earthbending.metal.Extraction.restartRecovery();
         com.projectsevenhavens.spirit.SpiritModule.configureCollisionGroups();
 		ProjectSevenHavens.collisionInitializer.initializeDefaultCollisions(); // must be called after abilities have been registered.
         com.projectsevenhavens.spirit.ability.dark.Shadow.registerCollisions();
@@ -1095,8 +1103,12 @@ public class GeneralMethods {
 
 		if (!DBConnection.isOpen()) {
 			ProjectSevenHavens.log.severe("Unable to enable Project Seven Havens because the database is closed");
-			stopPlugin();
+			sender.sendMessage(ChatColor.RED + "Reload failed. Check the database connection in the console.");
+			return;
 		}
+		OfflineBendingPlayer.resumeLoads();
+		Manager.resume();
+
 		BendingPlayer.getOfflinePlayers().clear();
 		BendingPlayer.getPlayers().clear();
 		OfflineBendingPlayer.TEMP_ELEMENTS.clear();
@@ -1105,10 +1117,11 @@ public class GeneralMethods {
 		for (final Player player : Bukkit.getOnlinePlayers()) {
 			Preset.unloadPreset(player);
 			OfflineBendingPlayer.loadAsync(player.getUniqueId(), false);
-			PassiveManager.registerPassives(player);
+			if (ProjectSevenHavens.isStatisticsEnabled()) Manager.getManager(com.projectsevenhavens.util.StatisticsManager.class).load(player.getUniqueId());
 		}
 
 		ProjectSevenHavens.log.info("Reload complete");
+		sender.sendMessage(ChatColor.AQUA + ConfigManager.languageConfig.get().getString("Commands.Reload.SuccessfullyReloaded"));
 	}
 
 	public static void reloadAddonPlugins() {
@@ -1459,11 +1472,18 @@ public class GeneralMethods {
 
 	public static void stopBending() {
 		CoreAbility.removeAll();
+		com.projectsevenhavens.chiblocking.Smokescreen.clearAll();
+		com.projectsevenhavens.firebending.FireBlastCharged.clearExplosions();
+		com.projectsevenhavens.spirit.listeners.SpiritBendingListener.clear();
+		com.projectsevenhavens.chiblocking.passive.ChiPassive.clearAll();
+		com.projectsevenhavens.util.BlockSource.clear();
+		RevertChecker.clear();
 		EarthAbility.stopBending();
 		WaterAbility.stopBending();
 		FireAbility.stopBending();
 
 		TempBlock.removeAll();
+		EarthAbility.stopBending(); // Retry restores that were covered by temporary layers.
 		TempArmor.revertAll();
 		TempArmorStand.removeAll();
 		MovementHandler.resetAll();
@@ -1519,7 +1539,7 @@ public class GeneralMethods {
 		}
 		
 		Vector velocity = event.getVelocity();
-		if (velocity == null || Double.isNaN(velocity.length())) {
+		if (velocity == null || !Double.isFinite(velocity.lengthSquared())) {
 			return false;
 		}
 		
@@ -1538,7 +1558,7 @@ public class GeneralMethods {
 		velocity.setY(Math.clamp(velocity.getY(), -4, 4));
 		velocity.setZ(Math.clamp(velocity.getZ(), -4, 4));
 		final Entity affected = event.getAffected();
-		if (allowed != null && (affected == null || !allowed.test(affected, velocity))) return false;
+		if (affected == null || !Double.isFinite(velocity.lengthSquared()) || allowed != null && !allowed.test(affected, velocity)) return false;
 		affected.setVelocity(velocity);
 		return true;
 	}

@@ -15,6 +15,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import com.projectsevenhavens.ability.Ability;
 import com.projectsevenhavens.ability.CoreAbility;
+import com.projectsevenhavens.ability.EarthAbility;
 import com.projectsevenhavens.ability.FireAbility;
 import com.projectsevenhavens.ability.WaterAbility;
 import org.bukkit.Location;
@@ -33,19 +34,7 @@ import org.bukkit.scheduler.BukkitRunnable;
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ProjectSevenHavens;
 
-import io.papermc.lib.PaperLib;
-
 public class TempBlock {
-
-	private static boolean USE_PAPERLIB;
-
-	static {
-		try {
-			USE_PAPERLIB = Class.forName("io.papermc.lib.PaperLib") != null;
-		} catch (final Exception e) {
-			USE_PAPERLIB = false;
-		}
-	}
 
 	private static final Map<Block, LinkedList<TempBlock>> instances_ = new HashMap<>();
 	/**
@@ -53,8 +42,8 @@ public class TempBlock {
 	 */
 	@Deprecated
 	public static Map<Block, TempBlock> instances = new ConcurrentHashMap<>();
-	private static final PriorityQueue<TempBlock> REVERT_QUEUE = new PriorityQueue<>(128, (t1, t2) -> (int) (t1.revertTime - t2.revertTime));
-	private static boolean REVERT_TASK_RUNNING;
+	private static final PriorityQueue<TempBlock> REVERT_QUEUE =
+			new PriorityQueue<>(java.util.Comparator.comparingLong(TempBlock::getRevertTime));
 
 	private final Block block;
 	private BlockData newData;
@@ -62,6 +51,7 @@ public class TempBlock {
 	private Set<TempBlock> attachedTempBlocks; //Temp Block states that should be reverted as well when the temp block expires (e.g. double blocks)
 	private long revertTime;
 	private boolean inRevertQueue;
+	private boolean stacked;
 	private boolean reverted;
 	private Runnable revertTask = null;
 	private Optional<CoreAbility> ability = Optional.empty(); // If we want this TempBlock to have an assigned ability created from it
@@ -115,6 +105,8 @@ public class TempBlock {
 
 		if (instances_.containsKey(block)) {
 			final TempBlock temp = instances_.get(block).getFirst();
+			this.stacked = true;
+			temp.stacked = true;
 			this.state = temp.state; //Set the original blockstate of the tempblock
 			put(block, this);
 			block.setBlockData(newData, applyPhysics(newData.getMaterial()));
@@ -235,24 +227,21 @@ public class TempBlock {
 	 * Remove and revert all TempBlocks on the server. Done at server shutdown or plugin reload.
 	 */
 	public static void removeAll() {
-		for (final Block block : new HashSet<>(instances_.keySet())) {
-			revertBlock(block, Material.AIR);
-		}
-		for (final TempBlock tempblock : REVERT_QUEUE) {
-			tempblock.state.update(true, applyPhysics(tempblock.state.getType()));
-			if (tempblock.revertTask != null) {
-				tempblock.revertTask.run();
-			}
-		}
-		REVERT_QUEUE.clear();
+		revertSnapshot(null);
 	}
 
 	public static void removeAllInWorld(World world) {
-		for (final Block block : new HashSet<>(instances_.keySet())) {
-			if (block.getWorld() == world) {
-				revertBlock(block, Material.AIR);
-			}
-		}
+		if (world != null) revertSnapshot(world);
+	}
+
+	// An attached half or a callback can already have retired the next cell in the snapshot.
+	// Retire the captured objects only. Never use the material fallback on a stale key.
+	private static void revertSnapshot(World world) {
+		List<TempBlock> snapshot = new ArrayList<>();
+		instances_.forEach((block, layers) -> {
+			if (world == null || block.getWorld() == world) snapshot.addAll(layers);
+		});
+		snapshot.forEach(TempBlock::revertBlock);
 	}
 
 	/**
@@ -260,11 +249,12 @@ public class TempBlock {
 	 * @param block The block location
 	 */
 	public static void removeBlock(final Block block) {
-		if (instances_.containsKey(block)) {
-			new ArrayList<>(instances_.get(block)).forEach(t -> {
-				REVERT_QUEUE.remove(t);
-				remove(t);
-			});
+		var layers = instances_.remove(block);
+		if (layers == null) return;
+		for (TempBlock layer : layers) {
+			layer.reverted = true;
+			if (layer.inRevertQueue) REVERT_QUEUE.remove(layer);
+			layer.inRevertQueue = false;
 		}
 	}
 
@@ -288,12 +278,7 @@ public class TempBlock {
 	 */
 	public static void revertBlock(final Block block, final Material defaulttype) {
 		if (instances_.containsKey(block)) {
-			//We clone the list first, then remove before reverting. The tempblock list is cloned so we get no concurrent modification exceptions
-			List<TempBlock> tempBlocks = new ArrayList<>(instances_.get(block));
-			tempBlocks.forEach((b) -> {
-				TempBlock.remove(b);
-				b.trueRevertBlock();
-			});
+			new ArrayList<>(instances_.get(block)).forEach(TempBlock::revertBlock);
 		} else {
 			if ((defaulttype == Material.LAVA) && GeneralMethods.isAdjacentToThreeOrMoreSources(block, true)) {
 				final BlockData data = Material.LAVA.createBlockData();
@@ -362,70 +347,64 @@ public class TempBlock {
 	 * @param revertTime The time it takes to revert. In milliseconds.
 	 */
 	public void setRevertTime(final long revertTime) {
-		if (revertTime <= 0 || state instanceof Container) {
+		if (revertTime <= 0 || reverted || state instanceof Container || state.getType() == Material.JUKEBOX) return;
+		// Changing a key in place would leave a later expiry at the head of the heap.
+		if (inRevertQueue) REVERT_QUEUE.remove(this);
+		long now = System.currentTimeMillis();
+		this.revertTime = now + Math.min(revertTime, Long.MAX_VALUE - now);
+		inRevertQueue = true;
+		REVERT_QUEUE.add(this);
+	}
+
+	public void revertBlock() {
+		var layers = instances_.get(block);
+		if (reverted || layers == null || !layers.contains(this)) return;
+		// Chunk loading can synchronously run callbacks. Recheck the exact layer before writing.
+		if (layers.getLast() == this && !canReadCurrentBlock()) {
+			block.getChunk().load();
+			layers = instances_.get(block);
+			if (reverted || layers == null || !layers.contains(this)) return;
+			if (!canReadCurrentBlock()) {
+				if (!inRevertQueue) setRevertTime(1000L);
+				return;
+			}
+		}
+		if (layers.getLast() == this && externallyReplaced()) {
+			// A foreign edit supersedes the whole displaced stack. Revealing any lower
+			// layer would overwrite it, and reverting the original could duplicate drops.
+			List<TempBlock> displaced = List.copyOf(layers);
+			removeBlock(block);
+			for (TempBlock layer : displaced) layer.finishRevert();
 			return;
 		}
-		this.revertTime = revertTime + System.currentTimeMillis();
-		if (!this.inRevertQueue) {
-			this.inRevertQueue = true;
-			REVERT_QUEUE.add(this);
-		}
-	}
 
-	/**
-	 * Revert this TempBlock
-	 */
-	public void revertBlock() {
-		if (!this.reverted) {
-			remove(this);
-			trueRevertBlock();
-		}
-	}
-
-	/**
-	 * This is used to revert the block without removing the instances from memory. Used when multiple tempblocks are to be reverted at once
-	 */
-	private void trueRevertBlock() {
-		this.trueRevertBlock(true);
-	}
-
-	/**
-	 * This is used to revert the block without removing the instances from memory. Used when multiple tempblocks are to be reverted at once
-	 * @param removeFromQueue If the TempBlock should be removed from the queue. Should be false when it has already been removed from the revert queue
-
-	 */
-	private void trueRevertBlock(boolean removeFromQueue) {
-		this.reverted = true;
-		if (instances_.containsKey(this.block)) {
-			if (USE_PAPERLIB) {
-				PaperLib.getChunkAtAsync(this.block.getLocation()).thenAccept(result -> {
-					TempBlock last = instances_.get(this.block).getLast();
-					this.block.setBlockData(last.newData); //Set the block to the next in line TempBlock
-				});
-			} else {
-				this.block.getChunk().load();
-				TempBlock last = instances_.get(this.block).getLast();
-				this.block.setBlockData(last.newData); //Set the block to the next in line TempBlock
-			}
-		} else { //Set to the original blockstate
-			if (USE_PAPERLIB) {
-				PaperLib.getChunkAtAsync(this.block.getLocation()).thenAccept(result -> revertState());
-			} else {
-				this.block.getChunk().load();
-				revertState();
+		boolean exposed = layers.getLast() == this;
+		reverted = true;
+		remove(this);
+		if (inRevertQueue) REVERT_QUEUE.remove(this);
+		inRevertQueue = false;
+		if (exposed) {
+			if (layers.isEmpty()) revertState();
+			else {
+				BlockData below = layers.getLast().newData;
+				block.setBlockData(below, applyPhysics(below.getMaterial()));
 			}
 		}
+		finishRevert();
+	}
 
-		if (removeFromQueue) { //Remove from the queue if it's in there. We only do this when required because it is an intensive action due to the collection type
-			REVERT_QUEUE.remove(this);
-		}
-		if (this.revertTask != null) {
-			this.revertTask.run();
-		}
+	private boolean externallyReplaced() {
+		if (!stacked && !(ability.orElse(null) instanceof EarthAbility)
+				&& !(ability.orElse(null) instanceof WaterAbility)) return false;
+		// Flame age changes on its own. A different material is still a foreign replacement.
+		Material type = newData.getMaterial();
+		if ((type == Material.FIRE || type == Material.SOUL_FIRE) && block.getType() == type) return false;
+		return !matchesAppliedData();
+	}
 
-		for (TempBlock attached : attachedTempBlocks) {
-			attached.revertBlock();
-		}
+	private void finishRevert() {
+		if (revertTask != null) revertTask.run();
+		for (TempBlock attached : attachedTempBlocks) attached.revertBlock();
 	}
 
 	/**
@@ -515,10 +494,18 @@ public class TempBlock {
 	}
 
 	public void setType(final BlockData data) {
-		if (isReverted())
-			return;
+		if (isReverted()) return;
+		var layers = instances_.get(block);
+		if (layers == null || !layers.contains(this)) return;
+		if (layers.getLast() == this) {
+			if (!canReadCurrentBlock()) return;
+			if (externallyReplaced()) {
+				revertBlock();
+				return;
+			}
+		}
 		this.newData = data;
-		this.block.setBlockData(data, applyPhysics(data.getMaterial()));
+		if (layers.getLast() == this) this.block.setBlockData(data, applyPhysics(data.getMaterial()));
 	}
 
 	/**
@@ -585,10 +572,8 @@ public class TempBlock {
 				final TempBlock tempBlock = REVERT_QUEUE.peek(); //Check if the top TempBlock is ready for reverting
 				if (currentTime >= tempBlock.getRevertTime()) {
 					REVERT_QUEUE.poll();
-					if (!tempBlock.reverted) {
-						remove(tempBlock);
-						tempBlock.trueRevertBlock(false); //It's already been removed from the poll(), so don't try remove it again
-					}
+					tempBlock.inRevertQueue = false;
+					tempBlock.revertBlock();
 				} else {
 					break;
 				}

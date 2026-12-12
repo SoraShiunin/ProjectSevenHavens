@@ -42,7 +42,7 @@ public class DarkBlast extends DarkAbility {
     @Attribute(Attribute.COOLDOWN)
     private long cooldown;
 
-    private long selectionDuration, time;
+    private long selectionDuration;
 
     public enum DarkBlastType {
         SHIFT, CLICK
@@ -51,7 +51,7 @@ public class DarkBlast extends DarkAbility {
     public DarkBlast(Player player, DarkBlastType type) {
         super(player);
 
-        if (!bPlayer.canBend(this)) return;
+        if (bPlayer == null || !bPlayer.canBend(this)) return;
 
         if (type != null) this.type = type;
 
@@ -67,8 +67,10 @@ public class DarkBlast extends DarkAbility {
             }
         } else {
             setFields();
+            if (!Double.isFinite(range) || !Double.isFinite(blastRadius) || !Double.isFinite(initialBlastSpeed)
+                    || range <= 0 || blastRadius <= 0 || initialBlastSpeed <= 0) return;
             start();
-            time = System.currentTimeMillis();
+            if (isStarted() && !isRemoved()) bPlayer.addCooldown(this);
         }
     }
 
@@ -96,7 +98,9 @@ public class DarkBlast extends DarkAbility {
     @Override
     public void progress() {
         if (player.isDead() || !player.isOnline() || location.getWorld() != player.getWorld() ||
-                GeneralMethods.isRegionProtectedFromBuild(player, player.getLocation())) {
+                !bPlayer.canBendIgnoreBindsCooldowns(this) || getRunningTicks() > 1200 ||
+                (target != null && !DarkInputs.opponent(this, target)) ||
+                GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) {
             remove();
             return;
         }
@@ -104,6 +108,7 @@ public class DarkBlast extends DarkAbility {
         if (type == DarkBlastType.CLICK) shootDamagingBlast();
         else if (type == DarkBlastType.SHIFT) shootSelectionBlast();
 
+        if (isRemoved()) return;
         showSelectedTarget();
 
         if (canDamage) shootHomingBlast();
@@ -113,6 +118,7 @@ public class DarkBlast extends DarkAbility {
         if (controllable) this.direction = player.getLocation().getDirection();
         this.blast = Methods.advanceLocationToDirection(direction, location, this.initialBlastSpeed);
 
+        if (blocked(blast)) { remove(); return; }
         genericBlast(blast, false);
 
         if (origin.distance(blast) > range || GeneralMethods.isSolid(blast.getBlock()) || blast.getBlock().isLiquid()) {
@@ -121,13 +127,19 @@ public class DarkBlast extends DarkAbility {
         }
 
         for (Entity target : GeneralMethods.getEntitiesAroundPoint(blast, this.blastRadius)) {
-            if (target instanceof LivingEntity && !target.getUniqueId().equals(player.getUniqueId()) &&
-                    !(target instanceof ArmorStand)) {
-                DamageHandler.damageEntity(target, this.damage, this);
+            if (target instanceof LivingEntity living && DarkInputs.opponent(this, living)) {
+                if (!DamageHandler.damageEntityConfirmed(living, damage, this)) continue;
                 player.getWorld().spawnParticle(Particle.DRAGON_BREATH, target.getLocation().add(0, 1, 0), 10, 0, 0, 0,0,  0.2f);
                 remove();
+                return;
             }
         }
+    }
+
+    private boolean blocked(Location point) {
+        return !point.getWorld().isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4)
+                || GeneralMethods.isRegionProtectedFromBuild(this, point)
+                || com.projectsevenhavens.airbending.AirShield.blocksAttack(this, point);
     }
 
     private void shootSelectionBlast() {
@@ -135,6 +147,7 @@ public class DarkBlast extends DarkAbility {
             if (controllable) this.direction = player.getLocation().getDirection();
             this.blast = Methods.advanceLocationToDirection(direction, location, this.initialBlastSpeed);
 
+            if (blocked(blast)) { remove(); return; }
             genericBlast(blast, true);
 
             if (origin.distance(blast) > range || GeneralMethods.isSolid(blast.getBlock()) || blast.getBlock().isLiquid()) {
@@ -143,13 +156,13 @@ public class DarkBlast extends DarkAbility {
             }
 
             for (Entity target : GeneralMethods.getEntitiesAroundPoint(blast, this.blastRadius)) {
-                if (target instanceof LivingEntity && !target.getUniqueId().equals(player.getUniqueId())) {
+                if (target instanceof LivingEntity living && DarkInputs.opponent(this, living)) {
                     this.target = (LivingEntity) target;
                 }
             }
         } else {
             if (player.getLocation().distance(target.getLocation()) > this.range ||
-                    (System.currentTimeMillis() > time + selectionDuration && !canDamage)) {
+                    (getRunningTicks() * 50L > selectionDuration && !canDamage)) {
                 remove();
             }
         }
@@ -159,6 +172,7 @@ public class DarkBlast extends DarkAbility {
         if (!hasReached) {
             this.blast = Methods.advanceLocationToPoint(vector, location, target.getEyeLocation(), this.finalBlastSpeed);
 
+            if (blocked(blast)) { remove(); return; }
             player.getWorld().spawnParticle(Particle.DUST, location, 2, 0.1, 0.1, 0.1, 0, purple);
 
             if (player.getLocation().distance(target.getLocation()) > this.range ||

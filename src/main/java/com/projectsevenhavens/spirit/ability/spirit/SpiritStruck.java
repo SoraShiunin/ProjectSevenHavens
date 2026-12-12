@@ -3,7 +3,8 @@ package com.projectsevenhavens.spirit.ability.spirit;
 import org.bukkit.Location;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
-import org.bukkit.entity.Creature;
+import org.bukkit.entity.ArmorStand;
+import org.bukkit.GameMode;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Mob;
@@ -11,10 +12,14 @@ import org.bukkit.entity.Player;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 
-import com.projectsevenhavens.Element;
+import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.ability.util.Stamina;
+import com.projectsevenhavens.airbending.AirMovementRoute;
+import com.projectsevenhavens.chiblocking.ChiContact;
+import com.projectsevenhavens.spirit.utilities.Methods;
+import com.projectsevenhavens.util.FootRestraint;
 import com.projectsevenhavens.airbending.Suffocate;
 import com.projectsevenhavens.attribute.Attribute;
-import com.projectsevenhavens.command.Commands;
 import com.projectsevenhavens.util.DamageHandler;
 import com.projectsevenhavens.util.MovementHandler;
 
@@ -30,88 +35,114 @@ public class SpiritStruck extends SpiritAbility {
 	@Attribute(Attribute.DAMAGE)
 	private long mobDamage;
 	private Entity target;
+	private final org.bukkit.World castWorld;
+	private FootRestraint hold;
+	private long expires;
+	private boolean committed;
+	private boolean closing;
 
 	public SpiritStruck(final Player sourceplayer, final Entity targetentity) {
 		super(sourceplayer);
-		if (!this.bPlayer.canBend(this)) {
-			return;
-		}
-		this.target = targetentity;
-		if (!(this.target instanceof LivingEntity)) {
-			return;
-		}
-        this.cooldown = SpiritModule.getConfig().getLong("Abilities.Spirits.Neutral.SpiritStruck.Cooldown");
-        this.duration = SpiritModule.getConfig().getLong("Abilities.Spirits.Neutral.SpiritStruck.Duration");
-        this.mobDamage = SpiritModule.getConfig().getLong("Abilities.Spirits.Neutral.SpiritStruck.MobDamage");
-        
-		this.start();
+		castWorld = player == null ? null : player.getWorld();
+		target = targetentity;
+		if (bPlayer == null || !bPlayer.canBend(this) || hasAbility(player, SpiritStruck.class)
+				|| !(target instanceof LivingEntity living) || !permitted(living)
+				|| MovementHandler.isStopped(living) || !ChiContact.reachable(player, living, 3, false)) return;
+		var config = SpiritModule.getConfig();
+		cooldown = config.getLong("Abilities.Spirits.Neutral.SpiritStruck.Cooldown");
+		duration = config.getLong("Abilities.Spirits.Neutral.SpiritStruck.Duration");
+		mobDamage = config.getLong("Abilities.Spirits.Neutral.SpiritStruck.MobDamage");
+		start(false);
+	}
+
+	private boolean permitted(LivingEntity victim) {
+		if (isRemoved() || closing || !player.isOnline() || player.isDead() || player.getWorld() != castWorld
+				|| victim.getWorld() != castWorld || victim instanceof ArmorStand || victim.isInvulnerable()
+				|| victim.isInsideVehicle() || victim.hasMetadata("BendingImmunity")
+				|| victim instanceof Player other && (!other.isOnline() || !player.canSee(other)
+						|| other.getGameMode() == GameMode.CREATIVE || other.getGameMode() == GameMode.SPECTATOR)
+				|| !Methods.canTargetOpponent(player, victim, this)) return false;
+		Location center = victim.getBoundingBox().getCenter().toLocation(castWorld);
+		return player.getLocation().distanceSquared(victim.getLocation()) <= 128 * 128
+				&& !GeneralMethods.isRegionProtectedFromBuild(this, center)
+				&& !GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation());
 	}
 
 	@Override
 	public void progress() {
-		if (this.bPlayer.canBend(this) && target instanceof LivingEntity living && player.hasLineOfSight(living)
-                && com.projectsevenhavens.spirit.utilities.Methods.canTargetOpponent(player, living, this)
-                && living.getLocation().distanceSquared(player.getLocation()) <= 36
-                && !living.hasMetadata("BendingImmunity") && !MovementHandler.isStopped(living)) {
-			if (this.target instanceof Player) {
-				if (Commands.invincible.contains(((Player) this.target).getName())) {
-					this.remove();
-					return;
-				}
-			}		
-			this.spiritstruck(this.target);
-			if (player.getHealth() >= player.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH).getValue()/1.5) {
-				/*double HPDamage = player.getHealth()*0.05+1;
-				player.setHealth(player.getHealth()-HPDamage);
-				DamageHandler.damageEntity(target, HPDamage, this);*/
-				target.getWorld().spawnParticle(Particle.PORTAL, target.getLocation(), 10, (float) Math.random() / 3, 1+(float) Math.random() / 3, (float) Math.random() / 3, 0);
-				target.getWorld().spawnParticle(Particle.ENCHANTED_HIT, target.getLocation(), 10, (float) Math.random() / 3, 1+(float) Math.random() / 3, (float) Math.random() / 3, 0);
-				((LivingEntity) target).addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 100, 3));
-				((LivingEntity) target).addPotionEffect(new PotionEffect(PotionEffectType.MINING_FATIGUE, 100, 3));
-				((LivingEntity) target).addPotionEffect(new PotionEffect(PotionEffectType.WEAKNESS, 100, 1));
-				((LivingEntity) target).addPotionEffect(new PotionEffect(PotionEffectType.WITHER, 20, 1));
-			}
-			else if (player.getHealth() >= player.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH).getValue()/2) {
-				/*double HPDamage = player.getHealth()*0.05+1;
-				player.setHealth(player.getHealth()-HPDamage);
-				DamageHandler.damageEntity(target, HPDamage, this);*/
-				target.getWorld().spawnParticle(Particle.PORTAL, target.getLocation(), 2, (float) Math.random() / 3, 1+(float) Math.random() / 3, (float) Math.random() / 3, 0);
-				((LivingEntity) target).addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 100, 1));
-				((LivingEntity) target).addPotionEffect(new PotionEffect(PotionEffectType.MINING_FATIGUE, 100, 1));
-				((LivingEntity) target).addPotionEffect(new PotionEffect(PotionEffectType.WITHER, 20, 1));
-			}
-			else {
-				((LivingEntity) target).addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 100, 1));
-				((LivingEntity) target).addPotionEffect(new PotionEffect(PotionEffectType.MINING_FATIGUE, 100, 1));
-				player.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 100, 1));
-				player.addPotionEffect(new PotionEffect(PotionEffectType.MINING_FATIGUE, 100, 1));
-			}
-
-			if (target instanceof Mob) {
-					//System.out.println("SpiritStruck Debug: If Mob Entity Triggered");
-					DamageHandler.damageEntity(target, mobDamage, this);
-			}
-			else {}
-			this.bPlayer.addCooldown(this);
+		if (!(target instanceof LivingEntity living) || !bPlayer.canBendIgnoreBindsCooldowns(this) || !permitted(living)) {
+			remove();
+			return;
 		}
-		this.remove();
+		if (hold != null) {
+			if (getRunningTicks() >= expires || !hold.progress()) remove();
+			return;
+		}
+		// The confirmed punch already checked melee reach. Follow the same entity after knockback.
+		Location eye = player.getEyeLocation();
+		if (committed || MovementHandler.isStopped(living)
+				|| !AirMovementRoute.permitted(this, eye, living.getBoundingBox().getCenter().subtract(eye.toVector()))
+				|| !ChiContact.reachable(player, living, 128, true)
+				|| !Stamina.spend(this, false)) {
+			remove();
+			return;
+		}
+		committed = true;
+		if (!permitted(living)) { remove(); return; }
+		hold = FootRestraint.apply(living, () -> {});
+		if (hold == null) { remove(); return; }
+		expires = getRunningTicks() + Math.clamp(Math.round(duration / 50.0), 1L, 600L);
+		if (!(living instanceof Player)) {
+			double before = living.getHealth() + living.getAbsorptionAmount();
+			DamageHandler.damageEntity(living, mobDamage, this);
+			if (!permitted(living) || living.getHealth() + living.getAbsorptionAmount() >= before) {
+				remove();
+				return;
+			}
+		}
+		if (living instanceof Mob mob) mob.setTarget(null);
+		if (living instanceof Player victim && Suffocate.isChannelingSphere(victim)) Suffocate.remove(victim);
+		if (!permitted(living)) { remove(); return; }
+		double ratio = player.getHealth() / Math.max(1, player.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH).getValue());
+		boolean high = ratio >= 2.0 / 3;
+		int strength = high ? 3 : 1;
+		if (!affect(living, PotionEffectType.DARKNESS, 20, 1)
+				|| !affect(living, PotionEffectType.SLOWNESS, 100, strength)
+				|| !affect(living, PotionEffectType.MINING_FATIGUE, 100, strength)
+				|| high && !affect(living, PotionEffectType.WEAKNESS, 100, 1)) return;
+		if (ratio >= .5) affect(living, PotionEffectType.WITHER, 20, 1);
+		else {
+			player.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 100, 1));
+			player.addPotionEffect(new PotionEffect(PotionEffectType.MINING_FATIGUE, 100, 1));
+		}
+		if (!permitted(living)) { remove(); return; }
+		Location center = living.getBoundingBox().getCenter().toLocation(castWorld);
+		castWorld.playSound(center, Sound.ENTITY_ALLAY_HURT, 2, 0);
+		castWorld.spawnParticle(Particle.SONIC_BOOM, center, 2, .2, .2, .2, 0);
+		if (ratio >= .5) castWorld.spawnParticle(Particle.PORTAL, center, high ? 10 : 2, .3, .3, .3, 0);
+		if (high) castWorld.spawnParticle(Particle.ENCHANTED_HIT, center, 10, .3, .3, .3, 0);
 	}
 
-	private void spiritstruck (final Entity entity) {
-		if (entity instanceof Creature) {
-			((Creature) entity).setTarget(null);
-		}
+	private boolean affect(LivingEntity victim, PotionEffectType type, int ticks, int level) {
+		victim.addPotionEffect(new PotionEffect(type, ticks, level));
+		if (permitted(victim)) return true;
+		remove();
+		return false;
+	}
 
-		if (entity instanceof Player) {
-			if (Suffocate.isChannelingSphere((Player) entity)) {
-				Suffocate.remove((Player) entity);
-			}
+	@Override
+	public boolean consumesSustainedStamina() { return false; }
+
+	@Override
+	public void remove() {
+		if (isRemoved() || closing) return;
+		closing = true;
+		try {
+			if (hold != null) hold.close();
+		} finally {
+			super.remove();
+			if (committed) bPlayer.addCooldown(this);
 		}
-		final MovementHandler mh = new MovementHandler((LivingEntity) entity, SpiritAbility.getAbility(SpiritStruck.class));
-		mh.stopWithDuration(Math.clamp((this.duration + 49) / 50, 1, 600), Element.CHI.getColor() + "* Spirit Struck *"); //duration calculation is for milliseconds
-		entity.getWorld().spawnParticle(Particle.SONIC_BOOM, target.getLocation(), 2, (float) Math.random() / 3, 1+(float) Math.random() / 3, (float) Math.random() / 3, 0);
-		entity.getWorld().playSound(entity.getLocation(), Sound.ENTITY_ALLAY_HURT, 2, 0);
-		((LivingEntity) entity).addPotionEffect(new PotionEffect(PotionEffectType.DARKNESS, 20, 1));
 	}
 
 	@Override
@@ -144,7 +175,7 @@ public class SpiritStruck extends SpiritAbility {
 	}
 
 	public void setTarget(final Entity target) {
-		this.target = target;
+		if (!isStarted()) this.target = target;
 	}
 
 	public long getDuration() {
@@ -165,7 +196,6 @@ public class SpiritStruck extends SpiritAbility {
 
 	@Override
 	public String getAbilityType() {
-		// TODO Auto-generated method stub
-		return null;
+		return SpiritAbility.OFFENSE;
 	}
 }

@@ -5,6 +5,9 @@ import org.bukkit.*;
 import org.bukkit.entity.*;
 import org.bukkit.potion.*;
 import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.airbending.AirMovementRoute;
+import com.projectsevenhavens.spirit.utilities.Methods;
+import org.bukkit.util.BoundingBox;
 import com.projectsevenhavens.ability.util.MultiAbilityManager;
 import com.projectsevenhavens.ability.util.Stamina;
 import org.bukkit.util.Transformation;
@@ -31,8 +34,34 @@ public abstract class TetherAbility extends SpiritAbility {
     private static final int MAX_AREA_RECIPIENTS = 8;
     private static final int MAX_RETARGETS = 64;
     private static final int MAX_ACTIVE_OWNERS = 256;
-    private static final Map<LinkKey, TetherAbility> ACTIVE = new HashMap<>();
+    private static final Map<LinkKey, TetherAbility> ACTIVE = new LinkedHashMap<>();
     private static final Map<UUID, Set<TetherAbility>> PREPARING = new HashMap<>();
+    // Only charged links participate in lending or health events. Key by the current entity,
+    // so a reconnect cannot inherit a queued receipt from the preceding login.
+    private static final Map<LivingEntity, Set<TetherAbility>> INCOMING = new IdentityHashMap<>();
+    private static final Map<LivingEntity, Set<TetherAbility>> HEALTH = new IdentityHashMap<>();
+
+    private void index(Link link) {
+        INCOMING.computeIfAbsent(link.target, ignored -> new LinkedHashSet<>()).add(this);
+        if (!sharesHealth()) return;
+        HEALTH.computeIfAbsent(player, ignored -> new LinkedHashSet<>()).add(this);
+        HEALTH.computeIfAbsent(link.target, ignored -> new LinkedHashSet<>()).add(this);
+    }
+
+    private void unindex(Map<LivingEntity, Set<TetherAbility>> index, LivingEntity endpoint) {
+        var set = index.get(endpoint);
+        if (set != null && set.remove(this) && set.isEmpty()) index.remove(endpoint);
+    }
+
+    private void detach(Link link) {
+        unindex(INCOMING, link.target);
+        if (sharesHealth()) {
+            unindex(HEALTH, player);
+            unindex(HEALTH, link.target);
+        }
+        link.clear();
+    }
+
     private static final class Link {
         final LivingEntity target;
         final List<BlockDisplay> segments = new ArrayList<>();
@@ -69,15 +98,20 @@ public abstract class TetherAbility extends SpiritAbility {
     private final World castWorld;
     private final int preparationSlot;
     private boolean charged;
-    private long retargetUntil;
+    private long retargetUntil, formedAt;
     private int retargets;
     private long chargeMillis;
     protected TetherAbility(Player player) {
         super(player);
         castWorld = player == null ? null : player.getWorld();
         preparationSlot = player == null ? -1 : player.getInventory().getHeldItemSlot();
-        if (player == null || bPlayer == null || !bPlayer.canBend(this)
-                || !hasOwnerCapacity(player.getUniqueId())) return;
+        if (player == null || bPlayer == null || !hasOwnerCapacity(player.getUniqueId())) return;
+        TetherAbility old = ACTIVE.get(key());
+        if (old != null && !old.hasOriginalBinding()) {
+            old.remove();
+            old = null;
+        }
+        if (old == null ? !bPlayer.canBend(this) : !bPlayer.canBendIgnoreCooldowns(this)) return;
         String path = configPath();
         loadEffects(path);
         if (GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) return;
@@ -85,60 +119,59 @@ public abstract class TetherAbility extends SpiritAbility {
         double configured = SpiritModule.getConfig().getDouble(path + "Range", legacyRange);
         chargeMillis = Math.clamp(SpiritModule.getConfig().getLong(path + "ChargeTime", 1500), 50, 10000);
         range = Double.isFinite(configured) ? Math.max(1, Math.min(64, configured)) : 16;
-        TetherAbility old = ACTIVE.get(key());
-        if (old != null && !old.hasOriginalBinding()) {
-            old.remove();
-            old = null;
-        }
         if (old != null && (!old.charged || old.cleaned || getCurrentTick() < old.retargetUntil)) return;
         if (old != null && (isAreaTether() || (old.castWorld == castWorld && old.retargets >= MAX_RETARGETS))) {
             old.remove();
-            bPlayer.addCooldown(this);
             return;
         }
-        if (isAreaTether()) {
-            double radius = SpiritModule.getConfig().getDouble(path + "SelectionRange", 12);
-            radius = Math.max(1, Math.min(range, Double.isFinite(radius) ? radius : 12));
-            var origin = player.getLocation();
-            var eyePosition = player.getEyeLocation().toVector();
-            GeneralMethods.getEntitiesAroundPoint(origin, radius).stream()
-                    .filter(LivingEntity.class::isInstance)
-                    .map(LivingEntity.class::cast)
-                    .filter(living -> eligible(living) && living.getLocation().distanceSquared(origin) <= range * range
-                            && player.hasLineOfSight(living))
-                    .sorted(Comparator.comparingDouble(living -> living.getBoundingBox().getCenter().distanceSquared(eyePosition)))
-                    .limit(MAX_AREA_RECIPIENTS)
-                    .forEach(living -> links.add(new Link(living)));
-        } else {
-            var origin = player.getLocation();
-            var eye = player.getEyeLocation();
-            var block = player.getWorld().rayTraceBlocks(eye, eye.getDirection(), range, FluidCollisionMode.NEVER, true);
-            double reach = block == null ? range : eye.toVector().distance(block.getHitPosition());
-            var hit = player.getWorld().rayTraceEntities(eye, eye.getDirection(), reach, 0.35,
-                    entity -> entity instanceof LivingEntity living && eligible(living)
-                            && living.getLocation().distanceSquared(origin) <= range * range
-                            && player.hasLineOfSight(living));
-            LivingEntity selected = hit != null && hit.getHitEntity() instanceof LivingEntity living ? living : null;
-            if (old != null && selected != null && old.links.stream().anyMatch(link -> link.target.equals(selected))) {
+        List<LivingEntity> selected = select(path);
+        if (old != null) {
+            if (old.cleaned || ACTIVE.get(key()) != old) return;
+            if (!selected.isEmpty() && old.links.stream().anyMatch(link -> link.target == selected.getFirst())) {
                 old.retargetUntil = getCurrentTick() + 10;
-                return; // Keep the link and its effects without restarting recovery.
+                return;
             }
-            if (old != null) {
-                if (selected != null && old.castWorld == castWorld) retargets = old.retargets + 1;
-                old.remove();
-                bPlayer.addCooldown(this);
-            }
-            if (selected != null) links.add(new Link(selected));
+            retargets = old.retargets + 1;
+            old.remove();
         }
+        for (LivingEntity recipient : selected) links.add(new Link(recipient));
         if (links.isEmpty()) return;
-        start(false);
-        if (!isStarted() || isRemoved() || cleaned) return;
+        if (!beginSelection() || cleaned) return;
+        if (player.getWorld() != castWorld || !hasOriginalBinding() || player.getInventory().getHeldItemSlot() != preparationSlot
+                || !player.isOnline() || player.isDead()) { remove(); return; }
         if (!hasOwnerCapacity(player.getUniqueId()) || ACTIVE.putIfAbsent(key(), this) != null) {
             remove();
             return;
         }
         PREPARING.computeIfAbsent(player.getUniqueId(), ignored -> new HashSet<>()).add(this);
     }
+    private List<LivingEntity> select(String path) {
+        double radius = isAreaTether() ? SpiritModule.getConfig().getDouble(path + "SelectionRange", 12) : range;
+        double reach = Math.max(1, Math.min(range, Double.isFinite(radius) ? radius : 12));
+        var origin = player.getLocation();
+        var eye = player.getEyeLocation();
+        var from = eye.toVector();
+        var direction = eye.getDirection();
+        var box = isAreaTether() ? BoundingBox.of(origin.toVector(), reach, reach, reach)
+                : BoundingBox.of(from, from.clone().add(direction.clone().multiply(reach))).expand(.35);
+        return castWorld.getNearbyEntities(box).stream().filter(LivingEntity.class::isInstance)
+                .map(LivingEntity.class::cast)
+                .filter(target -> target.getWorld() == castWorld && target.getLocation().distanceSquared(origin) <= range * range
+                        && (isAreaTether() || target.getBoundingBox().expand(.35).rayTrace(from, direction, reach) != null)
+                        && eligible(target))
+                .sorted(Comparator.comparingDouble(target -> target.getBoundingBox().getCenter().distanceSquared(from)))
+                .filter(this::visible)
+                .limit(isAreaTether() ? MAX_AREA_RECIPIENTS : 1)
+                .toList();
+    }
+
+    private boolean visible(LivingEntity target) {
+        var eye = player.getEyeLocation();
+        return target.getWorld() == castWorld && eye.getWorld() == castWorld
+                && AirMovementRoute.clear(this, eye, target.getBoundingBox().getCenter().subtract(eye.toVector()), .08)
+                && player.hasLineOfSight(target);
+    }
+
     protected boolean isAreaTether() { return false; }
     protected boolean sharesEffects() { return true; }
     protected boolean sharesHealth() { return false; }
@@ -150,6 +183,16 @@ public abstract class TetherAbility extends SpiritAbility {
 
     private boolean isChargedAndBound() {
         return charged && !cleaned && hasOriginalBinding();
+    }
+
+    /** Existing cords may follow their owner. A new cast cannot borrow this exemption. */
+    public boolean trackedBy(Player owner) {
+        return owner != null && player == owner && isChargedAndBound() && ACTIVE.get(key()) == this;
+    }
+
+    public static void release(Player owner) {
+        var pending = PREPARING.get(owner.getUniqueId());
+        if (pending != null) for (var tether : List.copyOf(pending)) if (!tether.charged) tether.remove();
     }
 
     public static boolean reserves(Player owner, String boundName) {
@@ -199,12 +242,21 @@ public abstract class TetherAbility extends SpiritAbility {
     }
 
     public static boolean hasChargedTether(String name, Player recipient) {
-        if (recipient == null) return false;
-        for (TetherAbility tether : List.copyOf(ACTIVE.values())) {
-            if (!name.equals(tether.getName()) || tether.links.stream().noneMatch(link -> link.target == recipient)) continue;
-            if (tether.canShareWithPlayers(name) && tether.connected(recipient) && !tether.cleaned) return true;
+        return sourceOf(name, recipient) != null;
+    }
+
+    public static TetherAbility sourceOf(String name, Player recipient) {
+        Set<TetherAbility> incoming = INCOMING.get(recipient);
+        if (incoming == null) return null;
+        for (TetherAbility tether : List.copyOf(incoming)) {
+            if (tether.canShareWithPlayers(name) && tether.connected(recipient)
+                    && !tether.cleaned && incoming.contains(tether)) return tether;
         }
-        return false;
+        return null;
+    }
+
+    public static List<Player> connectedRecipients() {
+        return INCOMING.keySet().stream().filter(Player.class::isInstance).map(Player.class::cast).toList();
     }
 
     public static Set<UUID> connectedPlayers(String name) {
@@ -231,6 +283,16 @@ public abstract class TetherAbility extends SpiritAbility {
                 owners.add(tether.player);
         return owners;
     }
+    public static long tripleAge(Player owner) {
+        long latest = 0;
+        for (String name : List.of("SpiritTether", "LightTether", "DarkTether")) {
+            TetherAbility tether = ACTIVE.get(new LinkKey(owner.getUniqueId(), name));
+            if (tether == null || !tether.trackedBy(owner)) return -1;
+            latest = Math.max(latest, tether.formedAt);
+        }
+        return getCurrentTick() - latest;
+    }
+
     public static Set<Player> tripleTargets(Player owner) {
         Set<Player> result = null;
         for (String name : List.of("SpiritTether", "LightTether", "DarkTether")) {
@@ -239,8 +301,8 @@ public abstract class TetherAbility extends SpiritAbility {
                     || !tether.bPlayer.canBendIgnoreBindsCooldowns(tether)
                     || GeneralMethods.isRegionProtectedFromBuild(tether, owner.getLocation())) return Collections.emptySet();
             Set<Player> matches = new HashSet<>();
-            for (Link link : tether.links) if (link.target instanceof Player target && target.isOnline() && !target.hasMetadata("NPC") && tether.eligible(target)
-                    && target.getWorld().equals(owner.getWorld()) && target.getLocation().distanceSquared(owner.getLocation()) <= tether.range * tether.range) matches.add(target);
+            for (Link link : List.copyOf(tether.links)) if (link.target instanceof Player target && tether.connected(target)
+                    && tether.trackedBy(owner)) matches.add(target);
             if (result == null) result = matches; else result.retainAll(matches);
         }
         return result == null ? Collections.emptySet() : result;
@@ -266,8 +328,10 @@ public abstract class TetherAbility extends SpiritAbility {
 
     /** Keep each direction of a reciprocal pair and the exact cast that observed the event. */
     public static Map<TetherAbility, LivingEntity> healthLinks(LivingEntity source) {
+        Set<TetherAbility> involved = HEALTH.get(source);
+        if (involved == null) return Collections.emptyMap();
         Map<TetherAbility, LivingEntity> links = new LinkedHashMap<>();
-        for (TetherAbility tether : List.copyOf(ACTIVE.values())) {
+        for (TetherAbility tether : List.copyOf(involved)) {
             LivingEntity partner = tether.healthPartner(source);
             if (partner != null) links.put(tether, partner);
         }
@@ -295,15 +359,23 @@ public abstract class TetherAbility extends SpiritAbility {
     private boolean eligible(LivingEntity entity) {
         if (player.getWorld() != castWorld || entity.getWorld() != castWorld) return false;
         Location contact = entity.getBoundingBox().getCenter().toLocation(entity.getWorld());
-        return !entity.equals(player) && entity.isValid() && !entity.isDead() && !(entity instanceof ArmorStand)
-                && loadedContact(contact) && !GeneralMethods.isRegionProtectedFromBuild(this, contact)
-                && !(entity instanceof Player other && (other.getGameMode() == GameMode.SPECTATOR
-                    || !other.hasMetadata("NPC") && (!other.isOnline() || !player.canSee(other))))
-                && !((hasHarmfulEffects() || sharesHealth()) && entity instanceof Player other
-                    && (other.getGameMode() == GameMode.CREATIVE || com.projectsevenhavens.command.Commands.invincible.contains(other.getName())))
-                && (!(entity instanceof Player) || !(hasHarmfulEffects() || sharesHealth()) || entity.getWorld().getPVP())
-                && !GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation());
+        if (entity.equals(player) || !entity.isValid() || entity.isDead() || entity instanceof ArmorStand
+                || !loadedContact(contact) || !loadedContact(entity.getLocation()) || !player.canSee(entity)
+                || GeneralMethods.isRegionProtectedFromBuild(this, contact)
+                || GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation())) return false;
+        if (entity instanceof Player other && (other.getGameMode() == GameMode.SPECTATOR || other.isInvisible()
+                || !other.hasMetadata("NPC") && !other.isOnline())) return false;
+        if (!hasHarmfulEffects() && !sharesHealth()) return true;
+        if (entity instanceof Player other && other.getGameMode() == GameMode.CREATIVE
+                || entity.isInvulnerable() || entity.hasMetadata("BendingImmunity")
+                || entity instanceof Tameable tame && tame.getOwner() != null
+                && player.getUniqueId().equals(tame.getOwner().getUniqueId())) return false;
+        // A friendly health cord can support a companion without authorizing damage in either direction.
+        if (sharesHealth() && !hasHarmfulEffects()) return !(entity instanceof Player other
+                && com.projectsevenhavens.command.Commands.invincible.contains(other.getName()));
+        return Methods.canTargetOpponent(player, entity, this);
     }
+
     private void loadEffects(String path) {
         effectsConfigured = true;
 
@@ -326,6 +398,13 @@ public abstract class TetherAbility extends SpiritAbility {
             var match = java.util.regex.Pattern.compile("([A-Za-z_:]+?)([0-9]+)?").matcher(text);
             if (!match.matches()) { SpiritModule.getInstance().getLogger().warning(getName() + ": invalid effect '" + text + "'; skipped."); continue; }
             String name = match.group(1).replaceAll("([a-z])([A-Z])", "$1_$2").toLowerCase(java.util.Locale.ROOT);
+            name = switch (name) {
+                case "fireresistance" -> "fire_resistance";
+                case "healthboost" -> "health_boost";
+                case "nightvision" -> "night_vision";
+                case "waterbreathing" -> "water_breathing";
+                default -> name;
+            };
             NamespacedKey key = NamespacedKey.fromString(name);
             PotionEffectType type = key == null ? null : Registry.EFFECT.get(key);
             if (type == null) {
@@ -357,15 +436,20 @@ public abstract class TetherAbility extends SpiritAbility {
         if (!charged) {
             if (!player.isSneaking() || player.getInventory().getHeldItemSlot() != preparationSlot
                     || !getName().equalsIgnoreCase(bPlayer.getBoundAbilityName())) { remove(); return; }
-            links.removeIf(link -> !link.target.getWorld().equals(player.getWorld()) || !eligible(link.target)
-                    || link.target.getLocation().distanceSquared(player.getLocation()) > range * range
-                    || (!isAreaTether() && !player.hasLineOfSight(link.target)));
+            for (Link link : List.copyOf(links)) {
+                if (!link.target.getWorld().equals(player.getWorld()) || !eligible(link.target)
+                        || link.target.getLocation().distanceSquared(player.getLocation()) > range * range
+                        || !isAreaTether() && !visible(link.target)) links.remove(link);
+                if (cleaned) return;
+            }
             if (links.isEmpty()) { remove(); return; }
             long elapsed = getRunningTicks() * 50L;
             if (elapsed < chargeMillis) { chargeParticles(elapsed); return; }
             if (!Stamina.spend(this, false)) { remove(); return; }
             if (cleaned) return;
             charged = true;
+            formedAt = getCurrentTick();
+            for (Link link : links) index(link);
             endPreparation();
             retargetUntil = getCurrentTick() + 10;
             bPlayer.addCooldown(this);
@@ -373,7 +457,7 @@ public abstract class TetherAbility extends SpiritAbility {
         for (Link link : new ArrayList<>(links)) {
             if (!link.target.getWorld().equals(player.getWorld()) || !eligible(link.target)
                     || link.target.getLocation().distanceSquared(player.getLocation()) > range * range) {
-                links.remove(link); link.clear();
+                if (links.remove(link)) detach(link);
             } else updateVisual(link);
             if (cleaned) return;
         }
@@ -390,7 +474,8 @@ public abstract class TetherAbility extends SpiritAbility {
         var dust = new Particle.DustOptions(tetherColor(), 0.7f);
         chargeHoops(player, progress, elapsed, dust);
         Location origin = player.getLocation().add(0, 1, 0);
-        for (Link link : links) {
+        for (Link link : List.copyOf(links)) {
+            if (cleaned) return;
             chargeHoops(link.target, progress, elapsed, dust);
             var delta = link.target.getLocation().add(0, Math.min(1, link.target.getHeight() / 2), 0)
                     .toVector().subtract(origin.toVector());
@@ -418,7 +503,7 @@ public abstract class TetherAbility extends SpiritAbility {
         }
     }
     private void spawnChargeParticle(Location point, Particle.DustOptions dust) {
-        if (point.getWorld() == castWorld && loadedContact(point)
+        if (!cleaned && point.getWorld() == castWorld && loadedContact(point)
                 && !GeneralMethods.isRegionProtectedFromBuild(this, point)) {
             castWorld.spawnParticle(Particle.DUST, point, 1, 0, 0, 0, 0, dust);
         }
@@ -434,7 +519,8 @@ public abstract class TetherAbility extends SpiritAbility {
             if (type.getCategory() != PotionEffectTypeCategory.BENEFICIAL || type.isInstant()
                     || !SharedBenefits.TYPES.contains(type)) continue;
             // Do not feed effects supplied by another tether back into a loop of recipients.
-            boolean borrowed = ACTIVE.values().stream().flatMap(tether -> tether.links.stream()).anyMatch(other -> other.target.equals(player)
+            boolean borrowed = INCOMING.getOrDefault(player, Set.of()).stream()
+                    .flatMap(tether -> tether.links.stream()).anyMatch(other -> other.target == player
                     && Objects.equals(other.granted.get(source.getType()), source.getAmplifier())
                     && !source.isInfinite() && source.getDuration() <= 100);
             if (borrowed || (!source.isInfinite() && source.getDuration() <= 0)) continue;
@@ -500,12 +586,15 @@ public abstract class TetherAbility extends SpiritAbility {
                     entity.setInterpolationDuration(2); entity.setTeleportDuration(2);
                     entity.addScoreboardTag("psh_spirit_tether");
                 });
+                if (cleaned || !links.contains(link)) { display.remove(); return; }
                 segments.add(display);
             } else display = segments.get(i);
             if (!display.isValid()) { remove(); return; }
             if (display.getBlock().getMaterial() != material) display.setBlock(material.createBlockData());
             display.setGlowColorOverride(tetherColor());
-            start.setYaw(0); start.setPitch(0); display.teleport(start); display.setInterpolationDelay(0);
+            start.setYaw(0); start.setPitch(0);
+            if (!display.teleport(start) || cleaned || !links.contains(link)) { remove(); return; }
+            display.setInterpolationDelay(0);
             float base = isAreaTether() ? .19f : .15f;
             float width = base * (1 - .35f * i / count);
             display.setTransformation(rod(next.toVector().subtract(start.toVector()), width));
@@ -551,7 +640,7 @@ public abstract class TetherAbility extends SpiritAbility {
             endPreparation();
             ACTIVE.remove(key(), this);
         }
-        for (Link link : links) link.clear();
+        for (Link link : List.copyOf(links)) detach(link);
         links.clear();
         super.remove();
     }
@@ -563,5 +652,9 @@ public abstract class TetherAbility extends SpiritAbility {
     @Override public boolean isExplosiveAbility() { return false; }
     @Override public String getAbilityType() { return UTILITY; }
     @Override public String getAuthor() { return "Darkermoon"; }
-    @Override public String getInstructions() { return "Hold sneak while aiming at a living entity until the particles form a tether. Stay nearby to sustain the tether. Sneak at another entity to retarget, or away from entities to disconnect this tether. Light and dark links can coexist."; }
+    @Override public String getInstructions() {
+        return isAreaTether()
+                ? "Hold sneak to link up to eight nearby visible creatures. Release after charging. Sneak again to disconnect."
+                : "Aim at a creature and hold sneak to link. Release after charging. Hold sneak on another target to retarget or sneak away from creatures to disconnect.";
+    }
 }

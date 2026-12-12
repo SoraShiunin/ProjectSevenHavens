@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import com.projectsevenhavens.ability.util.ComboUtil;
 import com.projectsevenhavens.configuration.ConfigManager;
 import org.bukkit.Location;
+import org.bukkit.block.Block;
 import org.bukkit.entity.Player;
 
 import com.projectsevenhavens.ability.ComboAbility;
@@ -17,10 +18,25 @@ public class EarthDomeSelf extends EarthAbility implements ComboAbility {
 
 	public EarthDomeSelf(final Player player) {
 		super(player);
-		if (!this.bPlayer.canBendIgnoreBinds(this)) {
+		if (this.bPlayer == null || !this.bPlayer.canBendIgnoreBinds(this)) {
 			return;
 		}
 		new EarthDome(player);
+	}
+
+	/** Keep the actual block use across the combo manager's one-tick dispatch delay. */
+	public static Runnable capture(Player player, Block clicked) {
+		if (clicked == null || !clicked.getWorld().isChunkLoaded(clicked.getX() >> 4, clicked.getZ() >> 4)) return null;
+		final var expected = clicked.getBlockData();
+		return () -> {
+			if (!player.isOnline() || player.isDead() || player.getWorld() != clicked.getWorld()
+					|| !clicked.getWorld().isChunkLoaded(clicked.getX() >> 4, clicked.getZ() >> 4)
+					|| clicked.getCollisionShape().getBoundingBoxes().isEmpty()
+					|| player.getEyeLocation().distanceSquared(clicked.getLocation().add(.5, .5, .5)) > 36
+					|| com.projectsevenhavens.region.RegionProtection.isRegionProtected(player, clicked.getLocation(), "EarthDome")
+					|| !expected.equals(clicked.getBlockData())) return;
+			new EarthDomeSelf(player);
+		};
 	}
 
 	@Override

@@ -9,14 +9,16 @@ import java.util.UUID;
 
 import com.projectsevenhavens.configuration.ConfigManager;
 import com.projectsevenhavens.util.ChatUtil;
-import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.Location;
+import org.bukkit.GameMode;
+import org.bukkit.World;
+import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.Particle;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
-import org.bukkit.scheduler.BukkitRunnable;
+import com.projectsevenhavens.region.RegionProtection;
 import org.bukkit.util.Vector;
 
 import com.projectsevenhavens.Element;
@@ -24,7 +26,6 @@ import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.airbending.AirMovementRoute;
 import com.projectsevenhavens.airbending.AirShield;
 import com.projectsevenhavens.airbending.AirWallImpact;
-import com.projectsevenhavens.ProjectSevenHavens;
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.FlightAbility;
 import com.projectsevenhavens.ability.MultiAbility;
@@ -44,8 +45,19 @@ public class FlightMultiAbility extends FlightAbility implements MultiAbility {
 	public static Map<UUID, UUID> requestedMap = new HashMap<>();
 	public static Map<UUID, Long> requestTime = new HashMap<>();
 
-	private static Set<UUID> flying = new HashSet<>();
-	private boolean hadGlide;
+	private static final Set<UUID> flying = new HashSet<>();
+	private static final Set<UUID> starting = new HashSet<>();
+	private static final Map<UUID, FlightMultiAbility> offered = new HashMap<>();
+
+	private World castWorld;
+	private int castSlot;
+	private boolean closing;
+	private boolean acquired;
+	private Player rider;
+	private boolean mounted;
+	private long expires;
+	private PlayerInteractEntityEvent acceptance;
+	private long acceptAt = -1;
 
 	private static enum FlightMode {
 		SOAR, GLIDE, LEVITATE, ENDING;
@@ -68,20 +80,20 @@ public class FlightMultiAbility extends FlightAbility implements MultiAbility {
 	public FlightMultiAbility(final Player player) {
 		super(player);
 
-		if (this.bPlayer.isOnCooldown(this)) {
+		if (bPlayer == null || this.bPlayer.isOnCooldown(this)) {
 			return;
 		}
 
 		final FlightMultiAbility f = getAbility(player, FlightMultiAbility.class);
 		if (f != null) {
-			if (player.isSneaking()) {
-				player.eject();
+			if (!f.canContinue()) {
+				f.remove();
 				return;
 			}
 
 			switch (player.getInventory().getHeldItemSlot()) {
 				case 0:
-					f.manageSoarSpeed();
+					if (player.hasPermission("bending.ability.Flight.Soar")) f.manageSoarSpeed();
 					break;
 				case 3:
 					f.remove();
@@ -90,31 +102,21 @@ public class FlightMultiAbility extends FlightAbility implements MultiAbility {
 			return;
 		}
 
-		if (player.isInsideVehicle() || !bPlayer.canBend(this)) {
-			return;
+		if (player.isInsideVehicle() || !player.getPassengers().isEmpty() || player.isGliding() || player.isOnGround()
+				|| isWater(player.getEyeLocation().getBlock()) || MultiAbilityManager.hasMultiAbilityBound(player)
+				|| hasAbility(player, AirSpout.class) || hasAbility(player, WaterSpout.class)
+				|| !bPlayer.canBend(this) || !player.hasPermission("bending.ability.Flight.Soar")
+				|| flying.size() + starting.size() >= 256 || !starting.add(player.getUniqueId())) return;
+		try {
+			openFlight(player);
+		} finally {
+			starting.remove(player.getUniqueId());
 		}
+	}
 
-		if (isWater(player.getEyeLocation().getBlock())) {
-			return;
-		}
-
-		if (player.isOnGround()) {
-			return;
-		}
-
-		CoreAbility abil = null;
-		if (hasAbility(player, AirSpout.class)) {
-			abil = getAbility(player, AirSpout.class);
-		} else if (hasAbility(player, WaterSpout.class)) {
-			abil = getAbility(player, WaterSpout.class);
-		} else if (hasAbility(player, FireJet.class)) {
-			abil = getAbility(player, FireJet.class);
-		} else if (hasAbility(player, AirScooter.class)) {
-			abil = getAbility(player, AirScooter.class);
-		}
-
-		this.hadGlide = player.isGliding();
-
+	private void openFlight(Player player) {
+		this.castWorld = player.getWorld();
+		this.castSlot = player.getInventory().getHeldItemSlot() + 1;
 		this.originalFlySpeed = player.getFlySpeed();
 		this.duration = getConfig().getLong("Abilities.Air.Flight.Duration");
 		this.cooldown = getConfig().getLong("Abilities.Air.Flight.Cooldown");
@@ -125,12 +127,38 @@ public class FlightMultiAbility extends FlightAbility implements MultiAbility {
 		this.glideSpeed = getConfig().getDouble("Abilities.Air.Flight.GlideSpeed", .55);
 		this.levitateSpeed = (float) Math.max(.01, Math.min(1, getConfig().getDouble("Abilities.Air.Flight.LevitateSpeed", .45) * .1));
 		this.contactDamage = getConfig().getDouble("Abilities.Air.Flight.ContactDamage", 2);
-		this.start();
-        if (!isStarted() || isRemoved()) return;
-        if (abil != null) abil.remove();
-        MultiAbilityManager.bindMultiAbility(player, "Flight");
-        flightHandler.createInstance(player, ID);
-        flying.add(player.getUniqueId());
+		start(false);
+		if (!isStarted() || isRemoved()) return;
+		if (MultiAbilityManager.hasMultiAbilityBound(player) || !bPlayer.canBend(this)
+				|| player.getWorld() != castWorld || player.getInventory().getHeldItemSlot() + 1 != castSlot) {
+			remove();
+			return;
+		}
+		MultiAbilityManager.bindMultiAbility(player, getName());
+		if (isRemoved()) {
+			if (ownsOverlay()) MultiAbilityManager.unbindMultiAbility(player);
+			return;
+		}
+		if (!ownsOverlay()) {
+			remove();
+			return;
+		}
+		if (!canContinue() || player.isOnGround() || !player.hasPermission("bending.ability.Flight.Soar")
+				|| !com.projectsevenhavens.ability.util.Stamina.spend(this, false)) {
+			remove();
+			return;
+		}
+		ChatUtil.castStarted(this);
+		CoreAbility conflict = getAbility(player, FireJet.class);
+		if (conflict == null) conflict = getAbility(player, AirScooter.class);
+		if (conflict != null) conflict.remove();
+		if (isRemoved() || !canContinue()) {
+			if (!isRemoved()) remove();
+			return;
+		}
+		flightHandler.createInstance(player, ID);
+		acquired = true;
+		flying.add(player.getUniqueId());
 	}
 
 	@Override
@@ -158,39 +186,26 @@ public class FlightMultiAbility extends FlightAbility implements MultiAbility {
 		return false;
 	}
 
+	private boolean ownsOverlay() {
+		return getName().equals(MultiAbilityManager.getBoundMultiAbility(player));
+	}
+
+	private boolean canContinue() {
+		if (closing || isRemoved() || !player.isOnline() || player.isDead() || player.isInsideVehicle()
+				|| player.getWorld() != castWorld || !ownsOverlay() || duration > 0 && getRunningTicks() * 50L >= duration) return false;
+		var original = MultiAbilityManager.playerAbilities.get(player);
+		return original != null && getName().equalsIgnoreCase(original.get(castSlot)) && bPlayer.canBendIgnoreBinds(this);
+	}
+
 	@Override
 	public void progress() {
-		if (!this.player.isOnline() || this.player.isDead() || !this.bPlayer.canBendIgnoreBinds(this)) {
-			this.remove();
+		if (!canContinue() || player.isOnGround() || isWater(player.getEyeLocation().getBlock())) {
+			remove();
 			return;
 		}
-
-		if (this.duration > 0) {
-			if (System.currentTimeMillis() >= this.duration + this.getStartTime()) {
-				this.remove();
-				return;
-			}
-		}
-
-		if (requestedMap.containsKey(this.player.getUniqueId())) {
-			final Player p2 = Bukkit.getPlayer(requestedMap.get(this.player.getUniqueId()));
-			if (p2 == null) {
-				requestedMap.remove(this.player.getUniqueId());
-				requestTime.remove(this.player.getUniqueId());
-				this.player.sendMessage(ChatColor.RED + ConfigManager.languageConfig.get().getString("Abilities.Air.Flight.RequestedPlayerNoLongerFound"));
-			} else {
-				if (requestTime.get(this.player.getUniqueId()) + 15000 > System.currentTimeMillis()) {
-					final long start = System.currentTimeMillis();
-					if (getRunningTicks() % 5 == 0) {
-                        ChatUtil.sendActionBar(ConfigManager.languageConfig.get().getString("Abilities.Air.Flight.PlayerRequest")
-                                .replace("{target}", ChatColor.WHITE + player.getName() + ChatColor.GREEN), p2);
-                    }
-				} else {
-					requestedMap.remove(this.player.getUniqueId());
-					requestTime.remove(this.player.getUniqueId());
-				}
-			}
-		}
+		tickPassenger();
+		if (closing || isRemoved()) return;
+		player.setFallDistance(0F);
 
 		FlightMode oldMode = this.mode;
 
@@ -210,11 +225,15 @@ public class FlightMultiAbility extends FlightAbility implements MultiAbility {
 				break;
 		}
 
-		if (!bPlayer.getPlayer().hasPermission("bending.ability.Flight." + mode.name().toLowerCase())) {
+		if (!player.hasPermission("bending.ability.Flight." + mode.name())) {
 			this.mode = oldMode;
+			if (!player.hasPermission("bending.ability.Flight." + mode.name())) {
+				remove();
+				return;
+			}
 		}
 
-		if (oldMode == FlightMode.LEVITATE && this.mode != oldMode) player.setFlySpeed(originalFlySpeed);
+		if (oldMode == FlightMode.LEVITATE && this.mode != oldMode) restoreSpeed();
 		if (mode == FlightMode.ENDING) {
 			remove();
 			return;
@@ -253,14 +272,6 @@ public class FlightMultiAbility extends FlightAbility implements MultiAbility {
 			}
 		}
 
-		if (isWater(this.player.getEyeLocation().clone().getBlock().getType())) {
-			this.remove();
-		}
-
-		if (this.player.isOnGround()) {
-			this.remove();
-			return;
-		}
 	}
 
     private boolean hasSteeringRoute(final Vector motion) {
@@ -274,9 +285,9 @@ public class FlightMultiAbility extends FlightAbility implements MultiAbility {
 
     private boolean acceptsSteering(final Entity affected, final Vector actual, final Location start,
                                     final FlightMode steeringMode) {
-        return affected == player && !isRemoved() && mode == steeringMode && player.isOnline() && !player.isDead()
+        return affected == player && canContinue() && mode == steeringMode && player.isOnline() && !player.isDead()
                 && !player.isInsideVehicle() && player.getWorld() == start.getWorld()
-                && player.getLocation().distanceSquared(start) < .000001 && bPlayer.canBendIgnoreBinds(this)
+                && player.getLocation().distanceSquared(start) < .000001
                 && hasSteeringRoute(actual);
     }
 
@@ -296,8 +307,11 @@ public class FlightMultiAbility extends FlightAbility implements MultiAbility {
             if (living.isDead() || living.getHealth() + living.getAbsorptionAmount() >= healthBefore) continue;
             final Vector push = applied.clone();
             if (push.lengthSquared() > 4) push.normalize().multiply(2);
-            GeneralMethods.setVelocity(this, entity, push);
             nextContact = player.getTicksLived() + 10;
+            GeneralMethods.trySetVelocity(this, living, push, (affected, actual) ->
+                    affected == living && canContinue() && !living.isDead() && living.isValid()
+                            && !player.getPassengers().contains(living) && AirWallImpact.allowed(this, living)
+                            && AirMovementRoute.permitted(this, living.getLocation(), actual));
             break;
         }
     }
@@ -307,10 +321,15 @@ public class FlightMultiAbility extends FlightAbility implements MultiAbility {
 		this.player.getWorld().spawnParticle(Particle.CLOUD, GeneralMethods.getLeftSide(this.player.getLocation(), 0.55).add(this.player.getVelocity().clone()), 1, 0, 0, 0, 0, null, true);
 	}
 
-    /** Native levitation moves the client without passing through the velocity steering path. */
+    public static boolean isLevitating(Player player) {
+        FlightMultiAbility flight = getAbility(player, FlightMultiAbility.class);
+        return flight != null && !flight.closing && flight.mode == FlightMode.LEVITATE;
+    }
+
+    /** Vanilla movement must also validate the entire carried player's path. */
     public static boolean permitsLevitationMove(Player player, Location from, Location to) {
         FlightMultiAbility flight = getAbility(player, FlightMultiAbility.class);
-        if (flight == null || flight.mode != FlightMode.LEVITATE || from.getWorld() != to.getWorld()) return true;
+        if (flight == null || (flight.mode != FlightMode.LEVITATE && !flight.mounted) || from.getWorld() != to.getWorld()) return true;
         Vector movement = to.toVector().subtract(from.toVector());
         if (!flight.clearMotion(player, from, movement)) return false;
         for (Entity passenger : player.getPassengers()) {
@@ -324,49 +343,171 @@ public class FlightMultiAbility extends FlightAbility implements MultiAbility {
     }
 
     private boolean clearMotion(Entity entity, Location position, Vector motion) {
+        if (position.getWorld() != castWorld || !Double.isFinite(motion.lengthSquared()) || motion.lengthSquared() > 25) return false;
         if (motion.lengthSquared() < .000001) return true;
+        Player passenger = entity instanceof Player target && target != player ? target : null;
+        if (!AirMovementRoute.permitted(this, passenger, position, motion)) return false;
         Location feet = position.clone().add(0, .2, 0);
         Location head = position.clone().add(0, entity instanceof LivingEntity living ? living.getEyeHeight() : entity.getHeight(), 0);
-        return AirMovementRoute.clear(this, feet, motion, .3) && AirMovementRoute.clear(this, head, motion, .35);
+        return AirMovementRoute.clear(this, passenger, feet, motion, .3) && AirMovementRoute.clear(this, passenger, head, motion, .35);
     }
 
-    public void requestCarry(final Player p2) {
-		if (!player.getWorld().equals(p2.getWorld()) || player.getLocation().distanceSquared(p2.getLocation()) > 9
-				|| !player.hasLineOfSight(p2) || GeneralMethods.isRegionProtectedFromBuild(this, p2.getLocation())) return;
-		if (!this.player.getPassengers().isEmpty()) {
-			this.player.sendMessage(ChatColor.RED + ConfigManager.languageConfig.get().getString("Abilities.Air.Flight.AlreadyHavePassenger"));
+	private boolean eligiblePassenger(Player candidate) {
+		return candidate != null && candidate != player && !closing && player.isOnline() && !player.isDead()
+				&& player.getWorld() == castWorld && !player.isInsideVehicle()
+				&& candidate.getWorld() == castWorld && candidate.isOnline() && !candidate.isDead()
+				&& candidate.getGameMode() != GameMode.SPECTATOR && !candidate.isSneaking()
+				&& player.canSee(candidate) && candidate.canSee(player) && !flying.contains(candidate.getUniqueId())
+				&& !RegionProtection.isRegionProtected(player, candidate.getLocation(), this)
+				&& !RegionProtection.isRegionProtected(candidate, candidate.getLocation(), this);
+	}
+
+	private boolean readyPassenger(Player candidate) {
+		return eligiblePassenger(candidate) && !candidate.isInsideVehicle() && candidate.getPassengers().isEmpty()
+				&& player.getPassengers().isEmpty() && candidate.getLocation().distanceSquared(player.getLocation()) <= 16
+				&& clearMotion(candidate, player.getLocation().add(0, 1.5, 0).toVector().subtract(candidate.getLocation().toVector()));
+	}
+
+	public void requestCarry(final Player candidate) {
+		if (!canContinue() || !flying.contains(player.getUniqueId())) return;
+		if (!player.getPassengers().isEmpty()) {
+			player.sendMessage(ChatColor.RED + ConfigManager.languageConfig.get().getString("Abilities.Air.Flight.AlreadyHavePassenger"));
 			return;
 		}
-		if (flying.contains(p2.getUniqueId())) {
-			this.player.sendMessage(ChatColor.RED + ConfigManager.languageConfig.get().getString("Abilities.Air.Flight.CannotRequestAlreadyFlyingPlayer"));
+		if (flying.contains(candidate.getUniqueId())) {
+			player.sendMessage(ChatColor.RED + ConfigManager.languageConfig.get().getString("Abilities.Air.Flight.CannotRequestAlreadyFlyingPlayer"));
 			return;
 		}
-		if (requestedMap.containsKey(this.player.getUniqueId())) {
-			if (requestedMap.get(this.player.getUniqueId()).equals(p2.getUniqueId())) {
-				this.player.sendMessage(ChatColor.RED + ConfigManager.languageConfig.get().getString("Abilities.Air.Flight.CarryAlreadyRequest"));
-				return;
-			}
+		if (rider != null || offered.containsKey(candidate.getUniqueId())) {
+			player.sendMessage(ChatColor.RED + ConfigManager.languageConfig.get().getString("Abilities.Air.Flight.CarryAlreadyRequest"));
+			return;
 		}
-		requestedMap.put(this.player.getUniqueId(), p2.getUniqueId());
-		requestTime.put(this.player.getUniqueId(), System.currentTimeMillis());
-		this.player.sendMessage(ChatColor.GREEN + ConfigManager.languageConfig.get().getString("Abilities.Air.Flight.PassengerRequest").replace("{target}", ChatColor.WHITE + p2.getName()));
+		if (offered.size() >= 128 || !readyPassenger(candidate)) return;
+		Location eye = player.getEyeLocation();
+		Vector to = candidate.getBoundingBox().getCenter().subtract(eye.toVector());
+		Vector aim = eye.getDirection();
+		double along = to.dot(aim);
+		if (to.lengthSquared() > 9 || along < 0 || along > 3 || to.distanceSquared(aim.multiply(along)) > .8 * .8
+				|| !AirMovementRoute.clear(this, eye, to, .05) || !player.hasLineOfSight(candidate)) return;
+
+		rider = candidate;
+		offered.put(rider.getUniqueId(), this);
+		expires = getCurrentTick() + 200;
+		requestedMap.put(player.getUniqueId(), rider.getUniqueId());
+		requestTime.put(player.getUniqueId(), System.currentTimeMillis()); // Legacy API timestamp only.
+		player.sendMessage(ChatColor.GREEN + ConfigManager.languageConfig.get().getString("Abilities.Air.Flight.PassengerRequest")
+				.replace("{target}", ChatColor.WHITE + rider.getName()));
+		showOffer();
+	}
+
+	private void showOffer() {
+		ChatUtil.sendActionBar(ConfigManager.languageConfig.get().getString("Abilities.Air.Flight.PlayerRequest")
+				.replace("{target}", ChatColor.WHITE + player.getName() + ChatColor.GREEN), rider);
+	}
+
+	private void tickPassenger() {
+		if (rider == null) return;
+		if (mounted) {
+			if (!eligiblePassenger(rider) || rider.getVehicle() != player) releasePassenger();
+			return;
+		}
+		if (getCurrentTick() >= expires || !readyPassenger(rider)) {
+			releasePassenger();
+			return;
+		}
+		if (acceptAt < 0 || getCurrentTick() < acceptAt) {
+			if (getRunningTicks() % 5 == 0) showOffer();
+			return;
+		}
+		if (acceptance != null && acceptance.isCancelled()) {
+			releasePassenger();
+			return;
+		}
+		acceptance = null;
+		acceptAt = -1;
+		Player accepted = rider;
+		boolean attached = player.addPassenger(accepted) && accepted.getVehicle() == player;
+		if (closing || rider != accepted) {
+			if (attached) detach(accepted);
+			return;
+		}
+		mounted = attached;
+		if (!mounted || !eligiblePassenger(accepted)) {
+			releasePassenger();
+			return;
+		}
+		requestedMap.remove(player.getUniqueId());
+		requestTime.remove(player.getUniqueId());
+		player.sendMessage(ConfigManager.languageConfig.get().getString("Abilities.Air.Flight.CarryRequestAccepted")
+				.replace("{target}", ChatColor.WHITE + accepted.getName() + ChatColor.GREEN));
+	}
+
+	private void releasePassenger() {
+		Player previous = rider;
+		if (previous == null) return;
+		boolean attached = mounted;
+		rider = null;
+		mounted = false;
+		acceptance = null;
+		acceptAt = -1;
+		offered.remove(previous.getUniqueId(), this);
+		requestedMap.remove(player.getUniqueId());
+		requestTime.remove(player.getUniqueId());
+		if (attached && previous.getVehicle() == player) detach(previous);
+	}
+
+	// A plugin may cancel the initial dismount. Retry only this carrier/passenger pair.
+	private record Dismount(Player carrier, Player rider) {}
+	private static final Map<UUID, Dismount> deferredDismounts = new HashMap<>();
+
+	private void detach(Player previous) {
+		Dismount request = new Dismount(player, previous);
+		deferredDismounts.put(previous.getUniqueId(), request);
+		tryDismount(request);
+	}
+
+	private static void tryDismount(Dismount request) {
+		Player rider = request.rider();
+		Player carrier = request.carrier();
+		if (rider.getVehicle() == carrier && !offered.containsKey(rider.getUniqueId())) carrier.removePassenger(rider);
+		if (rider.getVehicle() != carrier || !carrier.isOnline() || !rider.isOnline()
+				|| offered.containsKey(rider.getUniqueId())) deferredDismounts.remove(rider.getUniqueId(), request);
+	}
+
+	public static void retryDismounts() {
+		if (deferredDismounts.isEmpty()) return;
+		for (Dismount request : java.util.List.copyOf(deferredDismounts.values())) tryDismount(request);
+	}
+
+	public static void stopFor(final Player player) {
+		FlightMultiAbility carrier = offered.get(player.getUniqueId());
+		if (carrier != null) carrier.releasePassenger();
+		FlightMultiAbility flight = getAbility(player, FlightMultiAbility.class);
+		if (flight != null) flight.remove();
+	}
+
+	private void restoreSpeed() {
+		if (Float.compare(player.getFlySpeed(), levitateSpeed) == 0) player.setFlySpeed(originalFlySpeed);
 	}
 
 	@Override
 	public void remove() {
-        if (!isStarted()) { super.remove(); return; }
-		super.remove();
-		this.bPlayer.addCooldown(this);
-		MultiAbilityManager.unbindMultiAbility(this.player);
-		flying.remove(this.player.getUniqueId());
-		requestedMap.remove(player.getUniqueId());
-		requestTime.remove(player.getUniqueId());
-		if (this.player.isOnline() && !this.player.isDead()) {
-			this.player.setFlySpeed(originalFlySpeed);
-			this.player.eject();
+		if (closing || isRemoved()) return;
+		closing = true;
+		try {
+			if (!isStarted()) return;
+			flying.remove(player.getUniqueId());
+			releasePassenger();
+			if (acquired) {
+				if (mode == FlightMode.LEVITATE) restoreSpeed();
+				flightHandler.removeInstance(player, ID);
+				if (player.isGliding()) player.setGliding(false);
+				bPlayer.addCooldown(this);
+			}
+			if (ownsOverlay()) MultiAbilityManager.unbindMultiAbility(player);
+		} finally {
+			super.remove();
 		}
-		this.flightHandler.removeInstance(this.player, ID);
-		this.player.setGliding(this.hadGlide);
 	}
 
 	@Override
@@ -386,20 +527,11 @@ public class FlightMultiAbility extends FlightAbility implements MultiAbility {
 	}
 
 	public void cancel(final String reason) {
-		if (!MovementHandler.isStopped(this.player) && !this.bPlayer.isChiBlocked()) {
-			final long start = System.currentTimeMillis();
-			new BukkitRunnable() {
-				@Override
-				public void run() {
-					ChatUtil.sendActionBar(ChatColor.RED + ConfigManager.languageConfig.get().getString("Abilities.Air.Flight.FlightCancelledReason").replace("{reason}", reason), FlightMultiAbility.this.player);
-					if (System.currentTimeMillis() >= start + 1000) {
-						this.cancel();
-					}
-				}
-			}.runTaskTimer(ProjectSevenHavens.plugin, 0, 1);
+		if (!closing && player.isOnline() && !MovementHandler.isStopped(player) && !bPlayer.isChiBlocked()) {
+			ChatUtil.sendActionBar(ChatColor.RED + ConfigManager.languageConfig.get().getString("Abilities.Air.Flight.FlightCancelledReason")
+					.replace("{reason}", reason), player);
 		}
-
-		this.remove();
+		remove();
 	}
 
 	public static Set<UUID> getFlyingPlayers() {
@@ -407,23 +539,22 @@ public class FlightMultiAbility extends FlightAbility implements MultiAbility {
 	}
 
 	public static void acceptCarryRequest(final Player requested, final Player requester) {
-		FlightMultiAbility flight = getAbility(requester, FlightMultiAbility.class);
-        if (!requestedCarry(requested, requester) || flight == null || !flying.contains(requester.getUniqueId())
-                || System.currentTimeMillis() - requestTime.getOrDefault(requester.getUniqueId(), 0L) >= 15000
-                || !requester.getWorld().equals(requested.getWorld()) || requester.getLocation().distanceSquared(requested.getLocation()) > 9
-                || !requester.hasLineOfSight(requested) || !requester.getPassengers().isEmpty() || requested.isInsideVehicle()
-                || GeneralMethods.isRegionProtectedFromBuild(flight, requested.getLocation()) || !requester.addPassenger(requested)) {
-            return;
-        }
-        requester.sendMessage(ConfigManager.languageConfig.get().getString("Abilities.Air.Flight.CarryRequestAccepted").replace("{target}", ChatColor.WHITE + requested.getName() + ChatColor.GREEN));
-		requestedMap.remove(requester.getUniqueId());
-		requestTime.remove(requester.getUniqueId());
+		acceptCarryRequest(requested, requester, null);
+	}
+
+	public static void acceptCarryRequest(Player requested, Player requester, PlayerInteractEntityEvent event) {
+		FlightMultiAbility flight = offered.get(requested.getUniqueId());
+		if (!requestedCarry(requested, requester) || flight.acceptAt >= 0 || !flight.canContinue()
+				|| event != null && (event.isCancelled() || event.getPlayer() != requested || event.getRightClicked() != requester
+				|| event.getHand() != org.bukkit.inventory.EquipmentSlot.HAND)) return;
+		// Defer until all listeners have had the opportunity to veto the click.
+		flight.acceptance = event;
+		flight.acceptAt = getCurrentTick() + 1;
 	}
 
 	public static boolean requestedCarry(final Player requested, final Player requester) {
-		if (requestedMap.containsKey(requester.getUniqueId())) {
-			return requestedMap.get(requester.getUniqueId()).equals(requested.getUniqueId());
-		}
-		return false;
+		FlightMultiAbility flight = offered.get(requested.getUniqueId());
+		return flight != null && flight.player == requester && flight.rider == requested && !flight.mounted
+				&& getCurrentTick() < flight.expires;
 	}
 }

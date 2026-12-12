@@ -1,5 +1,7 @@
 package com.projectsevenhavens.waterbending.ice;
 
+import com.projectsevenhavens.board.BendingBoardManager;
+
 import com.projectsevenhavens.airbending.AirShield;
 
 import java.util.Random;
@@ -52,6 +54,7 @@ public class IceSpikeBlast extends IceAbility {
 	@Attribute("Deflect" + Attribute.RANGE) @DayNightFactor
 	private double deflectRange;
 	private boolean portableSource;
+    private Player portableOwner;
 	private Block sourceBlock;
 	private Location location;
 	private Location firstDestination;
@@ -85,7 +88,18 @@ public class IceSpikeBlast extends IceAbility {
 			return;
 		}
 
-        if (portableOrigin != null) {
+        boolean recovered = WaterSourceVolume.hasRecovered(this);
+        if (portableOrigin != null || recovered) {
+            if (portableOrigin == null) {
+                Location eye = player.getEyeLocation();
+                Location at = eye.clone().add(eye.getDirection());
+                if (at.getBlockY() < at.getWorld().getMinHeight() || at.getBlockY() >= at.getWorld().getMaxHeight()
+                        || !at.getWorld().isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4)) return;
+                portableOrigin = at.getBlock();
+            }
+            if (!portableOrigin.getType().isAir() || TempBlock.isTempBlock(portableOrigin)
+                    || RegionProtection.isRegionProtected(this, portableOrigin.getLocation())
+                    || !WaterSourceVolume.selectPortable(this)) return;
             portableSource = true;
             prepare(portableOrigin);
             return;
@@ -155,7 +169,7 @@ public class IceSpikeBlast extends IceAbility {
 		} else if (!this.bPlayer.getBoundAbilityName().equals(this.getName()) && this.prepared) {
 			this.remove();
 			return;
-		} else if (this.prepared && !isWaterbendable(this.sourceBlock)) {
+		} else if (this.prepared && (portableSource ? !WaterSourceVolume.available(this) : !isWaterbendable(this.sourceBlock))) {
 			this.remove();
 			return;
 		}
@@ -226,8 +240,7 @@ public class IceSpikeBlast extends IceAbility {
     private boolean hostile(Player source, LivingEntity target) {
         if (target == source || target.isDead() || RegionProtection.isRegionProtected(this, target.getLocation())) return false;
         if (!(target instanceof Player other)) return true;
-        var team = source.getScoreboard().getEntryTeam(source.getName());
-        return source.getWorld().getPVP() && (team == null || !team.hasEntry(other.getName()))
+        return source.getWorld().getPVP() && !BendingBoardManager.isTeammate(source, other)
                 && !com.projectsevenhavens.command.Commands.invincible.contains(other.getName());
     }
 
@@ -245,6 +258,8 @@ public class IceSpikeBlast extends IceAbility {
 
 	@Override
 	public void remove() {
+		if (isRemoved()) return;
+        WaterSourceVolume.releasePortable(this);
 		super.remove();
 		if (this.source != null) {
 			this.source.revertBlock();
@@ -253,7 +268,14 @@ public class IceSpikeBlast extends IceAbility {
 	}
 
 	private void returnWater() {
-		new WaterReturn(this.player, this.location.getBlock());
+        Player owner = portableOwner;
+        if (owner == null || location == null || owner.getWorld() != location.getWorld()) return;
+        WaterSourceVolume.recover(this, owner, () -> {
+            if (portableOwner != owner || !owner.getWorld().isChunkLoaded(location.getBlockX() >> 4, location.getBlockZ() >> 4)
+                    || RegionProtection.isRegionProtected(owner, location, this)) return false;
+            portableOwner = null;
+            return true;
+        });
 	}
 
 	private void throwIce() {
@@ -285,14 +307,18 @@ public class IceSpikeBlast extends IceAbility {
 
         this.destination = GeneralMethods.getPointOnLine(this.firstDestination, this.destination, this.range);
         java.util.function.BooleanSupplier spend = () -> com.projectsevenhavens.ability.util.Stamina.spend(this, false);
-        boolean borrowed = isPlant(sourceBlock) || isSnow(sourceBlock);
-        boolean paid = portableSource ? spend.getAsBoolean() && WaterReturn.consumePortableWater(player)
-                : WaterSourceVolume.draw(this, sourceBlock, borrowed ? 1 : 3, !borrowed, spend);
+        boolean paid = portableSource
+                ? sourceBlock.getType().isAir() && !TempBlock.isTempBlock(sourceBlock)
+                    && !RegionProtection.isRegionProtected(this, sourceBlock.getLocation())
+                    && WaterSourceVolume.usePortable(this, spend)
+                : WaterSourceVolume.draw(this, sourceBlock, 3, spend);
         if (!paid) {
             remove();
             return;
         }
-                this.progressing = true;
+        if (isRemoved()) return;
+        if (portableSource) portableOwner = player;
+        this.progressing = true;
         this.settingUp = true;
         this.prepared = false;
     }

@@ -1,27 +1,15 @@
 package com.projectsevenhavens.spirit.ability.light;
 
-import org.bukkit.Particle;
 import org.bukkit.Location;
 import com.projectsevenhavens.ability.util.CastTiming;
 import com.projectsevenhavens.spirit.ability.api.SpiritBeam;
-import org.bukkit.configuration.file.FileConfiguration;
-import org.bukkit.entity.ArmorStand;
-import org.bukkit.entity.Entity;
-import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
-import org.bukkit.util.Vector;
-
-import com.projectsevenhavens.GeneralMethods;
-import com.projectsevenhavens.util.DamageHandler;
-
-import com.projectsevenhavens.spirit.utilities.Methods;
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.LightAbility;
 
-public class LightBeam extends LightAbility {
+public class LightBeam extends LightAbility implements SpiritBeam.Held {
 	
 	private static String path = "Abilities.Spirits.LightSpirit.LightBeam.";
-	FileConfiguration config = SpiritModule.getConfig();
 	
 	private long cooldown;
 	private long duration;
@@ -29,10 +17,11 @@ public class LightBeam extends LightAbility {
 	private double damage;
 	
 	private final SpiritBeam beam;
-	
-	private Location location;
-	private Vector direction;
+	private boolean closing;
 
+	@Override
+	public SpiritBeam.CastOrigin beamOrigin() { return beam == null ? null : beam.origin(); }
+	
 	public LightBeam(Player player) {
 		this(player, null);
 	}
@@ -69,9 +58,14 @@ public class LightBeam extends LightAbility {
 
 	@Override
 	public void remove() {
-		if (isStarted() && !isRemoved() && !bPlayer.isOnCooldown(this)) bPlayer.addCooldown(this);
-		beam.close();
-		super.remove();
+		if (closing || isRemoved()) return;
+		closing = true;
+		try {
+			beam.close();
+			if (isStarted() && !bPlayer.isOnCooldown(this)) bPlayer.addCooldown(this);
+		} finally {
+			super.remove();
+		}
 	}
 
 	@Override

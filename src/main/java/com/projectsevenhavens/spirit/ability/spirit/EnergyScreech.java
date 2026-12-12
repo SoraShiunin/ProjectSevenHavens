@@ -5,9 +5,10 @@ import com.projectsevenhavens.ability.util.MultiAbilityManager;
 import com.projectsevenhavens.spirit.ability.dark.Sap;
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.SpiritAbility;
-import com.projectsevenhavens.spirit.utilities.Methods;
 import com.projectsevenhavens.util.DamageHandler;
-import org.bukkit.FluidCollisionMode;
+import com.projectsevenhavens.airbending.AirMovementRoute;
+import com.projectsevenhavens.board.BendingBoardManager;
+import com.projectsevenhavens.spirit.utilities.Methods;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Particle;
@@ -42,8 +43,8 @@ public final class EnergyScreech extends SpiritAbility {
         experience = Math.clamp(cfg.getInt(CONFIG + "Experience", 1), 0, 20);
         castWorld = player.getWorld();
         castSlot = bPlayer.getCurrentSlot() + 1;
-        start();
-        committed = isStarted() && !isRemoved();
+        committed = beginChannel();
+        if (committed && !ownsChannel()) remove();
     }
 
     private static double finite(double value, double fallback, double min, double max) {
@@ -81,8 +82,10 @@ public final class EnergyScreech extends SpiritAbility {
         if (age++ % pulse != 0) return;
         castWorld.playSound(eye, Sound.ENTITY_ALLAY_HURT, .5f, .7f);
         for (var entity : castWorld.getNearbyEntities(eye, range, range, range)) {
+            if (!canContinue()) { remove(); return; }
             if (!(entity instanceof LivingEntity living) || living instanceof ArmorStand
-                    || !Methods.canTargetOpponent(player, living, this)) continue;
+                    || !(living instanceof Player) && BendingBoardManager.isTeammate(player, living)
+                    || !Methods.canHarm(this, living)) continue;
             var center = living.getBoundingBox().getCenter().toLocation(castWorld);
             var delta = center.toVector().subtract(eye.toVector());
             if (!Cone.includes(direction, delta, range, cosine) || !visible(eye, center) || damage <= 0) continue;
@@ -97,7 +100,7 @@ public final class EnergyScreech extends SpiritAbility {
                     && target.getWorld() == castWorld && target.isOnline()
                     && target.getGameMode() != GameMode.SPECTATOR
                     && target.getHealth() + target.getAbsorptionAmount() < health
-                    && Methods.canTargetOpponent(player, target, this)) {
+                    && !MultiAbilityManager.hasMultiAbilityBound(target) && Methods.canHarm(this, target)) {
                 int removable = Math.min(experience, spendableExperience(target));
                 if (removable > 0) {
                     target.giveExp(-removable);
@@ -118,8 +121,7 @@ public final class EnergyScreech extends SpiritAbility {
 
     private boolean visible(Location from, Location target) {
         Vector delta = target.toVector().subtract(from.toVector());
-        double distance = delta.length();
-        return distance < 1e-6 || castWorld.rayTraceBlocks(from, delta, distance, FluidCollisionMode.NEVER, true) == null;
+        return AirMovementRoute.clear(this, from, delta, .05);
     }
 
     static final class Cone {

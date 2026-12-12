@@ -6,7 +6,6 @@ import org.bukkit.Particle;
 import org.bukkit.Location;
 import org.bukkit.attribute.Attribute;
 import org.bukkit.configuration.file.FileConfiguration;
-import org.bukkit.FluidCollisionMode;
 import org.bukkit.GameMode;
 import org.bukkit.event.entity.EntityRegainHealthEvent;
 import org.bukkit.scheduler.BukkitTask;
@@ -47,19 +46,21 @@ public class Afterglow extends LightAbility implements PassiveAbility {
         super(player);
         castWorld = location.getWorld();
         if (bPlayer == null || !bPlayer.hasElement(SpiritElement.LIGHT)
-                || hasAbility(player, Afterglow.class)
+                || hasAbility(player, Afterglow.class) || getAbilities(Afterglow.class).size() >= 64
                 || GeneralMethods.isRegionProtectedFromBuild(this, location)) return;
         this.location = location.clone();
         cooldown = config.getLong(path + "Cooldown");
         duration = Math.clamp(config.getLong(path + "Duration"), 0L, 20000L);
-        lifetime = Math.ceilDiv((int) duration, 50);
+        lifetime = Math.max(1, Math.ceilDiv((int) duration, 50));
         double configuredDamage = config.getDouble(path + "Damage");
         damage = Double.isFinite(configuredDamage) ? Math.clamp(configuredDamage, 0, 100) : 0;
         double configuredHeal = config.getDouble(path + "HealAmount");
         healAmount = Double.isFinite(configuredHeal) ? Math.clamp(configuredHeal / 13.0, 0.0, 100.0) : 0;
         start(false);
         if (isStarted() && !isRemoved()) {
+            if (getAbilities(Afterglow.class).size() > 64 || !hasLiveOrigin()) { remove(); return; }
             bPlayer.addCooldown(this);
+            if (!hasLiveOrigin()) { remove(); return; }
             pulse = player.getServer().getScheduler().runTaskTimer(SpiritModule.plugin, this::progress, 1, 1);
         }
     }
@@ -120,7 +121,7 @@ public class Afterglow extends LightAbility implements PassiveAbility {
                     continue;
                 }
                 Methods.spawnParticle(Particle.HEART, living.getLocation().add(0, 2, 0), 1);
-            } else if (harms && Methods.canTargetOpponent(player, living, this)) {
+            } else if (harms && Methods.canHarm(this, living)) {
                 recipientNearby = true;
                 double before = living.getHealth() + living.getAbsorptionAmount();
                 if (damage <= 0) continue;
@@ -143,7 +144,8 @@ public class Afterglow extends LightAbility implements PassiveAbility {
 
     private boolean hasLiveOrigin() {
         return !isRemoved() && location != null && location.getWorld() == castWorld
-                && player.isOnline() && player.getWorld() == castWorld && isEnabled() && bPlayer.canBendPassive(this)
+                && player.isOnline() && player.getWorld() == castWorld && bPlayer == BendingPlayer.getBendingPlayer(player)
+                && isEnabled() && bPlayer.canBendPassive(this)
                 && castWorld.isChunkLoaded(location.getBlockX() >> 4, location.getBlockZ() >> 4)
                 && !GeneralMethods.isRegionProtectedFromBuild(this, location);
     }
@@ -163,8 +165,7 @@ public class Afterglow extends LightAbility implements PassiveAbility {
 
     private boolean hasClearContact(LivingEntity target) {
         var path = target.getLocation().add(0, Math.min(1, target.getHeight() / 2), 0).subtract(location).toVector();
-        return path.lengthSquared() < .000001 || castWorld.rayTraceBlocks(location, path, path.length(),
-                FluidCollisionMode.NEVER, true) == null;
+        return com.projectsevenhavens.airbending.AirMovementRoute.clear(this, location, path, .08);
     }
 
     private boolean heal(LivingEntity target) {

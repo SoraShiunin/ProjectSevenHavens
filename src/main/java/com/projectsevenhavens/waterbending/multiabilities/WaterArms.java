@@ -2,7 +2,6 @@ package com.projectsevenhavens.waterbending.multiabilities;
 
 import com.projectsevenhavens.Element;
 import com.projectsevenhavens.GeneralMethods;
-import com.projectsevenhavens.ability.ElementalAbility;
 import com.projectsevenhavens.ability.FireAbility;
 import com.projectsevenhavens.ability.WaterAbility;
 import com.projectsevenhavens.ability.util.MultiAbilityManager;
@@ -14,12 +13,10 @@ import com.projectsevenhavens.util.DamageHandler;
 import com.projectsevenhavens.util.LightManager;
 import com.projectsevenhavens.util.TempBlock;
 import com.projectsevenhavens.waterbending.multiabilities.WaterArmsWhip.Whip;
-import com.projectsevenhavens.waterbending.plant.PlantRegrowth;
-import com.projectsevenhavens.waterbending.util.WaterReturn;
+import com.projectsevenhavens.waterbending.util.WaterSourceVolume;
 import org.bukkit.*;
 import org.bukkit.block.Block;
 import org.bukkit.block.data.BlockData;
-import org.bukkit.block.data.Levelled;
 import org.bukkit.entity.Player;
 
 import java.util.ArrayList;
@@ -41,15 +38,13 @@ public class WaterArms extends WaterAbility {
 	private boolean borrowedBottle;
     private boolean borrowedRecovered;
     private Block selectedSource;
-    private BlockData selectedSourceData;
+	private WaterSourceVolume.Selection selectedSourceData;
+	private boolean binding;
     private Location gatheringWater;
     private boolean formed;
-    private Block clingBlock;
-    private BlockData clingData;
-    private Location clingPoint;
-    private Location clingHold;
-    private org.bukkit.util.Vector clingNormal;
-    private boolean fullSource; // used to determine whip length in WaterArmsWhip.
+    private final java.util.EnumMap<Arm, ArmAnchor> anchors = new java.util.EnumMap<>(Arm.class);
+
+	private boolean fullSource; // used to determine whip length in WaterArmsWhip.
 	private boolean leftArmConsumed;
 	private boolean rightArmConsumed;
 	@Attribute("CanUsePlantSource")
@@ -73,7 +68,9 @@ public class WaterArms extends WaterAbility {
 	private int freezeSlot;
 	@Attribute(Attribute.COOLDOWN) @DayNightFactor(invert = true)
 	private long cooldown;
-	private long lastClickTime;
+	private long sneakPunchUntil;
+	private long lastClickTime; // Legacy API timestamp. The cancellation window uses server ticks.
+	private final int boundSlot;
 	@Attribute("LightningDamage")
 	private double lightningDamage;
 	private World world;
@@ -84,6 +81,7 @@ public class WaterArms extends WaterAbility {
 
 	public WaterArms(final Player player) {
 		super(player);
+		boundSlot = player.getInventory().getHeldItemSlot();
 
 		this.fullSource = true;
 		this.leftArmConsumed = false;
@@ -102,7 +100,6 @@ public class WaterArms extends WaterAbility {
 		this.lengthReduction = 0;
 		this.selectedSlot = 0;
 		this.freezeSlot = 4;
-		this.lastClickTime = 0;
 		this.world = player.getWorld();
 		this.activeArm = Arm.RIGHT;
 		this.right = new ArrayList<>();
@@ -112,12 +109,13 @@ public class WaterArms extends WaterAbility {
 		final WaterArms oldArms = getAbility(player, WaterArms.class);
 
 		if (oldArms != null) {
-            if (!oldArms.formed) return;
+            if (!oldArms.hasFormedFreezeArms() || !oldArms.bPlayer.canBendIgnoreBindsCooldowns(oldArms)
+                    || GeneralMethods.isRegionProtectedFromBuild(oldArms, player.getLocation())) return;
 			if (player.isSneaking()) {
 				oldArms.prepareCancel();
 			} else {
 				final int modeSlot = player.getInventory().getHeldItemSlot();
-				if (oldArms.maxIceBlasts <= 0 && modeSlot != 7) return;
+				if (oldArms.exhausted() && modeSlot != 7) return;
 				switch (modeSlot) {
 					case 0:
 						if (player.hasPermission("bending.ability.WaterArms.Pull")) {
@@ -169,41 +167,59 @@ public class WaterArms extends WaterAbility {
 		if (!this.bPlayer.canBend(this)) return;
         this.borrowedRecovered = com.projectsevenhavens.waterbending.util.WaterSourceVolume.hasRecovered(this);
         this.selectedSource = borrowedRecovered ? null : getWaterSourceBlock(player, sourceGrabRange, canUsePlantSource);
-        if (selectedSource == null && !borrowedRecovered && !WaterReturn.hasPortableWater(player)) return;
+        if (selectedSource == null && !com.projectsevenhavens.waterbending.util.WaterSourceVolume.selectPortable(this)) {
+            com.projectsevenhavens.waterbending.util.WaterSourceVolume.shortDraw(this, null);
+            return;
+        }
         if (selectedSource == null) {
             gatheringWater = player.getEyeLocation();
         } else {
             if (GeneralMethods.isRegionProtectedFromBuild(this, selectedSource.getLocation())) return;
-            selectedSourceData = selectedSource.getBlockData();
+			selectedSourceData = WaterSourceVolume.Selection.capture(selectedSource);
             gatheringWater = selectedSource.getLocation().add(.5, 1.1, .5);
         }
-        start();
+        start(false);
     }
+
+    public static void bindingChanged(Player player, int slot) {
+        WaterArms arms = getAbility(player, WaterArms.class);
+        if (arms != null && arms.boundSlot + 1 == slot) arms.remove();
+    }
+
+    private boolean pay() {
+		return !isRemoved() && player.getWorld() == world && ownsOverlay()
+				&& com.projectsevenhavens.ability.util.Stamina.spend(this, false);
+    }
+
+    @Override public boolean consumesSustainedStamina() { return formed; }
 
     private boolean prepare() {
         final Block sourceBlock = selectedSource;
-        if (borrowedRecovered) {
-            fullSource = false;
-            return com.projectsevenhavens.waterbending.util.WaterSourceVolume.useRecovered(this, () -> true);
-        }
         if (sourceBlock != null) {
             boolean full = !(isPlant(sourceBlock) || isSnow(sourceBlock));
-            if (!com.projectsevenhavens.waterbending.util.WaterSourceVolume.draw(this, sourceBlock, 12, () -> true)) {
+            if (!com.projectsevenhavens.waterbending.util.WaterSourceVolume.draw(this, sourceBlock,
+                    com.projectsevenhavens.waterbending.util.WaterSourceVolume.LARGE_DRAW_UNITS, this::pay)) {
                 return false;
             }
             this.fullSource = full;
             sourceBlock.getWorld().spawnParticle(Particle.LARGE_SMOKE, sourceBlock.getLocation().add(.5, .5, .5), 4, 0, 0, 0, 0);
             return true;
-		} else if (WaterReturn.hasPortableWater(this.player)) {
-			this.borrowedBottle = WaterReturn.consumePortableWater(this.player);
-            this.fullSource = false;
-            return this.borrowedBottle;
 		}
-		return false;
+        this.fullSource = false;
+        boolean paid = com.projectsevenhavens.waterbending.util.WaterSourceVolume.usePortable(this, this::pay);
+        this.borrowedBottle = paid && !borrowedRecovered;
+        return paid;
+    }
+
+	private boolean ownsOverlay() {
+		var original = MultiAbilityManager.playerAbilities.get(player);
+		return original != null && getName().equalsIgnoreCase(original.get(boundSlot + 1))
+				&& MultiAbilityManager.hasMultiAbilityBound(player, "WaterArms");
 	}
 
 	boolean hasFormedFreezeArms() {
-		return this.formed && this.world == this.player.getWorld() && MultiAbilityManager.hasMultiAbilityBound(this.player, "WaterArms");
+		return formed && !isRemoved() && this.world == player.getWorld() && getAbility(player, WaterArms.class) == this
+				&& ownsOverlay();
 	}
 
 	@Override
@@ -217,11 +233,11 @@ public class WaterArms extends WaterAbility {
         } else if (!formed) {
             progressGathering();
             return;
-		} else if (!MultiAbilityManager.hasMultiAbilityBound(this.player, "WaterArms")) {
+		} else if (!ownsOverlay()) {
 			this.remove();
 			return;
-		} else if (this.maxPunches == 0 || (this.maxUses == 0 && clingPoint == null)
-				|| (this.maxIceBlasts <= 0 && !WaterArmsFreeze.hasLaunchedShot(this)) || (this.leftArmConsumed && this.rightArmConsumed)) {
+		} else if (exhausted() && anchors.isEmpty() && !cooldownLeft && !cooldownRight
+				&& !WaterArmsFreeze.hasLaunchedShot(this) && !WaterArmsSpear.inFlight(this)) {
 			this.remove();
 			return;
 		}
@@ -231,8 +247,11 @@ public class WaterArms extends WaterAbility {
             finishLoadout();
             return;
         }
-        if (selectedSlot == 3 && player.isSneaking()) WaterArmsWhip.throwHeldTarget(player);
-        progressCling();
+        for (Arm hand : Arm.values()) {
+			var anchor = anchors.get(hand);
+			if (anchor != null && !anchor.tick(this, hand) && anchors.remove(hand, anchor)) setBusy(hand, false);
+			if (isRemoved()) return;
+		}
 		this.displayRightArm();
 		this.displayLeftArm();
 
@@ -242,9 +261,11 @@ public class WaterArms extends WaterAbility {
 	}
 
     private void progressGathering() {
-        if (!bPlayer.canBendIgnoreCooldowns(this) || selectedSource != null
+        if (player.getInventory().getHeldItemSlot() != boundSlot || !bPlayer.canBendIgnoreCooldowns(this)
+                || selectedSource == null && !com.projectsevenhavens.waterbending.util.WaterSourceVolume.available(this)
+                || selectedSource != null
                 && (!world.isChunkLoaded(selectedSource.getX() >> 4, selectedSource.getZ() >> 4)
-                || !selectedSourceData.equals(selectedSource.getBlockData())
+				|| !selectedSourceData.matches(selectedSource)
                 || GeneralMethods.isRegionProtectedFromBuild(this, selectedSource.getLocation()))) {
             remove();
             return;
@@ -253,7 +274,7 @@ public class WaterArms extends WaterAbility {
         var delta = goal.toVector().subtract(gatheringWater.toVector());
         if (delta.lengthSquared() > .55 * .55) {
             Location next = gatheringWater.clone().add(delta.normalize().multiply(.55));
-            if (GeneralMethods.isRegionProtectedFromBuild(this, next)
+            if (!loaded(next) || GeneralMethods.isRegionProtectedFromBuild(this, next)
                     || GeneralMethods.isObstructed(gatheringWater, next)) {
                 remove();
                 return;
@@ -262,97 +283,115 @@ public class WaterArms extends WaterAbility {
             world.spawnParticle(Particle.SPLASH, gatheringWater, 3, .15, .15, .15, 0);
             return;
         }
-        if (!prepare()) {
-            remove();
-            return;
-        }
-        formed = true;
-        MultiAbilityManager.bindMultiAbility(player, "WaterArms");
-        world.playSound(player.getLocation(), Sound.ENTITY_PLAYER_SPLASH, .6F, 1F);
+		if (binding) return;
+		if (GeneralMethods.isRegionProtectedFromBuild(this, goal) || MultiAbilityManager.hasMultiAbilityBound(player)) {
+			remove();
+			return;
+		}
+		// The multi-bind event can be vetoed. Acquire the overlay before committing the draw.
+		binding = true;
+		try {
+			MultiAbilityManager.bindMultiAbility(player, "WaterArms");
+			if (isRemoved() || player.getWorld() != world || !MultiAbilityManager.hasMultiAbilityBound(player, "WaterArms")
+					|| !ownsOverlay() || !bPlayer.canBendIgnoreBindsCooldowns(this) || GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())
+					|| selectedSource != null && !selectedSourceData.matches(selectedSource) || !prepare() || isRemoved()) {
+				remove();
+				return;
+			}
+			formed = true;
+			com.projectsevenhavens.util.ChatUtil.castStarted(this);
+			world.playSound(player.getLocation(), Sound.ENTITY_PLAYER_SPLASH, .6F, 1F);
+		} finally {
+			binding = false;
+			if (!formed && MultiAbilityManager.hasMultiAbilityBound(player, "WaterArms")
+					&& !hasAbility(player, WaterArms.class)) MultiAbilityManager.unbindMultiAbility(player);
+		}
     }
-    private void attachCling() {
-        if (maxUses <= 0 || !canDisplayActiveArm()) return;
-        Location eye = player.getEyeLocation();
-        var hit = world.rayTraceBlocks(eye, eye.getDirection(), Math.clamp(sourceGrabRange, 1, 32),
-                FluidCollisionMode.NEVER, true);
-        if (hit == null || hit.getHitBlock() == null || hit.getHitBlockFace() == null) return;
-        var normal = hit.getHitBlockFace().getDirection();
-        var point = hit.getHitPosition().add(normal.clone().multiply(.15)).toLocation(world);
-        if (GeneralMethods.isRegionProtectedFromBuild(this, point)) return;
-        clingBlock = hit.getHitBlock();
-        clingData = clingBlock.getBlockData();
-        clingPoint = point;
-        clingNormal = normal;
-        clingHold = player.getLocation();
-        maxUses--;
+    boolean exhausted() {
+		return maxUses <= 0 || maxPunches <= 0 || maxIceBlasts <= 0 || leftArmConsumed && rightArmConsumed;
+	}
+
+	Location shoulder(Arm hand) {
+		return hand == Arm.LEFT ? getLeftHandPos() : getRightHandPos();
+	}
+
+	void setBusy(Arm hand, boolean busy) {
+		if (hand == Arm.LEFT) cooldownLeft = busy;
+		else cooldownRight = busy;
+	}
+
+	private boolean free(Arm hand) {
+		return hand == Arm.LEFT ? !leftArmConsumed && !cooldownLeft && !bPlayer.isOnCooldown("WaterArms_LEFT")
+				: !rightArmConsumed && !cooldownRight && !bPlayer.isOnCooldown("WaterArms_RIGHT");
+	}
+
+	Arm availableHand(boolean needsArmEnd) {
+		Arm preferred = activeArm == Arm.LEFT ? Arm.RIGHT : Arm.LEFT;
+		for (Arm hand : new Arm[] { preferred, activeArm }) {
+			if (free(hand) && (!needsArmEnd || (hand == Arm.LEFT ? displayLeftArm() : displayRightArm()))) return hand;
+		}
+		return null;
+	}
+
+	private void attachCling() {
+		if (exhausted()) return;
+		Arm hand = availableHand(false);
+		if (hand == null) return;
+		var anchor = ArmAnchor.aim(this, true, getConfig().getDouble("Abilities.Water.WaterArms.Whip.MaxLength", 12));
+		if (anchor == null || !anchor.valid(this, hand) || !free(hand) || exhausted()) return;
+		anchors.put(hand, anchor);
+		activeArm = hand;
+		setBusy(hand, true);
+		maxUses--;
+	}
+
+	boolean latchGrapple(Arm hand, ArmAnchor anchor) {
+		return hasFormedFreezeArms() && anchor.valid(this, hand) && anchors.putIfAbsent(hand, anchor) == null;
+	}
+
+	boolean loaded(Location at) {
+        return at.getWorld() == world && at.getBlockY() >= world.getMinHeight() && at.getBlockY() < world.getMaxHeight()
+                && world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4);
     }
 
-    private void progressCling() {
-        if (clingPoint == null) return;
-        Location eye = player.getEyeLocation();
-        if (player.isSneaking() || !world.isChunkLoaded(clingBlock.getX() >> 4, clingBlock.getZ() >> 4)
-                || !clingData.equals(clingBlock.getBlockData()) || eye.distanceSquared(clingPoint) > sourceGrabRange * sourceGrabRange
-                || GeneralMethods.isRegionProtectedFromBuild(this, clingPoint) || GeneralMethods.isObstructed(eye, clingPoint)) {
-            clearCling();
-            return;
+    boolean allowedMovement(org.bukkit.entity.LivingEntity subject, org.bukkit.util.Vector motion) {
+        if (!Double.isFinite(motion.lengthSquared()) || subject.getWorld() != world || !subject.isValid()
+                || subject.isDead() || motion.lengthSquared() > 49 || isRemoved() || !hasFormedFreezeArms()) return false;
+        Location from = subject.getLocation();
+        int samples = Math.max(1, (int) Math.ceil(motion.length() * 4));
+        for (int i = 0; i <= samples; i++) {
+            Location feet = from.clone().add(motion.clone().multiply(i / (double) samples));
+            Location head = feet.clone().add(0, subject.getEyeHeight(), 0);
+            if (!loaded(feet) || !loaded(head) || GeneralMethods.isRegionProtectedFromBuild(this, feet)
+                    || GeneralMethods.isRegionProtectedFromBuild(this, head)) return false;
+            if (i > 0 && (!feet.getBlock().isPassable() || !head.getBlock().isPassable())) return false;
         }
-
-        var movement = new org.bukkit.util.Vector();
-        try {
-            var input = player.getCurrentInput();
-            var facing = eye.getDirection().setY(0);
-            if (facing.lengthSquared() > .000001) facing.normalize();
-            var right = new org.bukkit.util.Vector(-facing.getZ(), 0, facing.getX());
-            movement.add(facing.multiply((input.isForward() ? 1 : 0) - (input.isBackward() ? 1 : 0)));
-            movement.add(right.multiply((input.isRight() ? 1 : 0) - (input.isLeft() ? 1 : 0)));
-            if (input.isJump()) movement.setY(1);
-        } catch (LinkageError unavailable) {
-            // Older Spigot versions still support holding and detaching at the anchor.
-        }
-        if (movement.lengthSquared() > 1) movement.normalize();
-        movement.subtract(clingNormal.clone().multiply(movement.dot(clingNormal)));
-        var next = clingHold.clone().add(movement.multiply(Math.clamp(getConfig()
-                .getDouble("Abilities.Water.WaterArms.Whip.Cling.Speed", .2), 0, .5)));
-        if (next.distanceSquared(clingPoint) <= sourceGrabRange * sourceGrabRange && next.getBlock().isPassable()
-                && next.clone().add(0, 1, 0).getBlock().isPassable() && !GeneralMethods.isRegionProtectedFromBuild(this, next)) {
-            clingHold = next;
-        }
-        var velocity = clingHold.toVector().subtract(player.getLocation().toVector());
-        if (velocity.lengthSquared() > .16) velocity.normalize().multiply(.4);
-        GeneralMethods.setVelocity(this, player, velocity);
-        player.setFallDistance(0);
-
-        var root = getActiveArmEnd();
-        var tether = clingPoint.toVector().subtract(root.toVector());
-        int links = Math.max(1, (int) Math.ceil(tether.length() * 2));
-        for (int i = 1; i < links; i++) {
-            Block cell = root.clone().add(tether.clone().multiply((double) i / links)).getBlock();
-            if ((cell.isEmpty() || cell.isPassable()) && !TempBlock.isTempBlock(cell)
-                    && !GeneralMethods.isRegionProtectedFromBuild(this, cell.getLocation())) {
-                addBlock(cell, Material.WATER.createBlockData(), 100);
-            }
-        }
+        return true;
     }
 
-    private void finishLoadout() {
-        if ((borrowedRecovered || borrowedBottle) && clingPoint == null && !leftArmConsumed && !rightArmConsumed
-                && !hasAbility(player, WaterArmsWhip.class) && !hasAbility(player, WaterArmsFreeze.class)
-                && !hasAbility(player, WaterArmsSpear.class)
-                && com.projectsevenhavens.waterbending.util.WaterSourceVolume.recover(this, () -> true)) {
-            borrowedBottle = false;
-            borrowedRecovered = false;
-        }
-        remove();
-    }
-    private void clearCling() {
-        clingPoint = null;
-        clingBlock = null;
-        clingData = null;
-        clingHold = null;
-        clingNormal = null;
-    }
-	private boolean canPlaceBlock(final Block block) {
-		return isWaterbendable(block.getType()) || isIce(block) || isWater(block) || ElementalAbility.isAir(block.getType());
+	private boolean canSurrender() {
+		return !isRemoved() && hasFormedFreezeArms() && (borrowedRecovered || borrowedBottle)
+				&& anchors.isEmpty() && !leftArmConsumed && !rightArmConsumed
+				&& !hasAbility(player, WaterArmsWhip.class) && !hasAbility(player, WaterArmsFreeze.class)
+				&& !hasAbility(player, WaterArmsSpear.class);
+	}
+
+	private void finishLoadout() {
+		if (canSurrender()) {
+			WaterSourceVolume.recover(this, () -> {
+				if (!canSurrender()) return false;
+				borrowedBottle = borrowedRecovered = false;
+				return true;
+			});
+		}
+		remove();
+	}
+    private boolean canPlaceBlock(final Block block) {
+		if (!hasFormedFreezeArms() || !loaded(block.getLocation())
+				|| GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())) return false;
+		TempBlock layer = TempBlock.get(block);
+		return layer == null ? block.isEmpty() || block.getType() == Material.WATER
+				: layer.getAbility().orElse(null) == this && layer.isExposed();
 	}
 
 	/**
@@ -363,7 +402,7 @@ public class WaterArms extends WaterAbility {
 	 */
 	public boolean displayRightArm() {
 		final List<Block> newBlocks = new ArrayList<>();
-		if (this.rightArmConsumed) {
+		if (this.rightArmConsumed || anchors.containsKey(Arm.RIGHT)) {
 			return false;
 		}
 
@@ -418,7 +457,7 @@ public class WaterArms extends WaterAbility {
 	 */
 	public boolean displayLeftArm() {
 		final List<Block> newBlocks = new ArrayList<>();
-		if (this.leftArmConsumed) {
+		if (this.leftArmConsumed || anchors.containsKey(Arm.LEFT)) {
 			return false;
 		}
 
@@ -466,7 +505,14 @@ public class WaterArms extends WaterAbility {
 	}
 
 	public void addBlock(final Block b, final BlockData data, final long revertTime) {
-		new TempBlock(b, data, revertTime, this);
+		if (!canPlaceBlock(b)) return;
+		TempBlock existing = TempBlock.get(b);
+		if (existing != null) {
+			if (!b.getBlockData().equals(data)) existing.setType(data);
+			existing.setRevertTime(revertTime);
+		} else if (b.isEmpty()) {
+			new TempBlock(b, data, revertTime, this);
+		}
 	}
 
 	/**
@@ -509,18 +555,6 @@ public class WaterArms extends WaterAbility {
 		return l1.clone().add(this.player.getLocation().getDirection().normalize().multiply(this.initLength));
 	}
 
-	private static void progressRevert(final boolean ignoreTime) {
-		for (final Block block : WaterArmsSpear.getIceBlocks().keySet()) {
-			final long time = WaterArmsSpear.getIceBlocks().get(block);
-			if (System.currentTimeMillis() > time || ignoreTime) {
-				if (TempBlock.isTempBlock(block)) {
-					TempBlock.revertBlock(block, Material.AIR);
-				}
-				WaterArmsSpear.getIceBlocks().remove(block);
-			}
-		}
-	}
-
 	private void checkIfZapped() {
 		final List<Block> blocks = new ArrayList<>(this.right);
 		blocks.addAll(this.left);
@@ -555,43 +589,36 @@ public class WaterArms extends WaterAbility {
 
 	@Override
 	public void remove() {
+		if (isRemoved()) return;
+		com.projectsevenhavens.waterbending.util.WaterSourceVolume.releasePortable(this);
+		anchors.clear();
 		super.remove();
         if (!formed) return;
-		MultiAbilityManager.unbindMultiAbility(this.player);
+		if (MultiAbilityManager.hasMultiAbilityBound(player, "WaterArms")) MultiAbilityManager.unbindMultiAbility(this.player);
 		if (this.player.isOnline()) {
 			this.bPlayer.addCooldown("WaterArms", this.cooldown);
 		}
-		if (borrowedBottle && clingPoint == null && !leftArmConsumed && !rightArmConsumed && player.isOnline() && !player.isDead()) {
-            new WaterReturn(player, player.getLocation().getBlock());
-        }
+		// Only the deliberate Ending mode can surrender an unspent portable draw.
+		borrowedBottle = borrowedRecovered = false;
 	}
 
 	public void prepareCancel() {
-		if (System.currentTimeMillis() < this.lastClickTime + 500L) {
+		if (getCurrentTick() < sneakPunchUntil) {
 			this.remove();
 		} else {
-			this.lastClickTime = System.currentTimeMillis();
+			sneakPunchUntil = getCurrentTick() + 10;
+			lastClickTime = System.currentTimeMillis();
+			if (player.getInventory().getHeldItemSlot() == 3 && player.hasPermission("bending.ability.WaterArms.Grab"))
+				WaterArmsWhip.throwHeldTarget(player);
 		}
 	}
 
 	public static void progressAllCleanup() {
-		progressRevert(false);
-		/*
-		 * There is currently a bug where waterArms will display the arms and
-		 * then progressRevert will revert the same blocks in the same tick
-		 * before the user is able to see them, thus causing invisible arms.
-		 * Simple fix is just to display the arms again.
-		 */
-		for (final WaterArms waterArms : getAbilities(WaterArms.class)) {
-			waterArms.displayLeftArm();
-			waterArms.displayRightArm();
-		}
 		WaterArmsWhip.progressAllCleanup();
 	}
 
 	public static void removeAllCleanup() {
-		progressRevert(true);
-		WaterArmsSpear.getIceBlocks().clear();
+		WaterArmsSpear.clearLayers();
 		WaterArmsWhip.removeAllCleanup();
 	}
 
@@ -859,6 +886,8 @@ public class WaterArms extends WaterAbility {
 
 	public void setLastClickTime(final long lastClickTime) {
 		this.lastClickTime = lastClickTime;
+		long elapsed = Math.clamp(System.currentTimeMillis() - lastClickTime, 0L, 500L);
+		sneakPunchUntil = getCurrentTick() + (500 - elapsed + 49) / 50;
 	}
 
 	public World getWorld() {

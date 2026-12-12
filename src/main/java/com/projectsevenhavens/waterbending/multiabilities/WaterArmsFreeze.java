@@ -9,9 +9,6 @@ import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Particle;
 import org.bukkit.block.Block;
-import org.bukkit.entity.ArmorStand;
-import org.bukkit.entity.Entity;
-import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
@@ -20,7 +17,6 @@ import org.bukkit.util.Vector;
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.IceAbility;
 import com.projectsevenhavens.attribute.Attribute;
-import com.projectsevenhavens.command.Commands;
 import com.projectsevenhavens.util.DamageHandler;
 import com.projectsevenhavens.util.TempBlock;
 import com.projectsevenhavens.util.TempPotionEffect;
@@ -34,7 +30,9 @@ public class WaterArmsFreeze extends IceAbility {
 	private boolean usageCooldownEnabled;
 	@Attribute(Attribute.RANGE) @DayNightFactor
 	private double iceRange;
-	private int distanceTravelled;
+	private double distanceTravelled;
+	private ArmShot shot;
+	private TempBlock trail;
 	@Attribute(Attribute.DAMAGE) @DayNightFactor
 	private double iceDamage;
 	@Attribute(Attribute.COOLDOWN) @DayNightFactor(invert = true)
@@ -51,7 +49,7 @@ public class WaterArmsFreeze extends IceAbility {
 
 		this.usageCooldownEnabled = getConfig().getBoolean("Abilities.Water.WaterArms.Arms.Cooldowns.UsageCooldown.Enabled");
 		this.iceRange = getConfig().getDouble("Abilities.Water.WaterArms.Freeze.Range");
-		this.iceDamage = getConfig().getInt("Abilities.Water.WaterArms.Freeze.Damage");
+		this.iceDamage = getConfig().getDouble("Abilities.Water.WaterArms.Freeze.Damage");
 		this.usageCooldown = getConfig().getLong("Abilities.Water.WaterArms.Arms.Cooldowns.UsageCooldown.Freeze");
 		this.direction = player.getEyeLocation().getDirection();
 
@@ -60,7 +58,7 @@ public class WaterArmsFreeze extends IceAbility {
 
 	private void createInstance() {
 		this.waterArms = getAbility(this.player, WaterArms.class);
-		if (!this.ownsArms() || this.waterArms.getMaxIceBlasts() <= 0 || !Double.isFinite(this.iceRange)
+		if (!this.ownsArms() || this.waterArms.exhausted() || !Double.isFinite(this.iceRange)
 				|| this.iceRange <= 0) return;
 
 		final Arm previous = this.waterArms.getActiveArm();
@@ -69,18 +67,21 @@ public class WaterArmsFreeze extends IceAbility {
 
 		this.armReserved = true;
 		this.setArmBusy(true);
-		this.start();
+		final int slot = player.getInventory().getHeldItemSlot();
+		this.start(false);
 		if (!this.isStarted() || this.isRemoved()) {
 			this.releaseArm();
 			return;
 		}
-		if (!this.ownsArms() || this.waterArms.getMaxIceBlasts() <= 0 || !this.bPlayer.canIcebend()
+		if (!this.ownsArms() || this.waterArms.exhausted() || !this.bPlayer.canIcebend()
+				|| player.getInventory().getHeldItemSlot() != slot || !bPlayer.canBendIgnoreBindsCooldowns(waterArms)
 				|| !this.player.hasPermission("bending.ability.WaterArms.Freeze")
 				|| !this.canPlaceBlock(this.location.getBlock()) || AirShield.blocksAttack(this, this.location)) {
 			this.remove();
 			return;
 		}
 
+		this.shot = new ArmShot(waterArms, this, direction, "Freeze", 2.5);
 		this.committed = true;
 		this.waterArms.setActiveArm(this.arm);
 		this.waterArms.setMaxIceBlasts(this.waterArms.getMaxIceBlasts() - 1);
@@ -95,10 +96,8 @@ public class WaterArmsFreeze extends IceAbility {
 				: this.waterArms.getRightArmConsumed() || this.waterArms.isRightArmCooldown() || this.bPlayer.isOnCooldown("WaterArms_RIGHT")) return false;
 		final Location origin = (left ? this.waterArms.getLeftArmEnd() : this.waterArms.getRightArmEnd())
 				.add(this.player.getLocation().getDirection());
-		if (!this.canPlaceBlock(origin.getBlock()) || AirShield.blocksAttack(this, origin)) return false;
-		final Location aimed = GeneralMethods.getTargetedLocation(this.player, this.iceRange, Material.WATER, Material.ICE, Material.PACKED_ICE);
-		if (aimed == null || aimed.getWorld() != origin.getWorld()) return false;
-		final Vector aim = GeneralMethods.getDirection(origin, aimed);
+		if (!waterArms.loaded(origin) || !this.canPlaceBlock(origin.getBlock()) || AirShield.blocksAttack(this, origin)) return false;
+		final Vector aim = this.player.getEyeLocation().getDirection();
 		if (!Double.isFinite(aim.lengthSquared()) || aim.lengthSquared() < 1e-8) return false;
 		this.arm = side;
 		this.location = origin;
@@ -132,18 +131,40 @@ public class WaterArmsFreeze extends IceAbility {
 	public void progress() {
 		if (!this.committed || !this.ownsArms() || this.player.isDead() || !this.player.isOnline()
 				|| this.location == null || this.location.getWorld() != this.player.getWorld()
-				|| this.distanceTravelled > this.iceRange) {
+				|| !bPlayer.canIcebend() || !player.hasPermission("bending.ability.WaterArms.Freeze")
+				|| this.distanceTravelled >= Math.min(64, this.iceRange)) {
 			this.remove();
 			return;
 		}
 
 		if (this.getRunningTicks() >= 4) this.releaseArm();
 
-		if (!this.canPlaceBlock(this.location.getBlock()) || AirShield.blocksAttack(this, this.location)) {
-			this.remove();
+		if (trail != null) {
+			trail.revertBlock();
+			trail = null;
+		}
+		var step = shot.advance(location, Math.min(64, iceRange) - distanceTravelled);
+		if (step.blocked() || step.terrain() || isRemoved()) {
+			remove();
 			return;
 		}
-		this.progressIce();
+		distanceTravelled += location.distance(step.end());
+		location = step.end();
+		var target = step.target();
+		if (target != null) {
+			if (shot.touches(location, target) && (iceDamage <= 0 || DamageHandler.damageEntityConfirmed(target, iceDamage, this))
+					&& shot.touches(location, target)) {
+				int ticks = Math.clamp(getConfig().getInt("Abilities.Water.WaterArms.Freeze.SlowDurationTicks", 40), 1, 1200);
+				new TempPotionEffect(target, new PotionEffect(PotionEffectType.SLOWNESS, ticks, 2));
+			}
+			remove();
+			return;
+		}
+		location.getWorld().spawnParticle(Particle.ITEM_SNOWBALL, location, 5, .15, .15, .15, .05);
+		if (location.getBlock().isEmpty() && !TempBlock.isTempBlock(location.getBlock())) {
+			trail = new TempBlock(location.getBlock(), Material.ICE.createBlockData(), this).setCanSuffocate(false);
+			trail.setRevertTime(10);
+		}
 	}
 
 	private boolean canPlaceBlock(final Block block) {
@@ -158,38 +179,7 @@ public class WaterArmsFreeze extends IceAbility {
 		return true;
 	}
 
-	private void progressIce() {
-		this.location.getWorld().spawnParticle(Particle.ITEM_SNOWBALL, this.location, 5, Math.random(), Math.random(), Math.random(), 0.05, null, true);
-		new TempBlock(this.location.getBlock(), Material.ICE.createBlockData(), this).setCanSuffocate(false).setRevertTime(10);
-
-		for (final Entity entity : GeneralMethods.getEntitiesAroundPoint(this.location, 2.5)) {
-			if (entity instanceof LivingEntity && entity.getEntityId() != this.player.getEntityId() && !(entity instanceof ArmorStand)) {
-				if (GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation()) || ((entity instanceof Player) && Commands.invincible.contains(((Player) entity).getName()))) {
-					continue;
-				}
-				DamageHandler.damageEntity(entity, this.iceDamage, this);
-				final PotionEffect effect = new PotionEffect(PotionEffectType.SLOWNESS, 40, 2);
-				new TempPotionEffect((LivingEntity) entity, effect);
-				this.remove();
-				return;
-			}
-		}
-
-		for (int i = 0; i < 2; i++) {
-            Location next = this.location.clone().add(this.direction);
-            if (AirShield.blocksAttack(this, this.location, next)) {
-                remove();
-                return;
-            }
-            this.location = next;
-			if (!this.canPlaceBlock(this.location.getBlock()) || AirShield.blocksAttack(this, this.location)) {
-				return;
-			}
-			this.distanceTravelled++;
-		}
-	}
-
-	@Override
+		@Override
 	public void remove() {
 		if (this.isRemoved()) return;
 		this.releaseArm();
@@ -251,7 +241,7 @@ public class WaterArmsFreeze extends IceAbility {
 	}
 
 	public int getDistanceTravelled() {
-		return this.distanceTravelled;
+		return (int) this.distanceTravelled;
 	}
 
 	public void setDistanceTravelled(final int distanceTravelled) {
@@ -288,6 +278,7 @@ public class WaterArmsFreeze extends IceAbility {
 
 	public void setDirection(final Vector direction) {
 		this.direction = direction;
+		if (shot != null) shot = new ArmShot(waterArms, this, direction, "Freeze", 2.5);
 	}
 
 	public WaterArms getWaterArms() {

@@ -26,6 +26,7 @@ import com.projectsevenhavens.spirit.utilities.Methods;
 
 /** Wilds' selected Intoxicate handler (Intoxicate2Session): repeated free-aim pulses. */
 public class Intoxicate extends DarkAbility {
+    final DarkInputs.Binding binding = DarkInputs.Binding.take(player);
     private static final String CONFIG = "Abilities.Spirits.DarkSpirit.Intoxicate.";
     private static final Particle.DustOptions DUST = new Particle.DustOptions(Color.fromRGB(0x4f00cf), 1.5f);
     @Attribute(Attribute.COOLDOWN) private long cooldown;
@@ -36,12 +37,13 @@ public class Intoxicate extends DarkAbility {
     private Location location;
     private Vector vector;
     private long nextPulse;
+    private boolean committed, closing;
     private int interval, wither, hunger, nausea;
     private final List<BlockDisplay> shards = new ArrayList<>(3);
 
     public Intoxicate(Player player) {
         super(player);
-        if (!bPlayer.canBend(this)) return;
+        if (bPlayer == null || !bPlayer.canBend(this) || hasAbility(player, Intoxicate.class) || getAbilities(Intoxicate.class).size() >= 256) return;
         var config = SpiritModule.getConfig();
         cooldown = Math.max(0, config.getLong(CONFIG + "Cooldown", 2000));
         range = config.getDouble(CONFIG + "Range", 9);
@@ -51,16 +53,16 @@ public class Intoxicate extends DarkAbility {
         wither = Math.clamp(config.getInt(CONFIG + "Potions.WitherTicks", 100), 0, 12000);
         hunger = Math.clamp(config.getInt(CONFIG + "Potions.HungerTicks", 1000), 0, 12000);
         nausea = Math.clamp(config.getInt(CONFIG + "Potions.NauseaTicks", 300), 0, 12000);
-        if (!canPay()) return;
-        start();
+        if (!canPay() || !Double.isFinite(speed) || !Double.isFinite(range) || speed <= 0 || range <= 0) return;
+        start(false);
     }
 
     private boolean canPay() {
-        return Double.isFinite(selfDamage) && selfDamage >= 0 && player.getHealth() >= selfDamage + 2;
+        return Double.isFinite(selfDamage) && selfDamage > 0 && player.getHealth() >= selfDamage + 2;
     }
 
     @Override public void progress() {
-        if (!player.isOnline() || player.isDead() || !bPlayer.canBend(this)
+        if (!player.isOnline() || player.isDead() || !binding.valid(this) || !bPlayer.canBend(this)
                 || !player.isSneaking() || getRunningTicks() > 600 || !canPay()) {
             remove();
             return;
@@ -97,7 +99,7 @@ public class Intoxicate extends DarkAbility {
                     .min(Comparator.comparingDouble(e -> e.getBoundingBox().getCenter().distanceSquared(at)))
                     .orElse(null);
             if (target != null) {
-                if (Methods.canTargetOpponent(player, target, this) && canPay()) impact(target);
+                if (DarkInputs.opponent(this, target) && canPay()) impact(target);
                 finishPulse();
                 return;
             }
@@ -109,9 +111,15 @@ public class Intoxicate extends DarkAbility {
     }
 
     private void impact(LivingEntity target) {
+        if (!committed) {
+            if (!com.projectsevenhavens.ability.util.Stamina.spend(this, false)) { remove(); return; }
+            committed = true;
+        }
+        if (isRemoved() || !canPay() || !binding.valid(this) || !DarkInputs.opponent(this, target)) return;
         player.setHealth(player.getHealth() - selfDamage);
         for (PotionEffect effect : target.getActivePotionEffects()) {
-            if (isPositiveEffect(effect.getType())) target.removePotionEffect(effect.getType());
+            if (closing || !DarkInputs.opponent(this, target)) return;
+            if (effect.getType().getCategory() == org.bukkit.potion.PotionEffectTypeCategory.BENEFICIAL) target.removePotionEffect(effect.getType());
         }
         effect(target, PotionEffectType.WITHER, wither);
         effect(target, PotionEffectType.HUNGER, hunger);
@@ -123,7 +131,7 @@ public class Intoxicate extends DarkAbility {
     }
 
     private void effect(LivingEntity target, PotionEffectType type, int ticks) {
-        if (ticks > 0) target.addPotionEffect(new PotionEffect(type, ticks, 1));
+        if (!closing && ticks > 0 && DarkInputs.opponent(this, target)) target.addPotionEffect(new PotionEffect(type, ticks, 1));
     }
     private void drawShards() {
         Vector side = vector.clone().crossProduct(Math.abs(vector.getY()) > .95 ? new Vector(0,0,1) : new Vector(0,1,0)).normalize();
@@ -136,12 +144,14 @@ public class Intoxicate extends DarkAbility {
             at.setDirection(vector);
             if (shards.size() <= i) {
                 var shard = at.getWorld().spawn(at, org.bukkit.entity.BlockDisplay.class);
+                if (closing) { shard.remove(); return; }
                 shard.setPersistent(false);
                 shard.setBlock((i == 1 ? org.bukkit.Material.CRYING_OBSIDIAN : org.bukkit.Material.OBSIDIAN).createBlockData());
                 shards.add(shard);
             }
             var shard = shards.get(i);
             shard.teleport(at);
+            if (closing) return;
             float width = i == 0 ? .13f : .08f, length = i == 0 ? .38f : .21f;
             var rotation = new org.joml.Quaternionf().rotateZ((float)(i == 2 ? -angle : angle));
             shard.setTransformation(new org.bukkit.util.Transformation(rotation.transform(new org.joml.Vector3f(-width/2,-width/2,-length/2)),
@@ -156,10 +166,14 @@ public class Intoxicate extends DarkAbility {
         nextPulse = getRunningTicks() + interval;
     }
 
+    @Override public boolean consumesSustainedStamina() { return committed; }
+
     @Override public void remove() {
+        if (closing || isRemoved()) return;
+        closing = true;
         shards.forEach(Entity::remove);
         shards.clear();
-        if (isStarted() && !isRemoved()) bPlayer.addCooldown(this);
+        if (committed) bPlayer.addCooldown(this);
         super.remove();
     }
 

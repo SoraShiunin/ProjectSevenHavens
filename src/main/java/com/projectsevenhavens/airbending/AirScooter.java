@@ -45,7 +45,7 @@ public class AirScooter extends AirAbility {
 	public AirScooter(final Player player) {
 		super(player);
 
-		if (check(player) || player.isOnGround() || !player.isSprinting()) {
+		if (bPlayer == null || check(player) || player.isInsideVehicle() || player.isOnGround() || !player.isSprinting()) {
 			return;
 		}
 		final Block eye = loadedBlock(player.getEyeLocation());
@@ -89,11 +89,15 @@ public class AirScooter extends AirAbility {
 		if (this.useslime) {
 			this.slime = (Slime) player.getWorld().spawnEntity(player.getLocation(), EntityType.SLIME);
 			if (this.slime != null) {
+				this.slime.setPersistent(false);
 				this.slime.setSize(1);
 				this.slime.setSilent(true);
 				this.slime.setInvulnerable(true);
 				this.slime.addPotionEffect(new PotionEffect(PotionEffectType.INVISIBILITY, Integer.MAX_VALUE, 1, true, false));
-				this.slime.addPassenger(player);
+				if (!this.slime.addPassenger(player) || player.getVehicle() != slime) {
+					remove();
+					return;
+				}
 			} else {
 				this.useslime = false;
 			}
@@ -222,13 +226,17 @@ public class AirScooter extends AirAbility {
 		}
 
 		this.player.setSprinting(false);
-        this.player.setFallDistance(0);
-		
-		if (this.useslime) {
-			GeneralMethods.setVelocity(this, this.slime, velocity);
-		} else {
-			GeneralMethods.setVelocity(this, this.player, velocity);
+		org.bukkit.entity.Entity vehicle = useslime ? slime : player;
+		if (!GeneralMethods.trySetVelocity(this, vehicle, velocity, (affected, actual) ->
+				affected == vehicle && !closing && !isRemoved() && vehicle.isValid()
+						&& player.isOnline() && player.getWorld() == ridingWorld && !player.isSneaking()
+						&& (!useslime || player.getVehicle() == slime) && bPlayer.canBendIgnoreBindsCooldowns(this)
+						&& AirMovementRoute.permitted(this, player.getLocation(), actual)
+						&& AirMovementRoute.clear(this, player.getEyeLocation(), actual, .3))) {
+			remove();
+			return;
 		}
+		player.setFallDistance(0);
 
 		if (++rideTicks % 4 == 0 && getConfig().getBoolean("Properties.Air.PlaySound")) {
 			player.getWorld().playSound(player.getLocation(), org.bukkit.Sound.ENTITY_BREEZE_IDLE_AIR, .5f, 1f);

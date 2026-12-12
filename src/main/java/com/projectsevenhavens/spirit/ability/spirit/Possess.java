@@ -2,30 +2,21 @@ package com.projectsevenhavens.spirit.ability.spirit;
 
 import com.projectsevenhavens.airbending.AirShield;
 
-import java.util.HashMap;
-import java.util.Map;
-import java.util.UUID;
+import java.util.List;
 
-import org.bukkit.Bukkit;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
-import org.bukkit.Material;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
 import org.bukkit.entity.ArmorStand;
-import org.bukkit.entity.Creeper;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
-import org.bukkit.entity.Monster;
 import org.bukkit.entity.Player;
-import org.bukkit.inventory.ItemStack;
-import org.bukkit.inventory.meta.SkullMeta;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 import org.bukkit.util.Vector;
 
 import com.projectsevenhavens.GeneralMethods;
-import com.projectsevenhavens.ProjectSevenHavens;
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.util.ActionBar;
@@ -36,21 +27,16 @@ import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.SpiritAbility;
 import com.projectsevenhavens.spirit.utilities.Methods;
 import com.projectsevenhavens.spirit.utilities.PossessRecoil;
-import com.projectsevenhavens.spirit.utilities.TempSpectator;
 import net.md_5.bungee.api.ChatColor;
 
 public class Possess extends SpiritAbility {
-
-    //TODO: Test how it interacts with sudden change in pathway (like the spawning of a RaiseEarth that obstructs it's path)
-    //TODO: Test how it interacts with abilities like AirShield and Shelter.
-    //TODO: Add configurable speed for the armor stand/blast feature.
 
     public enum State {
         CHARGING, TRAVELING, POSSESSING
     }
 
-    private static Map<UUID, Possess> VICTIMS = new HashMap<>();
-    private static Map<Entity, Possess> ENTITY_VICTIMS = new HashMap<>();
+    private org.bukkit.World castWorld;
+    private boolean closing, resolving, launching;
 
     private double minDamage;
     @Attribute("SelfDamage")
@@ -78,8 +64,6 @@ public class Possess extends SpiritAbility {
     private final float volume = 0.1F;
 
     private long possessStartTime;
-    private boolean releasedSneak;
-    private ArmorStand armorStand;
     private LivingEntity target;
     private Location projection;
     private long lastResistanceTick = -1;
@@ -95,13 +79,49 @@ public class Possess extends SpiritAbility {
     public Possess(Player player) {
         super(player);
 
-        if (!bPlayer.canBend(this)) {
-            return;
-        }
-
+        if (bPlayer == null || !bPlayer.canBend(this) || hasAbility(player, Possess.class)
+                || getAbilities(Possess.class).size() >= 256) return;
+        castWorld = player.getWorld();
+        projection = player.getEyeLocation();
         setFields();
-        start();
+        if (ownsBind() && Double.isFinite(speed) && speed > 0 && Double.isFinite(range) && range > 0) start(false);
     }
+
+    private boolean ownsBind() {
+        var saved = com.projectsevenhavens.ability.util.MultiAbilityManager.playerAbilities.get(player);
+        return getName().equalsIgnoreCase((saved != null ? saved : bPlayer.getAbilities()).get(inputSlot()));
+    }
+
+    private boolean live() {
+        return !closing && !isRemoved() && player.isOnline() && !player.isDead() && player.getWorld() == castWorld
+                && ownsBind() && bPlayer.canBendIgnoreBindsCooldowns(this) && !isRemoved();
+    }
+
+    public static void bindingChanged(Player player, int slot, String replacement) {
+        Possess active = getAbility(player, Possess.class);
+        if (active != null && active.inputSlot() == slot && !active.getName().equalsIgnoreCase(replacement)) active.remove();
+    }
+
+    public static void release(Player player) {
+        Possess active = getAbility(player, Possess.class);
+        if (active != null && active.state == State.CHARGING) active.launch();
+    }
+
+    public static boolean sneak(Player player) {
+        Possess active = getAbility(player, Possess.class);
+        if (active == null || active.state == State.CHARGING) return false;
+        if (active.state == State.POSSESSING) active.finalBlow();
+        else active.remove();
+        return true;
+    }
+
+    public static void leave(Player player) {
+        for (Possess active : List.copyOf(getAbilities(Possess.class))) {
+            if (active.player == player || active.target == player) active.remove();
+        }
+    }
+
+    @Override public boolean consumesSustainedStamina() { return state != State.CHARGING; }
 
     private void setFields() {
         this.cooldown = SpiritModule.getConfig().getLong("Abilities.Spirits.Neutral.Possess.Cooldown");
@@ -123,7 +143,8 @@ public class Possess extends SpiritAbility {
 
     @Override
     public void progress() {
-        if (!player.isOnline() || player.isDead() || !bPlayer.canBendIgnoreBindsCooldowns(this)) {
+        if (resolving || launching || closing || isRemoved()) return;
+        if (!live()) {
             remove();
         }
         else if (state == State.CHARGING) {
@@ -139,30 +160,50 @@ public class Possess extends SpiritAbility {
      * Called every tick while charging. Displays particles and plays sounds.
      */
     private void chargeDisplay() {
-        long charge = System.currentTimeMillis() - this.getStartTime();
-        if (!player.isSneaking()) {
-            if (charge < chargeTime) { remove(); return; }
-            projection = player.getEyeLocation();
-            state = State.TRAVELING;
-            player.getWorld().playSound(projection, Sound.ENTITY_ILLUSIONER_PREPARE_BLINDNESS, .3f, .5f);
-        } else if (getRunningTicks() >= 200) remove();
+        long charge = getRunningTicks() * 50L;
+        if (!player.isSneaking()) launch();
+        else if (getRunningTicks() > 200) remove();
         else player.getWorld().spawnParticle(charge >= chargeTime ? Particle.FIREWORK : Particle.SMOKE, player.getEyeLocation(), 2,.1,.1,.1,0);
     }
 
-    private boolean eligible(LivingEntity victim) {
-        return Methods.canTargetOpponent(player, victim, this) && !(victim instanceof ArmorStand)
-                && !victim.hasMetadata("BendingImmunity")
-                && !com.projectsevenhavens.util.MovementHandler.isStopped(victim)
-                && !(victim instanceof Player p && p.getGameMode() == GameMode.SPECTATOR)
-                && player.hasLineOfSight(victim)
-                && player.getEyeLocation().distanceSquared(victim.getEyeLocation()) <= Math.pow(Math.min(32, range) + 1, 2);
+    private void launch() {
+        if (launching || closing || isRemoved() || state != State.CHARGING) return;
+        launching = true;
+        try {
+            if (getRunningTicks() * 50L < chargeTime || getRunningTicks() > 200 || !live()
+                    || !com.projectsevenhavens.ability.util.Stamina.spend(this, false) || !live()) {
+                remove();
+                return;
+            }
+            state = State.TRAVELING;
+            player.getWorld().playSound(player.getLocation(), Sound.ENTITY_ILLUSIONER_PREPARE_BLINDNESS, .3f, .5f);
+        } finally {
+            launching = false;
         }
+    }
+
+    private boolean eligible(LivingEntity victim) {
+        if (victim == null || victim instanceof ArmorStand || victim.isInvulnerable()
+                || victim.hasMetadata("BendingImmunity") || victim.getWorld() != castWorld || player.getWorld() != castWorld
+                || victim instanceof Player p && (!p.isOnline() || p.getGameMode() == GameMode.SPECTATOR || p.getGameMode() == GameMode.CREATIVE)
+                || com.projectsevenhavens.util.MovementHandler.isStopped(victim)
+                || !Methods.canTargetOpponent(player, victim, this)) return false;
+        Location eye = player.getEyeLocation();
+        Vector delta = victim.getBoundingBox().getCenter().subtract(eye.toVector());
+        return delta.lengthSquared() <= Math.pow(Math.min(32, range) + 1, 2)
+                && com.projectsevenhavens.airbending.AirMovementRoute.clear(this, eye, delta, .08);
+    }
 
     private void travelDisplay() {
         if (player.isSneaking() || !projection.getWorld().equals(player.getWorld())) { remove(); return; }
         Vector aim = player.getEyeLocation().getDirection();
-        double step = Math.min(Math.clamp(speed, .05, 1.5), range - distanceTraveled);
-        if (step <= 0) { remove(); return; }
+        double step = Math.min(speed, 1.5);
+        if (!Double.isFinite(step) || !(step > 0) || distanceTraveled + step > range
+                || projection.clone().add(aim.clone().multiply(step)).distanceSquared(player.getEyeLocation()) > Math.pow(Math.min(32, range), 2)
+                || !com.projectsevenhavens.airbending.AirMovementRoute.clear(this, projection, aim.clone().multiply(step), .12)) {
+            remove();
+            return;
+        }
         for (double d = 0; d < step;) {
             double length = Math.min(.15, step - d);
             Location next = projection.clone().add(aim.clone().multiply(length));
@@ -179,13 +220,19 @@ public class Possess extends SpiritAbility {
         Methods.playSpiritParticles(player, projection, .15,.15,.15,0,2);
     }
     private void possessionTick() {
-        if (!eligible(target)) {
-            remove();
-            return;
+        if (!eligible(target)) { remove(); return; }
+        if (player.isSneaking() || getRunningTicks() - possessStartTime >= durationTicks()) { finalBlow(); return; }
+        projection = target.getBoundingBox().getCenter().toLocation(castWorld);
+        if (target instanceof org.bukkit.entity.Enemy) {
+            var maximum = target.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH);
+            double health = maximum == null ? 20 : maximum.getValue();
+            double chance = 1 - Math.pow(.996, Math.clamp(health + 1, 1, 100));
+            if (java.util.concurrent.ThreadLocalRandom.current().nextDouble() < chance && breakDurability()) return;
         }
-
         target.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 20, 1));
+        if (!live() || !eligible(target)) { remove(); return; }
         target.addPotionEffect(new PotionEffect(PotionEffectType.DARKNESS, 20, 1));
+        if (!live() || !eligible(target)) { remove(); return; }
         double yy = target.getHeight() / 2D;
         double xx = (target.getWidth() * 1.2) / 2D;
 
@@ -196,24 +243,11 @@ public class Possess extends SpiritAbility {
             player.getWorld().playSound(target.getEyeLocation(), Sound.ENTITY_EVOKER_CAST_SPELL, this.volume, this.pitch);
         }
 
-        if (player.isSneaking()) {
-            this.finalBlow();
-            return;
-        }
-
-        if (System.currentTimeMillis() > possessStartTime + Math.min(duration, 60000L)) {
-            this.finalBlow();
-            return;
-        }
-
         ActionBar.sendActionBar(getDurabilityString(), player);
+    }
 
-        if (target instanceof org.bukkit.entity.Enemy) {
-            var maximum = target.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH);
-            double health = maximum == null ? 20 : maximum.getValue();
-            double chance = 1 - Math.pow(.996, Math.clamp(health + 1, 1, 100));
-            if (java.util.concurrent.ThreadLocalRandom.current().nextDouble() < chance) breakDurability();
-        }
+    private long durationTicks() {
+        return Math.clamp(com.projectsevenhavens.ability.util.CastTiming.ticksFromMillis(duration), 1, 1200);
     }
 
     public String getDurabilityString() {
@@ -243,136 +277,91 @@ public class Possess extends SpiritAbility {
      * @param entity The target to possess
      */
     private void possess(LivingEntity entity) {
-        this.target = entity;
-        this.possessStartTime = System.currentTimeMillis();
+        if (!live() || !eligible(entity)) { remove(); return; }
+        target = entity;
+        projection = target.getBoundingBox().getCenter().toLocation(castWorld);
+        possessStartTime = getRunningTicks();
+        state = State.POSSESSING;
+        if (target instanceof Player victim) ActionBar.sendActionBar(possessString, victim);
+    }
 
-        this.state = State.POSSESSING;
-        if (!player.isSneaking()) releasedSneak = true;
-
-        if (target instanceof Player) {
-            if (VICTIMS.containsKey(target.getUniqueId())) { //From another player
-                Possess other = VICTIMS.get(target.getUniqueId());
-                other.remove(); //Force them out, damage the player
+    private void finalBlow() {
+        if (resolving || closing || isRemoved()) return;
+        resolving = true;
+        try {
+            if (!live() || !eligible(target) || isRemoved()) return;
+            double fraction = Math.clamp((getRunningTicks() - possessStartTime) / (double) durationTicks(), 0, 1);
+            double amount = minDamage + (damage - minDamage) * fraction;
+            if (!Double.isFinite(amount) || amount <= 0 || !DamageHandler.damageEntityConfirmed(target, amount, this)
+                    || !live() || target.getWorld() != castWorld) return;
+            if (target.isValid() && !target.isDead()) {
+                if (!eligible(target)) return;
+                target.addPotionEffect(new PotionEffect(PotionEffectType.WITHER, 30, 0));
+                if (!live() || !eligible(target)) return;
+                target.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 60, 4));
             }
-            VICTIMS.put(target.getUniqueId(), this);
-            ActionBar.sendActionBar(this.possessString, (Player) target);
-        } else {
-            if (ENTITY_VICTIMS.containsKey(target)) { //From another player
-                Possess other = ENTITY_VICTIMS.get(target);
-                other.remove(); //Force them out, damage the player
-            }
-            ENTITY_VICTIMS.put(target, this);
+            if (!live() || target.getWorld() != castWorld) return;
+            castWorld.playSound(player.getLocation(), Sound.ENTITY_ILLUSIONER_HURT, .2F, 0F);
+            castWorld.spawnParticle(Particle.SWEEP_ATTACK, target.getEyeLocation(), 1);
+            castWorld.spawnParticle(Particle.CRIT, target.getEyeLocation(), 20, .3, 1, .3, 0);
+            player.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION, 40, 1));
+            if (live()) player.addPotionEffect(new PotionEffect(PotionEffectType.RESISTANCE, 40, 0));
+            if (live()) player.addPotionEffect(new PotionEffect(PotionEffectType.ABSORPTION, 60, target.getHealth() < 40 ? 0 : 1));
+        } finally {
+            remove();
         }
     }
 
-    /**
-     * Called when the target needs to be damaged
-     */
-    private void finalBlow() {
-        if (!eligible(target)) { remove(); return; }
-        long currentDuration = System.currentTimeMillis() - possessStartTime;
-        long effectiveDuration = Math.min(duration, 60000L);
-        currentDuration = Math.min(currentDuration, effectiveDuration); //Make sure the duration is maxed at 100%
-        double multiplier = (double)currentDuration / (double) Math.max(1, effectiveDuration);
-        double extraDamage = (damage - minDamage) * multiplier; //Calculate the extra damage to give based on the duration possessed
-
-        target.addPotionEffect(new PotionEffect(PotionEffectType.WITHER, 30, 0));
-        target.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 60, 4));
-        player.getWorld().playSound(player.getLocation(), Sound.ENTITY_ILLUSIONER_HURT, 0.2F, 0F);
-        player.getWorld().spawnParticle(Particle.SWEEP_ATTACK, target.getEyeLocation(), 1, 0, 0, 0, 0);
-        player.getWorld().spawnParticle(Particle.CRIT, target.getEyeLocation(), 20, 0.3, 1, 0.3, 0);
-        player.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION, 40, 1));
-        player.addPotionEffect(new PotionEffect(PotionEffectType.RESISTANCE, 40, 0));
-        DamageHandler.damageEntity(target, minDamage + extraDamage, this);
-        
-        player.addPotionEffect(new PotionEffect(PotionEffectType.ABSORPTION, 60, target.getHealth() < 40 ? 0 : 1));
-        remove();       
-        
-    }
-
-    private ArmorStand createArmorStand() {
-        ArmorStand stand = player.getWorld().spawn(player.getLocation(), ArmorStand.class);
-        stand.setVisible(false);
-        stand.setGravity(false);
-        stand.setCollidable(false);
-        stand.setBasePlate(false);
-        stand.setMarker(true);
-        ItemStack skull = new ItemStack(Material.PLAYER_HEAD);
-        SkullMeta skullMeta = (SkullMeta) skull.getItemMeta();
-        skullMeta.setOwningPlayer(this.player);
-        skull.setItemMeta(skullMeta);
-        stand.getEquipment().setHelmet(skull);
-        return stand;
-    }
-
-    /**
-     * Call to damage the possessor. If they do this enough, the target can break possession
-     * @return True if the target broke out
-     */
     public boolean breakDurability() {
-        if (lastResistanceTick == getRunningTicks() || !eligible(target)) return false;
+        if (resolving || lastResistanceTick == getRunningTicks() || !live() || !eligible(target)) return false;
         lastResistanceTick = getRunningTicks();
-        breakingDurability++;
-
-        if (breakingDurability >= durability) {
-            remove();
-            CoreAbility recoil = new PossessRecoil(this);
-            DamageHandler.damageEntity(player, target instanceof Player p ? p : null, selfDamage, recoil, true);
-            player.getWorld().playSound(target.getEyeLocation(), Sound.ENTITY_VEX_DEATH, 1F, 1.5F);
-            if (target instanceof Player p) ActionBar.sendActionBar(possessBreak, p);
-            return true;
-        } else {
-            player.getWorld().playSound(target.getEyeLocation(), Sound.ENTITY_PANDA_BITE, 1F, 1.5F);
+        if (++breakingDurability < durability) {
+            castWorld.playSound(target.getEyeLocation(), Sound.ENTITY_PANDA_BITE, 1F, 1.5F);
             return false;
         }
-    }
-
-    /**
-     * Makes the player punch any players currently possessing them
-     * @param player The player punching
-     * @return True if the player managed to punch a possessor
-     */
-    public static boolean punchPossessing(Player player) {
-        Possess instance = VICTIMS.get(player.getUniqueId());
-        if (instance != null) {
-            instance.breakDurability();
+        resolving = true;
+        try {
+            if (Double.isFinite(selfDamage) && selfDamage > 0 && !GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation()))
+                DamageHandler.damageEntity(player, player, selfDamage, new PossessRecoil(this), true);
+            if (target.getWorld() == castWorld) castWorld.playSound(target.getEyeLocation(), Sound.ENTITY_VEX_DEATH, 1F, 1.5F);
             return true;
+        } finally {
+            remove();
+            if (target instanceof Player victim && victim.isOnline()) ActionBar.sendActionBar(possessBreak, victim);
         }
-        return false;
     }
 
-    public static boolean stopSpectating(Player player) {
-        Possess possess = CoreAbility.getAbility(player, Possess.class);
-        if (possess != null) {
-            if (possess.state == State.TRAVELING) return true;
-            if (possess.state == State.POSSESSING) {
-                if (!possess.releasedSneak) {
-                    possess.releasedSneak = true;
-                    return true; //Stop them dismounting still
-                } else {
-                    possess.finalBlow();
-                    return false;
-                }
-            }
+    public static boolean punchPossessing(Player player) {
+        boolean resisted = false;
+        for (Possess active : List.copyOf(getAbilities(Possess.class))) {
+            if (active.target != player) continue;
+            active.breakDurability();
+            resisted = true;
         }
-        return false;
+        return resisted;
+    }
+
+    /** Legacy listener entry point. Possession never changes game mode. */
+    public static boolean stopSpectating(Player player) {
+        return sneak(player);
     }
 
     @Override
     public void remove() {
-        if (state != State.CHARGING && isStarted() && !isRemoved()) bPlayer.addCooldown(this);
-        if (target instanceof Player) {
-            VICTIMS.remove(target.getUniqueId(), this);
-            ActionBar.sendActionBar(possessEnd, (Player) target);
-        } else {
-            ENTITY_VICTIMS.remove(target, this);
+        if (closing || isRemoved()) return;
+        closing = true;
+        try {
+            if (state != State.CHARGING && isStarted()) bPlayer.addCooldown(this);
+            if (target instanceof Player victim && victim.isOnline()) ActionBar.sendActionBar(possessEnd, victim);
+        } finally {
+            super.remove();
         }
-
-        super.remove();
     }
 
     public static Possess getPossessed(Entity entity) {
-        return ENTITY_VICTIMS.get(entity);
+        if (entity == null) return null;
+        for (Possess active : getAbilities(Possess.class)) if (active.target == entity && !active.closing) return active;
+        return null;
     }
 
     @Override
@@ -382,7 +371,7 @@ public class Possess extends SpiritAbility {
 
     @Override
     public Location getLocation() {
-        return isCollidable() ? projection : this.player.getLocation();
+        return isCollidable() ? projection : player == null ? null : player.getLocation();
     }
 
     @Override

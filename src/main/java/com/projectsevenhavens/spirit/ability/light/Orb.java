@@ -1,5 +1,7 @@
 package com.projectsevenhavens.spirit.ability.light;
 
+import com.projectsevenhavens.board.BendingBoardManager;
+
 import com.projectsevenhavens.airbending.AirShield;
 import com.projectsevenhavens.ability.util.MultiAbilityManager;
 
@@ -51,16 +53,36 @@ public class Orb extends LightAbility {
     private long duration;
     private long warmUpTime, plantedAt;
 
+    private boolean closing;
+
+    public static void bindingChanged(Player player, int slotOneBased, String replacement) {
+        Orb cast = getAbility(player, Orb.class);
+        if (cast != null && !cast.isRemoved() && cast.targetLoc == null && cast.castSlot == slotOneBased
+                && !cast.getName().equalsIgnoreCase(replacement)) cast.remove();
+    }
+
+    public static void release(Player player) {
+        Orb cast = getAbility(player, Orb.class);
+        if (cast != null && !cast.isRemoved() && cast.targetLoc == null) cast.advance(true);
+    }
+
+    public static boolean isPreparing(Player player) {
+        Orb cast = getAbility(player, Orb.class);
+        return cast != null && !cast.isRemoved() && cast.targetLoc == null;
+    }
+
+    @Override public boolean consumesSustainedStamina() { return targetLoc != null; }
+
     public Orb(Player player) {
         super(player);
         castSlot = bPlayer == null ? 0 : bPlayer.getCurrentSlot() + 1;
         castWorld = player == null ? null : player.getWorld();
 
-        if (bPlayer == null || !bPlayer.canBend(this) || hasAbility(player, Orb.class))
+        if (bPlayer == null || getAbilities(Orb.class).size() >= 256 || !bPlayer.canBend(this) || hasAbility(player, Orb.class))
             return;
 
         setFields();
-        start(false);
+        beginSelection();
     }
 
     private void setFields() {
@@ -91,15 +113,17 @@ public class Orb extends LightAbility {
     }
 
     @Override
-    public void progress() {
-        if (!player.isOnline() || player.isDead() || castWorld != player.getWorld() || !bPlayer.canBendIgnoreBindsCooldowns(this)) { remove(); return; }
+    public void progress() { advance(false); }
+
+    private void advance(boolean releasing) {
+        if (closing || !player.isOnline() || player.isDead() || castWorld != player.getWorld() || !bPlayer.canBendIgnoreBindsCooldowns(this)) { remove(); return; }
         long tick = getRunningTicks();
         if (targetLoc == null) {
-            if (!ownsPreparation()) { remove(); return; }
-            double charge = Math.clamp(tick * 50.0 / Math.max(1, chargeTime), 0, 1);
+            if (!ownsPreparation() || tick > Math.max(200, (chargeTime + 49) / 50)) { remove(); return; }
+            double charge = chargeTime <= 0 ? 1 : Math.clamp(tick * 50.0 / Math.max(1, chargeTime), 0, 1);
             Location eye = player.getEyeLocation();
             if (!loaded(eye) || GeneralMethods.isRegionProtectedFromBuild(this, eye)) { remove(); return; }
-            if (player.isSneaking()) {
+            if (!releasing && player.isSneaking()) {
                 Location preview = eye.clone().add(eye.getDirection().multiply(.7));
                 if (loaded(preview) && !GeneralMethods.isRegionProtectedFromBuild(this, preview) && clear(eye, preview)) render(preview, charge);
                 else clearDisplays();
@@ -140,7 +164,10 @@ public class Orb extends LightAbility {
             if (!com.projectsevenhavens.ability.util.Stamina.spend(this, false)) { remove(); return; }
             targetLoc = point;
             plantedAt = tick;
-            bPlayer.addCooldown(this);
+            if (releasing) {
+                render(targetLoc, 1);
+                return;
+            }
         }
 
         if (targetLoc.getWorld() != player.getWorld() || !loaded(targetLoc) || GeneralMethods.isRegionProtectedFromBuild(this, targetLoc)) {
@@ -155,8 +182,8 @@ public class Orb extends LightAbility {
                 return;
             }
             // The first planted tick may trigger if configured with a zero warmup.
-            if (pieces.isEmpty()) render(targetLoc, 1);
-            pieces.get(0).remove();
+            clearDisplays();
+            if (closing) return;
             burstAge = 0;
             targetLoc.getWorld().playSound(targetLoc, Sound.BLOCK_AMETHYST_BLOCK_CHIME, 1, 1.4f);
         }
@@ -166,35 +193,41 @@ public class Orb extends LightAbility {
         render(targetLoc, 1);
         if (burstAge < expansion) {
             for (LivingEntity living : targets(targetLoc, radius)) {
+                if (closing) return;
                 if (hit.size() >= 128 || AirShield.blocksAttack(this, living.getEyeLocation()) || !hit.add(living.getUniqueId())) continue;
-                double beforeHealth = living.getHealth();
-                double beforeAbsorption = living.getAbsorptionAmount();
-                DamageHandler.damageEntity(living, Math.max(0, damage), this);
-                if (living.isDead() || living.getHealth() >= beforeHealth && living.getAbsorptionAmount() >= beforeAbsorption) continue;
+                if (damage > 0 && !DamageHandler.damageEntityConfirmed(living, damage, this)) continue;
+                if (!validHit(living, radius)) continue;
                 if (blindDuration > 0) living.addPotionEffect(new PotionEffect(PotionEffectType.BLINDNESS, blindDuration, potionAmp));
-                if (nauseaDuration > 0) living.addPotionEffect(new PotionEffect(PotionEffectType.NAUSEA, nauseaDuration, potionAmp));
+                if (nauseaDuration > 0 && validHit(living, radius)) living.addPotionEffect(new PotionEffect(PotionEffectType.NAUSEA, nauseaDuration, potionAmp));
             }
             for (int i = 0; i < 32; i++) {
                 double y = 1 - 2 * (i + .5) / 32, angle = i * 2.3999632297, r = Math.sqrt(1-y*y);
                 Location at = targetLoc.clone().add(radius*r*Math.cos(angle),radius*y,radius*r*Math.sin(angle));
-                if (!GeneralMethods.isRegionProtectedFromBuild(this, at))
+                if (!closing && loaded(at) && !GeneralMethods.isRegionProtectedFromBuild(this, at))
                     at.getWorld().spawnParticle(Particle.END_ROD, at, 1, .03,.03,.03,0);
             }
         }
         if (++burstAge >= Math.max(16, expansion)) remove();
     }
 
+    private boolean validHit(LivingEntity target, double radius) {
+        if (closing || player.getWorld() != castWorld || target.getWorld() != castWorld
+                || !com.projectsevenhavens.spirit.utilities.Methods.canTargetOpponent(player, target, this)) return false;
+        Location point = target.getBoundingBox().getCenter().toLocation(castWorld);
+        return point.distanceSquared(targetLoc) <= radius * radius && clear(targetLoc, point, .05);
+    }
+
     private static boolean loaded(Location point) {
         var world = point.getWorld();
         return world != null && point.getBlockY() >= world.getMinHeight() && point.getBlockY() < world.getMaxHeight()
-                && world.isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4);
+                && world.getWorldBorder().isInside(point) && world.isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4);
     }
 
-    private static boolean clear(Location from, Location to) {
+    private boolean clear(Location from, Location to) { return clear(from, to, .15); }
+
+    private boolean clear(Location from, Location to, double radius) {
         Vector ray = to.toVector().subtract(from.toVector());
-        double distance = ray.length();
-        return distance <= .05 || from.getWorld().rayTraceBlocks(from, ray.normalize(), distance - .05,
-                org.bukkit.FluidCollisionMode.NEVER, true) == null;
+        return com.projectsevenhavens.airbending.AirMovementRoute.clear(this, from, ray, radius);
     }
 
     private int burstAge = -1;
@@ -204,7 +237,6 @@ public class Orb extends LightAbility {
     private List<LivingEntity> targets(Location point, double radius) {
         List<LivingEntity> eligible = new ArrayList<>();
         if (radius <= 0) return eligible;
-        var team = player.getScoreboard().getEntryTeam(player.getName());
         for (Entity entity : point.getWorld().getNearbyEntities(point, radius, radius, radius)) {
             if (!(entity instanceof LivingEntity living) || living.equals(player) || !living.isValid() || living.isDead()
                     || living.isInvulnerable() || living instanceof org.bukkit.entity.ArmorStand
@@ -213,12 +245,12 @@ public class Orb extends LightAbility {
             if (living instanceof Player recipient && (!recipient.isOnline() || recipient.getGameMode() == org.bukkit.GameMode.SPECTATOR
                     || recipient.getGameMode() == org.bukkit.GameMode.CREATIVE || !point.getWorld().getPVP() || !player.canSee(recipient)
                     || com.projectsevenhavens.command.Commands.invincible.contains(recipient.getName())
-                    || team != null && team.hasEntry(recipient.getName()))) continue;
+                    || BendingBoardManager.isTeammate(player, recipient))) continue;
             Location center = living.getBoundingBox().getCenter().toLocation(point.getWorld());
             if (!loaded(center) || center.distanceSquared(point) > radius * radius
                     || GeneralMethods.isRegionProtectedFromBuild(this, living.getLocation())
                     || GeneralMethods.isRegionProtectedFromBuild(this, center)
-                    || !clear(point, center)) continue;
+                    || !clear(point, center, .05)) continue;
             eligible.add(living);
             if (eligible.size() >= 128) break;
         }
@@ -226,21 +258,24 @@ public class Orb extends LightAbility {
     }
 
     private void render(Location center, double charge) {
-        for (int i = burstAge < 0 ? 0 : 1; i < 7; i++) {
+        int first = burstAge < 0 ? 0 : 1;
+        for (int i = first; i < 7; i++) {
             double angle = (getRunningTicks() - Math.max(0, burstAge)) * .065 + (i - 1) * Math.PI / 3;
             double radius = burstAge < 0 ? .9 - .48 * charge : .42 + burstAge * .12;
             Location at = center.clone();
             if (i != 0) at.add(radius*Math.cos(angle), radius*.55*Math.sin(angle*2+i-1), radius*Math.sin(angle));
             at.setYaw(0); at.setPitch(0);
-            if (pieces.size() <= i) {
+            if (closing || !loaded(at) || GeneralMethods.isRegionProtectedFromBuild(this, at)) { clearDisplays(); return; }
+            if (pieces.size() <= i - first) {
                 var piece = at.getWorld().spawn(at, org.bukkit.entity.BlockDisplay.class);
+                if (closing || !piece.isValid()) { piece.remove(); clearDisplays(); return; }
                 piece.setPersistent(false);
                 piece.setBlock((i == 0 ? org.bukkit.Material.SEA_LANTERN : org.bukkit.Material.PEARLESCENT_FROGLIGHT).createBlockData());
                 pieces.add(piece);
             }
             float size = (float)(i == 0 ? .18 + charge*.16 : .14*Math.max(0,1-Math.max(0,burstAge+1)/16.0));
-            var piece = pieces.get(i);
-            piece.teleport(at);
+            var piece = pieces.get(i - first);
+            if (!piece.teleport(at) || closing) { clearDisplays(); return; }
             var rotation = new org.joml.Quaternionf().rotateZ((float)(getRunningTicks()*.035 + (i == 0 ? 0 : .35)));
             piece.setTransformation(new org.bukkit.util.Transformation(rotation.transform(new org.joml.Vector3f(-size/2)),
                     rotation, new org.joml.Vector3f(size), new org.joml.Quaternionf()));
@@ -255,8 +290,14 @@ public class Orb extends LightAbility {
 
     @Override
     public void remove() {
-        clearDisplays();
-        super.remove();
+        if (closing) return;
+        closing = true;
+        try {
+            clearDisplays();
+            if (targetLoc != null) bPlayer.addCooldown(this);
+        } finally {
+            super.remove();
+        }
     }
     @Override
     public long getCooldown() {

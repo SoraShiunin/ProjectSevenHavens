@@ -19,7 +19,6 @@ import com.projectsevenhavens.spirit.utilities.Methods;
 
 public class Levitation extends SpiritAbility implements ComboAbility {
 
-    //TODO: Implement sounds.
 
     private Location origin;
 
@@ -29,9 +28,10 @@ public class Levitation extends SpiritAbility implements ComboAbility {
     private boolean doLevitationMultiplier;
     @Attribute("EnablePhaseMultiplier")
     private boolean doPhaseMultiplier;
-    private boolean wasFlying, canFly, flightActive;
+    private Phase.FlightLease flight;
+    private boolean closing;
     private float flightSpeed;
-    private double allowedHealthLoss, initialHealth, oldFlyspeed;
+    private double allowedHealthLoss, initialHealth;
     @Attribute("AgilityMultiplier")
     private double agilityMultiplier;
     @Attribute("LevitationMultiplier")
@@ -48,21 +48,41 @@ public class Levitation extends SpiritAbility implements ComboAbility {
     public Levitation(Player player) {
         super(player);
 
-        if (!bPlayer.canBendIgnoreBinds(this) || CoreAbility.hasAbility(player, Levitation.class)) return;
-
-
+        if (bPlayer == null || !bPlayer.canBendIgnoreBinds(this) || CoreAbility.hasAbility(player, Levitation.class)
+                || hasAbility(player, Phase.class) || hasAbility(player, com.projectsevenhavens.spirit.ability.spirit.Vanish.class)
+                || getAbilities(Levitation.class).size() >= 256) return;
         setFields();
+        if (!permitted(origin) || !Double.isFinite(range) || !Double.isFinite(allowedHealthLoss)) return;
         start();
         if (!isStarted() || isRemoved()) return;
-        flightActive = true;
+        if (!live()) { remove(); return; }
+        flight = new Phase.FlightLease(player, getName(), flightHandler, flightSpeed);
         Location lifted = origin.clone().add(0, .3, 0);
-        if (!com.projectsevenhavens.GeneralMethods.isRegionProtectedFromBuild(this, lifted)
-                && player.getWorld().rayTraceBlocks(player.getEyeLocation(), new org.bukkit.util.Vector(0, 1, 0), .3, org.bukkit.FluidCollisionMode.NEVER, true) == null) {
-            player.teleport(lifted);
-        }
-        player.setAllowFlight(true);
-        player.setFlying(true);
-        player.setFlySpeed(flightSpeed);
+        if (!player.isInsideVehicle() && player.getPassengers().isEmpty() && permitted(lifted)
+                && com.projectsevenhavens.spirit.utilities.SpiritRelocation.canOccupy(this, player, lifted)
+                && com.projectsevenhavens.airbending.AirMovementRoute.clear(this, player.getEyeLocation(),
+                        new org.bukkit.util.Vector(0, .3, 0), .3) && live()
+                && player.getLocation().distanceSquared(origin) < .000001) player.teleport(lifted);
+    }
+
+    public static boolean permitsMove(Player player, Location destination) {
+        Levitation levitation = getAbility(player, Levitation.class);
+        return levitation == null || levitation.flight == null || levitation.permitted(destination);
+    }
+
+    private boolean permitted(Location point) {
+        return point != null && point.getWorld() == origin.getWorld() && point.getWorld().getWorldBorder().isInside(point)
+                && point.getY() >= point.getWorld().getMinHeight() && point.getY() + player.getHeight() <= point.getWorld().getMaxHeight()
+                && point.getWorld().isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4)
+                && !com.projectsevenhavens.GeneralMethods.isRegionProtectedFromBuild(this, point);
+    }
+
+    private boolean live() {
+        return !closing && !isRemoved() && player.isOnline() && !player.isDead() && permitted(player.getLocation())
+                && origin.distanceSquared(player.getLocation()) <= Math.pow(Math.clamp(range, 0, 32), 2)
+                && player.getHealth() >= initialHealth - allowedHealthLoss
+                && getRunningTicks() * 50L <= Math.min(duration, 60000L)
+                && bPlayer.canBendIgnoreBindsCooldowns(this) && !isRemoved();
     }
 
     private void setFields() {
@@ -73,33 +93,21 @@ public class Levitation extends SpiritAbility implements ComboAbility {
         this.allowedHealthLoss = SpiritModule.getConfig().getDouble("Abilities.Spirits.Neutral.Combo.Levitation.AllowedHealthLoss");
         this.doAgilityMultiplier = SpiritModule.getConfig().getBoolean("Abilities.Spirits.Neutral.Combo.Levitation.AbilityCooldownMultipliers.Agility.Enabled");
         this.agilityMultiplier = SpiritModule.getConfig().getDouble("Abilities.Spirits.Neutral.Combo.Levitation.AbilityCooldownMultipliers.Agility.Multiplier");
-        this.doPhaseMultiplier = false; //SpiritModule.getConfig().getBoolean("Abilities.Spirits.Neutral.Combo.Levitation.AbilityCooldownMultipliers.Phase.Enabled");
+        this.doPhaseMultiplier = SpiritModule.getConfig().getBoolean("Abilities.Spirits.Neutral.Combo.Levitation.AbilityCooldownMultipliers.Phase.Enabled");
         this.phaseMultiplier = SpiritModule.getConfig().getDouble("Abilities.Spirits.Neutral.Combo.Levitation.AbilityCooldownMultipliers.Phase.Multiplier");
         this.doLevitationMultiplier = SpiritModule.getConfig().getBoolean("Abilities.Spirits.Neutral.Combo.Levitation.AbilityCooldownMultipliers.Levitation.Enabled");
         this.levitationMultiplier = SpiritModule.getConfig().getDouble("Abilities.Spirits.Neutral.Combo.Levitation.AbilityCooldownMultipliers.Levitation.Multiplier");
 
         this.flightSpeed = (float) Math.clamp(SpiritModule.getConfig().getDouble("Abilities.Spirits.Neutral.Combo.Levitation.FlightSpeed", .1), 0, 1);
-        this.wasFlying = player.isFlying();
-        this.canFly = player.getAllowFlight();
         this.origin = player.getLocation();
         this.initialHealth = player.getHealth();
-        this.oldFlyspeed = player.getFlySpeed();
     }
 
     @Override
     public void progress() {
-        if (!bPlayer.canBendIgnoreBinds(this) ||
-                !player.isOnline() || player.isDead() || !origin.getWorld().equals(player.getWorld()) ||
-                com.projectsevenhavens.GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation()) ||
-                origin.distanceSquared(player.getLocation()) > Math.pow(Math.clamp(range, 0, 32), 2) ||
-                (player.getHealth() < (initialHealth - allowedHealthLoss)) ||
-                System.currentTimeMillis() > getStartTime() + Math.min(duration, 60000L)) {
-            remove();
-            return;
-        }
-        player.setAllowFlight(true);
-        player.setFlying(true);
-        player.setFlySpeed(flightSpeed);
+        if (closing || isRemoved() || flight == null) return;
+        if (!live()) { remove(); return; }
+        flight.refresh();
         player.setFallDistance(0);
         this.playParticles();
     }
@@ -112,29 +120,24 @@ public class Levitation extends SpiritAbility implements ComboAbility {
 
     @Override
     public void remove() {
-        if (!flightActive) { super.remove(); return; }
-        flightActive = false;
-        if (wasFlying) player.setAllowFlight(true);
-        player.setFlying(wasFlying);
-        player.setAllowFlight(canFly);
-        player.setFlySpeed((float) oldFlyspeed);
-        long duration = System.currentTimeMillis() - getStartTime();
-        if (doAgilityMultiplier) {
-            long agilityCooldown = (long) (duration * agilityMultiplier);
-            bPlayer.addCooldown("Dash", agilityCooldown);
-            bPlayer.addCooldown("Soar", agilityCooldown);
+        if (closing || isRemoved()) return;
+        closing = true;
+        try {
+            if (flight == null) return;
+            flight.close();
+            flight = null;
+            long elapsed = getRunningTicks() * 50L;
+            if (doAgilityMultiplier) {
+                long recovery = Math.max(0L, (long)(elapsed * agilityMultiplier));
+                bPlayer.addCooldown("Dash", recovery);
+                bPlayer.addCooldown("Soar", recovery);
+            }
+            if (doPhaseMultiplier) bPlayer.addCooldown("Phase", Math.max(0L, (long)(elapsed * phaseMultiplier)));
+            long recovery = doLevitationMultiplier ? (long)(elapsed * levitationMultiplier + cooldown) : cooldown;
+            bPlayer.addCooldown(this, Math.max(0L, recovery));
+        } finally {
+            super.remove();
         }
-        if (doPhaseMultiplier) {
-            long phaseCooldown = (long) (duration * phaseMultiplier);
-            bPlayer.addCooldown("Phase", phaseCooldown);
-        }
-        if (doLevitationMultiplier) {
-            long levitationCooldown = (long) (duration * levitationMultiplier) + cooldown;
-            bPlayer.addCooldown("Levitation", levitationCooldown);
-        } else {
-            bPlayer.addCooldown(this, cooldown);
-        }
-        super.remove();
     }
 
     @Override
@@ -158,7 +161,7 @@ public class Levitation extends SpiritAbility implements ComboAbility {
 
     @Override
     public Location getLocation() {
-        return player.getLocation();
+        return player == null ? null : player.getLocation();
     }
 
     @Override

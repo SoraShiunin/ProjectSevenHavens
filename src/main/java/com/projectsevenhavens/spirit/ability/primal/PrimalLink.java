@@ -6,6 +6,7 @@ import java.util.List;
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.ability.ComboAbility;
 import com.projectsevenhavens.ability.CoreAbility;
+import com.projectsevenhavens.ability.util.ComboManager;
 import com.projectsevenhavens.ability.util.ComboManager.AbilityInformation;
 import com.projectsevenhavens.ability.util.Stamina;
 import com.projectsevenhavens.spirit.SpiritModule;
@@ -24,22 +25,33 @@ public class PrimalLink extends PrimalAbility implements ComboAbility {
     public PrimalLink(Player player) { super(player); }
     protected String path() { return "Abilities.Spirits.Primal." + getName() + "."; }
     protected final boolean begin(Player recipient, boolean passenger) {
-        if (bPlayer == null || !bPlayer.canBendIgnoreBinds(this) || PrimalConnectionLease.occupied(player)
-                || !TetherAbility.tripleTargets(player).contains(recipient)) return false;
-        start(false);
-        if (!isStarted() || isRemoved()) return false;
+        if (bPlayer == null || !bPlayer.canBendIgnoreBinds(this) || PrimalLink2.awaiting(player)
+                || PrimalLink2.awaiting(recipient) || !PrimalConnectionLease.available(player, recipient, passenger)
+                || !TetherAbility.tripleTargets(player).contains(recipient) || !beginSelection()) return false;
         int duration = Math.clamp(SpiritModule.getConfig().getInt(path() + "DurationTicks", 18000), 1, 18000);
-        lease = PrimalConnectionLease.open(player, recipient, this, passenger, duration);
-        if (lease == null) { remove(); return false; }
-        if (passenger && !Stamina.spend(this, false)) { lease.close(); lease = null; remove(); return false; }
+        if (!bPlayer.canBendIgnoreBinds(this) || PrimalLink2.awaiting(player) || PrimalLink2.awaiting(recipient)
+                || !TetherAbility.tripleTargets(player).contains(recipient) || isRemoved()) { remove(); return false; }
+        var pending = PrimalConnectionLease.open(player, recipient, this, passenger, duration);
+        if (pending == null) { remove(); return false; }
+        try {
+            if (isRemoved() || !Stamina.spend(this, false) || !pending.activate() || isRemoved()) {
+                remove();
+                return false;
+            }
+            lease = pending;
+        } finally {
+            if (lease != pending) pending.close();
+        }
+        if (passenger) TetherAbility.endOwned(player);
         if (getCooldown() > 0) bPlayer.addCooldown(this);
+        if (isRemoved() || !PrimalConnectionLease.controlsCaster(player)) return false;
         player.sendMessage(getName() + " active. Sneak to end the link.");
-        if (passenger) recipient.sendMessage(getName() + " active. Sneak to end the link.");
+        recipient.sendMessage(getName() + " active. Sneak to end the link.");
         return true;
     }
 
     static Player closest(Player caster, double radius) {
-        return TetherAbility.tripleTargets(caster).stream().filter(target -> !PrimalConnectionLease.occupied(target))
+        return TetherAbility.tripleTargets(caster).stream().filter(target -> !PrimalConnectionLease.occupied(target) && !PrimalLink2.awaiting(target))
                 .filter(target -> target.getLocation().distanceSquared(caster.getLocation()) <= radius * radius)
                 .min(Comparator.comparingDouble(target -> target.getLocation().distanceSquared(caster.getLocation())))
                 .orElse(null);
@@ -50,12 +62,14 @@ public class PrimalLink extends PrimalAbility implements ComboAbility {
             BendingPlayer profile = BendingPlayer.getBendingPlayer(caster);
             if (profile == null) continue;
             CoreAbility alternate = getAbility("PrimalLink2");
-            boolean canOffer = alternate != null && profile.canBind(alternate);
-            // Give the alternate gesture path control while any ingredient tether is selected.
-            if (canOffer && TETHERS.stream().anyMatch(name -> name.equalsIgnoreCase(profile.getBoundAbilityName()))) continue;
+            long age = TetherAbility.tripleAge(caster);
+            if (age < 0) continue;
+            // Keep a finite window for the companion's consent gesture, even on a hotbar with only tethers.
+            if (age < ComboManager.comboWindow() && alternate != null && profile.canBendIgnoreBinds(alternate)
+                    && TETHERS.stream().anyMatch(name -> name.equalsIgnoreCase(profile.getBoundAbilityName()))) continue;
             CoreAbility automatic = getAbility("PrimalLink");
             if (automatic == null || !profile.canBendIgnoreBinds(automatic)) continue;
-            Player target = closest(caster, 6);
+            Player target = closest(caster, 48);
             if (target != null) new PrimalLink(caster).begin(target, false);
         }
     }

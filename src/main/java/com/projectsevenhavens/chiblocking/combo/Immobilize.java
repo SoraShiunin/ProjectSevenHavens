@@ -3,6 +3,9 @@ package com.projectsevenhavens.chiblocking.combo;
 import java.util.ArrayList;
 
 import com.projectsevenhavens.ability.util.ComboUtil;
+import com.projectsevenhavens.ability.util.CastTiming;
+import com.projectsevenhavens.chiblocking.ChiContact;
+import com.projectsevenhavens.chiblocking.RapidPunch;
 import com.projectsevenhavens.configuration.ConfigManager;
 import com.projectsevenhavens.util.FootRestraint;
 import com.projectsevenhavens.chiblocking.passive.ChiPassive;
@@ -38,23 +41,32 @@ public class Immobilize extends ChiAbility implements ComboAbility {
 	}
 
 	public Immobilize(final Player player, Entity target) {
+		this(player, target, false);
+	}
+
+	private Immobilize(Player player, Entity target, boolean aimOnly) {
 		super(player);
 
+		if (bPlayer == null || hasAbility(player, RapidPunch.class)) return;
+		if (aimOnly) {
+			this.target = ChiContact.aimed(player, getRange(), this::canAffectTarget);
+			return;
+		}
 		this.cooldown = getConfig().getLong("Abilities.Chi.Immobilize.Cooldown");
 		this.duration = getConfig().getLong("Abilities.Chi.Immobilize.ParalyzeDuration");
 		this.target = target;
-		if (bPlayer == null || hasAbility(player, Immobilize.class) || !this.bPlayer.canBendIgnoreBinds(this)
-				|| !canReachMeleeTarget(target, getRange()) || !canRestrain()) return;
+		if (hasAbility(player, Immobilize.class) || !this.bPlayer.canBendIgnoreBinds(this)
+				|| !canAffectTarget(target) || !ChiContact.reachable(player, target, getRange(), false) || !canRestrain()) return;
 		this.castWorld = player.getWorld();
 		start();
 		if (!isStarted() || isRemoved()) return;
-		if (this.target != target || !canMaintain() || !canReachMeleeTarget(target, getRange())
+		if (this.target != target || !canMaintain() || !ChiContact.reachable(player, target, getRange(), false)
 				|| getAbilities(player, Immobilize.class).stream().anyMatch(other -> other != this && other.hold != null)) {
 			remove();
 			return;
 		}
 
-		holdTicks = Math.clamp(duration / 50, 1, 600);
+		holdTicks = Math.clamp(CastTiming.ticksFromMillis(duration), 1, 600);
 		final FootRestraint acquired = FootRestraint.apply((LivingEntity) target, this::releaseHeldChi);
 		if (acquired == null || !canMaintain() || this.target != target) {
 			if (acquired != null) acquired.close();
@@ -80,12 +92,7 @@ public class Immobilize extends ChiAbility implements ComboAbility {
 	}
 
 	public static Entity findContact(Player player) {
-		double range = getRange();
-		if (player == null || !(range > 0)) return null;
-		Location eye = player.getEyeLocation();
-		var ray = eye.getWorld().rayTrace(eye, eye.getDirection(), range, org.bukkit.FluidCollisionMode.NEVER, true,
-				.25, entity -> entity instanceof LivingEntity && entity != player);
-		return ray == null ? null : ray.getHitEntity();
+		return player == null ? null : new Immobilize(player, null, true).target;
 	}
 
 	private boolean canRestrain() {

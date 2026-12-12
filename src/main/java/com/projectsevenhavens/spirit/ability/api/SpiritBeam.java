@@ -1,26 +1,33 @@
 package com.projectsevenhavens.spirit.ability.api;
 
 import com.projectsevenhavens.ability.CoreAbility;
+import com.projectsevenhavens.ability.util.MultiAbilityManager;
 import com.projectsevenhavens.airbending.AirMovementRoute;
 import com.projectsevenhavens.airbending.AirShield;
 import com.projectsevenhavens.spirit.ability.dark.DarkBeam;
 import com.projectsevenhavens.spirit.ability.dark.DarkBeamCharge;
 import com.projectsevenhavens.spirit.ability.light.LightBeam;
 import com.projectsevenhavens.spirit.ability.light.LightBeamCharge;
+import com.projectsevenhavens.spirit.ability.light.Shelter;
+import com.projectsevenhavens.spirit.utilities.Methods;
 import com.projectsevenhavens.util.DamageHandler;
+import com.projectsevenhavens.waterbending.SurgeWall;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Particle;
 import org.bukkit.World;
 import org.bukkit.entity.Player;
+import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.BlockDisplay;
 import org.bukkit.util.Transformation;
 import org.bukkit.util.Vector;
@@ -32,7 +39,9 @@ public final class SpiritBeam {
     private static final int MAX_OWNERS = 256;
     private static final int MAX_RECENT_HITS = 128;
     private static final int REHIT_TICKS = 10;
-    private static final Map<UUID, String> starting = new HashMap<>();
+    private static final List<Class<? extends SpiritAbility>> STAGES =
+            List.of(LightBeamCharge.class, DarkBeamCharge.class, LightBeam.class, DarkBeam.class);
+    private static final Map<UUID, SpiritAbility> starting = new HashMap<>();
     private static final Set<SpiritBeam> pending = new LinkedHashSet<>();
     private final SpiritAbility ability;
     private final CastOrigin castOrigin;
@@ -41,11 +50,27 @@ public final class SpiritBeam {
     private final Map<UUID, Integer> hits = new HashMap<>();
     private Location start, end;
     private Vector aim;
-    private double damage, width;
+    private double damage, width, reach;
     private int age;
 
-    /** The hotbar slot that began the held input, not whichever slot is currently selected. */
-    public record CastOrigin(World world, int slot) {
+    public interface Held {
+        CastOrigin beamOrigin();
+    }
+
+    /** One original slot and world survive the handoff from charge to beam. */
+    public static final class CastOrigin {
+        private final World world;
+        private final int slot;
+        private boolean cancelled;
+
+        public CastOrigin(World world, int slot) {
+            this.world = world;
+            this.slot = slot;
+        }
+
+        public World world() { return world; }
+        public int slot() { return slot; }
+
         public static CastOrigin take(Player player) {
             return player == null ? null : new CastOrigin(player.getWorld(), player.getInventory().getHeldItemSlot() + 1);
         }
@@ -53,8 +78,9 @@ public final class SpiritBeam {
         public boolean owns(SpiritAbility cast, String abilityName) {
             final Player owner = cast.getPlayer();
             final var bending = cast.getBendingPlayer();
-            return owner != null && bending != null && owner.getWorld() == world
-                    && abilityName.equalsIgnoreCase(bending.getAbilities().get(slot));
+            if (cancelled || owner == null || bending == null || owner.getWorld() != world) return false;
+            Map<Integer, String> saved = MultiAbilityManager.playerAbilities.get(owner);
+            return abilityName.equalsIgnoreCase((saved == null ? bending.getAbilities() : saved).get(slot));
         }
     }
 
@@ -69,18 +95,40 @@ public final class SpiritBeam {
     }
 
     public static void release(Player player) {
-        for (var type : List.of(LightBeamCharge.class, DarkBeamCharge.class, LightBeam.class, DarkBeam.class)) {
-            var active = CoreAbility.getAbility(player, type);
-            if (active != null && !active.isRemoved()) active.remove();
-        }
+        interrupt(player, 0, null);
+    }
+
+    /** The binding event precedes the change to the profile's bind map. */
+    public static void bindingChanged(Player player, int slot, String replacement) {
+        if (slot >= 1 && slot <= 9) interrupt(player, slot, replacement);
+    }
+
+    private static void interrupt(Player player, int slot, String replacement) {
+        SpiritAbility active = heldStage(player);
+        if (active == null) return;
+        CastOrigin origin = active instanceof Held held ? held.beamOrigin() : null;
+        if (slot != 0 && (origin == null || origin.slot() != slot || parentName(active).equalsIgnoreCase(replacement))) return;
+        if (origin != null) origin.cancelled = true;
+        if (active.isStarted() && !active.isRemoved()) active.remove();
     }
 
     private static String heldBeam(Player player) {
+        var stage = heldStage(player);
+        return stage == null ? null : parentName(stage);
+    }
+
+    private static String parentName(SpiritAbility cast) {
+        return cast instanceof DarkBeam || cast instanceof DarkBeamCharge ? "DarkBeam" : "LightBeam";
+    }
+
+    private static SpiritAbility heldStage(Player player) {
         if (player == null) return null;
-        String opening = starting.get(player.getUniqueId());
+        var opening = starting.get(player.getUniqueId());
         if (opening != null) return opening;
-        if (CoreAbility.hasAbility(player, LightBeam.class) || CoreAbility.hasAbility(player, LightBeamCharge.class)) return "LightBeam";
-        if (CoreAbility.hasAbility(player, DarkBeam.class) || CoreAbility.hasAbility(player, DarkBeamCharge.class)) return "DarkBeam";
+        for (var type : STAGES) {
+            var stage = CoreAbility.getAbility(player, type);
+            if (stage != null && !stage.isRemoved()) return stage;
+        }
         return null;
     }
 
@@ -88,14 +136,19 @@ public final class SpiritBeam {
     public static void startIfAvailable(SpiritAbility cast, Runnable start) {
         Player player = cast.getPlayer();
         if (player == null || hasCast(player)) return;
-        int owners = starting.size() + CoreAbility.getAbilities(LightBeam.class).size()
-                + CoreAbility.getAbilities(DarkBeam.class).size() + CoreAbility.getAbilities(LightBeamCharge.class).size()
-                + CoreAbility.getAbilities(DarkBeamCharge.class).size();
-        if (owners >= MAX_OWNERS) return;
+        Set<UUID> owners = new HashSet<>(starting.keySet());
+        for (var type : STAGES) {
+            for (var stage : CoreAbility.getAbilities(type)) {
+                if (!stage.isRemoved()) owners.add(stage.getPlayer().getUniqueId());
+            }
+        }
+        if (owners.size() >= MAX_OWNERS) return;
         UUID owner = player.getUniqueId();
-        starting.put(owner, cast instanceof DarkBeam || cast instanceof DarkBeamCharge ? "DarkBeam" : "LightBeam");
+        starting.put(owner, cast);
         try {
             start.run();
+            CastOrigin origin = cast instanceof Held held ? held.beamOrigin() : null;
+            if (cast.isStarted() && !cast.isRemoved() && origin != null && !origin.owns(cast, parentName(cast))) cast.remove();
         } finally {
             starting.remove(owner);
         }
@@ -120,21 +173,43 @@ public final class SpiritBeam {
         return castOrigin == null || castOrigin.owns(ability, ability.getName());
     }
 
+    public CastOrigin origin() { return castOrigin; }
+
     public void advance(double range, double damage, double width) {
         var player = ability.getPlayer();
         Location eye = player.getEyeLocation();
         this.aim = eye.getDirection();
         start = eye.clone().add(aim.clone().multiply(.45));
         end = start.clone();
-        double reach = Math.clamp(range, 0, 64) * Math.min(1, ++age / 4.0);
+        ++age;
+        this.reach = Double.isFinite(range) ? Math.clamp(range, 0, 64) * Math.min(1, age / 4.0) : 0;
+        this.damage = Double.isFinite(damage) ? Math.max(0, damage) : 0;
+        this.width = Double.isFinite(width) ? Math.clamp(width, .15, 3) : .65;
+        pending.add(this);
+    }
+
+    /** Wait for moving barriers to progress before sampling this tick's beam. */
+    private void trace() {
+        Location eye = ability.getPlayer().getEyeLocation();
+        aim = eye.getDirection();
+        start = eye.clone().add(aim.clone().multiply(.45));
+        end = start.clone();
+        if (!AirMovementRoute.permitted(ability, eye, new Vector())) {
+            ability.remove();
+            return;
+        }
+        if (!visible(eye, start, .08)) {
+            start = eye;
+            end = eye.clone();
+            return;
+        }
+        if (blocked(start, true)) return;
         for (double d = .25; d <= reach; d += .25) {
+            if (!ready()) return;
             Location next = start.clone().add(aim.clone().multiply(d));
-            if (!visible(end, next, .08) || blocked(next)) break;
+            if (!visible(end, next, .08) || blocked(next, true)) break;
             end = next;
         }
-        this.damage = damage;
-        this.width = Math.clamp(width, .15, 3);
-        pending.add(this);
     }
 
     /** Resolve all current opposing volumes before any beam renders or damages a target. */
@@ -142,6 +217,13 @@ public final class SpiritBeam {
         if (pending.isEmpty()) return;
         final var frame = List.copyOf(pending);
         pending.clear();
+        for (SpiritBeam beam : frame) {
+            try {
+                if (beam.readyToResolve()) beam.trace();
+            } catch (RuntimeException failure) {
+                beam.fail(failure);
+            }
+        }
         for (int i = 0; i < frame.size(); i++) {
             final SpiritBeam first = frame.get(i);
             try {
@@ -172,8 +254,9 @@ public final class SpiritBeam {
 
     private boolean readyToResolve() {
         var bending = ability.getBendingPlayer();
+        // A permission hook may itself interrupt the cast or change its slot.
         if (ready() && retainsOrigin() && bending != null && (dark ? bending.canBendIgnoreBinds(ability)
-                : bending.canBendIgnoreBindsCooldowns(ability))) return true;
+                : bending.canBendIgnoreBindsCooldowns(ability)) && ready() && retainsOrigin()) return true;
         if (ability.isStarted() && !ability.isRemoved()) ability.remove();
         return false;
     }
@@ -202,8 +285,8 @@ public final class SpiritBeam {
                         .overlaps(org.bukkit.util.BoundingBox.of(other.start, other.end))) return false;
         Location impact = contact(other);
         if (impact == null || !other.readyToResolve()) return false;
-        if (GeneralMethods.isRegionProtectedFromBuild(ability, impact)
-                || GeneralMethods.isRegionProtectedFromBuild(other.ability, impact)
+        if (!AirMovementRoute.permitted(ability, impact, new Vector())
+                || !AirMovementRoute.permitted(other.ability, impact, new Vector())
                 || !ready() || !other.ready()) return false;
         impact.getWorld().spawnParticle(Particle.FLASH, impact, 1, org.bukkit.Color.WHITE);
         impact.getWorld().spawnParticle(Particle.END_ROD, impact, 20, .5, .5, .5, 0);
@@ -232,29 +315,48 @@ public final class SpiritBeam {
     private void displayAndHit() {
         var player = ability.getPlayer();
         double length = start.distance(end);
+        if (length == 0) {
+            clearDisplays();
+            return;
+        }
         render(length, aim, width);
-        if (length == 0) return;
+        if (!readyToResolve() || damage <= 0) return;
         hits.values().removeIf(hit -> hit <= age);
         if (hits.size() >= MAX_RECENT_HITS) return;
         var bounds = org.bukkit.util.BoundingBox.of(start, end).expand(.8);
+        Set<UUID> attempted = new HashSet<>();
         for (var entity : start.getWorld().getNearbyEntities(bounds)) {
             if (!ready() || hits.size() >= MAX_RECENT_HITS) return;
-            if (!(entity instanceof org.bukkit.entity.LivingEntity living)
-                    || living instanceof org.bukkit.entity.ArmorStand || hits.containsKey(living.getUniqueId())
-                    || !com.projectsevenhavens.spirit.utilities.Methods.canTargetOpponent(player, living, ability)) continue;
+            if (!(entity instanceof LivingEntity living) || hits.containsKey(living.getUniqueId())
+                    || !opponent(player, living)) continue;
             var box = living.getBoundingBox().expand(.8);
             if (!box.contains(start.toVector()) && box.rayTrace(start.toVector(), aim, length) == null) continue;
-            Location center = living.getLocation().add(0, living.getHeight() / 2, 0);
-            if (!visible(start, center, .05) || blocked(center)) continue;
+            Location center = living.getBoundingBox().getCenter().toLocation(living.getWorld());
+            if (!visible(start, center, .05) || blocked(center, false)
+                    || !attempted.add(living.getUniqueId()) || !ready()) continue;
             double healthBefore = living.getHealth() + living.getAbsorptionAmount();
             DamageHandler.damageEntity(living, damage, ability);
-            if (!ready()) return;
+            if (!readyToResolve()) return;
             if (living.getHealth() + living.getAbsorptionAmount() >= healthBefore) continue;
             hits.put(living.getUniqueId(), age + REHIT_TICKS);
-            if (dark && !GeneralMethods.isRegionProtectedFromBuild(ability, living.getLocation())) {
-                for (var effect : List.copyOf(living.getActivePotionEffects())) living.removePotionEffect(effect.getType());
+            if (dark) {
+                for (var effect : List.copyOf(living.getActivePotionEffects())) {
+                    if (!ready() || !retainsOrigin() || !opponent(player, living)
+                            || living.getBoundingBox().getCenter().distanceSquared(center.toVector()) > .01
+                            || !AirMovementRoute.permitted(ability, living.getLocation(), new Vector())) break;
+                    living.removePotionEffect(effect.getType());
+                }
             }
         }
+    }
+
+    private boolean opponent(Player player, LivingEntity target) {
+        return !(target instanceof org.bukkit.entity.ArmorStand) && !target.isInvulnerable()
+                && !target.hasMetadata("BendingImmunity")
+                && (!(target instanceof Player other) || other.isOnline() && player.canSee(other)
+                        && other.getGameMode() != GameMode.CREATIVE && other.getGameMode() != GameMode.SPECTATOR)
+                && Methods.canTargetOpponent(player, target, ability)
+                && !GeneralMethods.isRegionProtectedFromBuild(ability, player.getLocation());
     }
 
     private boolean visible(Location from, Location to, double width) {
@@ -263,9 +365,58 @@ public final class SpiritBeam {
                 && AirMovementRoute.clear(ability, from, to.toVector().subtract(from.toVector()), width);
     }
 
-    private boolean blocked(Location point) {
-        // FireShield is an elemental fire interceptor, not a Spirit Beam barrier.
-        return AirShield.blocksAttack(ability, point);
+    private boolean blocked(Location point, boolean impact) {
+        if (AirShield.blocksAttack(ability, point)) return true;
+        for (Shelter shelter : CoreAbility.getAbilities(Shelter.class)) {
+            Player defender = shelter.getPlayer();
+            if (defender == ability.getPlayer() || defender.getWorld() != point.getWorld() || shelter.isRemoved()) continue;
+            Location center = shelter.getLocation();
+            double radius = shelter.getCollisionRadius();
+            if (center == null || center.getWorld() != point.getWorld()
+                    || center.distanceSquared(point) > radius * radius
+                    || GeneralMethods.isRegionProtectedFromBuild(shelter, defender.getLocation())
+                    || !shelter.protects(point)) continue;
+            if (impact) point.getWorld().spawnParticle(Particle.FIREWORK, point, 8, .1, .1, .1, 0);
+            return true;
+        }
+        for (SurgeWall wall : CoreAbility.getAbilities(SurgeWall.class)) {
+            Player defender = wall.getPlayer();
+            if (defender == ability.getPlayer() || defender.getWorld() != point.getWorld()
+                    || !defender.isOnline() || defender.isDead() || !defender.isSneaking()
+                    || wall.isRemoved() || !wall.isProgressing() || !wall.isForming() || wall.isFrozen()) continue;
+            Location center = wall.getLocation();
+            if (center == null || center.getWorld() != point.getWorld()) continue;
+            Vector offset = point.toVector().subtract(center.toVector());
+            double depth = offset.dot(defender.getEyeLocation().getDirection());
+            if (Math.abs(depth) >= 1 || offset.lengthSquared() - depth * depth > wall.getRadius() * wall.getRadius()
+                    || GeneralMethods.isRegionProtectedFromBuild(wall, defender.getLocation())
+                    || GeneralMethods.isRegionProtectedFromBuild(wall, point)) continue;
+            if (nearWater(wall, point)) return true;
+        }
+        return false;
+    }
+
+    /** A formed Surge disc only intercepts near its own water. Frozen cells use the ordinary terrain check. */
+    private static boolean nearWater(SurgeWall wall, Location point) {
+        World world = point.getWorld();
+        var cells = SurgeWall.getWallBlocks();
+        if (cells.isEmpty()) return false;
+        for (int x = point.getBlockX() - 2; x <= point.getBlockX() + 2; x++) {
+            double dx = point.getX() - (x + .5);
+            for (int z = point.getBlockZ() - 2; z <= point.getBlockZ() + 2; z++) {
+                double dz = point.getZ() - (z + .5);
+                double horizontal = dx * dx + dz * dz;
+                if (horizontal > 1.6 * 1.6 || !world.isChunkLoaded(x >> 4, z >> 4)) continue;
+                for (int y = point.getBlockY() - 2; y <= point.getBlockY() + 2; y++) {
+                    if (y < world.getMinHeight() || y >= world.getMaxHeight()) continue;
+                    double dy = point.getY() - (y + .5);
+                    if (horizontal + dy * dy > 1.6 * 1.6) continue;
+                    var block = world.getBlockAt(x, y, z);
+                    if (cells.get(block) == wall.getPlayer() && block.getType() == Material.WATER) return true;
+                }
+            }
+        }
+        return false;
     }
 
     private void render(double length, Vector direction, double width) {
@@ -274,20 +425,27 @@ public final class SpiritBeam {
         for (int i = 0; i < 3; i++) {
             if (!ready()) return;
             if (layers.size() <= i) {
-                BlockDisplay layer = start.getWorld().spawn(start, BlockDisplay.class);
+                Material material = palette[i];
+                BlockDisplay layer = start.getWorld().spawn(start, BlockDisplay.class, display -> {
+                    display.setPersistent(false);
+                    display.setBlock(material.createBlockData());
+                    display.setGravity(false);
+                    display.setInvulnerable(true);
+                });
                 if (!ready()) {
                     layer.remove();
                     return;
                 }
-                layer.setBlock(palette[i].createBlockData());
-                layer.setPersistent(false);
                 layers.add(layer);
             }
             BlockDisplay layer = layers.get(i);
             Location anchor = start.clone();
             anchor.setYaw(0);
             anchor.setPitch(0);
-            layer.teleport(anchor);
+            if (!layer.isValid() || !layer.teleport(anchor) || !ready()) {
+                if (!ability.isRemoved()) ability.remove();
+                return;
+            }
             float w = (float)(width * (i == 0 ? 1 : i == 1 ? .68 : .23) * (1 + .035 * Math.sin(age * .3)));
             Quaternionf rotation = new Quaternionf().rotationTo(new Vector3f(0,0,1), new Vector3f((float) direction.getX(), (float) direction.getY(), (float) direction.getZ()))
                     .rotateZ((float)(age * .035 + (i == 1 ? Math.PI / 4 : 0)));
@@ -297,15 +455,19 @@ public final class SpiritBeam {
     }
 
     public Location getLocation() {
-        return end == null ? ability.getPlayer().getLocation() : end.clone();
+        return end != null ? end.clone() : ability.getPlayer() == null ? null : ability.getPlayer().getLocation();
     }
 
     public void close() {
         pending.remove(this);
         aim = null;
+        hits.clear();
+        clearDisplays();
+    }
+
+    private void clearDisplays() {
         final var displays = List.copyOf(layers);
         layers.clear();
-        hits.clear();
         for (BlockDisplay layer : displays) {
             try {
                 layer.remove();

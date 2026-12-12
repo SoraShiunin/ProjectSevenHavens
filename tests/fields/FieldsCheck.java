@@ -1,0 +1,334 @@
+package checks;
+
+import com.projectsevenhavens.BendingPlayer;
+import com.projectsevenhavens.Element;
+import com.projectsevenhavens.ability.CoreAbility;
+import com.projectsevenhavens.ability.util.Stamina;
+import com.projectsevenhavens.event.AbilityDamageEntityEvent;
+import com.projectsevenhavens.event.AbilityStartEvent;
+import com.projectsevenhavens.region.RegionProtection;
+import com.projectsevenhavens.spirit.SpiritElement;
+import com.projectsevenhavens.spirit.ability.dark.Sap;
+import com.projectsevenhavens.spirit.ability.dark.combo.Infest;
+import com.projectsevenhavens.spirit.ability.light.combo.Awakening;
+import com.projectsevenhavens.spirit.listeners.Abilities;
+import com.projectsevenhavens.util.TempBlock;
+import java.util.*;
+import java.util.logging.Level;
+import org.bukkit.*;
+import org.bukkit.block.Block;
+import org.bukkit.command.*;
+import org.bukkit.entity.*;
+import org.bukkit.event.*;
+import org.bukkit.event.entity.*;
+import org.bukkit.permissions.PermissionAttachment;
+import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.scheduler.BukkitTask;
+
+/** Disposable stock server only. Combo constructors exercise the payload, not gesture recognition. */
+public final class FieldsCheck extends JavaPlugin implements Listener {
+    private record Saved(Player player, BendingPlayer bp, Location at, int slot, double health,
+                         int food, float saturation, float exhaustion, boolean sneak, List<Element> elements,
+                         HashMap<Integer,String> binds, PermissionAttachment permissions) {}
+    private final List<Saved> saved = new ArrayList<>();
+    private final List<Block> pad = new ArrayList<>();
+    private final List<Entity> fixtures = new ArrayList<>();
+    private final List<Entity> bodies = new ArrayList<>();
+    private final List<BlockDisplay> roots = new ArrayList<>();
+    private Player one, two;
+    private Location home;
+    private Block flower, guarded;
+    private Cow victim, safe;
+    private Sap sap;
+    private Infest infest;
+    private Awakening awakening;
+    private BukkitTask task;
+    private String stage = "setup";
+    private int tick, foodCalls, vetoes, hits, denials, heals, starts;
+    private boolean started, challengeFood, challengeField, nested;
+
+    @Override public void onEnable() { Bukkit.getPluginManager().registerEvents(this, this); }
+
+    private boolean local(Player p) {
+        return p != null && p.isOnline() && p.getAddress() != null && p.getAddress().getAddress() != null
+                && p.getAddress().getAddress().isLoopbackAddress();
+    }
+
+    @Override public boolean onCommand(CommandSender sender, Command cmd, String alias, String[] args) {
+        if (sender != Bukkit.getConsoleSender() || args.length != 1 || !"start".equalsIgnoreCase(args[0])) return false;
+        if (started) { getLogger().warning("FIELDS_CHECK already started"); return true; }
+        one = Bukkit.getPlayerExact("AuditOne");
+        two = Bukkit.getPlayerExact("AuditTwo");
+        if (!local(one) || !local(two) || Bukkit.getOnlinePlayers().size() != 2 || one.getWorld() != two.getWorld()) {
+            getLogger().warning("FIELDS_CHECK FAILED setup requires only two local audit players in the same world");
+            return true;
+        }
+        started = true;
+        task = Bukkit.getScheduler().runTaskTimer(this, this::advance, 1, 1);
+        getLogger().info("FIELDS_CHECK START");
+        return true;
+    }
+
+    private static void check(boolean ok, String why) { if (!ok) throw new AssertionError(why); }
+
+    private void advance() {
+        try {
+            check(local(one) && local(two) && Bukkit.getOnlinePlayers().size() == 2, "players changed");
+            switch (++tick) {
+                case 20 -> setup();
+                case 28 -> openSap();
+                case 73 -> {
+                    stage = "Sap pulse and hunger";
+                    check(!sap.isRemoved() && one.getFoodLevel() == 12, "expected two hunger charges");
+                    check(vetoes == 1 && victim.getHealth() == 10 && heals == 0 && one.getHealth() == 12,
+                            "vetoed damage paid healing or missed pulse");
+                }
+                case 94 -> {
+                    stage = "Sap confirmed damage and capped heal";
+                    check(hits == 1 && heals == 1 && victim.getHealth() < 10 && one.getHealth() > 12
+                            && one.getHealth() <= 12 + (10 - victim.getHealth()), "damage/healing mismatch");
+                    check(denials > 0 && safe.getHealth() == 10, "protected cow");
+                    one.getInventory().setHeldItemSlot(2);
+                }
+                case 98 -> {
+                    stage = "Sap slot exit";
+                    check(sap.isRemoved() && !CoreAbility.hasAbility(one, Sap.class)
+                            && saved.get(0).bp().isOnCooldown("Sap"), "channel leaked or no cooldown");
+                    RegionProtection.unloadPlugin(this);
+                    one.setSneaking(false);
+                    victim.remove();
+                    safe.remove();
+                    openInfest();
+                }
+                case 104 -> {
+                    stage = "Infest visual roots";
+                    roots.addAll(home.getWorld().getEntitiesByClass(BlockDisplay.class).stream()
+                            .filter(e -> e.getLocation().distanceSquared(home) < .1).toList());
+                    check(!infest.isRemoved() && roots.size() == 32 && roots.stream().noneMatch(Entity::isPersistent),
+                            "expected 32 temporary roots, got " + roots.size());
+                    protectOwner(two);
+                }
+                case 108 -> {
+                    stage = "Infest region revocation";
+                    check(denials > 0 && infest.isRemoved() && !CoreAbility.hasAbility(two, Infest.class)
+                            && roots.stream().noneMatch(Entity::isValid), "field or roots survived protection");
+                    RegionProtection.unloadPlugin(this);
+                    openAwakening();
+                }
+                case 123 -> {
+                    stage = "Awakening summons and plants";
+                    check(!awakening.isRemoved() && bodies.size() >= 3 && bodies.size() <= 4, "summons=" + bodies.size());
+                    check(bodies.stream().allMatch(e -> e instanceof Mob m && m.isValid() && !m.hasAI()
+                            && !m.hasGravity() && !m.isCollidable() && m.isSilent() && m.isInvulnerable()
+                            && !m.isPersistent() && m.isGlowing()), "unsafe summon flags");
+                    check(denials > 0 && guarded.getType() == Material.POPPY && !TempBlock.isTempBlock(guarded),
+                            "protected flower changed");
+                    check(flower.getType().isAir() && TempBlock.isTempBlock(flower), "flower not leased");
+                    protectOwner(one);
+                }
+                case 128 -> {
+                    stage = "Awakening cleanup";
+                    check(denials > 0 && awakening.isRemoved() && !CoreAbility.hasAbility(one, Awakening.class)
+                            && saved.get(0).bp().isOnCooldown("Awakening"), "no exit or cooldown");
+                    check(bodies.stream().noneMatch(Entity::isValid) && flower.getType() == Material.DANDELION
+                            && guarded.getType() == Material.POPPY && !TempBlock.isTempBlock(flower), "body or plant leak");
+                    stage = "restore";
+                    cleanup();
+                    getLogger().info("FIELDS_CHECK PASS");
+                    return;
+                }
+                default -> { return; }
+            }
+            getLogger().info("FIELDS_CHECK OK tick=" + tick + " " + stage);
+        } catch (Throwable failure) {
+            getLogger().log(Level.SEVERE, "FIELDS_CHECK FAILED tick=" + tick + " " + stage, failure);
+            if (task != null) cleanup();
+        }
+    }
+
+    private void setup() {
+        World world = one.getWorld();
+        check(world.getPVP() && world.getDifficulty() != Difficulty.PEACEFUL && Stamina.enabled(), "stock settings");
+        for (Player p : List.of(one, two)) {
+            var bp = BendingPlayer.getBendingPlayer(p);
+            check(bp != null && !p.isDead() && !p.isInsideVehicle() && p.getGameMode() == GameMode.SURVIVAL,
+                    "loaded survival player required");
+            var perms = p.addAttachment(this);
+            saved.add(new Saved(p, bp, p.getLocation(), p.getInventory().getHeldItemSlot(), p.getHealth(),
+                    p.getFoodLevel(), p.getSaturation(), p.getExhaustion(), p.isSneaking(),
+                    List.copyOf(bp.getElements()), new HashMap<>(bp.getAbilities()), perms));
+            perms.setPermission("bending.stamina.bypass", false);
+            for (String name : List.of("Sap", "Awakening", "Infest")) perms.setPermission("bending.ability." + name, true);
+            bp.addElement(SpiritElement.DARK);
+            if (p == one) bp.addElement(SpiritElement.LIGHT);
+            p.setSneaking(false);
+        }
+        home = new Location(world, one.getLocation().getBlockX() + .5, world.getMaxHeight() - 14,
+                one.getLocation().getBlockZ() + .5);
+        for (int x = -6; x <= 14; ++x) for (int z = -6; z <= 6; ++z) for (int y = -1; y <= 4; ++y)
+            check(home.clone().add(x,y,z).getBlock().getType() == Material.AIR, "test space occupied");
+        for (int x = -6; x <= 14; ++x) for (int z = -6; z <= 6; ++z) {
+            var block = home.clone().add(x,-1,z).getBlock();
+            block.setType(Material.SEA_LANTERN, false);
+            pad.add(block);
+        }
+        check(one.teleport(home) && two.teleport(home.clone().add(12,0,0)), "position");
+    }
+
+    private Cow cow(double z) {
+        Cow cow = home.getWorld().spawn(home.clone().add(0,0,z), Cow.class, m -> {
+            m.setAI(false);
+            m.setAdult();
+            m.setPersistent(false);
+            m.setSilent(true);
+        });
+        fixtures.add(cow);
+        check(cow.isValid() && cow.getHealth() == 10, "cow fixture");
+        return cow;
+    }
+
+    private void openSap() {
+        stage = "Sap canceled hunger and nested start";
+        victim = cow(1.3);
+        safe = cow(-1.3);
+        one.setFoodLevel(14);
+        one.setSaturation(8);
+        one.setExhaustion(0);
+        one.setHealth(12);
+        one.getInventory().setHeldItemSlot(0);
+        var bp = saved.get(0).bp();
+        bp.bindAbility("Sap", 1);
+        one.setSneaking(true);
+        RegionProtection.registerRegionProtection(this, (p, at, ability) -> {
+            if (p != one || at.getBlockZ() != safe.getLocation().getBlockZ()) return false;
+            denials++;
+            return true;
+        });
+        double before = Stamina.remaining(one);
+        challengeFood = true;
+        try { Abilities.sneak(one, bp); } finally { challengeFood = false; }
+        check(foodCalls == 1 && !nested && !CoreAbility.hasAbility(one, Sap.class) && !bp.isOnCooldown("Sap")
+                && one.getFoodLevel() == 14 && before == Stamina.remaining(one), "opening veto leaked");
+        stage = "Sap accepted";
+        Abilities.sneak(one, bp);
+        sap = CoreAbility.getAbility(one, Sap.class);
+        check(sap != null && one.getFoodLevel() == 13 && Math.abs(before - Stamina.remaining(one) - 4) < 1e-6, "Sap cost");
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void food(FoodLevelChangeEvent event) {
+        if (!challengeFood || event.getEntity() != one) return;
+        event.setCancelled(true);
+        if (++foodCalls == 1) nested = new Sap(one).isStarted();
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void damage(AbilityDamageEntityEvent event) {
+        if (sap == null || event.getAbility() != sap || event.getEntity() != victim) return;
+        if (vetoes == 0) { vetoes++; event.setCancelled(true); }
+        else hits++;
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void heal(EntityRegainHealthEvent event) {
+        if (sap != null && !sap.isRemoved() && event.getEntity() == one
+                && event.getRegainReason() == EntityRegainHealthEvent.RegainReason.CUSTOM) {
+            heals++;
+            event.setAmount(100);
+        }
+    }
+
+    private void protectOwner(Player owner) {
+        denials = 0;
+        RegionProtection.registerRegionProtection(this, (p, at, ability) -> {
+            if (p != owner) return false;
+            denials++;
+            return true;
+        });
+    }
+
+    private void openInfest() {
+        stage = "Infest denied and canceled";
+        check(one.teleport(home.clone().add(12,0,0)) && two.teleport(home), "swap");
+        var bp = saved.get(1).bp();
+        double before = Stamina.remaining(two);
+        protectOwner(two);
+        check(!new Infest(two).isStarted() && denials > 0, "protected start");
+        RegionProtection.unloadPlugin(this);
+        challengeField = true;
+        try { check(!new Infest(two).isStarted(), "veto failed"); } finally { challengeField = false; }
+        check(starts == 1 && !nested && !bp.isOnCooldown("Infest") && Stamina.remaining(two) == before,
+                "nested field or lost cost");
+        stage = "Infest accepted";
+        infest = new Infest(two);
+        check(infest.isStarted() && bp.isOnCooldown("Infest") && Math.abs(before - Stamina.remaining(two) - 60) < 1e-6, "Infest cost");
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void field(AbilityStartEvent event) {
+        if (!challengeField || !(event.getAbility() instanceof Infest cast) || cast.getPlayer() != two) return;
+        event.setCancelled(true);
+        if (++starts == 1) nested = new Infest(two).isStarted();
+    }
+
+    private void openAwakening() {
+        stage = "Awakening accepted";
+        check(two.teleport(home.clone().add(12,0,0)) && one.teleport(home), "swap back");
+        // Stock radius 6 samples these two offsets in the first eight ticks.
+        flower = home.clone().add(-3,0,1).getBlock();
+        guarded = home.clone().add(0,0,-3).getBlock();
+        for (Block b : List.of(flower, guarded)) b.getRelative(0,-1,0).setType(Material.DIRT, false);
+        flower.setType(Material.DANDELION, false);
+        guarded.setType(Material.POPPY, false);
+        denials = 0;
+        RegionProtection.registerRegionProtection(this, (p, at, ability) -> {
+            if (p != one || !at.getBlock().equals(guarded)) return false;
+            denials++;
+            return true;
+        });
+        double before = Stamina.remaining(one);
+        awakening = new Awakening(one);
+        check(awakening.isStarted() && !saved.get(0).bp().isOnCooldown("Awakening")
+                && Math.abs(before - Stamina.remaining(one) - 36) < 1e-6, "Awakening activation");
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void spawn(CreatureSpawnEvent event) {
+        if (awakening != null && !awakening.isRemoved() && event.getLocation().getWorld() == home.getWorld()
+                && event.getLocation().distanceSquared(home) < 36
+                && event.getEntity().getScoreboardTags().contains("psh_awakening_spirit")) bodies.add(event.getEntity());
+    }
+
+    private void cleanup() {
+        task.cancel();
+        task = null;
+        RegionProtection.unloadPlugin(this);
+        if (sap != null && !sap.isRemoved()) sap.remove();
+        if (infest != null && !infest.isRemoved()) infest.remove();
+        if (awakening != null && !awakening.isRemoved()) awakening.remove();
+        for (Entity e : fixtures) if (e.isValid()) e.remove();
+        for (Entity e : bodies) if (e.isValid()) e.remove();
+        if (flower != null && flower.getType() == Material.DANDELION) flower.setType(Material.AIR, false);
+        if (guarded != null && guarded.getType() == Material.POPPY) guarded.setType(Material.AIR, false);
+        boolean returned = true;
+        for (Saved s : saved) {
+            Player p = s.player();
+            s.bp().setAbilities(s.binds());
+            s.bp().getElements().retainAll(s.elements());
+            s.permissions().remove();
+            if (!p.isOnline() || p.isDead()) { returned = false; continue; }
+            p.setSneaking(s.sneak());
+            p.getInventory().setHeldItemSlot(s.slot());
+            p.setFoodLevel(s.food());
+            p.setSaturation(s.saturation());
+            p.setExhaustion(s.exhaustion());
+            p.setHealth(s.health());
+            returned &= p.teleport(s.at());
+        }
+        check(returned, "could not return both players, leaving platform");
+        for (Block b : pad) if (b.getType() == Material.SEA_LANTERN || b.getType() == Material.DIRT)
+            b.setType(Material.AIR, false);
+    }
+
+    @Override public void onDisable() { if (task != null) cleanup(); }
+}

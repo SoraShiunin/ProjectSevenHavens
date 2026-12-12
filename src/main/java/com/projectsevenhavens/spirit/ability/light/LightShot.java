@@ -1,8 +1,7 @@
 package com.projectsevenhavens.spirit.ability.light;
 
 import com.projectsevenhavens.airbending.AirShield;
-
-
+import com.projectsevenhavens.airbending.AirMovementRoute;
 
 import org.bukkit.Color;
 import org.bukkit.GameMode;
@@ -17,7 +16,6 @@ import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 import org.bukkit.util.Vector;
 
-import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.attribute.Attribute;
 
 import com.projectsevenhavens.spirit.SpiritModule;
@@ -41,16 +39,18 @@ public class LightShot extends LightAbility {
     public LightShot(Player player) {
         super(player);
 
-        if (!bPlayer.canBend(this)) {
+        if (bPlayer == null || !bPlayer.canBend(this) || getAbilities(LightShot.class).size() >= 256) {
             return;
         }
 
         setFields();
 
-        if (!player.isSneaking() || !canPay(player.getHealth(), selfDamage)) return;
+        if (!player.isSneaking() || !canPay(player.getHealth(), selfDamage) || !allowed(origin)) return;
         start();
         if (!isStarted() || isRemoved()) return;
-        if (!canPay(player.getHealth(), selfDamage)) { remove(); return; }
+        if (!canPay(player.getHealth(), selfDamage) || !player.isSneaking() || !allowed(origin)
+                || getAbilities(LightShot.class).size() > 256) { remove(); return; }
+        radius = Double.isFinite(radius) ? Math.clamp(radius, 0, 2) : 1;
         player.setHealth(player.getHealth() - selfDamage);
         bPlayer.addCooldown(this);
         player.getWorld().playSound(location, Sound.ENTITY_EVOKER_CAST_SPELL, 1f, 2);
@@ -75,35 +75,51 @@ public class LightShot extends LightAbility {
 
     @Override
     public void progress() {
-        if (!player.isOnline() || player.isDead() || !location.getWorld().equals(player.getWorld())) {
+        if (!player.isOnline() || player.isDead() || !location.getWorld().equals(player.getWorld())
+                || !bPlayer.canBendIgnoreBindsCooldowns(this)) {
             remove();
             return;
         }
         double remaining = (Double.isFinite(range) ? Math.clamp(range, .1, 64) : 28) - origin.distance(location);
         double step = Math.min(.8, remaining);
         var world = location.getWorld();
-        for (double d = 0; d < step;) {
-            double length = Math.min(.16, step - d);
-            var hit = world.rayTrace(location, direction, length, org.bukkit.FluidCollisionMode.NEVER, true,
-                    Math.clamp(radius, 0, 2), e -> e instanceof LivingEntity living && !living.equals(player)
-                            && canReceive(living) && !GeneralMethods.isRegionProtectedFromBuild(this, living.getLocation()));
-            Location contact = hit == null ? location.clone().add(direction.clone().multiply(length))
-                    : hit.getHitPosition().toLocation(world);
-            if (AirShield.blocksAttack(this, location, contact)) { remove(); return; }
-            if (GeneralMethods.isRegionProtectedFromBuild(this, contact)) { remove(); return; }
-            if (hit != null) {
-                location = hit.getHitPosition().toLocation(world).subtract(direction.clone().multiply(.001));
-                burst();
-
+        int samples = Math.max(1, (int) Math.ceil(step / .2));
+        Vector motion = direction.clone().multiply(step / samples);
+        for (int i = 0; i < samples; i++) {
+            Location next = location.clone().add(motion);
+            if (!allowed(next) || !widthLoaded(next) || AirShield.blocksAttack(this, location, next)) {
+                if (!isRemoved()) remove();
                 return;
             }
-            location.add(direction.clone().multiply(length));
-            if (GeneralMethods.isRegionProtectedFromBuild(this, location)) { remove(); return; }
-
-            d += length;
+            if (!AirMovementRoute.clear(this, location, motion, Math.max(.001, radius))) {
+                // Keep the burst on the exposed side of a wall.
+                burst();
+                return;
+            }
+            var hit = world.rayTraceEntities(location, direction, motion.length(), radius,
+                    e -> e instanceof LivingEntity living && !living.equals(player) && canReceive(living));
+            location = next;
+            if (hit != null) {
+                burst();
+                return;
+            }
         }
         drawSpiral();
         if (remaining <= .8) burst();
+    }
+
+    private boolean allowed(Location at) {
+        return !isRemoved() && at.getWorld() == player.getWorld()
+                && AirMovementRoute.permitted(this, at, new Vector());
+    }
+
+    private boolean widthLoaded(Location at) {
+        for (int x = (int) Math.floor(at.getX() - radius) >> 4; x <= (int) Math.floor(at.getX() + radius) >> 4; x++) {
+            for (int z = (int) Math.floor(at.getZ() - radius) >> 4; z <= (int) Math.floor(at.getZ() + radius) >> 4; z++) {
+                if (!at.getWorld().isChunkLoaded(x, z)) return false;
+            }
+        }
+        return true;
     }
 
     private int spiral;
@@ -113,7 +129,7 @@ public class LightShot extends LightAbility {
             double angle = -Math.toRadians(spiral++ % 360);
             double radius = .04 * (3 * Math.PI - angle);
             Location at = location.clone().add(radius * Math.cos(angle + i), .1, radius * Math.sin(angle + i));
-            if (GeneralMethods.isRegionProtectedFromBuild(this, at)) continue;
+            if (!allowed(at)) continue;
             world.spawnParticle(Particle.DUST, at, 5, 0, 0, 0, 0, new DustOptions(Color.WHITE, 1));
             world.spawnParticle(Particle.ELECTRIC_SPARK, at, 5, 0, .8, 0, 0);
         }
@@ -128,38 +144,46 @@ public class LightShot extends LightAbility {
                 && (!(living instanceof Player recipient) || recipient.getGameMode() != GameMode.SPECTATOR);
     }
 
+    private void bless(LivingEntity recipient, double reach) {
+        if (!canReceive(recipient) || recipient.getWorld() != location.getWorld() || !allowed(recipient.getLocation())) return;
+        var world = location.getWorld();
+        boolean caster = recipient.equals(player);
+        Location feet = recipient.getLocation();
+        Location end = caster ? player.getEyeLocation() : recipient.getBoundingBox().getCenter().toLocation(world);
+        if ((caster ? feet : end).distanceSquared(location) > reach * reach
+                || !AirMovementRoute.clear(this, location, end.toVector().subtract(location.toVector()), .05)) return;
+        for (var effect : new PotionEffectType[]{PotionEffectType.REGENERATION, PotionEffectType.HEALTH_BOOST, PotionEffectType.RESISTANCE}) {
+            if (!canReceive(recipient) || recipient.getWorld() != world || !allowed(recipient.getLocation())
+                    || recipient.getLocation().distanceSquared(feet) > .01) return;
+            recipient.addPotionEffect(new PotionEffect(effect, potionduration, 0));
+        }
+        world.spawnParticle(Particle.END_ROD, feet, 20, 0, 0, 0, .3);
+        world.spawnParticle(Particle.ENCHANT, feet, 4, 0, .1, 0, .3);
+        world.spawnParticle(Particle.ELECTRIC_SPARK, feet, 4, 0, 0, .2, .3);
+        world.spawnParticle(Particle.DUST, feet, 8, .2, .2, .2, 0, new DustOptions(Color.WHITE, 1));
+        world.spawnParticle(Particle.DUST, feet, 8, .2, .2, .2, 0, new DustOptions(Color.fromRGB(0x00cfeb), 1));
+    }
+
     private void burst() {
-        if (!GeneralMethods.isRegionProtectedFromBuild(this, location)) {
+        if (allowed(location)) {
             double reach = Double.isFinite(aoeRadius) ? Math.clamp(aoeRadius, 0, 16) : 6;
             var world = location.getWorld();
+            bless(player, reach);
             for (Entity entity : world.getNearbyEntities(location, reach, reach, reach)) {
-                if (!(entity instanceof LivingEntity living) || !canReceive(living)) continue;
-                Location center = living == player ? player.getEyeLocation() : living.getBoundingBox().getCenter().toLocation(world);
-                Vector offset = center.toVector().subtract(location.toVector());
-                if (offset.lengthSquared() > reach * reach || GeneralMethods.isRegionProtectedFromBuild(this, center)) continue;
-                if (offset.lengthSquared() > .000001 && world.rayTraceBlocks(location, offset, offset.length(),
-                        org.bukkit.FluidCollisionMode.NEVER, true) != null) continue;
-                living.addPotionEffect(new PotionEffect(PotionEffectType.HEALTH_BOOST, potionduration, 0));
-                living.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION, potionduration, 0));
-                living.addPotionEffect(new PotionEffect(PotionEffectType.RESISTANCE, potionduration, 0));
-                Location feet = living.getLocation();
-                world.spawnParticle(Particle.END_ROD, feet, 20, 0, 0, 0, .3);
-                world.spawnParticle(Particle.ENCHANT, feet, 4, 0, .1, 0, .3);
-                world.spawnParticle(Particle.ELECTRIC_SPARK, feet, 4, 0, 0, .2, .3);
-                world.spawnParticle(Particle.DUST, feet, 8, .2, .2, .2, 0, new DustOptions(Color.WHITE, 1));
-                world.spawnParticle(Particle.DUST, feet, 8, .2, .2, .2, 0, new DustOptions(Color.fromRGB(0x00cfeb), 1));
+                if (entity instanceof LivingEntity living && !living.equals(player)) bless(living, reach);
             }
             for (int i = 0; i < 40; i++) {
                 double y = 1 - 2 * (i + .5) / 40, horizontal = Math.sqrt(1 - y * y), angle = i * 2.3999632297;
                 Location point = location.clone().add(reach * horizontal * Math.cos(angle), reach * y, reach * horizontal * Math.sin(angle));
-                if (GeneralMethods.isRegionProtectedFromBuild(this, point)) continue;
+                if (!allowed(point)) continue;
                 world.spawnParticle(Particle.END_ROD, point, 1, .05, .05, .05, 0);
             }
         }
-        remove();
+        if (!isRemoved()) remove();
     }
 
-    @Override    public long getCooldown() {
+    @Override
+    public long getCooldown() {
         return cooldown;
     }
 

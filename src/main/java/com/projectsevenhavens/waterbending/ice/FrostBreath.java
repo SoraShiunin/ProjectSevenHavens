@@ -1,5 +1,7 @@
 package com.projectsevenhavens.waterbending.ice;
 
+import com.projectsevenhavens.board.BendingBoardManager;
+
 import com.projectsevenhavens.airbending.AirShield;
 
 import com.projectsevenhavens.GeneralMethods;
@@ -67,11 +69,13 @@ public class FrostBreath extends IceAbility implements SubAbility {
     private final HashMap<Block, TempBlock> frozen = new HashMap<>();
     private final java.util.Set<Block> frozenWater = new java.util.HashSet<>();
     private int age;
+    private final World castWorld;
     private int lastSnow;
     HashMap<Entity, Long> breathTime = new HashMap<Entity, Long>();
 
     public FrostBreath(Player player) {
         super(player);
+        castWorld = player == null ? null : player.getWorld();
 
         if (bPlayer != null && bPlayer.canBend(this) && !hasAbility(player, FrostBreath.class)) {
             setFields();
@@ -213,8 +217,7 @@ public class FrostBreath extends IceAbility implements SubAbility {
     private boolean hostile(LivingEntity target) {
         if (target == player || !target.isValid() || target.isDead()) return false;
         if (!(target instanceof Player other)) return true;
-        var team = player.getScoreboard().getEntryTeam(player.getName());
-        return other.getWorld().getPVP() && (team == null || !team.hasEntry(other.getName()))
+        return other.getWorld().getPVP() && !BendingBoardManager.isTeammate(player, other)
                 && !com.projectsevenhavens.command.Commands.invincible.contains(other.getName());
     }
     private void breathe() {
@@ -254,11 +257,21 @@ public class FrostBreath extends IceAbility implements SubAbility {
                         new Particle.DustOptions(Color.fromRGB(color), color == 0xdcdcdc ? .6F : .7F));
         }
     }
+    public static void release(Player player) {
+        FrostBreath breath = getAbility(player, FrostBreath.class);
+        if (breath != null && !breath.isRemoved()) breath.endBreath();
+    }
+
+    private void endBreath() {
+        remove();
+        if (player.isOnline()) bPlayer.addCooldown(this);
+    }
+
     @Override
     public void progress() {
-        if (!player.isSneaking() || !player.isOnline() || !bPlayer.canBend(this) || breathDuration + getStartTime() < System.currentTimeMillis()) {
-            remove();
-            bPlayer.addCooldown(this);
+        if (!player.isSneaking() || !player.isOnline() || player.getWorld() != castWorld || !bPlayer.canBendIgnoreBindsCooldowns(this)
+                || getRunningTicks() >= Math.max(1, Math.round(breathDuration / 50.0))) {
+            endBreath();
             return;
         }
 

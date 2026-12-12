@@ -1,5 +1,7 @@
 package com.projectsevenhavens.waterbending;
 
+import com.projectsevenhavens.board.BendingBoardManager;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -171,8 +173,7 @@ public class TorrentWave extends WaterAbility {
 							}
 							if (GeneralMethods.isObstructed(this.origin, entity.getLocation())) continue;
                             if (entity instanceof Player target) {
-                                var team = player.getScoreboard().getEntryTeam(player.getName());
-                                if (!player.getWorld().getPVP() || team != null && team.hasEntry(target.getName())) continue;
+                                if (!player.getWorld().getPVP() || BendingBoardManager.isTeammate(player, target)) continue;
                             }
 							this.affectedEntities.add(entity);
 							this.affect(entity);
@@ -215,7 +216,7 @@ public class TorrentWave extends WaterAbility {
 			return;
 		}
 		if (!returnableWater) return;
-        if (player.getInventory().contains(Material.GLASS_BOTTLE)) {
+        if (WaterReturn.canRefill(player)) {
             returnableWater = false;
             new WaterReturn(player, location.getBlock());
         } else {

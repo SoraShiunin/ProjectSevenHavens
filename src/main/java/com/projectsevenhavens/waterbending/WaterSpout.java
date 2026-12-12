@@ -24,12 +24,15 @@ import com.projectsevenhavens.ability.util.CastTiming;
 import com.projectsevenhavens.ability.util.Collision;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.util.TempBlock;
+import com.projectsevenhavens.waterbending.util.WaterSourceVolume;
 import org.bukkit.util.Vector;
 import org.bukkit.util.BoundingBox;
 
 public class WaterSpout extends WaterAbility {
 
 	private static final Map<Block, Block> AFFECTED_BLOCKS = new ConcurrentHashMap<Block, Block>();
+	private static final Map<Block, TempBlock> COLUMN_LAYERS = new ConcurrentHashMap<>();
+	private boolean flightHeld;
 	private final List<TempBlock> blocks = new ArrayList<TempBlock>();
 
 	@Attribute("CanBendOnPackedIce")
@@ -86,15 +89,30 @@ public class WaterSpout extends WaterAbility {
 		this.recalculateAttributes();
 		if (bPlayer == null || !bPlayer.canBend(this)) return;
         final WaterSpoutWave wave = new WaterSpoutWave(player, WaterSpoutWave.AbilityType.CLICK);
-        if (wave.isStarted() && !wave.isRemoved()) return;
-        if (!hasSupportBelow(player.getLocation().getBlock())) return;
-
-        if (spoutableWaterHeight(player.getLocation()) == -1) return;
-        this.castWorld = player.getWorld();
-        this.preparedSlot = player.getInventory().getHeldItemSlot() + 1;
+		if (wave.isStarted() && !wave.isRemoved()) return;
+		if (!wave.isStarted() && wave.isRemoved()) return; // A cancelled start cannot fall through to flight.
+		Block support = findColumnSupport(player.getLocation().getBlock());
+		if (support == null) return;
+		var selection = WaterSourceVolume.Selection.capture(support);
+		this.castWorld = player.getWorld();
+		this.preparedSlot = player.getInventory().getHeldItemSlot() + 1;
+		this.start(false);
+		if (!isStarted() || isRemoved()) return;
+		if (player.getWorld() != castWorld || !bPlayer.canBend(this)
+				|| !selection.matches(findColumnSupport(player.getLocation().getBlock()))
+				|| isRemoved() || !com.projectsevenhavens.ability.util.Stamina.spend(this, false)
+				|| spoutableWaterHeight(player.getLocation()) == -1 || isRemoved()) {
+			remove();
+			return;
+		}
 		this.flightHandler.createInstance(player, this.getName());
+		flightHeld = true;
 		player.setAllowFlight(true);
-		this.start();
+	}
+
+	static void bindingChanged(Player player, int editedSlot) {
+		WaterSpout spout = getAbility(player, WaterSpout.class);
+		if (spout != null && (editedSlot == -1 || spout.preparedSlot == editedSlot)) spout.remove();
 	}
 
 	private void hop() {
@@ -107,8 +125,15 @@ public class WaterSpout extends WaterAbility {
 					&& !GeneralMethods.isRegionProtectedFromBuild(this, eye.clone().add(push))
 					&& clearTravelPath(eye, push, .3)
 					&& clearTravelPath(feet.clone().add(0, .31, 0), push, .25)) {
-				GeneralMethods.setVelocity(this, player, push);
-				bPlayer.addCooldown("SpoutHop", spoutHopCooldown);
+				if (GeneralMethods.trySetVelocity(this, player, push, (entity, actual) ->
+						entity == player && player.getWorld() == castWorld && player.isOnline() && !player.isDead()
+						&& Double.isFinite(actual.lengthSquared())
+						&& !GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation().add(actual))
+						&& !GeneralMethods.isRegionProtectedFromBuild(this, player.getEyeLocation().add(actual))
+						&& clearTravelPath(player.getEyeLocation(), actual, .3)
+						&& clearTravelPath(player.getLocation().add(0, .31, 0), actual, .25))) {
+					bPlayer.addCooldown("SpoutHop", spoutHopCooldown);
+				}
 			}
 		}
 		this.bPlayer.addCooldown(this);
@@ -150,7 +175,13 @@ public class WaterSpout extends WaterAbility {
         if (existing != null || !block.isPassable()) return false;
         if (block.isLiquid()) return isWater(block);
         if (blocks.size() >= 128) return false;
-        blocks.add(new TempBlock(block, data, this).setBendableSource(false));
+		TempBlock layer = new TempBlock(block, data, this).setBendableSource(false);
+		if (isRemoved() || !layer.isExposed()) {
+			WaterSourceVolume.releaseLayer(layer);
+			return false;
+		}
+		blocks.add(layer);
+		COLUMN_LAYERS.put(block, layer);
         AFFECTED_BLOCKS.put(block, block);
         needed.add(block);
         return true;
@@ -199,8 +230,7 @@ public class WaterSpout extends WaterAbility {
                 blocks.removeIf(temp -> {
                     Block cell = temp.getBlock();
                     if (needed.contains(cell) && TempBlock.get(cell) == temp) return false;
-                    AFFECTED_BLOCKS.remove(cell);
-                    temp.revertBlock();
+					releaseColumnLayer(temp);
                     return true;
                 });
 				if (!moveColumn()) { remove(); return; }
@@ -212,22 +242,26 @@ public class WaterSpout extends WaterAbility {
 		}
 	}
 
+	private void releaseColumnLayer(TempBlock layer) {
+		Block cell = layer.getBlock();
+		if (COLUMN_LAYERS.remove(cell, layer)) AFFECTED_BLOCKS.remove(cell);
+		WaterSourceVolume.releaseLayer(layer);
+	}
+
 	@Override
 	public void remove() {
+		if (isRemoved()) return;
 		super.remove();
 		this.revertBaseBlock();
-		for (final TempBlock tb : this.blocks) {
-			AFFECTED_BLOCKS.remove(tb.getBlock());
-			tb.revertBlock();
-		}
-		this.flightHandler.removeInstance(this.player, this.getName());
+		for (final TempBlock tb : this.blocks) releaseColumnLayer(tb);
+		this.blocks.clear();
+		if (flightHeld) this.flightHandler.removeInstance(this.player, this.getName());
+		flightHeld = false;
 	}
 
 	public void revertBaseBlock() {
-		if (this.baseBlock != null) {
-			this.baseBlock.revertBlock();
-			this.baseBlock = null;
-		}
+		WaterSourceVolume.releaseLayer(this.baseBlock);
+		this.baseBlock = null;
 	}
 
 	private boolean moveColumn() {
@@ -244,7 +278,7 @@ public class WaterSpout extends WaterAbility {
 		if (motion.lengthSquared() > 0) {
 			motion.normalize().multiply(.2);
 			Block next = feet.clone().add(motion).getBlock();
-			if ((next.getX() != base.getX() || next.getZ() != base.getZ()) && !hasSupportBelow(next)) motion.zero();
+		if ((next.getX() != base.getX() || next.getZ() != base.getZ()) && findColumnSupport(next) == null) motion.zero();
 		}
 		motion.setY(Math.clamp((targetY - feet.getY()) * .5, -.4, .4));
 		if (GeneralMethods.isRegionProtectedFromBuild(this, feet.clone().add(motion))) return false;
@@ -257,18 +291,24 @@ public class WaterSpout extends WaterAbility {
 	}
 
     public static boolean clearTravelPath(Location eye, Vector movement, double radius) {
-        var world = eye.getWorld();
-        int steps = (int) Math.ceil(movement.length() / .2);
+		if (eye == null || movement == null || !Double.isFinite(movement.lengthSquared())
+				|| movement.lengthSquared() > 128 * 128 || !Double.isFinite(radius) || radius < 0 || radius > 8) return false;
+		var world = eye.getWorld();
+		if (world == null || !Double.isFinite(eye.getX()) || !Double.isFinite(eye.getY())
+				|| !Double.isFinite(eye.getZ()) || !world.getWorldBorder().isInside(eye)
+				|| !world.getWorldBorder().isInside(eye.clone().add(movement))) return false;
+		int steps = (int) Math.ceil(movement.length() / .2);
         for (int step = 1; step <= steps; step++) {
             Vector point = eye.toVector().add(movement.clone().multiply((double) step / steps));
-            BoundingBox box = BoundingBox.of(point, radius, radius, radius);
+			BoundingBox box = BoundingBox.of(point, radius, radius, radius);
+			if (box.getMinY() < world.getMinHeight() || box.getMaxY() >= world.getMaxHeight()) return false;
             for (int x = (int) Math.floor(box.getMinX()); x <= Math.floor(box.getMaxX()); x++) {
                 for (int z = (int) Math.floor(box.getMinZ()); z <= Math.floor(box.getMaxZ()); z++) {
                     if (!world.isChunkLoaded(x >> 4, z >> 4)) return false;
-                    for (int y = (int) Math.floor(box.getMinY()); y <= Math.floor(box.getMaxY()); y++) {
+					for (int y = Math.max(world.getMinHeight(), (int) Math.floor(box.getMinY()) - 1); y <= Math.floor(box.getMaxY()); y++) {
                         if (y < world.getMinHeight() || y >= world.getMaxHeight()) return false;
                         var block = world.getBlockAt(x, y, z);
-                        if (!block.isPassable() && block.getBoundingBox().overlaps(box)) return false;
+						if (block.getCollisionShape().overlaps(box.clone().shift(-x, -y, -z))) return false;
                     }
                 }
             }
@@ -280,10 +320,6 @@ public class WaterSpout extends WaterAbility {
 		final var world = block.getWorld();
 		return world == player.getWorld() && block.getY() >= world.getMinHeight() && block.getY() < world.getMaxHeight()
 				&& world.isChunkLoaded(block.getX() >> 4, block.getZ() >> 4);
-	}
-
-	private boolean hasSupportBelow(final Block start) {
-		return findColumnSupport(start) != null;
 	}
 
 	private Block findColumnSupport(final Block start) {
@@ -301,8 +337,7 @@ public class WaterSpout extends WaterAbility {
 
 	private boolean isColumnSupport(final Block cell, final TempBlock exposed) {
 		return (cell.getType() != Material.PACKED_ICE || this.canBendOnPackedIce)
-				&& (exposed == null || exposed == this.baseBlock && cell.getBlockData().equals(exposed.getBlockData())
-						|| exposed != this.baseBlock && isBendableWaterTempBlock(exposed))
+				&& (exposed == null || exposed.isExposed() && (exposed == this.baseBlock || isBendableWaterTempBlock(exposed)))
 				&& (isWater(cell) || isSnow(cell) || this.isIcebendable(cell));
 	}
 
@@ -345,7 +380,10 @@ public class WaterSpout extends WaterAbility {
 
         if (exposed == null && !isWater(support)) {
             final TempBlock baseWater = new TempBlock(support, Material.WATER.createBlockData(), this).setBendableSource(false);
-            if (TempBlock.get(support) != baseWater || !support.getBlockData().equals(baseWater.getBlockData())) return -1;
+			if (!baseWater.isExposed() || isRemoved()) {
+				WaterSourceVolume.releaseLayer(baseWater);
+				return -1;
+			}
             this.baseBlock = baseWater;
         }
         this.base = support;

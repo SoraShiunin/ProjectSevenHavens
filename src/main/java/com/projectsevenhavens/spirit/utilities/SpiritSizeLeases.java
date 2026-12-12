@@ -90,6 +90,12 @@ public final class SpiritSizeLeases implements Listener {
         return Bukkit.isPrimaryThread() && active.get(lease.player.getUniqueId()) == lease;
     }
 
+    /** A vetoed restoration must not let a still-tiny player attack after the form closes. */
+    public boolean awaitingTinyReturn(Player player) {
+        var lease = active.get(player.getUniqueId());
+        return lease != null && lease.player == player && lease.closing && lease.factor() <= 1d / 7 + 1e-6;
+    }
+
     public Lease acquire(Player player, Predicate<Location> permit) {
         if (!Bukkit.isPrimaryThread() || player == null || !player.isOnline()
                 || active.containsKey(player.getUniqueId())) return null;

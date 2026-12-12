@@ -43,6 +43,7 @@ public class ProjectSevenHavens extends JavaPlugin {
 	public static long time_step = 1;
 	BukkitTask revertChecker;
 	private static PlaceholderAPIHook papiHook;
+	private boolean initialized;
 
 	@Override
 	public void onEnable() {
@@ -50,7 +51,18 @@ public class ProjectSevenHavens extends JavaPlugin {
 		ProjectSevenHavens.log = this.getLogger();
 
 
-		new ConfigManager();
+		if (!ConfigManager.preflight()) {
+			getServer().getPluginManager().disablePlugin(this);
+			return;
+		}
+		try {
+			new ConfigManager();
+		} catch (IllegalStateException failure) {
+			log.log(java.util.logging.Level.SEVERE, "Unable to initialize the configuration", failure);
+			getServer().getPluginManager().disablePlugin(this);
+			return;
+		}
+		initialized = true;
         SpiritModule.initialize(this);
 		new Commands(this);
 		new MultiAbilityManager();
@@ -71,6 +83,7 @@ public class ProjectSevenHavens extends JavaPlugin {
 			return;
 		}
 
+		OfflineBendingPlayer.resumeLoads();
 		Manager.startup();
 		BendingBoardManager.setup();
 		BendingPlayer.DISABLED_WORLDS = new HashSet<>(ConfigManager.ownerSettings().getStringList("Properties.DisabledWorlds"));
@@ -78,26 +91,15 @@ public class ProjectSevenHavens extends JavaPlugin {
 		this.getServer().getPluginManager().registerEvents(new BendingListener(), this);
         SpiritModule.registerListeners();
 		com.projectsevenhavens.earthbending.metal.Extraction.initializeRecovery();
-		this.getServer().getScheduler().scheduleSyncRepeatingTask(this, new BendingManager(), 0, 1);
-		this.getServer().getScheduler().scheduleSyncRepeatingTask(this, new AirbendingManager(this), 0, 1);
-		this.getServer().getScheduler().scheduleSyncRepeatingTask(this, new WaterbendingManager(this), 0, 1);
-		this.getServer().getScheduler().scheduleSyncRepeatingTask(this, new EarthbendingManager(this), 0, 1);
-		this.getServer().getScheduler().scheduleSyncRepeatingTask(this, new FirebendingManager(this), 0, 1);
-		this.getServer().getScheduler().scheduleSyncRepeatingTask(this, new ChiblockingManager(this), 0, 1);
-		this.getServer().getScheduler().runTaskTimerAsynchronously(this, new BendingManager.TempElementsRunnable(), 20, 20);
-		this.revertChecker = this.getServer().getScheduler().runTaskTimerAsynchronously(this, new RevertChecker(this), 0, 200);
-
+		scheduleManagers();
 		for (final Player player : Bukkit.getOnlinePlayers()) {
 			BendingListener.getJumpStatistics().put(player, player.getStatistic(Statistic.JUMP));
 
 			OfflineBendingPlayer.loadAsync(player.getUniqueId(), true);
-			Manager.getManager(StatisticsManager.class).load(player.getUniqueId());
+			if (isStatisticsEnabled()) Manager.getManager(StatisticsManager.class).load(player.getUniqueId());
 		}
 
 
-		final double cacheTime = ConfigManager.getConfig().getDouble("Properties.RegionProtection.CacheBlockTime");
-
-		RegionProtection.startCleanCacheTask(cacheTime);
 
 		if (Bukkit.getPluginManager().getPlugin("PlaceholderAPI") != null) {
 			papiHook = new PlaceholderAPIHook(this);
@@ -110,26 +112,31 @@ public class ProjectSevenHavens extends JavaPlugin {
 		}
 	}
 
+	void scheduleManagers() {
+		this.getServer().getScheduler().scheduleSyncRepeatingTask(this, new BendingManager(), 0, 1);
+		this.getServer().getScheduler().scheduleSyncRepeatingTask(this, new AirbendingManager(this), 0, 1);
+		this.getServer().getScheduler().scheduleSyncRepeatingTask(this, new WaterbendingManager(this), 0, 1);
+		this.getServer().getScheduler().scheduleSyncRepeatingTask(this, new EarthbendingManager(this), 0, 1);
+		this.getServer().getScheduler().scheduleSyncRepeatingTask(this, new FirebendingManager(this), 0, 1);
+		this.getServer().getScheduler().scheduleSyncRepeatingTask(this, new ChiblockingManager(this), 0, 1);
+		this.getServer().getScheduler().runTaskTimer(this, new BendingManager.TempElementsRunnable(), 20, 20);
+		this.revertChecker = this.getServer().getScheduler().runTaskTimer(this, new RevertChecker(this), 0, 200);
+		RegionProtection.startCleanCacheTask(ConfigManager.getConfig().getDouble("Properties.RegionProtection.CacheBlockTime", 5000));
+	}
+
 	@Override
 	public void onDisable() {
+		if (!initialized) return;
+		initialized = false;
         BendingBoardManager.shutdown();
 		com.projectsevenhavens.ability.util.Stamina.shutdown();
 		if (this.revertChecker != null) this.revertChecker.cancel();
 		GeneralMethods.stopBending();
+		com.projectsevenhavens.util.LightManager.get().restart();
         com.projectsevenhavens.waterbending.util.WaterSourceVolume.clearRecovered();
-		for (final Player player : this.getServer().getOnlinePlayers()) {
-			if (isStatisticsEnabled()) {
-				Manager.getManager(StatisticsManager.class).save(player.getUniqueId(), false);
-			}
-			final BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(player);
-			if (bPlayer != null && isDatabaseCooldownsEnabled()) {
-				bPlayer.saveCooldowns(false);
-			}
-		}
+		OfflineBendingPlayer.prepareForShutdown();
 		Manager.shutdown();
-		if (DBConnection.isOpen()) {
-			DBConnection.sql.close();
-		}
+		DBConnection.close();
 
 		SpiritModule.shutdown();
         if (papiHook != null) {

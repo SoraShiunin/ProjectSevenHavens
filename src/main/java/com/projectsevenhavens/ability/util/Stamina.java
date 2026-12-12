@@ -142,6 +142,14 @@ public final class Stamina {
         return state != null && state.exhaustedUntil > tick;
     }
 
+    /** Report the normal activation budget without spending it or triggering exhaustion. */
+    public static boolean canAffordActivation(Player player, CoreAbility ability) {
+        if (!enabled() || player.hasPermission(BYPASS_PERMISSION) || ability instanceof PassiveAbility || ability.isHiddenAbility()) return true;
+        double cost = amount("Abilities." + ability.getName() + ".Activation")
+                * com.projectsevenhavens.spirit.ability.dark.HuntStance.activeCostMultiplier(player);
+        return remaining(player) + 1e-9 >= cost;
+    }
+
     public static boolean spend(CoreAbility ability, boolean sustaining) {
         return spend(ability, sustaining ? "PerSecond" : "Activation", sustaining ? 20 : 1);
     }
@@ -200,6 +208,12 @@ public final class Stamina {
      * Caller supplies action-specific protection and line-of-sight checks.
      */
     public static double transfer(Player donor, Player recipient, double offered, double efficiency, double reserve) {
+        return transfer(donor, recipient, offered, efficiency, reserve, null);
+    }
+
+    /** Charge the first useful transfer and its activation together without breaching the donor's reserve. */
+    public static double transfer(Player donor, Player recipient, double offered, double efficiency, double reserve,
+                                  CoreAbility opening) {
         if (!Bukkit.isPrimaryThread() || donor == null || recipient == null || donor.getUniqueId().equals(recipient.getUniqueId())
                 || !enabled() || !donor.isOnline() || !recipient.isOnline() || donor.isDead() || recipient.isDead()
                 || donor.getWorld() != recipient.getWorld() || donor.getLocation().distanceSquared(recipient.getLocation()) > 1024
@@ -208,12 +222,20 @@ public final class Stamina {
                 || !Double.isFinite(reserve) || reserve < 1 || exhausted(donor)) return 0;
         double capacity = maximum();
         double source = remaining(donor), target = remaining(recipient);
-        double cost = Math.min(offered, Math.min(Math.max(0, source - reserve), Math.max(0, capacity - target) / efficiency));
-        if (cost <= 1e-9) return 0;
+        double activation = 0;
+        if (opening != null) {
+            if (opening.isRemoved() || !opening.isStarted() || opening.getPlayer() != donor) return 0;
+            if (!donor.hasPermission(BYPASS_PERMISSION) && !opening.isHiddenAbility()) {
+                activation = amount("Abilities." + opening.getName() + ".Activation")
+                        * com.projectsevenhavens.spirit.ability.dark.HuntStance.activeCostMultiplier(donor);
+            }
+        }
+        double cost = Math.min(offered, Math.min(Math.max(0, source - reserve - activation), Math.max(0, capacity - target) / efficiency));
+        if (!Double.isFinite(cost) || cost <= 1e-9) return 0;
         State from = STATES.computeIfAbsent(donor.getUniqueId(), id -> new State());
         State to = STATES.computeIfAbsent(recipient.getUniqueId(), id -> new State());
         double gain = cost * efficiency;
-        from.remaining = Math.max(0, source - cost);
+        from.remaining = Math.max(0, source - cost - activation);
         from.recoverAt = Math.max(from.recoverAt, tick + Math.clamp(ConfigManager.staminaConfig.get().getLong("RegenerationDelayTicks"), 0, Integer.MAX_VALUE));
         to.remaining = Math.min(capacity, target + gain);
         return gain;

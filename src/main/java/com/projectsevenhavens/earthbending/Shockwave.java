@@ -1,5 +1,7 @@
 package com.projectsevenhavens.earthbending;
 
+import com.projectsevenhavens.board.BendingBoardManager;
+
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -110,6 +112,12 @@ public class Shockwave extends EarthAbility {
 		launch(false);
 	}
 
+	void releaseInput() {
+		if (released || isRemoved()) return;
+		if (bPlayer.canBendIgnoreCooldowns(this) && (charged || chargeReady())) areaShockwave();
+		else remove();
+	}
+
 	public static void coneShockwave(final Player player) {
 		Shockwave wave = getAbility(player, Shockwave.class);
 		if (wave != null && !wave.released && (wave.charged || wave.chargeReady())) wave.launch(true);
@@ -211,8 +219,7 @@ public class Shockwave extends EarthAbility {
 					|| GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation())
 					|| com.projectsevenhavens.airbending.AirShield.blocksAttack(this, entity.getLocation())) continue;
 			if (entity instanceof Player && (!player.getWorld().getPVP() || com.projectsevenhavens.command.Commands.invincible.contains(entity.getName()))) continue;
-			var team = player.getScoreboard().getEntryTeam(player.getName());
-			if (team != null && team.hasEntry(entity instanceof Player ? entity.getName() : entity.getUniqueId().toString())) continue;
+			if (BendingBoardManager.isTeammate(player, entity)) continue;
 			Vector line = victim.getLocation().add(0, victim.getHeight() / 2, 0).toVector().subtract(at.clone().add(0,.3,0).toVector());
 			if (line.lengthSquared() > .001 && at.getWorld().rayTraceBlocks(at.clone().add(0,.3,0), line.clone().normalize(), line.length(), org.bukkit.FluidCollisionMode.NEVER, true) != null) continue;
 			final Player caster = player;

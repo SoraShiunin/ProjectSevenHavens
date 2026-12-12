@@ -1,6 +1,7 @@
 package com.projectsevenhavens.chiblocking;
 
 import org.bukkit.Location;
+import org.bukkit.World;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
@@ -25,6 +26,9 @@ public class RapidPunch extends ChiAbility {
 	private double chiChance;
 	private long chiDuration;
 	private Entity target;
+	private LivingEntity contact;
+	private World castWorld;
+	private boolean resolving;
 
 	public RapidPunch(final Player sourceplayer, final Entity targetentity) {
 		super(sourceplayer);
@@ -40,8 +44,10 @@ public class RapidPunch extends ChiAbility {
 		this.chiChance = getConfig().getDouble("Abilities.Chi.RapidPunch.ChiChance", 100);
 		this.chiDuration = getConfig().getLong("Abilities.Chi.RapidPunch.ChiDuration", 800);
 		if (!Double.isFinite(this.damage) || this.damage <= 0 || !Double.isFinite(this.range)
-				|| !canReachMeleeTarget(targetentity, range)) return;
+				|| !canAffectTarget(targetentity) || !ChiContact.reachable(player, targetentity, range, false)) return;
 		this.target = targetentity;
+		this.contact = (LivingEntity) targetentity;
+		this.castWorld = player.getWorld();
 		this.start();
 		if (isStarted() && !isRemoved()) {
 			this.bPlayer.addCooldown(this);
@@ -50,36 +56,47 @@ public class RapidPunch extends ChiAbility {
 
 	@Override
 	public void progress() {
-		if (!player.isOnline() || player.isDead() || !Double.isFinite(this.damage) || this.damage <= 0
-				|| !bPlayer.canBendIgnoreBindsCooldowns(this) || this.numPunches >= Math.clamp(this.punches, 1, 32)
-				|| !canReachMeleeTarget(this.target, range)) {
-			this.remove();
-			return;
-		}
-
-		if (getRunningTicks() >= nextStrike) {
-			final LivingEntity lt = (LivingEntity) this.target;
-			nextStrike = getRunningTicks() + intervalTicks;
-			player.swingMainHand();
-			double health = lt.getHealth() + lt.getAbsorptionAmount();
-			int previousImmunity = lt.getNoDamageTicks();
-			lt.setNoDamageTicks(0);
-			try {
-				DamageHandler.damageEntity(this.target, this.damage, this);
-			} finally {
-				if (lt.isValid() && !lt.isDead()) lt.setNoDamageTicks(previousImmunity);
-			}
-			if (lt.getHealth() + lt.getAbsorptionAmount() >= health) {
-				remove();
+		if (resolving || isRemoved() || !isStarted()) return;
+		resolving = true;
+		try {
+			if (!ownsContact() || !Double.isFinite(damage) || damage <= 0
+					|| !bPlayer.canBendIgnoreBindsCooldowns(this) || numPunches >= Math.clamp(punches, 1, 32)
+					|| !ChiContact.reachable(player, contact, range, true)) {
+				if (!isRemoved()) remove();
 				return;
 			}
-
-			if (target instanceof Player victim && ChiPassive.willAbilityChiBlock(player, victim, chiChance)) {
+			if (getRunningTicks() < nextStrike) return;
+			nextStrike = getRunningTicks() + intervalTicks;
+			player.swingMainHand();
+			if (!ownsContact() || !ChiContact.reachable(player, contact, range, true)) {
+				if (!isRemoved()) remove();
+				return;
+			}
+			int previousImmunity = contact.getNoDamageTicks();
+			boolean hit;
+			contact.setNoDamageTicks(0);
+			try {
+				hit = DamageHandler.damageEntityConfirmed(contact, damage, this);
+			} finally {
+				if (contact.isValid() && !contact.isDead()) contact.setNoDamageTicks(previousImmunity);
+			}
+			if (!hit || !ownsContact()) {
+				if (!isRemoved()) remove();
+				return;
+			}
+			if (contact instanceof Player victim && ChiPassive.willAbilityChiBlock(player, victim, chiChance)) {
 				ChiPassive.blockChi(victim, chiDuration);
 			}
-
-			this.numPunches++;
+			if (++numPunches >= Math.clamp(punches, 1, 32) && !isRemoved()) remove();
+		} finally {
+			resolving = false;
 		}
+	}
+
+	private boolean ownsContact() {
+		return !isRemoved() && player.isOnline() && !player.isDead() && player.getWorld() == castWorld
+				&& target == contact && canAffectTarget(contact) && !isRemoved() && target == contact
+				&& player.getWorld() == castWorld && contact.getWorld() == castWorld;
 	}
 
 	@Override

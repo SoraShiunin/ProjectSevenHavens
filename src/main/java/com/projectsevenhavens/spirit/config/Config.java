@@ -40,14 +40,14 @@ public class Config {
         refreshStockHelp(config, "Language.Abilities.Spirit.Agility.Description", "This ability offers you 2 modes of mobility. The first being the ability to dash forward very quickly. The second being the ability to soar through the skies as if gravity is non-existant.", "Dash forward with a short speed boost, or soar in the direction you look. Switching slots ends this flight.");
         config.addDefault("Language.Abilities.Spirit.Agility.Instructions", "Left-Click: Dash ⏐ Hold shift: Soar");
         
-        config.addDefault("Language.Abilities.Spirit.Swap.Description", "Conjure a makeshift portal, which swaps places of creatures hit.");
-        config.addDefault("Language.Abilities.Spirit.Swap.Instructions", "Aim at a target and left-click to exchange positions.");
+        refreshStockHelp(config, "Language.Abilities.Spirit.Swap.Description", "Conjure a makeshift portal, which swaps places of creatures hit.", "Launch a portal to trade places with a creature. Both destinations must be safe and unprotected.");
+        refreshStockHelp(config, "Language.Abilities.Spirit.Swap.Instructions", "Aim at a target and left-click to exchange positions.", "Punch once for a single portal. Sneak and punch to open a volley, then sneak and punch again for each remaining shot. Fire up to three within five seconds, at least six ticks apart.");
         
-        config.addDefault("Language.Abilities.Spirit.Vortex.Description", "Create a Gravity Well using energy that sends any being to the ground. This ability was used by the ancients to collect grapes from the giraffe palm trees");
-        config.addDefault("Language.Abilities.Spirit.Vortex.Instructions", "Shift and Left-Click: Create Well");
+        refreshStockHelp(config, "Language.Abilities.Spirit.Vortex.Description", "Create a Gravity Well using energy that sends any being to the ground. This ability was used by the ancients to collect grapes from the giraffe palm trees", "Create a stationary gravity well that pushes nearby opponents downward. Releasing Sneak leaves the well in place.");
+        refreshStockHelp(config, "Language.Abilities.Spirit.Vortex.Instructions", "Shift and Left-Click: Create Well", "Hold Sneak and punch to place the well.");
         
-        config.addDefault("Language.Abilities.Spirit.SpiritStruck.Description", "Temporarily disturb the targets spirit, stunning their body. The less HP you have, the less you can tinker with their energy and the more you are influenced by it. Deals extra damage to mobs.");
-        config.addDefault("Language.Abilities.Spirit.SpiritStruck.Instructions", "Punch someone");
+        refreshStockHelp(config, "Language.Abilities.Spirit.SpiritStruck.Description", "Temporarily disturb the targets spirit, stunning their body. The less HP you have, the less you can tinker with their energy and the more you are influenced by it. Deals extra damage to mobs.", "Briefly restrain and weaken an opponent. At two-thirds health or more the effects strengthen. Below half health you also suffer Slowness and Mining Fatigue. Mobs take extra direct damage.");
+        refreshStockHelp(config, "Language.Abilities.Spirit.SpiritStruck.Instructions", "Punch someone", "Punch a nearby opponent.");
         
         refreshStockHelp(config, "Language.Abilities.Spirit.Calling.Description", "Tap into the energies of the world and use your body as a medium to open a rift, which will let spirits out that target anything else. This will cost you health. You may also sacrifice all your energy to create a more powerful Rift", "Spend health (four by default, leaving at least two) to open a rift and summon short-lived spirits. They pursue an eligible target together, attribute damage to you and drop no rewards.");
         refreshStockHelp(config, "Language.Abilities.Spirit.Calling.Description", "Sacrifice some health to open a rift and summon temporary vexes. Each vex seeks its own eligible targets.", "Spend health (four by default, leaving at least two) to open a rift and summon short-lived spirits. They pursue an eligible target together, attribute damage to you and drop no rewards.");
@@ -59,8 +59,8 @@ public class Config {
         refreshStockHelp(config, "Language.Abilities.Primal.CallingRift.Description", "Unleash Terror by using your massive energy to open a rift that immediatly sucks in something into your world from another plane. You need High Health to use Dark Terror. Terrors will attack ANYTHING.", "Open a small or large rift at a health cost to summon temporary attackers. Summons seek eligible nearby targets; they do not attack indiscriminately.");
         config.addDefault("Language.Abilities.Primal.CallingRift.Instructions", "Left-click to summon a Terror. Tap sneak or left-click while sneaking to open the dark rift.");
         
-        config.addDefault("Language.Abilities.Spirit.Exchange.Description", "Change different materials in your hand");
-        config.addDefault("Language.Abilities.Spirit.Exchange.Instructions", "Exchange: Left Click");
+        refreshStockHelp(config, "Language.Abilities.Spirit.Exchange.Description", "Change different materials in your hand", "Turn plain iron ore into the same amount of gold ore, or trade 64 diamond ore for one nether star.");
+        refreshStockHelp(config, "Language.Abilities.Spirit.Exchange.Instructions", "Exchange: Left Click", "Hold the ore in your main hand and punch in Survival or Adventure mode.");
         
 
         config.addDefault("Language.Abilities.Primal.SummonSheepOnABoatAndPiston.Description", "Unleash either terror or nurture those around you");
@@ -93,11 +93,11 @@ public class Config {
         config.addDefault("Language.Abilities.Spirit.Passive.EnergyVeil.Description", "Spirits naturally draw more energy to them and use it more efficiently.");
         config.addDefault("Language.Abilities.Spirit.Passive.EnergyVeil.Instructions", "Spirits gain a boosted amount of XP based on their current Health. The healthier you are, the more you get.");
 
-        config.addDefault("Language.Abilities.Spirit.Combo.Levitation.Description", "Spirits lack any earthly tethers which allow themselves to detach and enter the void, empty and become wind. Using this combo takes a toll on your essence and may weaken your mobility for a time.");
+        refreshStockHelp(config, "Language.Abilities.Spirit.Combo.Levitation.Description", "Spirits lack any earthly tethers which allow themselves to detach and enter the void, empty and become wind. Using this combo takes a toll on your essence and may weaken your mobility for a time.", "Fly within a limited radius. Losing too much health or leaving the allowed area ends the flight.");
         refreshStockHelp(config, "Language.Abilities.Spirit.Combo.Levitation.Instructions", "Agility (Left-click) > Agility (Hold shift) > Vanish (Left-click)", "");
 
-        config.addDefault("Language.Abilities.Spirit.Possess.Description", "Allows the spirit to possess the body of a human. Successful possession will slow the target and damage them, but if the target fights back, they can break possession and harm the possessor");
-        config.addDefault("Language.Abilities.Spirit.Possess.Instructions", "Tap sneak and ram into a player/mob");
+        refreshStockHelp(config, "Language.Abilities.Spirit.Possess.Description", "Allows the spirit to possess the body of a human. Successful possession will slow the target and damage them, but if the target fights back, they can break possession and harm the possessor", "Send your spirit toward a living target. The target can fight back by punching and can break the link.");
+        refreshStockHelp(config, "Language.Abilities.Spirit.Possess.Instructions", "Tap sneak and ram into a player/mob", "Hold sneak to prepare, release to project, then steer with your aim. Sneak again to cancel travel or end the link.");
         config.addDefault("Language.Abilities.Spirit.Possess.Possessed", "&9** Possessed **");
         config.addDefault("Language.Abilities.Spirit.Possess.PossessionEnd", "&9** Possession Ended **");
         config.addDefault("Language.Abilities.Spirit.Possess.PossessionBreak", "&9** Broken Possession **");
@@ -111,11 +111,11 @@ public class Config {
         language.addDefault("Abilities.Spirit.SpiritBlast.DeathMessage", "{victim} was torn apart by {attacker}'s {ability}");
 */
 
-        config.addDefault("Language.Abilities.Spirit.Combo.Phase.Description", "This advanced combo allows a Spirit to dematerialize into a state where they can walk through walls and fly around a certain radius. They are able to do this because of their unqiue molecular makeup not seen in any other being!");
+        refreshStockHelp(config, "Language.Abilities.Spirit.Combo.Phase.Description", "This advanced combo allows a Spirit to dematerialize into a state where they can walk through walls and fly around a certain radius. They are able to do this because of their unqiue molecular makeup not seen in any other being!", "Fly briefly and move through thin walls with a clear exit. Sneak to end Phase.");
         refreshStockHelp(config, "Language.Abilities.Spirit.Combo.Phase.Instructions", "Vanish (Left-click 2x) > Possess (Left Click)", "");
 
-        config.addDefault("Language.Abilities.Spirit.Vanish.Description", "Spirits are often seen disappearing into thin air and then reappearing somewhere different. With this ability, you can harness that power as well! However, there is a certain duration you are able to vanish for an a radius of how far away from your original location you're allowed to get!");
-        config.addDefault("Language.Abilities.Spirit.Vanish.Instructions", "Hold shift: Disappear ⏐ Release shift: Reappear");
+        refreshStockHelp(config, "Language.Abilities.Spirit.Vanish.Description", "Spirits are often seen disappearing into thin air and then reappearing somewhere different. With this ability, you can harness that power as well! However, there is a certain duration you are able to vanish for an a radius of how far away from your original location you're allowed to get!", "Disappear and drift where you aim. Stay near your starting point. Low health shortens the final blink.");
+        refreshStockHelp(config, "Language.Abilities.Spirit.Vanish.Instructions", "Hold shift: Disappear ⏐ Release shift: Reappear", "Hold sneak to charge and vanish. Release while aiming to blink along a clear path.");
 
         refreshStockHelp(config, "Language.Abilities.LightSpirit.Alleviate.Description", "The healing ability for LightSpirits, this allows you to heal yourself and others! When healing, whoever is being healed will be removed of ANY negative potion effects aswell as recieve regeneration for a period of time.", "Cleanse and regenerate yourself, or channel healing to a nearby creature. Healing another creature spends health; your own health cannot fall below two.");
         refreshStockHelp(config, "Language.Abilities.LightSpirit.Alleviate.Instructions", "Hold Shift while lookat at a target: Heal them ⏐ Hold Shift while looking away: Heal yourself.", "Hold sneak while facing a nearby creature to heal it. Aim away from creatures and hold sneak to heal yourself.");
@@ -180,6 +180,7 @@ public class Config {
         config.addDefault("Abilities.Spirits.Neutral.Calling.Enabled", true);
         config.addDefault("Abilities.Spirits.Neutral.Calling.Cooldown", 100);
         config.addDefault("Abilities.Spirits.Neutral.Calling.Duration", 8000);
+        config.addDefault("Abilities.Spirits.Neutral.Calling.PortalChargeTicks", 15);
         config.addDefault("Abilities.Spirits.Neutral.Calling.Amount", 3);
         config.addDefault("Abilities.Spirits.Neutral.Calling.SelfDamage", 4);
         config.addDefault("Abilities.Spirits.Neutral.Calling.SpiritDamage", 0);
@@ -189,9 +190,9 @@ public class Config {
         config.addDefault("Language.Abilities.Primal.CallingRift2.Description", "Spend health to open a short-lived primal rift. Its terror attacks eligible targets through your bending. A large rift requires at least three quarters of your maximum health.");
         config.addDefault("Language.Abilities.Primal.CallingRift2.Instructions", "Punch for a small rift. Start sneaking for the large rift. Either cast must leave at least two health.");
         config.addDefault("Language.Abilities.Primal.Combo.PrimalLink.Description", "Follow a companion in spirit form and temporarily awaken their permitted basic bending and Avatar moves. You remain vulnerable and cannot attack while linked.");
-        config.addDefault("Language.Abilities.Primal.Combo.PrimalLink.Instructions", "Connect SpiritTether, LightTether, and DarkTether to the same nearby companion. Switch away from those binds to follow; sneak to leave.");
+        refreshStockHelp(config, "Language.Abilities.Primal.Combo.PrimalLink.Instructions", "Connect SpiritTether, LightTether, and DarkTether to the same nearby companion. Switch away from those binds to follow; sneak to leave.", "Link SpiritTether, LightTether and DarkTether to one player. Switch away to follow immediately or wait out the combo window. Either player can sneak to leave.");
         config.addDefault("Language.Abilities.Primal.Combo.PrimalLink2.Description", "Merge as a passenger with a consenting companion. They temporarily gain access to permitted Primal and Avatar moves; you cannot attack or bend.");
-        config.addDefault("Language.Abilities.Primal.Combo.PrimalLink2.Instructions", "Connect all three tethers to the same companion, then punch on SpiritTether, LightTether, and DarkTether in order. The companion right-clicks you to accept. Either can sneak to leave.");
+        refreshStockHelp(config, "Language.Abilities.Primal.Combo.PrimalLink2.Instructions", "Connect all three tethers to the same companion, then punch on SpiritTether, LightTether, and DarkTether in order. The companion right-clicks you to accept. Either can sneak to leave.", "Link all three tethers to one player within four blocks. Punch on SpiritTether, LightTether, then DarkTether before automatic follow begins. Both release sneak. The companion right-clicks you to accept. Either can sneak to leave.");
         config.addDefault("Abilities.Spirits.Primal.PrimalLink.Enabled", true);
         config.addDefault("Abilities.Spirits.Primal.PrimalLink.DurationTicks", 18000);
         config.addDefault("Abilities.Spirits.Primal.PrimalLink2.Enabled", true);
@@ -201,6 +202,7 @@ public class Config {
         config.addDefault("Abilities.Spirits.Primal.CallingRift2.Enabled", true);
         config.addDefault("Abilities.Spirits.Primal.CallingRift2.Cooldown", 100);
         config.addDefault("Abilities.Spirits.Primal.CallingRift2.DurationTicks", 320);
+        config.addDefault("Abilities.Spirits.Primal.CallingRift2.PortalChargeTicks", 0);
         config.addDefault("Abilities.Spirits.Primal.CallingRift2.Range", 22.0);
         config.addDefault("Abilities.Spirits.Primal.CallingRift2.HealthCost", 10.0);
         config.addDefault("Abilities.Spirits.Primal.CallingRift2.SmallDamage", 4.0);
@@ -328,6 +330,8 @@ public class Config {
         config.addDefault("Abilities.Spirits.LightSpirit.LightDome.Radius", 9.0);
         config.addDefault("Abilities.Spirits.LightSpirit.LightDome.GrowthTicks", 60);
         config.addDefault("Abilities.Spirits.LightSpirit.LightDome.Cooldown", 4000);
+        config.addDefault("Language.Abilities.LightSpirit.EnergyTransfer.Description", "Donate stamina to a player in sight. The transfer loses some energy and leaves you a reserve.");
+        config.addDefault("Language.Abilities.LightSpirit.EnergyTransfer.Instructions", "Aim at a player and hold sneak. Release sneak, change slots or break line of sight to stop.");
         config.addDefault("Abilities.Spirits.LightSpirit.EnergyTransfer.Enabled", true);
         config.addDefault("Abilities.Spirits.LightSpirit.EnergyTransfer.Range", 8.0);
         config.addDefault("Abilities.Spirits.LightSpirit.EnergyTransfer.TransferPerSecond", 80.0);
@@ -597,7 +601,8 @@ public class Config {
         config.addDefault("Abilities.Spirits.Neutral.Swap.Enabled", true);
         config.addDefault("Abilities.Spirits.Neutral.Swap.Cooldown", 3000);
         config.addDefault("Abilities.Spirits.Neutral.Swap.Range", 32);
-        config.addDefault("Abilities.Spirits.Neutral.Swap.Radius", 2);   
+        config.addDefault("Abilities.Spirits.Neutral.Swap.Radius", 2);
+        config.addDefault("Abilities.Spirits.Neutral.Swap.Speed", 1.0);   
         
         config.addDefault("Abilities.Spirits.Neutral.Paint.DrawInterval", 1);
         config.addDefault("Abilities.Spirits.Neutral.Paint.RenderInterval", 1);
@@ -848,6 +853,7 @@ public class Config {
 
         //WishfulThinking
         config.addDefault("Abilities.Spirits.LightSpirit.Passive.WishfulThinking.MinimumHit", 1);
+        config.addDefault("Abilities.Spirits.LightSpirit.Passive.WishfulThinking.ProcIntervalTicks", 0);
         config.addDefault("Abilities.Spirits.LightSpirit.Passive.WishfulThinking.Enabled", true);
         config.addDefault("Abilities.Spirits.LightSpirit.Passive.WishfulThinking.EffectDuration", 8);
         config.addDefault("Abilities.Spirits.LightSpirit.Passive.WishfulThinking.EffectAmplifier", 0);

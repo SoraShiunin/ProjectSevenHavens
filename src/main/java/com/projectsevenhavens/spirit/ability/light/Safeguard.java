@@ -5,7 +5,7 @@ import org.bukkit.Location;
 import org.bukkit.Sound;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.entity.Player;
-import org.bukkit.potion.PotionEffect;
+import com.projectsevenhavens.spirit.ability.api.SpiritBuffs;
 import org.bukkit.potion.PotionEffectType;
 
 
@@ -22,33 +22,37 @@ public class Safeguard extends LightAbility {
 	private long cooldown;
 	private long duration;
 	
-	private int rotation;
-	private double y;
-	private long time;
-    private final java.util.Map<PotionEffectType, Integer> appliedAt = new java.util.HashMap<>();
+	private org.bukkit.World castWorld;
+	private static final java.util.List<PotionEffectType> GRANTS = java.util.List.of(PotionEffectType.FIRE_RESISTANCE,
+            PotionEffectType.RESISTANCE, PotionEffectType.WATER_BREATHING, PotionEffectType.INVISIBILITY, PotionEffectType.GLOWING);
+	private boolean closing;
 	
 	private PotionEffectType[] negativeEffects = new PotionEffectType[] {
 			PotionEffectType.BLINDNESS, PotionEffectType.NAUSEA, PotionEffectType.POISON,
 			PotionEffectType.SLOWNESS, PotionEffectType.MINING_FATIGUE, PotionEffectType.WEAKNESS,
 			PotionEffectType.UNLUCK, PotionEffectType.WITHER };
 
-	public Safeguard(Player player) {
+    private static final java.util.Set<java.util.UUID> opening = new java.util.HashSet<>();
+
+    public Safeguard(Player player) {
 		super(player);
 		
-		if (!bPlayer.canBend(this)) {
+		if (bPlayer == null || !bPlayer.canBend(this) || hasAbility(player, Safeguard.class) || getAbilities(Safeguard.class).size() >= 256) {
 			return;
 		}
 		
 		cooldown = config.getLong(path + "Cooldown");
 		duration = config.getLong(path + "Duration");
 		
-		y = 2.5;
-		
-		time = System.currentTimeMillis();
-		
-        start();
-        if (isStarted()) {
-            bPlayer.addCooldown(this);
+		castWorld = player.getWorld();
+        var id = player.getUniqueId();
+        if (getAbilities(Safeguard.class).size() + opening.size() >= 256 || !opening.add(id)) return;
+        try {
+            start();
+        } finally {
+            opening.remove(id);
+        }
+        if (isStarted() && !isRemoved()) {
             player.getWorld().playSound(player.getLocation(), Sound.ENTITY_ELDER_GUARDIAN_AMBIENT, 1F, 1F);
         }
 	}
@@ -75,23 +79,22 @@ public class Safeguard extends LightAbility {
 
 	@Override
 	public void progress() {
-		if (!player.isOnline() || player.isDead() || System.currentTimeMillis() - time >= Math.min(60000L, duration)
+		if (!player.isOnline() || player.isDead() || castWorld != player.getWorld()
+                || getRunningTicks() * 50L > Math.min(60000L, duration) || !bPlayer.canBendIgnoreBindsCooldowns(this)
                 || com.projectsevenhavens.GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) {
-            bPlayer.addCooldown(this);
             remove();
             return;
         }
-        maintain(PotionEffectType.FIRE_RESISTANCE, 0);
-        maintain(PotionEffectType.RESISTANCE, 0);
-        maintain(PotionEffectType.WATER_BREATHING, 1);
-        maintain(PotionEffectType.INVISIBILITY, 0);
-        maintain(PotionEffectType.GLOWING, 0);
-        {
+        for (var type : GRANTS) {
+            if (closing) return;
+            SpiritBuffs.maintain(player, this, type, type == PotionEffectType.WATER_BREATHING ? 1 : 0);
+        }
+        if (!closing) {
             animate(player);
 			
 			Methods.spawnParticle(Particle.ENCHANT, player.getLocation().add(0, 1, 0), 3, 0F, 0F, 0F, 0.1F);
 			for (PotionEffectType nEffects : negativeEffects) {
-				if (player.hasPotionEffect(nEffects)) {
+				if (!closing && player.hasPotionEffect(nEffects)) {
 					player.removePotionEffect(nEffects);
 				}
 			}
@@ -99,9 +102,8 @@ public class Safeguard extends LightAbility {
 	}
 	
 	private void animate(Player player) {
-		rotation++;
-		
-		y -= 0.15;
+		long rotation = getRunningTicks();
+		double y = 2.5 - rotation * .15;
 		
 		if (y <= 0) {
 			return;
@@ -125,32 +127,19 @@ public class Safeguard extends LightAbility {
 	
 	@Override
 	public void remove() {
-		for (var entry : appliedAt.entrySet()) {
-            PotionEffect current = player.getPotionEffect(entry.getKey());
-            if (matchesApplied(current, entry.getValue())) player.removePotionEffect(entry.getKey());
-        }
-        appliedAt.clear();
-        super.remove();
-    }
+		if (closing) return;
+		closing = true;
+		try {
+			if (isStarted()) {
+				for (var type : GRANTS) SpiritBuffs.release(player, this, type);
+				bPlayer.addCooldown(this);
+			}
+		} finally {
+			super.remove();
+		}
+	}
 
-    private boolean matchesApplied(PotionEffect effect, int tick) {
-        if (effect == null) return false;
-        int expected = 40 - (player.getTicksLived() - tick);
-        return effect.getAmplifier() == (effect.getType() == PotionEffectType.WATER_BREATHING ? 1 : 0)
-                && expected >= 0 && Math.abs(effect.getDuration() - expected) <= 1;
-    }
 
-    private void maintain(PotionEffectType type, int amplifier) {
-        PotionEffect current = player.getPotionEffect(type);
-        Integer tick = appliedAt.get(type);
-        if (current != null && (tick == null || !matchesApplied(current, tick))) {
-            appliedAt.remove(type);
-            return;
-        }
-        if (current == null || current.getDuration() < 20) {
-            if (player.addPotionEffect(new PotionEffect(type, 40, amplifier))) appliedAt.put(type, player.getTicksLived());
-        }
-    }
     @Override
     public boolean isEnabled() {
         return SpiritModule.getConfig().getBoolean(path + "Enabled", true);

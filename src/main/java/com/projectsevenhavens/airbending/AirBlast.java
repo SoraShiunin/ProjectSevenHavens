@@ -75,7 +75,7 @@ public class AirBlast extends AirAbility {
 
 	public AirBlast(final Player player) {
 		super(player);
-		if (this.bPlayer == null || !this.bPlayer.canBend(this)) {
+		if (this.bPlayer == null || !this.bPlayer.canBend(this) || AirInput.gustLimitReached()) {
 			return;
 		} else if (!loaded(player.getEyeLocation()) || player.getEyeLocation().getBlock().isLiquid()) {
 			return;
@@ -106,7 +106,8 @@ public class AirBlast extends AirAbility {
 
 	public AirBlast(final Player player, final Location location, final Vector direction, final double modifiedPushFactor, final AirBurst burst) {
 		super(player);
-		if (!loaded(location) || location.getBlock().isLiquid()) {
+		if (!loaded(player.getEyeLocation()) || player.getEyeLocation().getBlock().isLiquid()
+                || !loaded(location) || location.getBlock().isLiquid()) {
 			return;
 		}
 		this.source = burst;
@@ -158,10 +159,10 @@ public class AirBlast extends AirAbility {
 	private static boolean isSelectionValid(Player player, Selection selection) {
         Location origin = selection.location();
         BendingPlayer bender = BendingPlayer.getBendingPlayer(player);
-        return selection.expires() > System.currentTimeMillis() && bender != null && player.isOnline() && !player.isDead()
+        return selection.expires() >= getCurrentTick() && bender != null && player.isOnline() && !player.isDead()
                 && selection.slot() == player.getInventory().getHeldItemSlot() + 1
                 && "AirBlast".equalsIgnoreCase(bender.getAbilities().get(selection.slot()))
-                && loaded(origin) && origin.getWorld() == player.getWorld()
+                && loaded(origin) && origin.getWorld() == player.getWorld() && !origin.getBlock().isLiquid() && origin.getBlock().isPassable()
                 && origin.distanceSquared(player.getEyeLocation()) <= Math.pow(Math.clamp(getSelectRange(), .5, 64), 2)
                 && bender.canBendIgnoreCooldowns(getAbility("AirBlast")) && !RegionProtection.isRegionProtected(player, origin, "AirBlast");
     }
@@ -185,6 +186,19 @@ public class AirBlast extends AirAbility {
         return eye.add(direction.multiply(distance));
     }
 
+    boolean independent() {
+		return source == null && !isRemoved();
+	}
+
+	static void selectionChanged(Player player, int slot, boolean rebinding) {
+		var origin = ORIGINS.get(player);
+		if (origin != null && (origin.slot() == slot) == rebinding) ORIGINS.remove(player, origin);
+	}
+
+	static void forgetOrigin(Player player) {
+        ORIGINS.remove(player);
+    }
+
     public static void progressOrigins() {
         for (var entry : ORIGINS.entrySet()) {
             if (isSelectionValid(entry.getKey(), entry.getValue())) {
@@ -199,7 +213,7 @@ public class AirBlast extends AirAbility {
         Location location = aimed(player, Math.clamp(getSelectRange(), .5, 64));
         if (!loaded(location) || location.getBlock().isLiquid() || !location.getBlock().isPassable()
                 || RegionProtection.isRegionProtected(player, location, "AirBlast")) return;
-        ORIGINS.put(player, new Selection(location, System.currentTimeMillis() + 30000L, player.getInventory().getHeldItemSlot() + 1));
+        ORIGINS.put(player, new Selection(location, getCurrentTick() + 600L, player.getInventory().getHeldItemSlot() + 1));
     }
 
     private static boolean loaded(Location at) {

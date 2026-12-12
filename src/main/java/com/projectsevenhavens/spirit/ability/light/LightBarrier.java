@@ -3,20 +3,23 @@ package com.projectsevenhavens.spirit.ability.light;
 import com.projectsevenhavens.ability.util.MultiAbilityManager;
 
 import java.util.Comparator;
-import java.util.HashMap;
-import java.util.Map;
-import java.util.UUID;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Set;
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.util.Stamina;
-import com.projectsevenhavens.command.Commands;
+import com.projectsevenhavens.airbending.AirMovementRoute;
+import com.projectsevenhavens.spirit.utilities.Methods;
+import com.projectsevenhavens.spirit.ability.api.SpiritBuffs;
+import org.bukkit.entity.LivingEntity;
 import com.projectsevenhavens.event.AbilityDamageEntityEvent;
 import com.projectsevenhavens.spirit.SpiritElement;
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.LightAbility;
 import com.projectsevenhavens.spirit.ability.api.SpiritAbility;
 import com.projectsevenhavens.util.DamageHandler;
-import org.bukkit.Bukkit;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Particle;
@@ -26,49 +29,150 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
-import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 
 public final class LightBarrier extends LightAbility {
     private static final String PATH = "Abilities.Spirits.LightSpirit.LightBarrier.";
-    private static final int LEASE_TICKS = 30;
-    private final Map<UUID, Map<PotionEffectType, Lease>> recipients = new HashMap<>();
+    private static final List<PotionEffectType> GRANTS = List.of(PotionEffectType.NIGHT_VISION,
+            PotionEffectType.DOLPHINS_GRACE, PotionEffectType.GLOWING, PotionEffectType.SPEED, PotionEffectType.RESISTANCE);
+    // Keep the precise player instance for releasing shared grants even during logout.
+    private final Set<Player> recipients = Collections.newSetFromMap(new IdentityHashMap<>());
     private boolean committed;
-    private int age;
-    private int active;
-    private int companions;
+    private boolean closing;
+    private long begun;
     private long cooldown;
     private World world;
     private final int castSlot;
 
-    private record Lease(int tick, int amplifier) {
-        boolean matches(Player target, PotionEffect effect) {
-            int remaining = LEASE_TICKS - (target.getTicksLived() - tick);
-            return effect != null && effect.getAmplifier() == amplifier && remaining >= 0
-                    && Math.abs(remaining - effect.getDuration()) <= 1
-                    && effect.isAmbient() && !effect.hasParticles() && !effect.hasIcon();
-        }
+    public static void bindingChanged(Player player, int slotOneBased, String replacement) {
+        LightBarrier cast = getAbility(player, LightBarrier.class);
+        if (cast != null && !cast.isRemoved() && cast.castSlot == slotOneBased
+                && !cast.getName().equalsIgnoreCase(replacement)) cast.remove();
+    }
+
+    public static void release(Player player) {
+        LightBarrier cast = getAbility(player, LightBarrier.class);
+        if (cast != null && !cast.isRemoved() && !cast.committed) cast.advance(true);
     }
 
     public LightBarrier(Player player) {
         super(player);
         castSlot = bPlayer == null ? 0 : bPlayer.getCurrentSlot() + 1;
-        if (bPlayer == null || hasAbility(player, LightBarrier.class) || Enlightenment.isPreparing(player) || !bPlayer.canBend(this)
+        if (bPlayer == null || !hasRoom() || hasAbility(player, LightBarrier.class) || Enlightenment.isPreparing(player) || !bPlayer.canBend(this)
                 || GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) return;
         cooldown = SpiritModule.getConfig().getLong(PATH + "Cooldown", 21000);
         world = player.getWorld();
-        start(false);
+        if (!LightBarrier.reserve(player)) return;
+        try {
+            start(false);
+        } finally {
+            LightBarrier.unreserve(player);
+        }
     }
 
-    private boolean eligible(Player target) {
-        if (target == null || !target.isOnline() || !target.isValid() || target.isDead() || target.getGameMode() == GameMode.SPECTATOR || world != target.getWorld()
-                || GeneralMethods.isRegionProtectedFromBuild(this, target.getLocation())) return false;
+    // Cover both variants during cancellable start callbacks, before CoreAbility registers the instance.
+    private static final java.util.Set<java.util.UUID> opening = new java.util.HashSet<>();
+
+    static boolean reserve(Player player) {
+        return hasRoom() && opening.add(player.getUniqueId());
+    }
+
+    static void unreserve(Player player) { opening.remove(player.getUniqueId()); }
+
+    static boolean hasRoom() {
+        return opening.size() + getAbilities(LightBarrier.class).size() + getAbilities(Enlightenment.class).size() < 256;
+    }
+
+    static boolean allowed(LightAbility cast, Location point) {
+        World world = point.getWorld();
+        return world == cast.getPlayer().getWorld() && point.getBlockY() >= world.getMinHeight()
+                && point.getBlockY() < world.getMaxHeight() && world.getWorldBorder().isInside(point)
+                && world.isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4)
+                && !GeneralMethods.isRegionProtectedFromBuild(cast, point);
+    }
+
+    static boolean eligible(LightAbility cast, Player target) {
+        Player owner = cast.getPlayer();
+        if (cast.isRemoved() || target == null || !target.isOnline() || !target.isValid() || target.isDead()
+                || target.getGameMode() == GameMode.SPECTATOR || !owner.canSee(target) || !allowed(cast, target.getLocation())) return false;
         var profile = BendingPlayer.getBendingPlayer(target);
-        return profile != null && !profile.isChiBlocked() && (target == player
-                || profile.hasElement(SpiritElement.NEUTRAL) || profile.hasElement(SpiritElement.LIGHT));
+        return profile != null && !profile.isChiBlocked() && (target == owner || profile.hasElement(SpiritElement.LIGHT)
+                || profile.hasElement(SpiritElement.NEUTRAL) && (cast instanceof LightBarrier || !profile.hasElement(SpiritElement.DARK)));
     }
 
-    static boolean isPreparing(Player player) {
+    static java.util.List<Player> companions(LightAbility cast, double radius) {
+        Player owner = cast.getPlayer();
+        boolean barrier = cast instanceof LightBarrier;
+        Location origin = barrier ? owner.getEyeLocation() : owner.getLocation();
+        Location from = owner.getEyeLocation().add(0, barrier ? .2 : 0, 0);
+        if (!Double.isFinite(radius) || radius <= 0 || !allowed(cast, from)) return java.util.List.of();
+        return owner.getWorld().getNearbyEntities(origin, radius, radius, radius).stream()
+                .filter(Player.class::isInstance).map(Player.class::cast)
+                .filter(target -> target != owner && target.getGameMode() != GameMode.CREATIVE && eligible(cast, target))
+                .filter(target -> {
+                    var center = target.getBoundingBox().getCenter();
+                    var selection = barrier ? center : target.getLocation().toVector();
+                    return origin.toVector().distanceSquared(selection) <= radius * radius
+                            && AirMovementRoute.clear(cast, from, center.subtract(from.toVector()), .05);
+                }).sorted(Comparator.comparingDouble(target -> origin.distanceSquared(target.getLocation())))
+                .limit(8).toList();
+    }
+
+    private static boolean hostile(LightAbility cast, LivingEntity target) {
+        Player owner = cast.getPlayer();
+        if (cast.isRemoved() || !owner.isOnline() || owner.isDead() || target.isInvulnerable()
+                || target.hasMetadata("BendingImmunity") || !Methods.canTargetOpponent(owner, target, cast)) return false;
+        if (target instanceof Player other) {
+            var profile = BendingPlayer.getBendingPlayer(other);
+            return other.isOnline() && owner.canSee(other) && other.getGameMode() != GameMode.SPECTATOR
+                    && other.getGameMode() != GameMode.CREATIVE && profile != null && profile.hasElement(SpiritElement.DARK);
+        }
+        return target instanceof org.bukkit.entity.Monster;
+    }
+
+    static void field(LightAbility cast, Location center, double radius, double damage, double repel, boolean strike) {
+        if (!Double.isFinite(radius) || !allowed(cast, center)) return;
+        boolean fixed = cast instanceof LightBarrier;
+        int count = fixed ? 24 : 48;
+        for (int i = 0; i < count; i++) {
+            double y = 1 - 2 * (i + .5) / count, angle = i * 2.399963229728653;
+            double ring = Math.sqrt(1 - y * y);
+            Location point = center.clone().add(radius * ring * Math.cos(angle), radius * y, radius * ring * Math.sin(angle));
+            if (allowed(cast, point)) Methods.displaySpellInstantParticle(point, 1, 0, 0, 0, 0);
+        }
+        double reach = radius + (fixed ? 0 : 1.85);
+        Location from = center.clone().add(0, .2, 0);
+        var nearby = center.getWorld().getNearbyEntities(center, reach, reach, reach).stream()
+                .filter(LivingEntity.class::isInstance).map(LivingEntity.class::cast)
+                .filter(target -> hostile(cast, target))
+                .sorted(Comparator.comparingDouble(target -> target.getLocation().distanceSquared(center))).toList();
+        int checked = 0;
+        for (LivingEntity target : nearby) {
+            if (checked >= 64 || cast.isRemoved() || !allowed(cast, center)) return;
+            if (!hostile(cast, target)) continue;
+            var at = target.getBoundingBox().getCenter();
+            double distance = at.distance(center.toVector());
+            if (distance > reach || !fixed && distance < radius - 1.85
+                    || !AirMovementRoute.clear(cast, from, at.clone().subtract(from.toVector()), .05)) continue;
+            checked++;
+            var delta = fixed ? at.subtract(center.toVector()).setY(0)
+                    : target.getLocation().subtract(center).add(0, .5, 0).toVector();
+            if (fixed) push(cast, target, delta, repel);
+            if (!strike || !hostile(cast, target) || !Double.isFinite(damage)) continue;
+            boolean hit = damage <= 0 || DamageHandler.damageEntityConfirmed(target, damage, cast);
+            if (!fixed && hit) push(cast, target, delta, repel);
+        }
+    }
+
+    private static void push(LightAbility cast, LivingEntity target, org.bukkit.util.Vector offset, double repel) {
+        if (!Double.isFinite(repel) || repel <= 0 || offset.lengthSquared() < 1e-8 || !hostile(cast, target)
+                || target.hasMetadata("BendingMovementImmunity")) return;
+        GeneralMethods.trySetVelocity(cast, target, offset.normalize().multiply(Math.min(3, repel)),
+                (affected, actual) -> affected == target && hostile(cast, target) && !target.hasMetadata("BendingMovementImmunity")
+                        && AirMovementRoute.permitted(cast, target.getLocation(), actual));
+    }
+
+    public static boolean isPreparing(Player player) {
         final LightBarrier session = getAbility(player, LightBarrier.class);
         return session != null && session.isStarted() && !session.isRemoved() && !session.committed;
     }
@@ -80,104 +184,70 @@ public final class LightBarrier extends LightAbility {
         return getName().equalsIgnoreCase(binds.get(castSlot));
     }
 
-    @Override public void progress() {
-        if (!eligible(player) || !ownsBlessing()) { remove(); return; }
+    @Override public boolean consumesSustainedStamina() { return committed; }
+    @Override public void progress() { advance(false); }
+
+    private void advance(boolean releasing) {
+        if (closing || player.getWorld() != world || !eligible(this, player) || !ownsBlessing()
+                || !bPlayer.canBendIgnoreBindsCooldowns(this)) { remove(); return; }
         var config = SpiritModule.getConfig();
+        long age = getRunningTicks();
         if (!committed) {
-            if (!bPlayer.canBendIgnoreBindsCooldowns(this)) { remove(); return; }
+            if (age > 200) { remove(); return; }
             int charge = Math.clamp(config.getInt(PATH + "ChargeTicks", 40), 1, 200);
-            if (player.isSneaking()) {
-                if (++age % 5 == 0) animate();
+            if (!releasing && player.isSneaking()) {
+                if (age % 4 == 0) world.spawnParticle(Particle.END_ROD, player.getEyeLocation(), 1, .1, .1, .1, 0);
                 return;
             }
             if (age < charge || !Stamina.spend(this, false)) { remove(); return; }
             committed = true;
-            bPlayer.addCooldown(this);
-            recipients.put(player.getUniqueId(), new HashMap<>());
+            begun = age;
+            recipients.add(player);
             double radius = Math.clamp(config.getDouble(PATH + "ShareRadius", 1.5), 0, 8);
-            Location center = player.getLocation();
-            if (radius > 0) world.getPlayers().stream()
-                    .filter(target -> target != player && eligible(target) && target.getGameMode() != GameMode.CREATIVE
-                        && player.canSee(target) && player.hasLineOfSight(target)
-                        && center.distanceSquared(target.getLocation()) <= radius * radius)
-                    .sorted(Comparator.comparingDouble(target -> center.distanceSquared(target.getLocation())))
-                    .limit(8).forEach(target -> recipients.put(target.getUniqueId(), new HashMap<>()));
-            companions = recipients.size() - 1;
-            world.playSound(center, Sound.BLOCK_BEACON_ACTIVATE, 1, 1.4F);
+            recipients.addAll(companions(this, radius));
+            world.playSound(player.getLocation(), Sound.BLOCK_BEACON_POWER_SELECT, .3F, 1F);
+            Methods.spawnParticle(Particle.BLOCK, player.getEyeLocation(), 8, .25F, .25F, .25F, 0F,
+                    org.bukkit.Material.GLOWSTONE.createBlockData());
         }
-        if (++active > Math.clamp(config.getInt(PATH + "DurationTicks", 280), 1, 2400)) { remove(); return; }
-        var entries = recipients.entrySet().iterator();
-        while (entries.hasNext()) {
-            var entry = entries.next();
-            Player target = Bukkit.getPlayer(entry.getKey());
-            if (!eligible(target)) {
-                if (target != null) clear(target, entry.getValue());
-                entries.remove();
-            } else {
-                var leases = entry.getValue();
-                maintain(target, leases, PotionEffectType.NIGHT_VISION, 0);
-                maintain(target, leases, PotionEffectType.DOLPHINS_GRACE, 0);
-                maintain(target, leases, PotionEffectType.GLOWING, 0);
-                maintain(target, leases, PotionEffectType.SPEED, 2 + Math.min(3, companions));
-                maintain(target, leases, PotionEffectType.RESISTANCE, 1);
+        if (age - begun >= Math.clamp(config.getInt(PATH + "DurationTicks", 280), 1, 2400)) { remove(); return; }
+        for (Player target : List.copyOf(recipients)) {
+            if (closing) return;
+            if (!eligible(this, target)) drop(target);
+        }
+        if (closing || !recipients.contains(player)) { remove(); return; }
+        int amplifier = 2 + Math.min(3, recipients.size() - 1);
+        for (Player target : List.copyOf(recipients)) {
+            for (var type : GRANTS) {
+                if (closing || !recipients.contains(target) || !eligible(this, target)) break;
+                SpiritBuffs.maintain(target, this, type, type == PotionEffectType.RESISTANCE ? 1 : amplifier);
             }
         }
-        if (active % 5 == 0) {
-            animate();
-            if (config.getBoolean(PATH + "DarkField", true)) repelDarkSpirits();
+        if (!releasing && !closing && age % 5 == 0 && config.getBoolean(PATH + "DarkField", true)) {
+            field(this, player.getLocation().add(0, 1, 0), 4, 3, .3, age % 20 == 0);
         }
     }
 
-    private void repelDarkSpirits() {
-        if (!world.getPVP()) return;
-        Location center = player.getLocation();
-        var team = player.getScoreboard().getEntryTeam(player.getName());
-        for (var entity : world.getNearbyEntities(center, 4, 4, 4, e -> e instanceof Player)) {
-            if (!(entity instanceof Player target) || target == player || !target.isValid() || target.isDead()
-                    || Commands.invincible.contains(target.getName()) || target.hasMetadata("BendingImmunity")
-                    || !player.canSee(target) || !player.hasLineOfSight(target)
-                    || (team != null && team.hasEntry(target.getName()))
-                    || GeneralMethods.isRegionProtectedFromBuild(this, target.getLocation())) continue;
-            var profile = BendingPlayer.getBendingPlayer(target);
-            if (profile == null || !profile.hasElement(SpiritElement.DARK)) continue;
-            var offset = target.getLocation().toVector().subtract(center.toVector());
-            if (offset.lengthSquared() > 16) continue;
-            offset.setY(0);
-            if (offset.lengthSquared() > 1e-6) target.setVelocity(target.getVelocity().add(offset.normalize().multiply(.3)));
-            if (active % 20 == 0) DamageHandler.damageEntity(target, 3, this);
+    /** Disconnect, death and world changes can also end a grant from someone else's barrier. */
+    public static void unshare(Player target) {
+        for (LightBarrier barrier : List.copyOf(getAbilities(LightBarrier.class))) {
+            if (barrier.player != target) barrier.drop(target);
         }
     }
 
-    private static void maintain(Player target, Map<PotionEffectType, Lease> leases, PotionEffectType type, int amplifier) {
-        PotionEffect current = target.getPotionEffect(type);
-        Lease lease = leases.get(type);
-        if (current != null && (lease == null || !lease.matches(target, current))) {
-            leases.remove(type);
-            return;
-        }
-        if (current == null || current.getDuration() <= 15) {
-            if (target.addPotionEffect(new PotionEffect(type, LEASE_TICKS, amplifier, true, false, false)))
-                leases.put(type, new Lease(target.getTicksLived(), amplifier));
-        }
-    }
-
-    private static void clear(Player target, Map<PotionEffectType, Lease> leases) {
-        leases.forEach((effect, lease) -> {
-            if (lease.matches(target, target.getPotionEffect(effect))) target.removePotionEffect(effect);
-        });
+    private void drop(Player target) {
+        if (!recipients.remove(target)) return;
+        for (var type : GRANTS) SpiritBuffs.release(target, this, type);
     }
 
     @Override public void remove() {
-        recipients.forEach((id, leases) -> {
-            Player target = Bukkit.getPlayer(id);
-            if (target != null) clear(target, leases);
-        });
-        recipients.clear();
-        super.remove();
-    }
-
-    private void animate() {
-        world.spawnParticle(Particle.END_ROD, player.getLocation().add(0, 1, 0), 9, .7, .7, .7, .01);
+        if (closing) return;
+        closing = true;
+        try {
+            for (Player target : List.copyOf(recipients)) drop(target);
+            if (committed) bPlayer.addCooldown(this);
+        } finally {
+            super.remove();
+        }
     }
 
     public static final class DamageListener implements Listener {
@@ -188,10 +258,15 @@ public final class LightBarrier extends LightAbility {
             Player source = event.getSource();
             double multiplier = 1;
             for (LightBarrier barrier : getAbilities(LightBarrier.class)) {
-                if (barrier.committed && barrier.recipients.containsKey(source.getUniqueId()) && barrier.eligible(source))
-                    multiplier = Math.max(multiplier, 1.25 + Math.min(.75, barrier.companions * .15));
+                if (barrier.committed && !barrier.closing && barrier.recipients.contains(source)
+                        && barrier.player.getWorld() == barrier.world && eligible(barrier, barrier.player) && eligible(barrier, source)) {
+                    int company = Math.max(0, barrier.recipients.size() - 1);
+                    multiplier *= 1.25 + Math.min(.75, company * .15);
+                }
             }
-            event.setDamage(event.getDamage() * multiplier);
+            // The native damage attribute is capped after applying all eligible providers.
+            if (multiplier > 1 && Double.isFinite(event.getDamage()))
+                event.setDamage(Math.min(1e9, event.getDamage() * multiplier));
         }
     }
 
@@ -204,6 +279,6 @@ public final class LightBarrier extends LightAbility {
     @Override public boolean isHarmlessAbility() { return false; }
     @Override public boolean isIgniteAbility() { return false; }
     @Override public boolean isEnabled() { return SpiritModule.getConfig().getBoolean(PATH + "Enabled", true); }
-    @Override public String getDescription() { return "Share protective and mobility effects with nearby Spirits and strengthen their Light Spirit damage. A defensive aura repels nearby hostile Dark Spirits."; }
+    @Override public String getDescription() { return "Share protective and mobility effects with nearby Spirits and strengthen their Light Spirit damage. A defensive aura repels nearby monsters and hostile Dark Spirits."; }
     @Override public String getInstructions() { return "Hold sneak to charge, then release near ally Spirits to share the barrier. It follows you until it expires."; }
 }

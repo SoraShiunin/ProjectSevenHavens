@@ -1,5 +1,7 @@
 package com.projectsevenhavens.airbending;
 
+import com.projectsevenhavens.board.BendingBoardManager;
+
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -56,8 +58,7 @@ public final class AirWallImpact extends BukkitRunnable {
         if (target.isDead() || target.getWorld() != caster.getWorld()
                 || GeneralMethods.isRegionProtectedFromBuild(ability, target.getLocation())) return false;
         if (!(target instanceof Player player) || player == caster) return true;
-        var team = caster.getServer().getScoreboardManager().getMainScoreboard().getEntryTeam(caster.getName());
-        return caster.getWorld().getPVP() && (team == null || !team.hasEntry(player.getName()))
+        return caster.getWorld().getPVP() && !BendingBoardManager.isTeammate(caster, player)
                 && !Commands.invincible.contains(player.getName());
     }
 

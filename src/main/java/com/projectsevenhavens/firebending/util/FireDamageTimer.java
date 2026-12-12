@@ -16,7 +16,7 @@ import com.projectsevenhavens.util.DamageHandler;
 public class FireDamageTimer {
 
 	private static final int MAX_TICKS = 90;
-	private static Ability ability = null;
+	private static final Map<Entity, Ability> ABILITIES = new ConcurrentHashMap<>();
 	private static final double DAMAGE = 1;
 	private static final long BUFFER = 30;
 	private static final Map<Entity, Player> INSTANCES = new ConcurrentHashMap<>();
@@ -38,12 +38,13 @@ public class FireDamageTimer {
 	}
 
 	public FireDamageTimer(final Entity entity, final Player source, Ability abil, final boolean affectSelf) {
-		if (entity.getEntityId() == source.getEntityId() && !affectSelf) {
+		if (entity == null || source == null || entity.getEntityId() == source.getEntityId() && !affectSelf) {
 			return;
 		}
 
 		INSTANCES.put(entity, source);
-		ability = abil;
+		if (abil == null) ABILITIES.remove(entity);
+		else ABILITIES.put(entity, abil);
 	}
 
 	public static boolean isEnflamed(final Entity entity) {
@@ -71,9 +72,13 @@ public class FireDamageTimer {
 			final LivingEntity Lentity = (LivingEntity) entity;
 			final Player source = INSTANCES.get(entity);
 			
-			// damages the entity.
+			// Independent burns must never inherit the latest ability used elsewhere.
+			final Ability ability = ABILITIES.get(entity);
+			if (source == null || !source.isOnline() || source.getWorld() != entity.getWorld()) return;
 			if (ability == null) {
-				DamageHandler.damageEntity(Lentity, source, damage, CoreAbility.getAbilitiesByElement(Element.FIRE).get(0), false, true);
+				var fire = CoreAbility.getAbilitiesByElement(Element.FIRE);
+				if (fire.isEmpty()) return;
+				DamageHandler.damageEntity(Lentity, source, damage, fire.get(0), false, true);
 			} else {
 				DamageHandler.damageEntity(Lentity, source, damage, ability, false, true);
 			}
@@ -90,8 +95,12 @@ public class FireDamageTimer {
 
 	public static void handleFlames() {
 		for (final Entity entity : INSTANCES.keySet()) {
-			if (entity.getFireTicks() <= 0) {
+			Player source = INSTANCES.get(entity);
+			if (!entity.isValid() || entity.isDead() || entity.getFireTicks() <= 0
+					|| source == null || !source.isOnline() || source.getWorld() != entity.getWorld()) {
 				INSTANCES.remove(entity);
+				ABILITIES.remove(entity);
+				TIMES.remove(entity);
 			}
 		}
 	}

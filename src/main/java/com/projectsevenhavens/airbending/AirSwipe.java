@@ -33,6 +33,7 @@ public class AirSwipe extends AirAbility {
 	// Limiting the entities reduces the risk of crashing.
 	private static final int MAX_AFFECTABLE_ENTITIES = 10;
 
+	private int preparedSlots;
 	private boolean charging;
 	private World chargeWorld;
 	@Attribute("Arc")
@@ -76,6 +77,8 @@ public class AirSwipe extends AirAbility {
 			}
 		}
 
+		if (bPlayer == null || getAbilities(AirSwipe.class).size() >= 256) return;
+		this.preparedSlots = AirInput.slots(this);
 		this.charging = charging;
 		this.chargeWorld = player.getWorld();
 		this.origin = GeneralMethods.getMainHandLocation(player);
@@ -87,8 +90,8 @@ public class AirSwipe extends AirAbility {
 		this.damage = getConfig().getDouble("Abilities.Air.AirSwipe.Damage");
 		this.pushFactor = getConfig().getDouble("Abilities.Air.AirSwipe.Push");
 		this.speed = getConfig().getDouble("Abilities.Air.AirSwipe.Speed") * (ProjectSevenHavens.time_step / 1000.0);
-		this.range = getConfig().getDouble("Abilities.Air.AirSwipe.Range");
-		this.radius = getConfig().getDouble("Abilities.Air.AirSwipe.Radius");
+		this.range = Math.clamp(getConfig().getDouble("Abilities.Air.AirSwipe.Range"), .1, 128);
+		this.radius = Math.clamp(getConfig().getDouble("Abilities.Air.AirSwipe.Radius"), .05, 8);
 		this.maxChargeFactor = getConfig().getDouble("Abilities.Air.AirSwipe.ChargeFactor");
 		this.random = new Random();
 		this.streams = new ConcurrentHashMap<>();
@@ -114,12 +117,13 @@ public class AirSwipe extends AirAbility {
 
 	private void finishCharge() {
 		if (!this.player.isSneaking() || !this.chargeWorld.equals(this.player.getWorld())
+				|| getRunningTicks() > 1200 || !AirInput.retains(this, preparedSlots)
 				|| !this.bPlayer.canBend(this) || !com.projectsevenhavens.ability.util.Stamina.spend(this, false)) {
 			this.remove();
 			return;
 		}
 		double fraction = Math.clamp(this.getRunningTicks() / (double)this.chargeTicks(), 0, 1);
-		double factor = Math.max(1, this.maxChargeFactor * fraction);
+		double factor = Math.max(1, Math.clamp(this.maxChargeFactor, 1, 16) * fraction);
 		this.damage *= factor;
 		this.pushFactor *= factor;
 		this.charging = false;
@@ -167,7 +171,7 @@ public class AirSwipe extends AirAbility {
             boolean allowed = true;
             for (int i = 0; i < samples; i++) {
                 location.add(direction.clone().multiply(step / samples));
-                if (AirShield.blocksAttack(this, location) || !checkLocation(location.getBlock(), direction)) {
+                if (!AirMovementRoute.loaded(location) || AirShield.blocksAttack(this, location) || !checkLocation(location.getBlock(), direction)) {
                     allowed = false;
                     break;
                 }
@@ -209,20 +213,20 @@ public class AirSwipe extends AirAbility {
 
     private void affectPeople(Location location, Vector direction) {
         final List<Entity> targets = GeneralMethods.getEntitiesAroundPoint(location, this.radius).stream()
-                .filter(entity -> entity != this.player && !entity.isDead())
+                .filter(entity -> entity != this.player && !entity.isDead() && (entity instanceof LivingEntity
+                        || entity instanceof org.bukkit.entity.Item || entity instanceof org.bukkit.entity.FallingBlock))
                 .filter(entity -> !(entity instanceof LivingEntity living) || AirWallImpact.allowed(this, living))
                 .filter(entity -> !GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation()))
                 .filter(entity -> !(entity instanceof Player target) || !Commands.invincible.contains(target.getName()))
                 .filter(entity -> {
                     Vector path = entity.getBoundingBox().getCenter().subtract(location.toVector());
-                    return path.lengthSquared() <= .000001 || location.getWorld().rayTraceBlocks(location, path,
-                            path.length(), org.bukkit.FluidCollisionMode.NEVER, true) == null;
+                    return path.lengthSquared() <= .000001 || AirMovementRoute.clear(this, location, path, .01);
                 })
                 .limit(128).toList();
         for (Entity target : targets) {
             if (target instanceof LivingEntity) {
                 if (targets.size() < MAX_AFFECTABLE_ENTITIES) {
-                    GeneralMethods.setVelocity(this, target, direction.clone().multiply(Math.min(8, this.pushFactor)));
+                    push(target, direction);
                 }
                 if (!this.affectedEntities.contains(target)) {
                     this.affectedEntities.add(target);
@@ -230,9 +234,22 @@ public class AirSwipe extends AirAbility {
                     breakBreathbendingHold(target);
                 }
             } else {
-                GeneralMethods.setVelocity(this, target, direction.clone().multiply(Math.min(8, this.pushFactor)));
+                push(target, direction);
             }
         }
+    }
+
+    private void push(Entity target, Vector direction) {
+        Vector impulse = direction.clone().multiply(Math.clamp(pushFactor, 0, 8));
+        if (impulse.lengthSquared() < 1e-10 || !(target instanceof LivingEntity) && impulse.lengthSquared() > 9) return;
+        GeneralMethods.trySetVelocity(this, target, impulse, (affected, actual) -> {
+            if (affected != target || isRemoved() || !target.isValid() || target.isDead() || target.hasMetadata("BendingImmunity")
+                    || player.getWorld() != chargeWorld || target.getWorld() != chargeWorld
+                    || !AirMovementRoute.permitted(this, target.getLocation(), actual)) return false;
+            if (target instanceof LivingEntity living) return AirWallImpact.allowed(this, living);
+            return actual.lengthSquared() <= 9 && target.getLocation().distanceSquared(player.getLocation()) <= 64 * 64
+                    && AirMovementRoute.clear(this, target.getLocation(), actual, .15);
+        });
     }
 
     private void launch() {
@@ -252,7 +269,8 @@ public class AirSwipe extends AirAbility {
 
     @Override
 	public void progress() {
-		if (!this.bPlayer.canBendIgnoreBindsCooldowns(this)) {
+		if (player.getWorld() != chargeWorld || !this.bPlayer.canBendIgnoreBindsCooldowns(this)
+				|| charging && (getRunningTicks() > 1200 || !AirInput.retains(this, preparedSlots))) {
 			this.remove();
 			return;
 		}

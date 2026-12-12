@@ -1,9 +1,10 @@
 package com.projectsevenhavens.earthbending;
 
+import com.projectsevenhavens.board.BendingBoardManager;
+
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -36,6 +37,10 @@ public class Ripple extends EarthAbility {
 	private static final Map<Integer[], Block> BLOCKS = new ConcurrentHashMap<Integer[], Block>();
 
 	private boolean chargeActivation = true;
+
+	@Override
+	public boolean consumesSustainedStamina() { return chargeActivation; }
+
 	private Set<Block> visited = new HashSet<>();
 	private Map<UUID, Long> lastHit = new HashMap<>();
 	private final List<Crest> crests = new ArrayList<>();
@@ -119,45 +124,46 @@ public class Ripple extends EarthAbility {
 		private Crest(Block floor) {
 			this.floor = floor;
 			if (usableSource(floor)) {
-				source.add(harden(floor.getBlockData()));
+				source.add(floor.getBlockData());
 				Block below = floor.getRelative(BlockFace.DOWN);
-				if (usableSource(below)) source.add(harden(below.getBlockData()));
+				if (usableSource(below)) source.add(below.getBlockData());
 			}
 		}
 
 		private boolean tick() {
 			if (source.isEmpty()) return false;
 			if (phase >= 2) {
-				revert(stages.removeLast());
+				EarthLayers.rollback(stages.removeLast());
 				phase++;
 				return !stages.isEmpty();
 			}
 			Block front = floor.getRelative(0, phase + 1, 0);
 			if (!available(front) || !front.getType().isAir()) return false;
+			for (int offset = 0; offset < source.size(); offset++) {
+				Block from = front.getRelative(0, -offset - 1, 0);
+				BlockData expected = phase == 0 ? source.get(offset) : harden(source.get(offset));
+				if (!available(from) || !from.getBlockData().equals(expected)) return false;
+			}
 			var occupants = front.getWorld().getNearbyEntities(BoundingBox.of(front), entity -> entity instanceof LivingEntity);
 			if (!occupants.isEmpty()) {
-				if (++attempts > 20 || occupants.stream().anyMatch(entity -> !canAffect(entity)
-						|| !entity.getLocation().clone().add(0, entity.getHeight() + .6, 0).getBlock().isPassable())) return false;
-				occupants.forEach(entity -> GeneralMethods.setVelocity(Ripple.this, entity, new Vector(0, .75, 0)));
+				if (++attempts > 20 || occupants.stream().anyMatch(entity -> !EarthColumnGuard.canLift(Ripple.this, entity))) return false;
+				for (Entity occupant : occupants) {
+					if (isRemoved() || !GeneralMethods.trySetVelocity(Ripple.this, occupant, new Vector(0, .75, 0),
+							(entity, motion) -> entity == occupant && motion.getX() == 0 && motion.getZ() == 0
+							&& motion.getY() > 0 && motion.getY() <= .75 && EarthColumnGuard.canLift(Ripple.this, entity))) return false;
+				}
 				return true;
 			}
 			attempts = 0;
-			for (int offset = 0; offset < source.size(); offset++) {
-				if (!available(front.getRelative(0, -offset - 1, 0))) return false;
-			}
 			var changes = new ArrayList<TempBlock>();
 			stages.add(changes);
-			try {
-				for (int offset = 0; offset < source.size(); offset++) {
-					Block cell = front.getRelative(0, -offset, 0);
-					if (!cell.getBlockData().equals(source.get(offset))) changes.add(new TempBlock(cell, source.get(offset), Ripple.this));
-				}
-				Block tail = front.getRelative(0, -source.size(), 0);
-				changes.add(new TempBlock(tail, Material.AIR.createBlockData(), Ripple.this));
-			} catch (RuntimeException failure) {
-				revert(stages.removeLast());
-				return false;
+			for (int offset = 0; offset < source.size(); offset++) {
+				Block cell = front.getRelative(0, -offset, 0);
+				BlockData data = harden(source.get(offset));
+				if (!available(cell) || !cell.getBlockData().equals(data) && !EarthLayers.place(Ripple.this, cell, data, changes)) return false;
 			}
+			Block tail = front.getRelative(0, -source.size(), 0);
+			if (!available(tail) || !EarthLayers.place(Ripple.this, tail, Material.AIR.createBlockData(), changes)) return false;
 			phase++;
 			Location at = front.getLocation().add(.5, .5, .5);
 			at.getWorld().playSound(at, Sound.BLOCK_GRAVEL_BREAK, 1, 1);
@@ -171,20 +177,20 @@ public class Ripple extends EarthAbility {
 			if (!editable(block)) return false;
 			if (!TempBlock.isTempBlock(block)) return true;
 			TempBlock temporary = TempBlock.get(block);
-			return stages.stream().anyMatch(stage -> stage.contains(temporary));
-		}
-
-		private void revert(List<TempBlock> changes) {
-			for (int i = changes.size() - 1; i >= 0; i--) changes.get(i).revertBlock();
+			return temporary.isExposed() && stages.stream().anyMatch(stage -> stage.contains(temporary));
 		}
 
 		private void close() {
-			while (!stages.isEmpty()) revert(stages.removeLast());
+			while (!stages.isEmpty()) EarthLayers.rollback(stages.removeLast());
 		}
 	}
 
 	@Override
 	public void progress() {
+		if (!player.isOnline() || player.isDead() || player.getWorld() != origin.getWorld()) {
+			remove();
+			return;
+		}
 		if (step < maxStep) {
 			location = locations.get(step++).clone();
 			Block floor = location.getBlock();
@@ -193,11 +199,11 @@ public class Ripple extends EarthAbility {
 				crests.add(new Crest(floor));
 			}
 		}
-		for (Iterator<Crest> iterator = crests.iterator(); iterator.hasNext();) {
-			Crest crest = iterator.next();
+		for (Crest crest : List.copyOf(crests)) {
+			if (isRemoved()) return;
 			if (!crest.tick()) {
+				crests.remove(crest);
 				crest.close();
-				iterator.remove();
 			}
 		}
 		if (step >= maxStep && crests.isEmpty()) remove();
@@ -205,9 +211,9 @@ public class Ripple extends EarthAbility {
 
 	@Override
 	public void remove() {
-		for (Crest crest : crests) crest.close();
-		crests.clear();
+		if (isRemoved()) return;
 		super.remove();
+		while (!crests.isEmpty()) crests.removeLast().close();
 	}
 
 	private void initializeLocations() {
@@ -233,9 +239,8 @@ public class Ripple extends EarthAbility {
 	}
 
 	private boolean editable(Block block) {
-		return block.getY() >= block.getWorld().getMinHeight() && block.getY() < block.getWorld().getMaxHeight()
-				&& block.getWorld().isChunkLoaded(block.getX() >> 4, block.getZ() >> 4)
-				&& !block.isLiquid() && !(block.getState() instanceof TileState)
+		return !isRemoved() && block.getWorld() == player.getWorld() && EarthAim.loaded(block.getLocation())
+				&& !block.isLiquid() && !isWater(block.getBlockData()) && !(block.getState() instanceof TileState)
 				&& !GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation());
 	}
 
@@ -257,12 +262,14 @@ public class Ripple extends EarthAbility {
 	}
 
 	private boolean canAffect(Entity entity) {
-		if (!(entity instanceof LivingEntity) || !entity.isValid() || entity.isDead()
+		if (isRemoved() || !(entity instanceof LivingEntity) || !entity.isValid() || entity.isDead()
+				|| entity.getWorld() != player.getWorld() || entity.hasMetadata("BendingImmunity")
 				|| GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation())) return false;
 		if (entity == player) return true;
-		if (entity instanceof Player && (!player.getWorld().getPVP() || Commands.invincible.contains(entity.getName()))) return false;
-		var team = player.getScoreboard().getEntryTeam(player.getName());
-		return team == null || !team.hasEntry(entity instanceof Player ? entity.getName() : entity.getUniqueId().toString());
+		if (entity instanceof Player other && (!player.getWorld().getPVP() || !player.canSee(other)
+				|| other.getGameMode() == org.bukkit.GameMode.CREATIVE || other.getGameMode() == org.bukkit.GameMode.SPECTATOR
+				|| Commands.invincible.contains(entity.getName()))) return false;
+		return !BendingBoardManager.isTeammate(player, entity);
 	}
 
 	private void affect(Entity entity) {

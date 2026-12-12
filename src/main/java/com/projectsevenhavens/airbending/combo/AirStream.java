@@ -1,6 +1,9 @@
 package com.projectsevenhavens.airbending.combo;
 
+import com.projectsevenhavens.board.BendingBoardManager;
+
 import com.projectsevenhavens.airbending.AirShield;
+import com.projectsevenhavens.airbending.AirMovementRoute;
 
 import java.util.ArrayList;
 
@@ -16,7 +19,6 @@ import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.util.Vector;
 
 import com.projectsevenhavens.GeneralMethods;
-import com.projectsevenhavens.ProjectSevenHavens;
 import com.projectsevenhavens.ability.AirAbility;
 import com.projectsevenhavens.ability.ComboAbility;
 import com.projectsevenhavens.ability.util.ComboManager.AbilityInformation;
@@ -29,9 +31,10 @@ public class AirStream extends AirAbility implements ComboAbility {
 	@Attribute(Attribute.COOLDOWN)
 	private long cooldown;
 	private long time;
-	private int age;
+	private long firstCapture = -1;
+	private boolean closed;
 	private double captureRadius;
-	private record Ring(Location center, Vector direction, int born) {}
+	private record Ring(Location center, Vector side, Vector up, long born) {}
 	private final java.util.Deque<Ring> rings = new java.util.ArrayDeque<>();
 	@Attribute(Attribute.SPEED)
 	private double speed;
@@ -54,7 +57,8 @@ public class AirStream extends AirAbility implements ComboAbility {
 		this.affectedEntities = new ArrayList<>();
 		this.tasks = new ArrayList<>();
 
-		if (!this.bPlayer.canBendIgnoreBindsCooldowns(this)) {
+		if (bPlayer == null || !player.isSneaking() || hasAbility(player, AirStream.class)
+				|| getAbilities(AirStream.class).size() >= 128 || !bPlayer.canBendIgnoreBindsCooldowns(this)) {
 			return;
 		}
 
@@ -68,9 +72,12 @@ public class AirStream extends AirAbility implements ComboAbility {
 		this.airStreamMaxEntityHeight = getConfig().getDouble("Abilities.Air.AirStream.EntityCarry.Height");
 		this.airStreamEntityCarryDuration = getConfig().getLong("Abilities.Air.AirStream.EntityCarry.Duration");
 
-		captureRadius = Math.clamp(getConfig().getDouble("Abilities.Air.AirStream.CaptureRadius", 2.8), .1, 4);
+		captureRadius = Math.clamp(getConfig().getDouble("Abilities.Air.AirStream.CaptureRadius", 2.8), 0, 4);
+		origin = player.getEyeLocation();
+		currentLoc = origin.clone();
+		if (!allowedCarryPoint(origin)) return;
 		this.start();
-		if (isStarted()) this.bPlayer.addCooldown(this);
+		if (isStarted() && !isRemoved()) this.bPlayer.addCooldown(this);
 	}
 
 	@Override
@@ -85,80 +92,41 @@ public class AirStream extends AirAbility implements ComboAbility {
 
 	@Override
 	public void progress() {
-		if (++age > 1200 || this.player.isDead() || !this.player.isOnline() || currentLoc != null && currentLoc.getWorld() != player.getWorld()) {
-			this.remove();
-			return;
-		} else if (this.currentLoc != null && GeneralMethods.isRegionProtectedFromBuild(this, this.currentLoc)) {
-			this.remove();
-			return;
-		}
-
-		if (this.destination == null) {
-			this.origin = this.player.getEyeLocation();
-			this.currentLoc = this.origin.clone();
-		}
-		final Entity target = GeneralMethods.getTargetedEntity(this.player, this.range);
-
-		if (target != null && target.getLocation().distanceSquared(this.currentLoc) > 49) {
-			this.destination = target.getLocation();
-		} else {
-			this.destination = GeneralMethods.getTargetedLocation(this.player, this.range, getTransparentMaterials());
-		}
-
-		if (GeneralMethods.locationEqualsIgnoreDirection(this.currentLoc, this.destination)) {
-			this.remove();
-			return;
-		}
-
-		this.direction = GeneralMethods.getDirection(this.currentLoc, this.destination).normalize();
-		Location next = currentLoc.clone().add(direction.clone().multiply(Math.clamp(speed, 0, 4)));
-        if (speed <= 0 || AirShield.blocksAttack(this, currentLoc, next) || currentLoc.getWorld().rayTraceBlocks(currentLoc, direction, Math.clamp(speed, 0, 4), org.bukkit.FluidCollisionMode.ALWAYS, true) != null) {
+		long age = getRunningTicks();
+		double reach = Math.clamp(range, 0, 128);
+		double stride = Math.clamp(speed, 0, 4);
+		if (closed || age > 1200 || !validChannel() || !(reach > 0) || !(stride > 0)
+				|| !allowedCarryPoint(currentLoc) || firstCapture >= 0 && (age - firstCapture) * 50L >= airStreamEntityCarryDuration) {
 			remove();
 			return;
 		}
-		this.currentLoc.add(this.direction.clone().multiply(Math.clamp(this.speed, 0, 4)));
 
-		if (this.player.getWorld() != this.currentLoc.getWorld()) {
-			this.remove();
+		destination = aimedDestination(reach);
+		direction = destination.toVector().subtract(currentLoc.toVector());
+		if (direction.lengthSquared() < 1e-12) {
+			remove();
 			return;
-		} else if (!this.player.isSneaking()) {
-			this.remove();
-			return;
-		} else if (this.player.getWorld().equals(this.currentLoc.getWorld()) && Math.abs(this.player.getLocation().distanceSquared(this.currentLoc)) > this.range * this.range) {
-			this.remove();
-			return;
-		} else if (this.time > 0 && System.currentTimeMillis() - this.time >= this.airStreamEntityCarryDuration) {
-			this.remove();
-			return;
-		} else if (!this.isTransparent(this.currentLoc.getBlock())) {
-			this.remove();
-			return;
-		} else if (this.currentLoc.getY() - this.origin.getY() > this.airStreamMaxEntityHeight) {
-			this.remove();
-			return;
-		} else if (GeneralMethods.isRegionProtectedFromBuild(this, this.currentLoc)) {
-			this.remove();
-			return;
-		} else if (!this.isTransparent(this.currentLoc.getBlock())) {
-			this.currentLoc.subtract(this.direction.clone().multiply(Math.clamp(this.speed, 0, 4)));
 		}
-
-		rings.addLast(new Ring(currentLoc.clone(), direction.clone(), age));
-		while (!rings.isEmpty() && age - rings.getFirst().born() > 18) rings.removeFirst();
-		for (Ring ring : rings) {
-			if ((age - ring.born()) % 2 != 0) continue;
-			for (int angle = -180; angle <= 180; angle += 45) {
-				Location point = ring.center().clone().add(GeneralMethods.getOrthogonalVector(ring.direction().clone(), angle, .5));
-				if (!GeneralMethods.isRegionProtectedFromBuild(this, point)) playAirbendingParticles(point, 1, 0F, 0F, 0F);
-			}
+		Vector step = direction.normalize().clone().multiply(stride);
+		Location next = currentLoc.clone().add(step);
+		if (next.distanceSquared(player.getLocation()) > reach * reach
+				|| next.getY() - origin.getY() > Math.min(64, airStreamMaxEntityHeight)
+				|| !allowedCarryPoint(next) || !AirMovementRoute.clear(this, currentLoc, step, .05)
+				|| AirShield.blocksAttack(this, currentLoc, next)) {
+			remove();
+			return;
 		}
+		currentLoc = next;
 
 		affectedEntities.removeIf(entity -> !canCarry(entity));
 		for (Entity entity : currentLoc.getWorld().getNearbyEntities(currentLoc, captureRadius, captureRadius, captureRadius)) {
 			if (affectedEntities.size() >= 64) break;
 			if (canCarry(entity) && !affectedEntities.contains(entity)) {
 				affectedEntities.add(entity);
-				if (time == 0) time = System.currentTimeMillis();
+				if (firstCapture < 0) {
+					firstCapture = age;
+					time = System.currentTimeMillis(); // Legacy API timestamp only.
+				}
 			}
 		}
 		for (final Entity body : java.util.List.copyOf(affectedEntities)) {
@@ -168,14 +136,64 @@ public class AirStream extends AirAbility implements ComboAbility {
 			final Vector impulse = force.normalize().multiply(Math.clamp(this.speed, 0, 4));
 			if (!allowedImpulse(body.getLocation(), impulse)) continue;
 			final boolean applied = GeneralMethods.trySetVelocity(this, body, impulse, (target, motion) ->
-					target == body && !isRemoved() && motion.lengthSquared() > 1e-10 && canCarry(body) && allowedImpulse(body.getLocation(), motion));
+					target == body && validChannel() && motion.lengthSquared() > 1e-10 && canCarry(body) && allowedImpulse(body.getLocation(), motion));
 			if (isRemoved()) return;
 			if (applied && body instanceof LivingEntity living && canCarry(living)) living.setFallDistance(0F);
+		}
+		if (!closed) mist(age);
+	}
+
+	private boolean validChannel() {
+		return !closed && player.isOnline() && !player.isDead() && player.isSneaking()
+				&& player.getWorld() == origin.getWorld() && currentLoc.getWorld() == origin.getWorld()
+				&& bPlayer.canBendIgnoreBindsCooldowns(this);
+	}
+
+	private Location aimedDestination(double reach) {
+		Location eye = player.getEyeLocation();
+		Vector aim = eye.getDirection();
+		Location target = null;
+		double nearest = reach * reach;
+		for (Entity body : eye.getWorld().getNearbyEntities(eye, reach, reach, reach)) {
+			if (!(body instanceof LivingEntity living) || living == player || !living.isValid() || living.isDead()
+					|| living instanceof Player other && (other.getGameMode() == GameMode.SPECTATOR || !player.canSee(other))) continue;
+			var bounds = living.getBoundingBox();
+			Vector offset = bounds.getCenter().subtract(eye.toVector());
+			double distance = offset.lengthSquared();
+			if (distance > nearest) continue;
+			double width = Math.max(.8, bounds.getWidthX() / 2);
+			Vector projected = aim.clone().multiply(Math.clamp(offset.dot(aim), 0, reach));
+			if (offset.distanceSquared(projected) > width * width || !AirMovementRoute.clear(this, eye, offset, .05)) continue;
+			nearest = distance;
+			target = living.getLocation();
+		}
+		if (target != null && currentLoc.distanceSquared(target) > 49) return target;
+		for (double d = .5; d <= reach; d += .5) {
+			Location at = eye.clone().add(aim.clone().multiply(d));
+			if (!allowedCarryPoint(at) || at.getBlock().getType().isSolid() || at.getBlock().isLiquid()) return at;
+		}
+		return eye.add(aim.multiply(reach));
+	}
+
+	private void mist(long age) {
+		Vector side = direction.clone().crossProduct(new Vector(0, 1, 0));
+		if (side.lengthSquared() < 1e-9) side = new Vector(1, 0, 0);
+		else side.normalize();
+		rings.addLast(new Ring(currentLoc.clone(), side, side.clone().crossProduct(direction).normalize(), age));
+		while (!rings.isEmpty() && age - rings.getFirst().born() > 18) rings.removeFirst();
+		for (Ring ring : rings) {
+			if ((age - ring.born()) % 2 != 0) continue;
+			for (int angle = -180; angle <= 180; angle += 45) {
+				double rad = Math.toRadians(angle);
+				Location point = ring.center().clone().add(ring.side().clone().multiply(.5 * Math.cos(rad)))
+						.add(ring.up().clone().multiply(.5 * Math.sin(rad)));
+				if (allowedCarryPoint(point)) playAirbendingParticles(point, 1, 0F, 0F, 0F);
+			}
 		}
 	}
 
 	private boolean canCarry(final Entity entity) {
-		if (entity == player || !entity.isValid() || entity.isDead() || entity.getWorld() != player.getWorld()
+		if (entity == player || entity.hasMetadata("BendingImmunity") || !entity.isValid() || entity.isDead() || entity.getWorld() != player.getWorld()
 				|| entity.getLocation().distanceSquared(player.getLocation()) > 128 * 128
 				|| entity.isInsideVehicle() || !entity.getPassengers().isEmpty()
 				|| entity instanceof org.bukkit.entity.Display || entity instanceof org.bukkit.entity.Interaction
@@ -185,9 +203,8 @@ public class AirStream extends AirAbility implements ComboAbility {
 					&& com.projectsevenhavens.airbending.AirWallImpact.allowed(this, living);
 		}
 		if (entity instanceof Projectile projectile && projectile.getShooter() instanceof Player shooter) {
-			final var team = player.getServer().getScoreboardManager().getMainScoreboard().getEntryTeam(player.getName());
 			return !player.getUniqueId().equals(shooter.getUniqueId()) && player.getWorld().getPVP()
-					&& (team == null || !team.hasEntry(shooter.getName())) && !Commands.invincible.contains(shooter.getName());
+					&& !BendingBoardManager.isTeammate(player, shooter) && !Commands.invincible.contains(shooter.getName());
 		}
 		return true;
 	}
@@ -208,12 +225,21 @@ public class AirStream extends AirAbility implements ComboAbility {
 				&& world.isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4)
 				&& !GeneralMethods.isRegionProtectedFromBuild(this, point);
 	}
+	public static void stop(Player player) {
+		for (var stream : java.util.List.copyOf(getAbilities(player, AirStream.class))) stream.remove();
+	}
+
 	@Override
 	public void remove() {
+		if (closed) return;
+		closed = true;
 		rings.clear();
-		super.remove();
-		for (final BukkitRunnable task : this.tasks) {
-			task.cancel();
+		affectedEntities.clear();
+		try {
+			for (final BukkitRunnable task : this.tasks) task.cancel();
+			tasks.clear();
+		} finally {
+			super.remove();
 		}
 	}
 
@@ -285,6 +311,7 @@ public class AirStream extends AirAbility implements ComboAbility {
 
 	public void setTime(final long time) {
 		this.time = time;
+		firstCapture = time <= 0 ? -1 : Math.max(0, getRunningTicks() - Math.max(0, System.currentTimeMillis() - time) / 50L);
 	}
 
 	public double getSpeed() {

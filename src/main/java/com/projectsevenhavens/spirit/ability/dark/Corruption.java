@@ -24,12 +24,12 @@ import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 
 import com.projectsevenhavens.BendingPlayer;
-import com.projectsevenhavens.Element;
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.command.Commands;
-import com.projectsevenhavens.util.TempBlock;
 
 import com.projectsevenhavens.spirit.utilities.Methods;
+import com.projectsevenhavens.spirit.utilities.SpiritSummons;
+import com.projectsevenhavens.spirit.utilities.SpiritRelocation;
 import com.projectsevenhavens.spirit.SpiritElement;
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.DarkAbility;
@@ -42,7 +42,6 @@ public class Corruption extends DarkAbility {
 	FileConfiguration config = SpiritModule.getConfig();
 	
 	private ArrayList<Entity> entities = new ArrayList<Entity>();
-	private ArrayList<TempBlock> tempBlocks = new ArrayList<TempBlock>();
 	
 	private long cooldown;
 	private double radius;
@@ -55,6 +54,7 @@ public class Corruption extends DarkAbility {
 	private int spidertotal;
 	private int age;
 	private int releasedAt = -1;
+    private boolean closing;
 	private int lingerTicks;
 	private int fadeTicks;
 	private record Site(int x, int z) {
@@ -82,15 +82,10 @@ public class Corruption extends DarkAbility {
 	
 	Random rand = new Random();
 	
-	private Material[] plants = new Material[] {
-    		Material.SHORT_GRASS, Material.FERN, Material.TALL_GRASS, Material.LARGE_FERN, Material.DANDELION, Material.POPPY, 
-    		Material.OXEYE_DAISY, Material.SUNFLOWER, Material.CACTUS, Material.BLUE_ORCHID, Material.ALLIUM, Material.AZURE_BLUET, 
-    		Material.RED_TULIP, Material.ORANGE_TULIP, Material.PINK_TULIP, Material.WHITE_TULIP, Material.LILAC, Material.ROSE_BUSH, Material.PEONY};
-
 	public Corruption(Player player) {
 		super(player);
 				
-		if (!bPlayer.canBend(this) || bPlayer.isOnCooldown(this)) {
+		if (bPlayer == null || !bPlayer.canBend(this) || bPlayer.isOnCooldown(this) || hasAbility(player, Corruption.class) || getAbilities(Corruption.class).size() >= 128) {
 			return;
 		}
 		cooldown = config.getLong(path + "Cooldown");
@@ -105,8 +100,8 @@ public class Corruption extends DarkAbility {
 		effectDuration = (int) Math.clamp(poisonDuration, 1, 30) * 20;
         effectPower = Math.clamp(effectPower, 0, 10);
 		
-		lingerTicks = Math.max(0, config.getInt(path + "LingerTicks", 80));
-		fadeTicks = Math.max(1, config.getInt(path + "FadeTicks", 80));
+		lingerTicks = Math.clamp(config.getInt(path + "LingerTicks", 80), 0, 1200);
+		fadeTicks = Math.clamp(config.getInt(path + "FadeTicks", 80), 1, 1200);
 		origin = player.getLocation();
 		
 		player.getWorld().playSound(player.getLocation(), Sound.ENTITY_ELDER_GUARDIAN_AMBIENT, 0.8F, 0.3F);
@@ -117,7 +112,9 @@ public class Corruption extends DarkAbility {
 	    if (!Double.isFinite(radius) || radius <= 0) {
 	        radius = 1;  // Default to a positive value if the configured radius is not valid
 	    }
-		prepareSites();
+		radius = Math.clamp(radius, 1, 12);
+        duration = Double.isFinite(duration) ? Math.clamp(duration, 0, 120) : 0;
+        prepareSites();
 		start();
 	}
 
@@ -141,6 +138,14 @@ public class Corruption extends DarkAbility {
 		return false;
 	}
 
+    boolean holding() { return isStarted() && !isRemoved() && !closing && releasedAt < 0; }
+
+    void release() {
+        if (!holding()) return;
+        releasedAt = age;
+        bPlayer.addCooldown(this);
+    }
+
     @Override
     public boolean consumesSustainedStamina() {
         return releasedAt < 0 && player != null && player.isSneaking();
@@ -148,48 +153,46 @@ public class Corruption extends DarkAbility {
 	@Override
 	public void progress() {
 		if (!player.isOnline() || player.isDead() || !player.getWorld().equals(origin.getWorld())
-				|| GeneralMethods.isRegionProtectedFromBuild(this, origin)) {
+				|| !bPlayer.canBendIgnoreBindsCooldowns(this) || !origin.getWorld().isChunkLoaded(origin.getBlockX() >> 4, origin.getBlockZ() >> 4)
+                || GeneralMethods.isRegionProtectedFromBuild(this, origin)) {
 			remove();
 			return;
 		}
 		age++;
-		if (releasedAt < 0 && (!player.isSneaking() || age >= Math.min(2400, duration * 20) || !bPlayer.canBendIgnoreBindsCooldowns(this))) {
-			releasedAt = age;
-			bPlayer.addCooldown(this);
-		}
+		if (!player.isSneaking() || age >= duration * 20) release();
+        if (isRemoved()) return;
 		if (age % 4 == 0) {
 			double fade = releasedAt < 0 ? 1 : 1 - Math.max(0, age - releasedAt - lingerTicks) / (double) fadeTicks;
 			animateTiles(fade);
 		}
 		if (releasedAt >= 0 && age - releasedAt >= lingerTicks) {
-			if (!entities.isEmpty()) {
-				entities.forEach(Entity::remove);
-				entities.clear();
-			}
-			int remaining = Math.max(1, fadeTicks - (age - releasedAt - lingerTicks));
-			int count = (int) Math.ceil(tempBlocks.size() / (double) remaining);
-			for (int i = 0; i < count; i++) tempBlocks.remove(tempBlocks.size() - 1).revertBlock();
-			if (remaining == 1) remove();
+			while (!entities.isEmpty()) SpiritSummons.release(entities.removeLast());
+			if (age - releasedAt >= lingerTicks + fadeTicks) remove();
 			return;
 		}
 		if (releasedAt < 0 && age % 2 == 0) {
 			growTile();
-			corruptBlocks();
 			growTile();
-			corruptBlocks();
 		}
+		if (isRemoved()) return;
+		if (age % 10 == 0 && releasedAt < 0) summonDarkSpirits();
+		if (isRemoved()) return;
 		directSpiders();
 		if (age % 10 != 0) return;
-		if (releasedAt < 0) summonDarkSpirits();
         double reach = Math.clamp(radius, 1, 12);
-        int examined = 0;
-        for (Entity entity : origin.getWorld().getNearbyEntities(origin, reach, reach, reach)) {
-            if (++examined > 128) break;
-            if (!(entity instanceof LivingEntity living) || living.equals(player) || living.isDead()
-                    || entities.contains(living) || GeneralMethods.isRegionProtectedFromBuild(this, living.getLocation())) continue;
+        var nearby = origin.getWorld().getNearbyEntities(origin, reach, reach, reach).stream()
+                .filter(LivingEntity.class::isInstance).map(LivingEntity.class::cast)
+                .filter(living -> living != player && !living.isDead() && living.isValid() && !entities.contains(living)
+                        && !(living instanceof org.bukkit.entity.ArmorStand)
+                        && !(living instanceof Player p && p.getGameMode() == org.bukkit.GameMode.SPECTATOR))
+                .sorted(java.util.Comparator.comparingDouble(e -> e.getLocation().distanceSquared(origin))).limit(128).toList();
+        for (LivingEntity living : nearby) {
+            if (isRemoved()) return;
+            if (living.getWorld() != origin.getWorld() || GeneralMethods.isRegionProtectedFromBuild(this, living.getLocation())
+                    || GeneralMethods.isRegionProtectedFromBuild(this, living.getBoundingBox().getCenter().toLocation(living.getWorld()))) continue;
             BendingPlayer profile = living instanceof Player p ? BendingPlayer.getBendingPlayer(p) : null;
             boolean dark = profile != null && profile.hasElement(SpiritElement.DARK);
-            if (!dark && !Methods.canTargetOpponent(player, living, this)) continue;
+            if (!dark && (!Methods.canHarm(this, living) || !DarkInputs.opponent(this, living))) continue;
             PotionEffectType effect = dark ? PotionEffectType.RESISTANCE : PotionEffectType.POISON;
             living.addPotionEffect(new PotionEffect(effect, effectDuration, effectPower));
         }
@@ -213,21 +216,24 @@ public class Corruption extends DarkAbility {
 	}
 
 	private void growTile() {
-		if (cursor >= sites.size() || occupied.size() >= 512) return;
+		if (isRemoved() || cursor >= sites.size() || occupied.size() >= 512) return;
 		Site site = sites.get(cursor++);
+        if (!origin.getWorld().isChunkLoaded((origin.getBlockX() + site.x()) >> 4, (origin.getBlockZ() + site.z()) >> 4)) return;
 		for (int offset = 1; offset >= -4; offset--) {
 			Block ground = origin.getBlock().getRelative(site.x(), offset, site.z());
 			Block above = ground.getRelative(BlockFace.UP);
+			if (ground.getY() < ground.getWorld().getMinHeight() || above.getY() >= ground.getWorld().getMaxHeight()) continue;
 			if (!ground.getType().isSolid() || !above.isPassable()) continue;
-			if (occupied.contains(ground) || GeneralMethods.isRegionProtectedFromBuild(this, above.getLocation())) return;
 			Location center = above.getLocation().add(.5, 0, .5);
+			if (occupied.contains(ground) || !SpiritRelocation.allowed(this, center)) return;
 			BlockDisplay display = center.getWorld().spawn(center, BlockDisplay.class, piece -> {
 				piece.setPersistent(false);
 				piece.setBlock(palette[cursor % palette.length].createBlockData());
 				piece.setTransformation(new Transformation(new Vector3f(), new Quaternionf(), new Vector3f(.001f), new Quaternionf()));
 				piece.setInterpolationDuration(4);
 			});
-			occupied.add(ground);
+			if (isRemoved() || !display.isValid() || occupied.size() >= 512 || display.getWorld() != center.getWorld()
+					|| display.getLocation().distanceSquared(center) > .01 || !occupied.add(ground)) { display.remove(); return; }
 			tiles.add(new Tile(ground, cursor, display));
 			return;
 		}
@@ -237,7 +243,10 @@ public class Corruption extends DarkAbility {
 		for (var it = tiles.iterator(); it.hasNext();) {
 			Tile tile = it.next();
 			Block above = tile.ground().getRelative(BlockFace.UP);
-			if (!tile.ground().getType().isSolid() || !above.isPassable() || GeneralMethods.isRegionProtectedFromBuild(this, above.getLocation())) {
+			Location center = above.getLocation().add(.5, 0, .5);
+			if (!tile.display().isValid() || tile.display().getWorld() != center.getWorld()
+					|| tile.display().getLocation().distanceSquared(center) > .01 || !SpiritRelocation.allowed(this, center)
+					|| !tile.ground().getType().isSolid() || !above.isPassable()) {
 				tile.display().remove();
 				occupied.remove(tile.ground());
 				it.remove();
@@ -256,91 +265,28 @@ public class Corruption extends DarkAbility {
 		}
 	}
 
-	private void corruptBlocks() {
-        if (tempBlocks.size() >= 64) return;
-		Location loc = origin.clone();
-		loc.add((rand.nextBoolean() ? 1 : -1) * rand.nextInt((int) radius),
-				(rand.nextBoolean() ? 1 : -1) * rand.nextInt((int) radius),
-				(rand.nextBoolean() ? 1 : -1) * rand.nextInt((int) radius));
-		
-		Block block = loc.getBlock().getRelative(BlockFace.UP);
-        if (TempBlock.isTempBlock(block) || block.getState() instanceof org.bukkit.block.TileState
-                || block.getBlockData() instanceof org.bukkit.block.data.Bisected) return;
-
-		if (block.getType() != Material.AIR) {
-			if (GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())) {
-				return;
-			}
-			
-			Methods.spawnParticle(Particle.DRAGON_BREATH, origin, 1, radius, 0F, radius, 0, 0.05F);
-			
-			if (GeneralMethods.isSolid(block)) {
-				int randomBlock = rand.nextInt(6);
-				if (randomBlock == 0) {
-					//block.setType(Material.COARSE_DIRT); Maybe to use later for a configuration option for permanent block changes
-					final TempBlock tempBlock = new TempBlock(block, Material.MUDDY_MANGROVE_ROOTS);
-					tempBlocks.add(tempBlock);
-				} else if (randomBlock == 1) {
-					final TempBlock tempBlock = new TempBlock(block, Material.PODZOL);
-					tempBlocks.add(tempBlock);
-				}
-				else if (randomBlock == 2) {
-					final TempBlock tempBlock = new TempBlock(block, Material.MUD);
-					tempBlocks.add(tempBlock);
-				}
-				else if (randomBlock > 3) {
-					final TempBlock tempBlock = new TempBlock(block, Material.MYCELIUM);
-					tempBlocks.add(tempBlock);
-				}
-
-				Methods.spawnParticle(Particle.WITCH, block.getLocation().add(0, 1, 0), 3, 0.2F, 0.2F, 0.2F, 0.2F);
-				
-				
-			}
-			
-			for (Material plants : this.plants) {
-
-				if (block.getType() == plants) {
-					Methods.spawnParticle(Particle.WITCH, block.getLocation().add(0, 1, 0), 3, 0.2F, 0.2F, 0.2F, 0.2F);
-				int randomBlock = rand.nextInt(6);
-
-				if (randomBlock == 0) {
-					//block.setType(Material.COARSE_DIRT);
-					final TempBlock tempBlock = new TempBlock(block, Material.PALE_OAK_SAPLING);
-					tempBlocks.add(tempBlock);
-				} else if (randomBlock == 1) {
-					final TempBlock tempBlock = new TempBlock(block, Material.MANGROVE_ROOTS);
-					tempBlocks.add(tempBlock);
-				}
-				else if (randomBlock > 2) {
-					final TempBlock tempBlock = new TempBlock(block, Material.DEAD_BUSH);
-					tempBlocks.add(tempBlock);
-				}
-
-				}
-			}
-		}
-	}
-	
 	private void summonDarkSpirits() {
 		if (spidernumber >= Math.min(16, spidertotal) || rand.nextDouble() >= config.getDouble(path + "SpawnChance", .45)) return;
 		int extent = (int) Math.clamp(radius, 1, 12);
 		int x = rand.nextInt(2 * extent + 1) - extent;
 		int z = rand.nextInt(2 * extent + 1) - extent;
-		for (int dy = 1; dy >= -4; dy--) {
+		if (!origin.getWorld().isChunkLoaded((origin.getBlockX() + x) >> 4, (origin.getBlockZ() + z) >> 4)) return;
+        for (int dy = 1; dy >= -4; dy--) {
 			Block ground = origin.getBlock().getRelative(x, dy, z);
 			Block above = ground.getRelative(BlockFace.UP);
+			if (ground.getY() < ground.getWorld().getMinHeight() || above.getY() >= ground.getWorld().getMaxHeight()) continue;
 			if (!ground.getType().isSolid() || !above.isPassable()) continue;
 			Location at = above.getLocation().add(.5, 0, .5);
 			if (GeneralMethods.isRegionProtectedFromBuild(this, at)) return;
-			Mob spider = (Mob) at.getWorld().spawnEntity(at, EntityType.CAVE_SPIDER);
-			darkSpirit = spider;
+			Mob spider = SpiritSummons.spawn(this, at, org.bukkit.entity.CaveSpider.class, 1200, this::canAttack, mob -> {});
+			if (spider == null) return;
+            darkSpirit = spider;
 			entities.add(spider);
 			spidernumber++;
 			spider.setPersistent(false);
 			spider.setCustomName(ChatColor.DARK_PURPLE + "" + ChatColor.BOLD + darkSpiritNames[rand.nextInt(darkSpiritNames.length)]);
-			spider.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, (int) duration * 20, 2, false));
-			spider.addPotionEffect(new PotionEffect(PotionEffectType.JUMP_BOOST, (int) duration * 20, 1, false));
+			spider.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 400, 2, false));
+			spider.addPotionEffect(new PotionEffect(PotionEffectType.JUMP_BOOST, 400, 1, false));
 			at.getWorld().playSound(at, Sound.ENTITY_ENDERMAN_TELEPORT, 1F, .5F);
 			Methods.spawnParticle(Particle.WITCH, at, 10, .2F, .2F, .2F, .2F);
 			return;
@@ -348,7 +294,12 @@ public class Corruption extends DarkAbility {
 	}
 
 	private boolean canAttack(LivingEntity victim) {
-        if (entities.contains(victim) || !Methods.canTargetOpponent(player, victim, this)) return false;
+        Location at = victim.getLocation();
+        int horizontal = Math.clamp(attackRadius, 0, 32);
+        if (closing || at.getWorld() != origin.getWorld() || player.getWorld() != origin.getWorld()
+                || Math.abs(at.getX() - origin.getX()) > horizontal || Math.abs(at.getZ() - origin.getZ()) > horizontal
+                || Math.abs(at.getY() - origin.getY()) > Math.clamp(attackYRadius, 0, 32)
+                || !SpiritSummons.canHunt(this, victim) || !DarkInputs.opponent(this, victim)) return false;
 		if (victim instanceof Player p) {
 			BendingPlayer profile = BendingPlayer.getBendingPlayer(p);
 			return !Commands.invincible.contains(p.getName()) && (profile == null || !profile.hasElement(SpiritElement.DARK));
@@ -362,12 +313,13 @@ public class Corruption extends DarkAbility {
 		double horizontal = Math.clamp(attackRadius, 0, 32);
 		var targets = origin.getWorld().getNearbyEntities(origin, horizontal, Math.clamp(attackYRadius, 0, 32), horizontal)
 				.stream().filter(LivingEntity.class::isInstance).map(LivingEntity.class::cast).filter(this::canAttack).toList();
-		for (Entity entity : entities) {
+		for (Entity entity : List.copyOf(entities)) {
+            if (isRemoved()) return;
 			Mob spider = (Mob) entity;
 			Location at = spider.getLocation();
 			if (!at.getWorld().equals(origin.getWorld())) { spider.setTarget(null); continue; }
 			LivingEntity nearest = targets.stream().min(java.util.Comparator.comparingDouble(t -> t.getLocation().distanceSquared(at))).orElse(null);
-			if (!java.util.Objects.equals(spider.getTarget(), nearest)) spider.setTarget(nearest);
+			SpiritSummons.direct(spider, nearest);
 		}
 	}
 
@@ -386,6 +338,9 @@ public class Corruption extends DarkAbility {
 	}
 	@Override
 	public void remove() {
+        if (closing || isRemoved()) return;
+        closing = true;
+        if (releasedAt < 0 && isStarted()) bPlayer.addCooldown(this);
 		super.remove();
 		for (Tile tile : tiles) {
 			tile.display().remove();
@@ -393,17 +348,11 @@ public class Corruption extends DarkAbility {
 		}
 		tiles.clear();
 
-		for (TempBlock temp : tempBlocks) {
-			if(TempBlock.isTempBlock(temp.getBlock())) {
-				temp.revertBlock();
-			}
-		}
-
 		for (Entity entity : entities) {
 			Methods.spawnParticle(Particle.WITCH, entity.getLocation().add(0, 1, 0), 10, 0.2F, 0.2F, 0.2F, 0.2F);
 			Methods.spawnParticle(Particle.PORTAL, entity.getLocation(), 20, 0.2F, 0.2F, 0.2F);
-			player.getWorld().playSound(entity.getLocation(), Sound.ENTITY_ENDERMAN_TELEPORT, 0.5F, 0.5F);
-			entity.remove();
+			entity.getWorld().playSound(entity.getLocation(), Sound.ENTITY_ENDERMAN_TELEPORT, 0.5F, 0.5F);
+			SpiritSummons.release(entity);
 		}
 	}
 

@@ -1,5 +1,7 @@
 package com.projectsevenhavens.waterbending;
 
+import com.projectsevenhavens.board.BendingBoardManager;
+
 import com.projectsevenhavens.airbending.AirShield;
 
 import java.util.ArrayList;
@@ -144,10 +146,14 @@ public class Torrent extends WaterAbility {
 		this.time = System.currentTimeMillis();
 		this.recalculateAttributes(); // Recalculate attributes to account for night factor
 		this.sourceBlock = BlockSource.getWaterSourceBlock(player, selectRange, ClickType.LEFT_CLICK, true, true, bPlayer.canPlantbend());
-        if (sourceBlock != null && WaterSourceVolume.canDraw(this, sourceBlock, 8)) {
+        if (sourceBlock != null && !WaterSourceVolume.hasRecovered(this)) {
+            if (!WaterSourceVolume.canDraw(this, sourceBlock, WaterSourceVolume.RING_UNITS)) {
+                WaterSourceVolume.shortDraw(this, sourceBlock);
+                return;
+            }
             selectedData = sourceBlock.getBlockData();
             gatheringPoint = sourceBlock.getLocation().add(.5, .5, .5);
-        } else if (WaterReturn.hasPortableWater(player) || WaterSourceVolume.hasRecovered(this)) {
+        } else if (WaterSourceVolume.selectPortable(this)) {
             sourceBlock = null;
             portable = true;
             gatheringPoint = player.getEyeLocation().add(player.getEyeLocation().getDirection());
@@ -159,26 +165,23 @@ public class Torrent extends WaterAbility {
     }
 
     private boolean sourceAvailable() {
-        if (portable) return WaterReturn.hasPortableWater(player) || WaterSourceVolume.hasRecovered(this);
+        if (portable) return WaterSourceVolume.available(this);
         return sourceBlock != null && sourceBlock.getWorld().equals(player.getWorld())
+                && sourceBlock.getWorld().isChunkLoaded(sourceBlock.getX() >> 4, sourceBlock.getZ() >> 4)
                 && sourceBlock.getBlockData().equals(selectedData)
                 && sourceBlock.getLocation().distanceSquared(player.getLocation()) <= selectRange * selectRange
-                && WaterSourceVolume.canDraw(this, sourceBlock, 8);
+                && WaterSourceVolume.canDraw(this, sourceBlock, WaterSourceVolume.RING_UNITS);
     }
 
     private boolean commitSource() {
         if (!sourceAvailable()) return false;
         if (!portable) {
             TempBlock selected = TempBlock.get(sourceBlock);
-            if (!WaterSourceVolume.draw(this, sourceBlock, 8, () -> Stamina.spend(this, false))) return false;
+            if (!WaterSourceVolume.draw(this, sourceBlock, WaterSourceVolume.RING_UNITS, () -> Stamina.spend(this, false))) return false;
             if (selected != null && FROZEN_BLOCKS.containsKey(selected)) massThaw(selected);
             return true;
         }
-        if (WaterSourceVolume.hasRecovered(this)) {
-            returnableWater = WaterSourceVolume.useRecovered(this, () -> Stamina.spend(this, false));
-        } else {
-            returnableWater = Stamina.spend(this, false) && WaterReturn.consumePortableWater(player);
-        }
+        returnableWater = WaterSourceVolume.usePortable(this, () -> Stamina.spend(this, false));
         return returnableWater;
     }
 
@@ -213,6 +216,31 @@ public class Torrent extends WaterAbility {
         return true;
     }
 
+    boolean reservesInput() {
+        return !isRemoved() && frozenAt == 0;
+    }
+
+    static void release(Player player) {
+        for (Torrent cast : java.util.List.copyOf(getAbilities(player, Torrent.class))) {
+            if (!cast.reservesInput() || cast.launch || !cast.forming && !cast.formed) continue;
+            cast.releaseArc();
+        }
+    }
+
+    private void releaseArc() {
+        if (formed && !launch && bPlayer.canBendIgnoreCooldowns(this) && location != null
+                && location.getWorld() == player.getWorld() && !isRemoved()
+                && !GeneralMethods.isRegionProtectedFromBuild(this, player.getEyeLocation())) {
+            formed = false;
+            // Transfer before firing child start hooks. A nested parent removal cannot also return this draw.
+            boolean handoff = returnableWater;
+            returnableWater = false;
+            TorrentWave wave = new TorrentWave(player, player.getEyeLocation(), radius, handoff);
+            if (!wave.isStarted() && !isRemoved()) returnableWater = handoff;
+        }
+        remove();
+    }
+
     @Override
     public boolean consumesSustainedStamina() {
         return launching && frozenAt == 0;
@@ -238,7 +266,7 @@ public class Torrent extends WaterAbility {
 			return;
 		}
 
-		if (this.chargeTimeout > 0 && System.currentTimeMillis() > this.getStartTime() + this.chargeTimeout) {
+		if (this.chargeTimeout > 0 && getRunningTicks() >= Math.max(1L, Math.round(this.chargeTimeout / 50.0))) {
 			this.remove();
 			return;
 		}
@@ -332,9 +360,7 @@ public class Torrent extends WaterAbility {
 			}
 
 			if (this.formed && !this.player.isSneaking() && !this.launch) {
-				TorrentWave wave = new TorrentWave(player, player.getEyeLocation(), radius, returnableWater);
-                if (wave.isStarted()) returnableWater = false;
-				this.remove();
+				this.releaseArc();
 				return;
 			}
 
@@ -451,9 +477,8 @@ public class Torrent extends WaterAbility {
         if (victim == player || !victim.isValid() || victim.isDead()
                 || GeneralMethods.isRegionProtectedFromBuild(this, victim.getLocation())) return false;
         if (!(victim instanceof Player target)) return true;
-        var team = player.getScoreboard().getEntryTeam(player.getName());
         return player.getWorld().getPVP() && !Commands.invincible.contains(target.getName())
-                && (team == null || !team.hasEntry(target.getName()));
+                && !BendingBoardManager.isTeammate(player, target);
     }
 
     private void formRing() {
@@ -498,6 +523,7 @@ public class Torrent extends WaterAbility {
 
 	@Override
 	public void remove() {
+		WaterSourceVolume.releasePortable(this);
 		super.remove();
 		this.clearRing();
 		for (final TempBlock block : this.launchedBlocks) {
@@ -519,7 +545,7 @@ public class Torrent extends WaterAbility {
     private void returnWater(final Location location) {
         if (!returnableWater || location == null || !location.getWorld().equals(player.getWorld())
                 || GeneralMethods.isRegionProtectedFromBuild(this, location)) return;
-        if (player.getInventory().contains(Material.GLASS_BOTTLE)) {
+        if (WaterReturn.canRefill(player)) {
             returnableWater = false;
             new WaterReturn(player, location.getBlock());
         } else {

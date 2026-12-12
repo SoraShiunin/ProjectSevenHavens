@@ -1,5 +1,7 @@
 package com.projectsevenhavens.spirit.ability.light;
 
+import com.projectsevenhavens.board.BendingBoardManager;
+
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -15,7 +17,6 @@ import com.projectsevenhavens.spirit.utilities.Methods;
 import com.projectsevenhavens.util.DamageHandler;
 
 import org.bukkit.Bukkit;
-import org.bukkit.FluidCollisionMode;
 import org.bukkit.Location;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
@@ -55,11 +56,24 @@ public final class Shelter extends LightAbility {
     private long retargetAt, retargetDelay;
     private int retargets;
 
+    public static void bindingChanged(Player player, int slotOneBased, String replacement) {
+        Shelter cast = getAbility(player, Shelter.class);
+        if (cast != null && !cast.isRemoved() && cast.castSlot == slotOneBased
+                && !cast.getName().equalsIgnoreCase(replacement)) cast.remove();
+    }
+
+    public static void release(Player player) {
+        Shelter cast = getAbility(player, Shelter.class);
+        if (cast != null && !cast.isRemoved() && cast.self) cast.remove();
+    }
+
     public static void punch(Player player) {
         Shelter active = getAbility(player, Shelter.class);
         if (active == null) new Shelter(player, ShelterType.CLICK);
         else active.retarget();
     }
+
+    private static final java.util.Set<java.util.UUID> opening = new java.util.HashSet<>();
 
     public Shelter(Player player, ShelterType type) {
         super(player);
@@ -67,7 +81,7 @@ public final class Shelter extends LightAbility {
         castSlot = bPlayer == null ? 0 : bPlayer.getCurrentSlot() + 1;
         self = type == ShelterType.SHIFT;
         if (bPlayer == null || !bPlayer.canBend(this) || bPlayer.isOnCooldown(recovery())
-                || hasAbility(player, Shelter.class)) return;
+                || hasAbility(player, Shelter.class) || getAbilities(Shelter.class).size() >= 256) return;
         var cfg = SpiritModule.getConfig();
         String mode = self ? "Self." : "Others.";
         range = finite(cfg.getDouble(CONFIG + "Others.Range", 5), .1, 16, 5);
@@ -86,7 +100,13 @@ public final class Shelter extends LightAbility {
         LivingEntity selected = self ? player : aim();
         if (selected == null || !locate(selected)) return;
         recipient = selected.getUniqueId();
-        start();
+        var id = player.getUniqueId();
+        if (getAbilities(Shelter.class).size() + opening.size() >= 256 || !opening.add(id)) return;
+        try {
+            start();
+        } finally {
+            opening.remove(id);
+        }
         if (!isStarted() || isRemoved()) return;
         if (!ownsCast() || !bPlayer.canBendIgnoreBindsCooldowns(this) || !locate(selected)) {
             remove();
@@ -104,7 +124,7 @@ public final class Shelter extends LightAbility {
     private String recovery() { return self ? "ShelterSelf" : "ShelterOthers"; }
 
     private boolean ownsCast() {
-        if (bPlayer == null || castWorld == null || player.getWorld() != castWorld) return false;
+        if (isRemoved() || !player.isOnline() || player.isDead() || bPlayer == null || castWorld == null || player.getWorld() != castWorld) return false;
         // A temporary multi-ability overlay is not a change to the remembered underlying hotbar bind.
         final Map<Integer, String> saved = MultiAbilityManager.playerAbilities.get(player);
         final Map<Integer, String> binds = saved != null ? saved : bPlayer.getAbilities();
@@ -113,6 +133,8 @@ public final class Shelter extends LightAbility {
 
     private boolean allowed(Location at) {
         return at.getWorld() == castWorld && player.getWorld() == castWorld
+                && at.getBlockY() >= castWorld.getMinHeight() && at.getBlockY() < castWorld.getMaxHeight()
+                && castWorld.getWorldBorder().isInside(at) && castWorld.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4)
                 && !GeneralMethods.isRegionProtectedFromBuild(this, at);
     }
 
@@ -120,13 +142,25 @@ public final class Shelter extends LightAbility {
 
     private boolean locate(LivingEntity target) {
         if (!target.isValid() || target.isDead() || target.getWorld() != player.getWorld()
-                || target.getLocation().distanceSquared(player.getLocation()) > 64 * 64
-                || !self && removeIfFar && target.getLocation().distanceSquared(player.getLocation()) > removeRange * removeRange) return false;
+                || target instanceof Player other && (!other.isOnline() || !player.canSee(other)
+                        || other.getGameMode() == org.bukkit.GameMode.SPECTATOR)
+                || target.getLocation().distanceSquared(player.getLocation()) > 64 * 64) return false;
         Location at = self ? player.getLocation().add(0, 1, 0)
                 : target.getBoundingBox().getCenter().toLocation(target.getWorld());
-        if (!allowed(at)) return false;
+        if (!allowed(at) || !self && removeIfFar && at.distanceSquared(player.getLocation()) > removeRange * removeRange) return false;
         center = at;
         return true;
+    }
+
+    /** Read the live recipient position for a barrier contact between ordinary progress calls. */
+    public boolean protects(Location at) {
+        if (at == null || !committed || knockedOut || recipient == null || !ownsCast()
+                || self && !player.isSneaking() || getRunningTicks() >= Math.clamp(duration, 50, 60_000) / 50
+                || !allowed(at) || !bPlayer.canBendIgnoreBindsCooldowns(this)) return false;
+        Entity current = Bukkit.getEntity(recipient);
+        if (!(current instanceof LivingEntity living) || !locate(living)) return false;
+        double size = finite(radius, .1, 12, 3);
+        return committed && !isRemoved() && !knockedOut && center.distanceSquared(at) <= size * size;
     }
 
     private LivingEntity aim() {
@@ -139,7 +173,7 @@ public final class Shelter extends LightAbility {
             if (++scanned > CAP) break;
             if (!(candidate instanceof LivingEntity living) || living == player || living.isDead()
                     || living instanceof ArmorStand || npc(living)) continue;
-            if (living instanceof Player other && (!other.isOnline() || !player.canSee(other))) continue;
+            if (living instanceof Player other && (!other.isOnline() || !player.canSee(other) || other.getGameMode() == org.bukkit.GameMode.SPECTATOR)) continue;
             Vector spot = living.getBoundingBox().getCenter();
             double d = spot.distanceSquared(start);
             double precision = Math.max(.8, living.getBoundingBox().getWidthX() / 2);
@@ -190,6 +224,7 @@ public final class Shelter extends LightAbility {
         int scanned = 0;
         for (Entity near : center.getWorld().getNearbyEntities(center, size + 2, size + 2, size + 2)) {
             if (++scanned > CAP) break;
+            if (isRemoved() || !committed) return;
             if (near == player || near.getUniqueId().equals(recipient)) continue;
             if (near instanceof LivingEntity inside) affect(inside, size, age);
         }
@@ -221,8 +256,7 @@ public final class Shelter extends LightAbility {
         if (!allowed(at) || arrow.getShooter() == player || arrow.getShooter() == target
                 || !approaching(at.toVector(), arrow.getVelocity(), center.toVector(), size)) return;
         if (arrow.getShooter() instanceof Player shooter) {
-            var team = player.getScoreboard().getEntryTeam(player.getName());
-            if (!player.getWorld().getPVP() || team != null && team.hasEntry(shooter.getName())) return;
+            if (!player.getWorld().getPVP() || BendingBoardManager.isTeammate(player, shooter)) return;
         }
         at.getWorld().spawnParticle(Particle.FIREWORK, at, 8, .1, .1, .1, .1);
         arrow.remove();
@@ -230,6 +264,8 @@ public final class Shelter extends LightAbility {
 
     private void affect(LivingEntity target, double size, long tick) {
         var at = target.getBoundingBox().getCenter().toLocation(center.getWorld());
+        if (target instanceof Player other && (!other.isOnline() || !player.canSee(other)
+                || other.getGameMode() == org.bukkit.GameMode.SPECTATOR || other.getGameMode() == org.bukkit.GameMode.CREATIVE)) return;
         if (target instanceof ArmorStand || npc(target) || target.isInvulnerable()
                 || target.hasMetadata("BendingImmunity") || at.distanceSquared(center) > size * size
                 || !allowed(at) || !Methods.canTargetOpponent(player, target, this) || !clear(center, at)) return;
@@ -237,9 +273,13 @@ public final class Shelter extends LightAbility {
         if (outward.lengthSquared() <= 1e-10) outward.setY(1);
         if (!target.hasMetadata("BendingMovementImmunity")) {
             Vector velocity = outward.normalize().multiply(push).add(new Vector(0, .1, 0));
-            if (allowed(target.getLocation().add(velocity))) GeneralMethods.setVelocity(this, target, velocity);
-            if (due(lifted, target.getUniqueId(), tick)) target.addPotionEffect(new PotionEffect(PotionEffectType.LEVITATION, 60, 1));
+            boolean moved = GeneralMethods.trySetVelocity(this, target, velocity, (affected, actual) ->
+                    affected == target && committed && ownsCast() && !target.hasMetadata("BendingMovementImmunity")
+                    && Methods.canTargetOpponent(player, target, this)
+                    && com.projectsevenhavens.airbending.AirMovementRoute.permitted(this, target.getLocation(), actual));
+            if (moved && due(lifted, target.getUniqueId(), tick)) target.addPotionEffect(new PotionEffect(PotionEffectType.LEVITATION, 60, 1));
         }
+        if (!committed || !ownsCast() || !Methods.canTargetOpponent(player, target, this)) return;
         double damage = allDamage + (target instanceof Enemy ? hostileDamage : 0);
         if (target instanceof Player other) {
             var profile = BendingPlayer.getBendingPlayer(other);
@@ -254,11 +294,9 @@ public final class Shelter extends LightAbility {
         return true;
     }
 
-    private static boolean clear(Location begin, Location end) {
+    private boolean clear(Location begin, Location end) {
         Vector step = end.toVector().subtract(begin.toVector());
-        double distance = step.length();
-        return distance <= .05 || begin.getWorld().rayTraceBlocks(begin, step.multiply(1 / distance), distance - .05,
-                FluidCollisionMode.NEVER, true) == null;
+        return com.projectsevenhavens.airbending.AirMovementRoute.clear(this, begin, step, .1);
     }
 
     @Override public void remove() {

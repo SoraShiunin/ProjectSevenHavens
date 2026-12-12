@@ -34,7 +34,11 @@ public class PassiveCommand extends BendingCommand {
         if (!hasPermission(sender) || !isPlayer(sender)) return;
         Player player = (Player)sender;
         BendingPlayer bp = BendingPlayer.getBendingPlayer(player);
-        if (bp == null) return;
+        if (bp == null) {
+            sender.sendMessage(com.projectsevenhavens.configuration.ConfigManager.languageConfig.get()
+                    .getString("Commands.Bind.LoadingInfo", "Bending data is still loading."));
+            return;
+        }
         if (args.isEmpty()) {
             PassiveManager.getPassives().values().stream().filter(a -> available(player, bp, a))
                     .sorted(Comparator.comparing(CoreAbility::getName)).forEach(a ->

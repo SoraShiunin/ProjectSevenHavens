@@ -11,6 +11,8 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.stream.Collectors;
 
+import com.projectsevenhavens.BendingPlayer;
+import com.projectsevenhavens.OfflineBendingPlayer;
 import com.projectsevenhavens.ProjectSevenHavens;
 import com.projectsevenhavens.util.ChatUtil;
 import org.bukkit.Bukkit;
@@ -84,6 +86,22 @@ public abstract class BendingCommand implements SubCommand {
 	@Override
 	public String[] getAliases() {
 		return this.aliases;
+	}
+
+	/** Discovery must mirror the executable command without sending denial messages during completion. */
+	public boolean visibleTo(CommandSender sender) {
+		return switch (name) {
+			case "debug", "permaremove" -> sender.hasPermission("bending.admin." + name);
+			case "add" -> sender.hasPermission("bending.command.add") || sender.hasPermission("bending.command.add.others");
+			case "choose" -> sender.hasPermission("bending.command.choose") || sender.hasPermission("bending.admin.choose");
+			case "cooldown" -> sender.hasPermission("bending.command.cooldown")
+					&& java.util.stream.Stream.of("view", "set", "reset")
+					.anyMatch(action -> sender.hasPermission("bending.command.cooldown." + action));
+			case "preset" -> java.util.stream.Stream.of("list", "create", "bind", "delete", "import", "export")
+					.anyMatch(action -> sender.hasPermission("bending.command.preset." + action));
+			case "stats" -> ProjectSevenHavens.isStatisticsEnabled() && sender.hasPermission("bending.command.stats");
+			default -> sender.hasPermission("bending.command." + name);
+		};
 	}
 
 	@Override
@@ -236,26 +254,13 @@ public abstract class BendingCommand implements SubCommand {
 			Collections.sort(entries);
 		}
 
-		if (page < 1) {
-			page = 1;
-		}
-		if ((page * 8) - 8 >= entries.size()) {
-			page = Math.round(entries.size() / 8) + 1;
-			if (page < 1) {
-				page = 1;
-			}
-		}
-		strings.add(ChatColor.DARK_GRAY + "- [" + ChatColor.GRAY + page + "/" + (int) Math.ceil((entries.size() + .0) / (8 + .0)) + ChatColor.DARK_GRAY + "]");
+		int pages = entries.isEmpty() ? 1 : (entries.size() - 1) / 8 + 1;
+		page = Math.clamp(page, 1, pages);
+		strings.add(ChatColor.DARK_GRAY + "- [" + ChatColor.GRAY + page + "/" + pages + ChatColor.DARK_GRAY + "]");
 		strings.add(title);
-		if (entries.size() > ((page * 8) - 8)) {
-			for (int i = ((page * 8) - 8); i < entries.size(); i++) {
-				if (entries.get(i) != null) {
-					strings.add(entries.get(i).toString());
-				}
-				if (i >= (page * 8) - 1) {
-					break;
-				}
-			}
+		int first = (page - 1) * 8;
+		for (int i = first; i < entries.size() && i - first < 8; i++) {
+			if (entries.get(i) != null) strings.add(entries.get(i));
 		}
 		return strings;
 	}
@@ -295,6 +300,38 @@ public abstract class BendingCommand implements SubCommand {
 		return Bukkit.getOnlinePlayers().stream().filter(p -> !(sender instanceof Player) || ((Player) sender).canSee(p)).map(Player::getName).collect(Collectors.toList());
 	}
 
+	/** Only act on a profile from this command's current registration, connection and login. */
+	protected final boolean currentProfile(CommandSender sender, OfflineBendingPlayer profile) {
+		return instances.get(name) == this && (!(sender instanceof Player p) || p.isOnline())
+				&& profile != null && BendingPlayer.getCachedOffline(profile.getPlayer()) == profile
+				&& (!(profile instanceof BendingPlayer online) || online.getPlayer().isOnline());
+	}
+
+	protected final void editProfile(CommandSender sender, String target, String notFound,
+			java.util.function.Consumer<OfflineBendingPlayer> apply) {
+		var database = com.projectsevenhavens.storage.DBConnection.sql;
+		getPlayer(target).thenCompose(player -> {
+			if (instances.get(name) != this || database != com.projectsevenhavens.storage.DBConnection.sql
+					|| player == null || !player.isOnline() && !player.hasPlayedBefore()) {
+				return CompletableFuture.<OfflineBendingPlayer>completedFuture(null);
+			}
+			return BendingPlayer.getOrLoadOfflineAsync(player);
+		}).whenComplete((profile, failure) -> {
+			if (instances.get(name) != this || database != com.projectsevenhavens.storage.DBConnection.sql
+					|| sender instanceof Player p && !p.isOnline()) return;
+			if (failure != null || !currentProfile(sender, profile)) {
+				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + notFound);
+				return;
+			}
+			apply.accept(profile);
+		}).exceptionally(error -> {
+			if (!(error.getCause() instanceof java.util.concurrent.CancellationException)) {
+				ProjectSevenHavens.log.log(java.util.logging.Level.WARNING, "Could not finish /b " + name, error);
+			}
+			return null;
+		});
+	}
+
 	/**
 	 * Get an offline player by name. Runs in an async thread so the main thread doesn't stall.
 	 * @param name The name of the player to get
@@ -302,20 +339,19 @@ public abstract class BendingCommand implements SubCommand {
 	 */
 	@NotNull
 	public CompletableFuture<OfflinePlayer> getPlayer(String name) {
-		CompletableFuture<OfflinePlayer> future = new CompletableFuture<OfflinePlayer>().whenComplete((o, e) -> {
-			if (e != null) {
-				e.printStackTrace();
+		// A partial online name must never redirect a command intended for an offline player.
+		Player online = Bukkit.getPlayerExact(name);
+		if (online != null) return CompletableFuture.completedFuture(online);
+		CompletableFuture<OfflinePlayer> future = new CompletableFuture<>();
+		var plugin = ProjectSevenHavens.plugin;
+		Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+			try {
+				OfflinePlayer resolved = Bukkit.getOfflinePlayer(name);
+				Bukkit.getScheduler().runTask(plugin, () -> future.complete(resolved));
+			} catch (RuntimeException error) {
+				if (plugin.isEnabled()) Bukkit.getScheduler().runTask(plugin, () -> future.completeExceptionally(error));
 			}
 		});
-
-		//If the player is online, return them instantly so it doesn't happen next tick
-		if (Bukkit.getPlayer(name) != null) return CompletableFuture.completedFuture(Bukkit.getPlayer(name));
-
-		Bukkit.getScheduler().runTaskAsynchronously(ProjectSevenHavens.plugin, () -> {
-			OfflinePlayer player = Bukkit.getOfflinePlayer(name);
-			Bukkit.getScheduler().runTask(ProjectSevenHavens.plugin, () -> future.complete(player)); //Complete in a sync thread
-		});
-
 		return future;
 	}
 }

@@ -15,11 +15,9 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.LeatherArmorMeta;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
-import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.util.Vector;
 
 import com.projectsevenhavens.GeneralMethods;
-import com.projectsevenhavens.ProjectSevenHavens;
 import com.projectsevenhavens.ability.EarthAbility;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.command.Commands;
@@ -45,10 +43,10 @@ public class EarthArmor extends EarthAbility {
 	private Location headBlockLocation;
 	private Location legsBlockLocation;
 	private boolean active;
-	private PotionEffect oldAbsorbtion;
+	private boolean installedShield;
+	private boolean shieldReplaced;
 	private int shieldAmplifier;
-	private int shieldStartedAt;
-	private double previousAbsorption;
+	private int shieldDuration;
 	private final java.util.List<TempBlock> sources = new java.util.ArrayList<>(2);
 	private TempBlock movingHead;
 	private TempBlock movingLegs;
@@ -63,7 +61,7 @@ public class EarthArmor extends EarthAbility {
 
 	public EarthArmor(final Player player) {
 		super(player);
-		if (hasAbility(player, EarthArmor.class) || !this.canBend()) {
+		if (bPlayer == null || hasAbility(player, EarthArmor.class) || getAbilities(EarthArmor.class).size() >= 128 || !this.canBend()) {
 			return;
 		}
 
@@ -78,13 +76,12 @@ public class EarthArmor extends EarthAbility {
 
 		if (COLORS.isEmpty()) defineColors();
 
-		this.headBlock = this.getTargetEarthBlock((int) this.selectRange);
+		this.headBlock = EarthAim.target(player, Math.clamp(this.selectRange, 1, 128));
 		if (this.headBlock != null && !GeneralMethods.isRegionProtectedFromBuild(this, this.headBlock.getLocation()) && this.getEarthbendableBlocksLength(this.headBlock, new Vector(0, -1, 0), 2) >= 2) {
 			this.legsBlock = this.headBlock.getRelative(BlockFace.DOWN);
-			if (GeneralMethods.isRegionProtectedFromBuild(this, legsBlock.getLocation()) || headBlock.getState() instanceof org.bukkit.block.TileState
-					|| legsBlock.getState() instanceof org.bukkit.block.TileState || TempBlock.isTempBlock(headBlock)
-					|| TempBlock.isTempBlock(legsBlock) || headBlock.isLiquid() || legsBlock.isLiquid()) return;
+			if (!sourceReady(headBlock) || !sourceReady(legsBlock)) return;
 			wallData = headBlock.getBlockData();
+			final var lowerData = legsBlock.getBlockData();
 			this.headMaterial = this.headBlock.getType();
 			this.legsMaterial = this.legsBlock.getType();
 			this.headBlockLocation = this.headBlock.getLocation();
@@ -92,15 +89,26 @@ public class EarthArmor extends EarthAbility {
 
 			this.start(false);
 			if (!isStarted() || isRemoved()) return;
+			if (!canBend() || !sourceReady(headBlock) || !sourceReady(legsBlock)
+					|| !headBlock.getBlockData().equals(wallData) || !legsBlock.getBlockData().equals(lowerData)) {
+				remove();
+				return;
+			}
 			if (isEarthRevertOn()) {
-                for (Block source : List.of(headBlock, legsBlock)) {
-                    TempBlock lease = new TempBlock(source, Material.AIR.createBlockData(), this);
-                    if (TempBlock.get(source) != lease) {
-                        remove();
-                        return;
-                    }
-                    sources.add(lease);
-                }
+				for (Block source : List.of(headBlock, legsBlock)) {
+					if (isRemoved() || !sourceReady(source) || !source.getBlockData().equals(source == headBlock ? wallData : lowerData)) {
+						remove();
+						return;
+					}
+					TempBlock lease = new TempBlock(source, Material.AIR.createBlockData(), this);
+					if (isRemoved() || !lease.isExposed()) {
+						var layers = TempBlock.getAll(source);
+						if (layers != null && layers.contains(lease)) lease.revertBlock();
+						remove();
+						return;
+					}
+					sources.add(lease);
+				}
 			} else {
 				GeneralMethods.removeBlock(headBlock);
 				GeneralMethods.removeBlock(legsBlock);
@@ -109,27 +117,28 @@ public class EarthArmor extends EarthAbility {
 		}
 	}
 
+	private boolean sourceReady(Block cell) {
+		return cell.getWorld() == player.getWorld() && EarthAim.loaded(cell.getLocation())
+				&& cell.getType().isSolid() && !cell.isLiquid()
+				&& !(cell.getBlockData() instanceof org.bukkit.block.data.Waterlogged wet && wet.isWaterlogged())
+				&& !(cell.getState() instanceof org.bukkit.block.TileState) && !TempBlock.isTempBlock(cell)
+				&& isEarthbendable(cell) && !GeneralMethods.isRegionProtectedFromBuild(this, cell.getLocation());
+	}
+
 	private void formArmor() {
 		releaseMovingBlocks();
 
-		if (!com.projectsevenhavens.ability.util.Stamina.spend(this, false)) { remove(); return; }
+		if (isRemoved() || !canBend() || TempArmor.hasTempArmor(player)
+				|| !com.projectsevenhavens.ability.util.Stamina.spend(this, false) || isRemoved()) { remove(); return; }
 		final ItemStack[] armors = {piece(legsMaterial, "BOOTS"), piece(legsMaterial, "LEGGINGS"),
 				piece(headMaterial, "CHESTPLATE"), piece(headMaterial, "HELMET")};
 		this.armor = new TempArmor(this.player, 72000000L, this, armors); // Duration of 2 hours.
 		this.armor.setRemovesAbilityOnForceRevert(true);
 		this.formed = true;
 
-		oldAbsorbtion = player.getPotionEffect(PotionEffectType.ABSORPTION);
-		if (oldAbsorbtion != null) {
-			shieldStartedAt = player.getTicksLived();
-			previousAbsorption = player.getAbsorptionAmount();
-			player.removePotionEffect(PotionEffectType.ABSORPTION);
-		}
-		shieldAmplifier = (maxGoldHearts - 1) / 2;
-		applyShield();
-
-		this.goldHearts = this.maxGoldHearts * 2;
-		this.player.setAbsorptionAmount(this.goldHearts);
+		goldHearts = Math.clamp(maxGoldHearts, 1, 128) * 2.0;
+		installShield();
+		if (!isRemoved()) player.getWorld().playSound(player.getLocation(), Sound.BLOCK_STONE_PLACE, 1, .8f);
 	}
 
 	private ItemStack piece(Material source, String slot) {
@@ -146,6 +155,33 @@ public class EarthArmor extends EarthAbility {
 	public double damageMultiplier() {
 		boolean metal = isMetalbendable(headMaterial) && isMetalbendable(legsMaterial);
 		return 1 - Math.clamp(getConfig().getDouble("Abilities.Earth.EarthArmor." + (metal ? "MetalReduction" : "EarthReduction")), 0, .6);
+	}
+
+	private record WardDebit(EarthArmor cast, double amount) {}
+	private static final java.util.Map<org.bukkit.event.entity.EntityDamageEvent, WardDebit> reserved =
+			new java.util.WeakHashMap<>();
+
+	public double ward(org.bukkit.event.entity.EntityDamageEvent event) {
+		double before = goldHearts;
+		double applied = ward(event.getDamage());
+		if (before > goldHearts) reserved.put(event, new WardDebit(this, before - goldHearts));
+		return applied;
+	}
+
+	public static void finishWard(org.bukkit.event.entity.EntityDamageEvent event) {
+		WardDebit debit = reserved.remove(event);
+		if (debit != null && event.isCancelled() && !debit.cast().isRemoved()) debit.cast().goldHearts += debit.amount();
+	}
+
+	/** Preserve foreign absorption. Only the fallback pool absorbs combat damage here. */
+	public double ward(double damage) {
+		if (!formed || isRemoved() || !canBend() || TempArmor.getVisibleTempArmor(player) != armor
+				|| (installedShield && !ownsShield()) || goldHearts < .9) return damage;
+		double reduced = damage * damageMultiplier();
+		if (installedShield) return reduced;
+		double used = Math.min(goldHearts, reduced);
+		goldHearts -= used;
+		return reduced - used;
 	}
 
 	private boolean inPosition() {
@@ -265,23 +301,14 @@ public class EarthArmor extends EarthAbility {
 		}
 
 		if (getRunningTicks() >= ticksForMillis(this.maxDuration)) {
-			this.player.getLocation().getWorld().playSound(this.player.getLocation(), Sound.BLOCK_STONE_BREAK, 2, 1);
-
-			this.player.getWorld().spawnParticle(Particle.BLOCK, this.player.getEyeLocation(), 8, 0.1, 0.1, 0.1, 0, this.headMaterial.createBlockData(), true);
-			this.player.getWorld().spawnParticle(Particle.BLOCK, this.player.getLocation(), 8, 0.1F, 0.1F, 0.1F, 0, this.legsMaterial.createBlockData(), true);
-
-			this.bPlayer.addCooldown(this);
+			if (formed) this.bPlayer.addCooldown(this);
 			this.remove();
 			return;
 		}
 
 		if (this.formed) {
-			if (!this.player.hasPotionEffect(PotionEffectType.ABSORPTION)) {
-				applyShield();
-				this.player.setAbsorptionAmount(this.goldHearts);
-			}
-
-			if (!this.active) {
+			updateAbsorbtion();
+			if (!this.active || goldHearts < .9 || TempArmor.getVisibleTempArmor(player) != armor) {
 				this.bPlayer.addCooldown(this);
 				this.remove();
 				return;
@@ -310,18 +337,11 @@ public class EarthArmor extends EarthAbility {
 		if (armor != null && TempArmor.getTempArmorList(player).contains(armor)) armor.revert();
 
 		if (!formed) return;
-		PotionEffect current = player.getPotionEffect(PotionEffectType.ABSORPTION);
-		if (current != null) {
-			if (current.getAmplifier() != shieldAmplifier || !current.isAmbient()
-					|| current.hasIcon() || current.hasParticles()) return;
-			player.removePotionEffect(PotionEffectType.ABSORPTION);
-		}
-		if (oldAbsorbtion == null) return;
-		int remaining = oldAbsorbtion.getDuration() - (player.getTicksLived() - shieldStartedAt);
-		if (oldAbsorbtion.isInfinite() || remaining > 0) {
-			player.addPotionEffect(new PotionEffect(PotionEffectType.ABSORPTION, oldAbsorbtion.isInfinite() ? -1 : remaining,
-					oldAbsorbtion.getAmplifier(), oldAbsorbtion.isAmbient(), oldAbsorbtion.hasParticles(), oldAbsorbtion.hasIcon()));
-			player.setAbsorptionAmount(previousAbsorption);
+		if (ownsShield()) player.removePotionEffect(PotionEffectType.ABSORPTION);
+		if (player.isOnline() && player.getWorld() == headBlockLocation.getWorld()) {
+			player.getWorld().playSound(player.getLocation(), Sound.BLOCK_STONE_BREAK, 2, 1);
+			player.getWorld().spawnParticle(Particle.BLOCK, player.getEyeLocation(), 8, .1, .1, .1, 0, headMaterial.createBlockData(), true);
+			player.getWorld().spawnParticle(Particle.BLOCK, player.getLocation(), 8, .1, .1, .1, 0, legsMaterial.createBlockData(), true);
 		}
 	}
 
@@ -338,31 +358,37 @@ public class EarthArmor extends EarthAbility {
 		movingHead = null;
 	}
 
-	private void applyShield() {
-		player.addPotionEffect(new PotionEffect(PotionEffectType.ABSORPTION, Integer.MAX_VALUE, shieldAmplifier, true, false, false));
+	private void installShield() {
+		if (player.hasPotionEffect(PotionEffectType.ABSORPTION) || player.getAbsorptionAmount() > 0) return;
+		shieldAmplifier = (int) Math.ceil(goldHearts / 4) - 1;
+		shieldDuration = Math.clamp(ticksForMillis(maxDuration) - getRunningTicks(), 1, Integer.MAX_VALUE - 1);
+		PotionEffect shield = new PotionEffect(PotionEffectType.ABSORPTION, shieldDuration, shieldAmplifier, false, false, true);
+		if (!player.addPotionEffect(shield) || !shield.equals(player.getPotionEffect(PotionEffectType.ABSORPTION))) return;
+		if (isRemoved()) {
+			player.removePotionEffect(PotionEffectType.ABSORPTION);
+			return;
+		}
+		installedShield = true;
+		player.setAbsorptionAmount(goldHearts);
+	}
+
+	public static void absorptionChanged(org.bukkit.event.entity.EntityPotionEffectEvent event) {
+		if (!(event.getEntity() instanceof Player target) || !PotionEffectType.ABSORPTION.equals(event.getModifiedType())) return;
+		EarthArmor cast = getAbility(target, EarthArmor.class);
+		if (cast == null || !cast.installedShield || cast.isRemoved()) return;
+		if (event.getNewEffect() == null || event.getOldEffect() == null || event.isOverride()) cast.shieldReplaced = true;
+	}
+
+	private boolean ownsShield() {
+		if (!installedShield || shieldReplaced) return false;
+		var current = player.getPotionEffect(PotionEffectType.ABSORPTION);
+		return current != null && current.getAmplifier() == shieldAmplifier && !current.isAmbient()
+				&& !current.hasParticles() && current.hasIcon() && !current.isInfinite()
+				&& current.getDuration() <= shieldDuration && player.getAbsorptionAmount() <= goldHearts + .00001;
 	}
 
 	public void updateAbsorbtion() {
-		final EarthArmor abil = this;
-		new BukkitRunnable() {
-			@Override
-			public void run() {
-				abil.goldHearts = EarthArmor.this.player.getAbsorptionAmount();
-				if (abil.formed && abil.goldHearts < 0.9F) {
-					abil.bPlayer.addCooldown(abil);
-
-					abil.player.getLocation().getWorld().playSound(abil.player.getLocation(), Sound.BLOCK_STONE_BREAK, 2, 1);
-					abil.player.getLocation().getWorld().playSound(abil.player.getLocation(), Sound.BLOCK_STONE_BREAK, 2, 1);
-					abil.player.getLocation().getWorld().playSound(abil.player.getLocation(), Sound.BLOCK_STONE_BREAK, 2, 1);
-
-					abil.player.getWorld().spawnParticle(Particle.BLOCK, abil.player.getEyeLocation(), 8, 0.1, 0.1, 0.1, 0, abil.headMaterial.createBlockData(), true);
-					abil.player.getWorld().spawnParticle(Particle.BLOCK, abil.player.getLocation(), 8, 0.1F, 0.1F, 0.1F, 0, abil.legsMaterial.createBlockData(), true);
-
-					abil.remove();
-				}
-			}
-		}.runTaskLater(ProjectSevenHavens.plugin, 1L);
-
+		if (formed && installedShield && !isRemoved()) goldHearts = ownsShield() ? player.getAbsorptionAmount() : 0;
 	}
 
 	/**
@@ -629,6 +655,16 @@ public class EarthArmor extends EarthAbility {
 		return millis <= 0 ? 0 : 1 + (millis - 1) / 50;
 	}
 
+	private boolean wallCellAvailable(Block cell) {
+		return !isRemoved() && cell.getWorld() == player.getWorld() && EarthAim.loaded(cell.getLocation())
+				&& cell.getType().isAir() && !TempBlock.isTempBlock(cell)
+				&& !GeneralMethods.isRegionProtectedFromBuild(this, cell.getLocation())
+				&& cell.getWorld().getNearbyEntities(formationBounds(cell),
+					entity -> entity instanceof org.bukkit.entity.LivingEntity && entity.isValid() && !entity.isDead()
+						&& (!(entity instanceof Player other) || other.getGameMode() != GameMode.SPECTATOR
+							&& other.getGameMode() != GameMode.CREATIVE)).isEmpty();
+	}
+
 	private void raiseWall() {
 		if (getRunningTicks() < nextWallTick) return;
 		Vector forward = player.getLocation().getDirection();
@@ -643,11 +679,10 @@ public class EarthArmor extends EarthAbility {
 			int z = feet.getBlockZ() + dz * 2 - dx * side;
 			if (!world.isChunkLoaded(x >> 4, z >> 4)) return;
 			Block base = world.getBlockAt(x, feet.getBlockY() - 1, z);
-			if (!isEarthbendable(base) || TempBlock.isTempBlock(base) || GeneralMethods.isRegionProtectedFromBuild(this, base.getLocation())) return;
+			if (!sourceReady(base)) return;
 			for (int y = 1; y <= 2; y++) {
 				Block cell = base.getRelative(0, y, 0);
-				if (!cell.getType().isAir() || TempBlock.isTempBlock(cell) || GeneralMethods.isRegionProtectedFromBuild(this, cell.getLocation())
-						|| !cell.getWorld().getNearbyEntities(org.bukkit.util.BoundingBox.of(cell), entity -> entity instanceof org.bukkit.entity.LivingEntity).isEmpty()) return;
+				if (!wallCellAvailable(cell)) return;
 				cells.add(cell);
 			}
 		}
@@ -657,12 +692,13 @@ public class EarthArmor extends EarthAbility {
         boolean complete = false;
         try {
             for (Block cell : cells) {
-                if (!cell.getType().isAir() || TempBlock.isTempBlock(cell)
-                        || GeneralMethods.isRegionProtectedFromBuild(this, cell.getLocation())) return;
+                if (!wallCellAvailable(cell) || isRemoved()) return;
                 TempBlock wall = new TempBlock(cell, wallData, duration, this);
-                if (TempBlock.get(cell) != wall) return;
-                installed.add(wall);
+                var layers = TempBlock.getAll(cell);
+                if (layers != null && layers.contains(wall)) installed.add(wall);
+                if (isRemoved() || !wall.isExposed()) return;
             }
+            if (installed.stream().anyMatch(wall -> !wall.isExposed())) return;
             walls.addAll(installed);
             for (TempBlock wall : installed) wall.setRevertTask(() -> walls.remove(wall));
             complete = true;
@@ -674,18 +710,11 @@ public class EarthArmor extends EarthAbility {
 	}
 
 	public void click() {
-		if (!formed) return;
+		if (!formed || isRemoved() || !canBend() || TempArmor.getVisibleTempArmor(player) != armor) return;
 		if (!this.player.isSneaking()) {
 			raiseWall();
 			return;
 		}
-
-		this.player.getLocation().getWorld().playSound(this.player.getLocation(), Sound.BLOCK_STONE_BREAK, 2, 1);
-		this.player.getLocation().getWorld().playSound(this.player.getLocation(), Sound.BLOCK_STONE_BREAK, 2, 1);
-		this.player.getLocation().getWorld().playSound(this.player.getLocation(), Sound.BLOCK_STONE_BREAK, 2, 1);
-
-		this.player.getWorld().spawnParticle(Particle.BLOCK, this.player.getEyeLocation(), 8, 0.1, 0.1, 0.1, 0, this.headMaterial.createBlockData(), true);
-		this.player.getWorld().spawnParticle(Particle.BLOCK, this.player.getLocation(), 8, 0.1F, 0.1F, 0.1F, 0, this.legsMaterial.createBlockData(), true);
 
 		this.bPlayer.addCooldown(this);
 		this.remove();

@@ -1,11 +1,19 @@
 package com.projectsevenhavens.chiblocking.passive;
 
+import com.projectsevenhavens.board.BendingBoardManager;
+
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 
 import com.projectsevenhavens.ability.StanceAbility;
+import com.projectsevenhavens.ability.util.CastTiming;
+import com.projectsevenhavens.ability.util.Stamina;
+import com.projectsevenhavens.chiblocking.ChiContact;
+import com.projectsevenhavens.command.Commands;
+import com.projectsevenhavens.region.RegionProtection;
+import org.bukkit.GameMode;
 import com.projectsevenhavens.util.ChatUtil;
 import org.bukkit.Sound;
 import org.bukkit.entity.Player;
@@ -24,6 +32,21 @@ import com.projectsevenhavens.configuration.ConfigManager;
 public class ChiPassive {
 	private static final Object ORDINARY_BLOCK = new Object();
 	private static final Map<UUID, Map<Object, Long>> blocks = new HashMap<>();
+	/** Ordinary empty-slot melee has no bound ability to check on behalf of the passive. */
+	public static boolean canBlockOnContact(BendingPlayer profile, Player source, Player victim) {
+		if (source == victim || !profile.getBoundAbilityName().isBlank() || !profile.hasElement(Element.CHI)
+				|| !profile.canBendInWorld() || profile.isPermaRemoved() || !source.hasPermission("bending.chi.passive")
+				|| !profile.isToggledPassives() || !profile.isPassiveToggled(Element.CHI) || !profile.isElementToggled(Element.CHI)
+				|| (Commands.isToggledForAll || !profile.isToggled()) && ConfigManager.defaultConfig.get().getBoolean("Properties.TogglePassivesWithAllBending")
+				|| profile.isChiBlocked() || profile.isParalyzed() || profile.isBloodbent() || profile.isControlledByMetalClips()
+				|| !profile.canBendWithWeapons(Element.CHI) || Stamina.enabled() && Stamina.exhausted(source)
+				|| source.getGameMode() == GameMode.SPECTATOR || !source.getWorld().getPVP() || !source.canSee(victim)
+				|| victim.isInvulnerable() || victim.hasMetadata("BendingImmunity") || victim.getGameMode() == GameMode.CREATIVE
+				|| victim.getGameMode() == GameMode.SPECTATOR || Commands.invincible.contains(victim.getName())) return false;
+		return !BendingBoardManager.isTeammate(source, victim) && ChiContact.reachable(source, victim, 5, false)
+				&& !RegionProtection.isRegionProtected(source, victim.getLocation()) && canReceiveChiBlock(victim);
+	}
+
 	public static boolean willChiBlock(final Player attacker, final Player player) {
 		final BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(player);
 		if (bPlayer == null) {
@@ -46,7 +69,7 @@ public class ChiPassive {
 			newChance += swiftKick.getBlockChance();
 		}
 
-		if (Math.random() > newChance / 100.0) {
+		if (!(ThreadLocalRandom.current().nextDouble(100) < Math.clamp(newChance, 0, 100))) {
 			return false;
 		} else if (bPlayer.isChiBlocked()) {
 			return false;
@@ -56,6 +79,9 @@ public class ChiPassive {
 	}
 
 	public static boolean willAbilityChiBlock(Player attacker, Player victim, double percentChance) {
+		if (attacker == victim || attacker.isDead() || victim.isDead() || !attacker.isOnline() || !victim.isOnline()
+				|| attacker.getWorld() != victim.getWorld()
+				|| attacker.getLocation().distanceSquared(victim.getLocation()) > 25) return false;
 		BendingPlayer source = BendingPlayer.getBendingPlayer(attacker);
 		double boost = source != null && source.getStance() instanceof AcrobatStance stance
 				? stance.getActiveChiBlockBoost() : 0;
@@ -83,22 +109,37 @@ public class ChiPassive {
 		return () -> {
 			Map<Object, Long> active = blocks.get(player.getUniqueId());
 			if (active != null && active.remove(owner) != null && active.isEmpty()) {
-				BendingPlayer bending = BendingPlayer.getBendingPlayer(player);
-				if (bending != null) bending.unblockChi();
+				clear(player);
 			}
 		};
 	}
 
+	public static void clear(Player player) {
+		if (blocks.remove(player.getUniqueId()) == null) return;
+		BendingPlayer bending = BendingPlayer.getBendingPlayer(player);
+		if (bending != null) bending.unblockChi();
+	}
+
+	/** Drop pending expirations before reload cancels the tasks that own them. */
+	public static void clearAll() {
+		for (UUID id : blocks.keySet()) {
+			BendingPlayer bending = BendingPlayer.getPlayers().get(id);
+			if (bending != null) bending.unblockChi();
+		}
+		blocks.clear();
+	}
+
 	private static void applyBlock(Player player, long duration, Object owner) {
-		if (!canReceiveChiBlock(player)) return;
+		if (!player.isOnline() || player.isDead() || !canReceiveChiBlock(player)) return;
 		if (Suffocate.isChannelingSphere(player)) {
 			Suffocate.remove(player);
 		}
 		final BendingPlayer bending = BendingPlayer.getBendingPlayer(player);
+		if (bending == null || !canReceiveChiBlock(player)) return;
 		bending.blockChi();
 		player.getWorld().playSound(player.getLocation(), Sound.ENTITY_ENDER_DRAGON_HURT, 2, 0);
 
-		long expires = System.currentTimeMillis() + Math.clamp(duration, 1, 60000);
+		long expires = CoreAbility.getCurrentTick() + Math.clamp(CastTiming.ticksFromMillis(duration), 1, 1200);
 		UUID id = player.getUniqueId();
 		Map<Object, Long> current = blocks.get(id);
 		if (current != null) {
@@ -111,9 +152,13 @@ public class ChiPassive {
 		new BukkitRunnable() {
 			@Override
 			public void run() {
-				long now = System.currentTimeMillis();
+				if (blocks.get(id) != active) {
+					this.cancel();
+					return;
+				}
+				long now = CoreAbility.getCurrentTick();
 				active.values().removeIf(until -> until <= now);
-				if (!player.isOnline() || active.isEmpty()) {
+				if (!player.isOnline() || player.isDead() || active.isEmpty()) {
 					blocks.remove(id, active);
 					bending.unblockChi();
 					this.cancel();
@@ -133,6 +178,6 @@ public class ChiPassive {
 	}
 
 	public static long getTicks() {
-		return getDuration() / 50;
+		return Math.clamp(CastTiming.ticksFromMillis(getDuration()), 1, 1200);
 	}
 }

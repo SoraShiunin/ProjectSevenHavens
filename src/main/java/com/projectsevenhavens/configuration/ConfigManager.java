@@ -26,6 +26,23 @@ public class ConfigManager {
 	public static Config staminaConfig;
 	private static FileConfiguration ownerSettings;
 
+	/** Check all existing files before generating defaults or tearing down runtime state. */
+	public static boolean preflight() {
+		var plugin = com.projectsevenhavens.ProjectSevenHavens.plugin;
+		for (String name : List.of("config.yml", "language.yml", "presets.yml")) {
+			File file = new File(plugin.getDataFolder(), name);
+			try {
+				if (java.nio.file.Files.notExists(file.toPath())) continue;
+				Config.read(file, new org.bukkit.configuration.file.YamlConfiguration());
+			} catch (Exception error) {
+				plugin.getLogger().severe("Cannot load " + name + " (" + error.getClass().getSimpleName()
+						+ "). Check file access and YAML syntax. No settings were applied.");
+				return false;
+			}
+		}
+		return true;
+	}
+
 	public static FileConfiguration ownerSettings() {
 		return ownerSettings == null ? defaultConfig.get() : ownerSettings;
 	}
@@ -231,7 +248,7 @@ public class ConfigManager {
 			config.addDefault("Commands.Reload.SuccessfullyReloaded", "Bending Config reloaded!");
 
 			config.addDefault("Commands.Preset.Description", "Use /b preset to list saved binds, /b preset save <name> to save them, /b preset load <name> to equip them, and /b preset remove <name> to delete a preset.");
-            config.addDefault("Commands.Status.Description", "Show stamina, active abilities, and remaining cooldowns.");
+            refreshStockHelp(config, "Commands.Status.Description", "Show stamina, active abilities, and remaining cooldowns.", "Show bending status, stamina and cooldowns. Use /b status feedback to toggle cast hints for this session.");
             config.addDefault("Commands.Status.Active", "{active} active");
             config.addDefault("Commands.Status.Stamina", "Stamina {current}/{maximum} · {active}");
             config.addDefault("Commands.Status.Cooldown", "{ability}: {seconds}s");
@@ -246,6 +263,7 @@ public class ConfigManager {
 			config.addDefault("Commands.Preset.RemovedConfirm", "You have permanently removed {target}'s bending.");
 			config.addDefault("Commands.Preset.SuccesfullyBound", "Your binds have been set to match the '{name}' preset.");
 			config.addDefault("Commands.Preset.SuccesfullyCopied", "Your binds have been set to match {target}'s binds.");
+			config.addDefault("Commands.Preset.CannotEquip", "Unable to equip the whole preset. Check each bind and try again.");
 			config.addDefault("Commands.Preset.FailedToBindAll", "Some abilities were not bound because you cannot bend the required element.");
 			config.addDefault("Commands.Preset.DatabaseError", "An error occurred while processing the preset '{name}'");
 			config.addDefault("Commands.Preset.AlreadyExists", "A preset with that name already exists.");
@@ -465,7 +483,7 @@ public class ConfigManager {
 			config.addDefault("Abilities.Air.AirSwipe.Instructions", "\n" + "(Uncharged) Simply left click to send an air swipe out that will damage targets that it comes into contact with." + "\n" + "(Charged) Hold sneak until particles appear, then punch to release a stronger arc. Release sneak to cancel the charge.");
 			config.addDefault("Abilities.Air.AirSwipe.DeathMessage", "{victim} was struck by {attacker}'s {ability}");
 			config.addDefault("Abilities.Air.Flight.Description", "Fly through the air as Zaheer and Guru Laghima did! This multiability allows for three modes of flight: soaring, gliding, and levitating. You can also right-click another player while flying to have them become your passenger! When flying at fast speeds, flying past nearby enemies will damage them for half your speed and knock them in the direction you're heading!");
-			config.addDefault("Abilities.Air.Flight.Instructions", "\n- (To start flying, jump and left-click)\n- (Soar) Left-Click to change flying speeds.\n- (Glide) Normal minecraft gliding. Slowing down or speeding up in this mode will affect the Soar speed.\n- (Levitate) Basically minecraft flying, allowing players to fly around for building purposes or a more controlled 'hovering'.\n- (Ending) Being in this mode sets any gliding and flight back the the state they were before using the ability.");
+			refreshStockHelp(config, "Abilities.Air.Flight.Instructions", "\n- (To start flying, jump and left-click)\n- (Soar) Left-Click to change flying speeds.\n- (Glide) Normal minecraft gliding. Slowing down or speeding up in this mode will affect the Soar speed.\n- (Levitate) Basically minecraft flying, allowing players to fly around for building purposes or a more controlled 'hovering'.\n- (Ending) Being in this mode sets any gliding and flight back the the state they were before using the ability.", "Jump and left-click to fly. In Soar, left-click to change speed. Glide descends steadily. Levitate lets you hover and build. A flying pass can deal contact damage. Right-click a companion to offer a ride. They have 10 seconds to right-click you to accept. Sneak to leave the ride. Select Ending to stop flying.");
 			config.addDefault("Abilities.Air.Flight.OnlyRequestLevitating", "Can only request to carry when levitating!");
 			config.addDefault("Abilities.Air.Flight.AlreadyHavePassenger", "You already have a passenger!");
 			config.addDefault("Abilities.Air.Flight.CannotRequestAlreadyFlyingPlayer", "Cannot request to carry an already flying player!");
@@ -519,7 +537,8 @@ public class ConfigManager {
 			config.addDefault("Abilities.Water.Torrent.Instructions", "\n" + "(Torrent) Left click at a water source and hold sneak to form the torrent. Then, left click and the torrent will shoot out, moving in the direction you're looking. If the torrent hits an entity, it can drag them and deal damage. Additionally, if you left click before the torrent hits a surface or entity it will freeze on impact." + "\n" + "(Wave) Left click a water source and hold sneak to form a torrent around you. Then, release sneak to send a wave of water expanding outwards every direction that will push entities back.");
 			config.addDefault("Abilities.Water.Torrent.DeathMessage", "{victim} was washed away by {attacker}'s {ability}");
 			refreshStockHelp(config, "Abilities.Water.WaterArms.Description", "One of the most diverse moves in a Waterbender's arsenal, this move creates tendrils " + "of water from the players arms to emulate their actual arms. It has the potential to do a variety of things that can either do mass amounts of damage, or used for mobility.", "Draw water into two temporary arms and use the new hotbar to pull, punch, grapple, grab, freeze, spear, or cling.");
-			refreshStockHelp(config, "Abilities.Water.WaterArms.Instructions", "To activate this ability, tap sneak at a water source. Additionally, to de-activate this ability, hold sneak and left click." + "\n" + "(Pull) Left click at a target and your arms will expand outwards, pulling entities towards you if they're in range." + "\n" + "(Punch) Left click and one arm will expand outwards, punching anyone it hits and dealing damage." + "\n" + "(Grapple) Left click to send your arms forward, pulling you to whatever surface they land on." + "\n" + "(Grab) Left click to grab an entity that's in range. They will then be controlled and moved in whatever direction you look. Tap sneak to throw the target you are holding." + "\n" + "(Freeze) Left click to rapidly fire ice blasts at a target, damaging the target and giving them slowness." + "\n" + "(Spear) Left click to send an ice spear out, damaging and freezing whoever it hits in ice blocks." + "\n" + "(Cling) Attach to a surface. Tap sneak to detach." + "\n" + "(Ending) Recall your arms and recover intact bottle water.", "Tap sneak while aiming at a water source to gather water and open the mode hotbar. Select a mode and left-click: Pull draws a target toward you; Punch strikes; Grapple pulls you to a surface; Grab holds and moves an entity; Freeze fires slowing ice; Spear can freeze a victim in ice; Cling attaches to a surface. Tap sneak in Grab to throw or in Cling to detach. Select Ending, or hold sneak and left-click, to recall the arms; intact bottle water can be recovered.");
+			refreshStockHelp(config, "Abilities.Water.WaterArms.Instructions", "To activate this ability, tap sneak at a water source. Additionally, to de-activate this ability, hold sneak and left click." + "\n" + "(Pull) Left click at a target and your arms will expand outwards, pulling entities towards you if they're in range." + "\n" + "(Punch) Left click and one arm will expand outwards, punching anyone it hits and dealing damage." + "\n" + "(Grapple) Left click to send your arms forward, pulling you to whatever surface they land on." + "\n" + "(Grab) Left click to grab an entity that's in range. They will then be controlled and moved in whatever direction you look. Tap sneak to throw the target you are holding." + "\n" + "(Freeze) Left click to rapidly fire ice blasts at a target, damaging the target and giving them slowness." + "\n" + "(Spear) Left click to send an ice spear out, damaging and freezing whoever it hits in ice blocks." + "\n" + "(Cling) Attach to a surface. Tap sneak to detach." + "\n" + "(Ending) Recall your arms and recover intact bottle water.", "Sneak or punch toward a water source to gather water and open the mode hotbar. Select a mode and left-click. Pull draws a target toward you, Punch strikes, Grapple pulls you to a surface, Grab holds and moves an entity, Freeze fires slowing ice, Spear can freeze a victim in ice, and Cling attaches to a surface. Sneak and punch once in Grab to throw. Sneak to detach Cling. Select Ending or sneak and punch twice within 10 ticks to recall the arms. Ending can recover intact bottle water.");
+			refreshStockHelp(config, "Abilities.Water.WaterArms.Instructions", "Tap sneak while aiming at a water source to gather water and open the mode hotbar. Select a mode and left-click: Pull draws a target toward you; Punch strikes; Grapple pulls you to a surface; Grab holds and moves an entity; Freeze fires slowing ice; Spear can freeze a victim in ice; Cling attaches to a surface. Tap sneak in Grab to throw or in Cling to detach. Select Ending, or hold sneak and left-click, to recall the arms; intact bottle water can be recovered.", "Sneak or punch toward a water source to gather water and open the mode hotbar. Select a mode and left-click. Pull draws a target toward you, Punch strikes, Grapple pulls you to a surface, Grab holds and moves an entity, Freeze fires slowing ice, Spear can freeze a victim in ice, and Cling attaches to a surface. Sneak and punch once in Grab to throw. Sneak to detach Cling. Select Ending or sneak and punch twice within 10 ticks to recall the arms. Ending can recover intact bottle water.");
 			config.addDefault("Abilities.Water.WaterArms.SneakMessage", "Active Ability:");
 			config.addDefault("Abilities.Water.WaterArms.Punch.DeathMessage", "{victim} was too slow for {attacker}'s {ability}");
 			config.addDefault("Abilities.Water.WaterArms.Freeze.DeathMessage", "{victim} was frozen by {attacker}'s {ability}");
@@ -638,7 +657,8 @@ public class ConfigManager {
 			config.addDefault("Abilities.Chi.AcrobatStance.Description", "AcrobatStance gives a Chiblocker a higher probability of blocking a Bender's Chi while granting them a Speed and Jump Boost. It also increases the rate at which the hunger bar depletes.");
 			config.addDefault("Abilities.Chi.AcrobatStance.Instructions", "To use, simply left click to activate this stance. Left click once more to deactivate it.");
 			config.addDefault("Abilities.Chi.HighJump.Description", "HighJump gives the Chiblocker the ability to leap into the air. This ability is used for mobility, and is often used to dodge incoming attacks.");
-			config.addDefault("Abilities.Chi.HighJump.Instructions", "Punch to jump, sprint and punch to lunge, or sneak to evade on the ground. Sneak in the air to jump again. All maneuvers share recovery by default.");
+			refreshStockHelp(config, "Abilities.Chi.HighJump.Instructions", "Punch to jump, sprint and punch to lunge, or sneak to evade on the ground. Sneak in the air to jump again. All maneuvers share recovery by default.",
+					"Punch to jump, sprint and punch to lunge, or sneak on the ground to evade. After four ticks, sneak in the air for one extra jump. The follow-up has its own stamina cost.");
 			config.addDefault("Abilities.Chi.Smokescreen.Description", "Smokescreen, if used correctly, can serve as a defensive and offensive ability for Chiblockers. When used, a smoke bomb is fired which will blind anyone within a small radius of the explosion, allowing you to either get away, or move in for the kill.");
 			config.addDefault("Abilities.Chi.Smokescreen.Instructions", "Left click and a smoke bomb will be fired in the direction you're looking.");
 			config.addDefault("Abilities.Chi.WarriorStance.Description", "WarriorStance is an advanced chiblocker technique that gives the chiblocker increased damage but makes them a tad more vulnerable. This ability is useful when finishing off weak targets.");
@@ -1379,8 +1399,13 @@ public class ConfigManager {
 
 			config.addDefault("Abilities.Water.WaterArms.Freeze.Range", 20);
 			config.addDefault("Abilities.Water.WaterArms.Freeze.Damage", 2);
+			config.addDefault("Abilities.Water.WaterArms.Freeze.Speed", 2.0);
+			config.addDefault("Abilities.Water.WaterArms.Freeze.HitRadius", 2.5);
+			config.addDefault("Abilities.Water.WaterArms.Freeze.SlowDurationTicks", 40);
 
 			config.addDefault("Abilities.Water.WaterArms.Spear.Range", 30);
+			config.addDefault("Abilities.Water.WaterArms.Spear.Speed", 2.0);
+			config.addDefault("Abilities.Water.WaterArms.Spear.HitRadius", 2.0);
 			config.addDefault("Abilities.Water.WaterArms.Spear.Damage", 3);
 			config.addDefault("Abilities.Water.WaterArms.Spear.DamageEnabled", true);
 			config.addDefault("Abilities.Water.WaterArms.Spear.SphereRadius", 2);

@@ -35,7 +35,7 @@ public class Berserker extends DarkAbility {
     private int burstAge;
     private int surgeTicks;
     private double power = 1;
-    private boolean activated;
+    private boolean activated, closing;
 
     public Berserker(Player player) {
         super(player);
@@ -48,8 +48,9 @@ public class Berserker extends DarkAbility {
         }
 
         setFields();
-        //Even though this is just a dash ability, we do it via start() so that attribute modifiers can work
+        if (player.getHealth() <= 2) return;
         start();
+        if (isStarted() && !isRemoved()) progress();
 
     }
 
@@ -106,11 +107,14 @@ public class Berserker extends DarkAbility {
             int count = Math.min(60, (int) Math.ceil(sacrifice * 1.5));
             for (int i = 0; i < count; i++) {
                 Material material = i % 2 == 0 ? Material.OBSIDIAN : Material.CRYING_OBSIDIAN;
-                fragments.add(location.getWorld().spawn(location, BlockDisplay.class, display -> {
+                if (isRemoved()) return;
+                var shard = location.getWorld().spawn(location, BlockDisplay.class, display -> {
                     display.setPersistent(false);
                     display.setBlock(material.createBlockData());
                     display.setInterpolationDuration(1);
-                }));
+                });
+                if (isRemoved()) { shard.remove(); return; }
+                fragments.add(shard);
             }
         }
         if (burstAge >= surgeTicks) {
@@ -142,7 +146,7 @@ public class Berserker extends DarkAbility {
     }
 
     private void buff(PotionEffectType effect, int ticks, int level) {
-        player.addPotionEffect(new PotionEffect(effect, ticks, Math.clamp(level, 0, 16)));
+        if (!closing) player.addPotionEffect(new PotionEffect(effect, ticks, Math.clamp(level, 0, 16)));
     }
 
     public static double outgoingMultiplier(Player owner, org.bukkit.entity.LivingEntity target) {
@@ -162,6 +166,8 @@ public class Berserker extends DarkAbility {
 
     @Override
     public void remove() {
+        if (closing || isRemoved()) return;
+        closing = true;
         if (activated) {
             activated = false;
             bPlayer.addCooldown(this);

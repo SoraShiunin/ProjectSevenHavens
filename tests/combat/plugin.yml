@@ -1,0 +1,9 @@
+name: CombatRegressionHarness
+main: checks.CombatCheck
+version: '1'
+api-version: '1.21.11'
+depend: [ProjectSevenHavens]
+commands:
+  combatcheck:
+    usage: /combatcheck start
+    description: Run once on a disposable two-player loopback server from its local console.

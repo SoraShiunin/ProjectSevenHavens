@@ -2,7 +2,6 @@ package com.projectsevenhavens.command;
 
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.GeneralMethods;
-import com.projectsevenhavens.ability.util.MultiAbilityManager;
 import com.projectsevenhavens.configuration.ConfigManager;
 import com.projectsevenhavens.object.Preset;
 import com.projectsevenhavens.util.ChatUtil;
@@ -17,7 +16,6 @@ import org.bukkit.entity.Player;
 
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashMap;
 import java.util.List;
 
 /**
@@ -40,11 +38,10 @@ public class PresetCommand extends BendingCommand {
 	private final String noPresetNameExternal;
 	private final String bendingRemoved;
 	private final String bound;
-	private final String failedToBindAll;
+	private final String cannotEquip;
 	private final String databaseError;
 	private final String bendingRemovedOther;
 	private final String boundOtherConfirm;
-	private final String succesfullyCopied;
 	private final String reachedMax;
 	private final String alreadyExists;
 	private final String createdNewPreset;
@@ -71,11 +68,10 @@ public class PresetCommand extends BendingCommand {
 		this.noPresetNameExternal = ConfigManager.languageConfig.get().getString("Commands.Preset.External.NoPresetName");
 		this.bendingRemoved = ConfigManager.languageConfig.get().getString("Commands.Preset.BendingPermanentlyRemoved");
 		this.bound = ConfigManager.languageConfig.get().getString("Commands.Preset.SuccesfullyBound");
-		this.failedToBindAll = ConfigManager.languageConfig.get().getString("Commands.Preset.FailedToBindAll");
+		this.cannotEquip = ConfigManager.languageConfig.get().getString("Commands.Preset.CannotEquip", "Unable to equip the whole preset. Check each bind and try again.");
 		this.databaseError = ConfigManager.languageConfig.get().getString("Commands.Preset.DatabaseError");
 		this.bendingRemovedOther = ConfigManager.languageConfig.get().getString("Commands.Preset.Other.BendingPermanentlyRemoved");
 		this.boundOtherConfirm = ConfigManager.languageConfig.get().getString("Commands.Preset.Other.SuccesfullyBoundConfirm");
-		this.succesfullyCopied = ConfigManager.languageConfig.get().getString("Commands.Preset.SuccesfullyCopied");
 		this.reachedMax = ConfigManager.languageConfig.get().getString("Commands.Preset.MaxPresets");
 		this.alreadyExists = ConfigManager.languageConfig.get().getString("Commands.Preset.AlreadyExists");
 		this.createdNewPreset = ConfigManager.languageConfig.get().getString("Commands.Preset.Created");
@@ -96,16 +92,20 @@ public class PresetCommand extends BendingCommand {
 
 	@Override
 	public void execute(final CommandSender sender, final List<String> input) {
+        if (sender instanceof Player active && !Preset.ready(active)) return;
         final List<String> args;
         if (input.size() == 2 && "load".equalsIgnoreCase(input.get(0)) && sender instanceof Player player
-                && Preset.presetExists(player, input.get(1))) {
+                && (Preset.presetExists(player, input.get(1)) || Preset.externalPresetExists(input.get(1)))) {
             args = List.of("bind", input.get(1));
         } else {
-            args = input.isEmpty() ? List.of("list") : input;
+            List<String> parameters = new ArrayList<>(input);
+			if (parameters.isEmpty()) parameters.add("list");
+			else parameters.set(0, parameters.getFirst().toLowerCase(java.util.Locale.ROOT));
+			args = parameters;
         }
 		if (!this.correctLength(sender, args.size(), 1, 3)) {
 			return;
-		} else if (sender instanceof Player && MultiAbilityManager.hasMultiAbilityBound((Player) sender)) {
+		} else if (sender instanceof Player player && Preset.editingMode(player) && !Arrays.asList(listaliases).contains(args.get(0))) {
 			ChatUtil.sendBrandingMessage(sender, this.cantEditBinds);
 			return;
 		}
@@ -114,12 +114,13 @@ public class PresetCommand extends BendingCommand {
 
 		int page = 1;
 		String name = null;
-		if (args.size() == 1 && !Arrays.asList(listaliases).contains(args.get(0))){
+		if (args.size() == 1 && !Arrays.asList(listaliases).contains(args.get(0))) {
 			this.help(sender, false);
+			return;
 		} else if (args.size() >= 2) {
 			if (Arrays.asList(listaliases).contains(args.get(0))) {
 				if (args.size() == 3) {
-					target = Bukkit.getPlayer(args.get(1));
+					target = Bukkit.getPlayerExact(args.get(1));
 					if (target == null) {
 						ChatUtil.sendBrandingMessage(sender, this.playerNotFound);
 						return;
@@ -144,16 +145,11 @@ public class PresetCommand extends BendingCommand {
 				target = (Player) sender;
 			}
 
-			final List<Preset> presets = Preset.presets.get(target.getUniqueId());
-			final List<String> presetNames = new ArrayList<String>();
-
-			if (presets == null || presets.isEmpty()) {
+			if (!Preset.ready(target)) return;
+			final List<String> presetNames = Preset.orderedNames(target);
+			if (presetNames.size() == 1 && GeneralMethods.getMaxPresets(target) < 1 && !Preset.presetExists(target, Preset.OFFHAND_SWAP)) {
 				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.noPresets);
 				return;
-			}
-
-			for (final Preset preset : presets) {
-				presetNames.add(preset.getName());
 			}
 
 			for (final String s : this.getPage(presetNames, ChatColor.GOLD + "Presets: ", page, false)) {
@@ -172,7 +168,9 @@ public class PresetCommand extends BendingCommand {
 			}
 		} else if (Arrays.asList(deletealiases).contains(args.get(0)) && this.hasPermission(sender, "delete")) { // bending preset delete name.
 			if (args.size() >= 3) {
-				target = Bukkit.getPlayer(args.get(1));
+				if (!this.hasPermission(sender, "delete.other")) return;
+				target = Bukkit.getPlayerExact(args.get(1));
+				name = args.get(2);
 
 				if (target == null) {
 					ChatUtil.sendBrandingMessage(sender, this.playerNotFound);
@@ -184,7 +182,8 @@ public class PresetCommand extends BendingCommand {
 				target = (Player) sender;
 			}
 
-			if (Preset.OFFHAND_SWAP.equalsIgnoreCase(name)) {
+			if (!Preset.ready(target)) return;
+            if (Preset.OFFHAND_SWAP.equalsIgnoreCase(name)) {
                 ChatUtil.sendBrandingMessage(sender, ChatColor.RED + ConfigManager.languageConfig.get()
                         .getString("Commands.Preset.OffhandReserved"));
                 return;
@@ -206,121 +205,92 @@ public class PresetCommand extends BendingCommand {
 				e.printStackTrace();
 				return null;
 			});
-		} else if (Arrays.asList(bindaliases).contains(args.get(0)) && this.hasPermission(sender, "bind")) { // bending preset bind name.
-			if (args.size() < 3) {
-				if (!isPlayer(sender)) return;
-				Player player = (Player) sender;
-				BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(player);
-
-				if (name == null) {
-					ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.invalidName);
-				} else if (bPlayer.isPermaRemoved()) {
-					ChatUtil.sendBrandingMessage(player, ChatColor.RED + this.bendingRemoved);
-				} else if (Preset.presetExists(player, name)) {
-					final Preset preset = Preset.getPreset(player, name);
-
-					ChatUtil.sendBrandingMessage(sender, ChatColor.GREEN + this.bound.replace("{name}", ChatColor.YELLOW + preset.getName() + ChatColor.GREEN));
-					boolean boundAll = Preset.bindPreset(player, preset);
-
-					if (!boundAll) {
-						ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.failedToBindAll);
-					}
-				} else if (Preset.externalPresetExists(name) && this.hasPermission(sender, "bind.external")) {
-					Preset.bindExternalPreset(player, name);
-				} else if (!Preset.externalPresetExists(name) && this.hasPermission(sender, "bind.external")) {
-					ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.noPresetNameExternal);
-				} else {
-					ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.noPresetName);
-				}
-
-			} else if (this.hasPermission(sender, "bind.external.assign") && Preset.externalPresetExists(name)) {
-				if (!Preset.externalPresetExists(name)) {
-					ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.noPresetNameExternal);
-					return;
-				}
-
-				target = Bukkit.getPlayer(args.get(2));
-				if (target != null && target.isOnline()) {
-					BendingPlayer bPlayer2 = BendingPlayer.getBendingPlayer(target);
-
-					if (bPlayer2.isPermaRemoved()) {
-						ChatUtil.sendBrandingMessage(target, ChatColor.RED + this.bendingRemovedOther);
-						return;
-					}
-					final boolean boundAll = Preset.bindExternalPreset(target, name);
-
-					ChatUtil.sendBrandingMessage(sender, ChatColor.GREEN + this.boundOtherConfirm.replace("{target}", ChatColor.YELLOW + target.getName() + ChatColor.GREEN).replace("{name}", ChatColor.YELLOW + name + ChatColor.GREEN + ChatColor.YELLOW));
-					ChatUtil.sendBrandingMessage(target, ChatColor.GREEN + this.bound.replace("{name}", ChatColor.YELLOW + name + ChatColor.GREEN));
-					if (!boundAll) {
-						ChatUtil.sendBrandingMessage(target, ChatColor.RED + this.failedToBindAll);
-					}
-				} else {
-					ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.playerNotFound);
-				}
-			} else if (this.hasPermission(sender, "bind.assign")) {
-				target = Bukkit.getPlayer(args.get(2));
-
-				if (target != null && target.isOnline()) {
-					BendingPlayer bPlayer2 = BendingPlayer.getBendingPlayer(target);
-
-					if (bPlayer2.isPermaRemoved()) {
-						ChatUtil.sendBrandingMessage(target, ChatColor.RED + this.bendingRemovedOther);
-						return;
-					}
-					else if (!Preset.presetExists(target, name)) {
-						ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.noPresetName);
-						return;
-					}
-					final Preset preset = Preset.getPreset(target, name);
-					final boolean boundAll = Preset.bindPreset(target, preset);
-
-					ChatUtil.sendBrandingMessage(sender, ChatColor.GREEN + this.boundOtherConfirm.replace("{target}", ChatColor.YELLOW + target.getName() + ChatColor.GREEN).replace("{name}", ChatColor.YELLOW + name + ChatColor.GREEN + ChatColor.YELLOW));
-					ChatUtil.sendBrandingMessage(target, ChatColor.GREEN + this.succesfullyCopied.replace("{target}", ChatColor.YELLOW + target.getName() + ChatColor.GREEN));
-					if (!boundAll) {
-						ChatUtil.sendBrandingMessage(target, ChatColor.RED + this.failedToBindAll);
-					}
-				} else {
-					ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.playerNotFound);
-				}
+		} else if (Arrays.asList(bindaliases).contains(args.get(0)) && this.hasPermission(sender, "bind")) {
+			boolean other = args.size() == 3;
+			if (!other && !isPlayer(sender)) return;
+			target = other ? Bukkit.getPlayerExact(args.get(2)) : (Player) sender;
+			boolean external = Preset.externalPresetExists(name);
+			if (other) {
+				external &= sender.hasPermission("bending.command.preset.bind.external.other")
+						|| sender.hasPermission("bending.command.preset.bind.external.assign");
+				if (!external && !this.hasPermission(sender, "bind.assign")) return;
 			}
+			if (target == null || !target.isOnline()) {
+				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.playerNotFound);
+				return;
+			}
+			if (!Preset.ready(target)) return;
+			var profile = BendingPlayer.getBendingPlayer(target);
+			if (profile == null || Preset.editingMode(target)) {
+				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.cantEditBinds);
+				return;
+			}
+			if (profile.isPermaRemoved()) {
+				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + (other ? this.bendingRemovedOther : this.bendingRemoved));
+				return;
+			}
+			Preset preset = Preset.getPreset(target, name);
+			if (!other) {
+				external &= preset == null;
+				if (external && !hasPermission(sender, "bind.external")) return;
+			}
+			if (!external && preset == null) {
+				String missing = sender.hasPermission("bending.command.preset.bind.external")
+						? this.noPresetNameExternal : this.noPresetName;
+				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + missing);
+				return;
+			}
+			if (!external && !Preset.withinLimit(target, name)) {
+				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.reachedMax);
+				return;
+			}
+			boolean applied = external ? Preset.bindExternalPreset(target, name) : Preset.bindPreset(target, preset);
+			if (!applied) {
+				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.cannotEquip);
+				return;
+			}
+			String shown = ChatColor.YELLOW + (external ? name : preset.getName()) + ChatColor.GREEN;
+			if (target != sender) {
+				ChatUtil.sendBrandingMessage(sender, ChatColor.GREEN + this.boundOtherConfirm
+						.replace("{target}", ChatColor.YELLOW + target.getName() + ChatColor.GREEN).replace("{name}", shown));
+			}
+			ChatUtil.sendBrandingMessage(target, ChatColor.GREEN + this.bound.replace("{name}", shown));
 		} else if (Arrays.asList(createaliases).contains(args.get(0)) && this.hasPermission(sender, "create")) { // bending preset create name.
 			if (!isPlayer(sender)) return;
 			target = (Player) sender;
 			BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(target);
 
-			final int limit = GeneralMethods.getMaxPresets(target);
-			if (name == null || name.matches(INVALID_NAME)) {
+			if (bPlayer == null || name == null || name.isBlank() || name.length() > 255 || name.matches(INVALID_NAME)
+					|| Preset.OFFHAND_SWAP.equalsIgnoreCase(name)) {
 				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.invalidName);
 				return;
 			}
-			if ("save".equalsIgnoreCase(args.get(0)) && bPlayer != null) {
-                Preset existing = Preset.getPreset(target, name);
-                if (existing != null) {
-                    if (Preset.presets.get(target.getUniqueId()).indexOf(existing) >= limit) {
-                        ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.reachedMax);
-                        return;
-                    }
-                    boolean saved = existing.replaceBindings(new HashMap<>(bPlayer.getAbilities()));
-                    String message = saved ? ConfigManager.languageConfig.get().getString("Commands.Preset.Updated")
-                            : this.databaseError;
-                    ChatUtil.sendBrandingMessage(sender, (saved ? ChatColor.GREEN : ChatColor.RED)
-                            + message.replace("{name}", existing.getName()));
-                    return;
-                }
-            }
-            if (Preset.presets.get(target.getUniqueId()) != null && Preset.presets.get(target.getUniqueId()).size() >= limit) {
-				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.reachedMax);
+			var abilities = bPlayer.savedBinds();
+			if (!Preset.canSave(target, bPlayer, abilities)) {
+				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.cantEditBinds);
 				return;
-			} else if (Preset.presetExists(target, name)) {
+			}
+			Preset existing = Preset.getPreset(target, name);
+			if (existing != null && "save".equalsIgnoreCase(args.get(0))) {
+				if (!Preset.withinLimit(target, name)) {
+					ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.reachedMax);
+					return;
+				}
+				boolean saved = existing.replaceBindings(abilities);
+				String message = saved ? ConfigManager.languageConfig.get().getString("Commands.Preset.Updated")
+						: this.databaseError;
+				ChatUtil.sendBrandingMessage(sender, (saved ? ChatColor.GREEN : ChatColor.RED)
+						+ message.replace("{name}", existing.getName()));
+				return;
+			}
+			if (existing != null) {
 				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.alreadyExists);
 				return;
 			}
-
-			if (bPlayer == null) {
+			if (Preset.orderedNames(target).size() >= GeneralMethods.getMaxPresets(target)) {
+				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.reachedMax);
 				return;
 			}
-			final HashMap<Integer, String> abilities = (HashMap<Integer, String>) bPlayer.getAbilities().clone();
-
 			final Preset preset = new Preset(target.getUniqueId(), name, abilities);
 			final String finalName = name;
 			preset.save(target).thenAccept(b -> {
@@ -381,18 +351,14 @@ public class PresetCommand extends BendingCommand {
 				return;
 			}
 
-			String importCode = args.get(1);
-			Preset importedPreset = Preset.importFromString(player, importCode);
-
-			if (importedPreset == null) {
-				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.importFailed);
+			int limit = GeneralMethods.getMaxPresets(player);
+			if (Preset.orderedNames(player).size() >= limit) {
+				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.reachedMax);
 				return;
 			}
-
-			int limit = GeneralMethods.getMaxPresets(player);
-			if (Preset.presets.get(player.getUniqueId()) != null &&
-					Preset.presets.get(player.getUniqueId()).size() >= limit) {
-				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.reachedMax);
+			Preset importedPreset = Preset.importFromString(player, args.get(1));
+			if (importedPreset == null) {
+				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.importFailed);
 				return;
 			}
 
@@ -412,20 +378,17 @@ public class PresetCommand extends BendingCommand {
 
 	@Override
 	protected List<String> getTabCompletion(final CommandSender sender, final List<String> args) {
-		if (args.size() >= 3 || !sender.hasPermission("bending.command.preset") || !(sender instanceof Player)) {
+		if (args.size() >= 3 || !(sender instanceof Player)) {
 			return new ArrayList<>();
 		}
 		final List<String> l = new ArrayList<>();
 		if (args.size() == 0) {
-			l.add("create");
-            l.addAll(List.of("save", "load", "remove"));
-			l.add("delete");
-			l.add("list");
-			l.add("bind");
-			l.add("import");
-			l.add("export");
+			if (sender.hasPermission("bending.command.preset.create")) l.addAll(List.of("create", "save"));
+			if (sender.hasPermission("bending.command.preset.delete")) l.addAll(List.of("delete", "remove"));
+			if (sender.hasPermission("bending.command.preset.bind")) l.addAll(List.of("bind", "load"));
+			for (String verb : List.of("list", "import", "export")) if (sender.hasPermission("bending.command.preset." + verb)) l.add(verb);
 			return l;
-		} else if (args.size() <= 1 && (Arrays.asList(new String[] { "delete", "remove", "d", "del", "save", "bind", "equip", "load", "b", "e", "export", "share" }).contains(args.get(0).toLowerCase()))) {
+		} else if (args.size() <= 1 && (Arrays.asList(new String[] { "delete", "remove", "d", "del", "save", "bind", "equip", "load", "b", "e", "export", "share" }).contains(args.get(0).toLowerCase(java.util.Locale.ROOT)))) {
 			final List<Preset> presets = Preset.presets.get(((Player) sender).getUniqueId());
 			final List<String> presetNames = new ArrayList<>();
 			if (presets != null && presets.size() != 0) {
@@ -433,7 +396,7 @@ public class PresetCommand extends BendingCommand {
 			}
 			//Add external presets if they are binding
 			if (sender.hasPermission("bending.command.preset.bind.external")
-					&& Arrays.asList(new String[] { "bind", "b" }).contains(args.get(0).toLowerCase())) {
+					&& List.of("bind", "equip", "load", "b").contains(args.get(0).toLowerCase(java.util.Locale.ROOT))) {
 				if (Preset.externalPresets.keySet().size() > 0) {
 					presetNames.addAll(Preset.externalPresets.keySet());
 				}

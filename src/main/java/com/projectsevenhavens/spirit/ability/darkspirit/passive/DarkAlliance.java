@@ -21,7 +21,7 @@ public class DarkAlliance extends DarkAbility implements PassiveAbility {
 	
     @Override
     public boolean isEnabled() {
-        return SpiritModule.getConfig().getBoolean(path + ".Enabled", true);
+        return SpiritModule.getConfig().getBoolean(path + "Enabled", false);
     }
     
 	@Override

@@ -22,7 +22,7 @@ public class BendingTabComplete implements TabCompleter {
 			return getPossibleCompletions(args, getCommandsForUser(sender));
 		} else {
 			for (final BendingCommand cmd : BendingCommand.instances.values()) {
-				if (Arrays.asList(cmd.getAliases()).contains(args[0].toLowerCase()) && sender.hasPermission("bending.command." + cmd.getName())) {
+				if (Arrays.asList(cmd.getAliases()).contains(args[0].toLowerCase(java.util.Locale.ROOT)) && cmd.visibleTo(sender)) {
 					final List<String> newargs = new ArrayList<>();
 					for (int i = 1; i < args.length - 1; i++) {
 						if (!(args[i].equals("") || args[i].equals(" "))) {
@@ -66,7 +66,7 @@ public class BendingTabComplete implements TabCompleter {
 	public static List<String> getCommandsForUser(final CommandSender sender) {
 		final List<String> list = new ArrayList<String>();
 		for (final String cmd : BendingCommand.instances.keySet()) {
-			if (sender.hasPermission("bending.command." + cmd.toLowerCase())) {
+			if (BendingCommand.instances.get(cmd).visibleTo(sender)) {
 				list.add(cmd);
 			}
 		}

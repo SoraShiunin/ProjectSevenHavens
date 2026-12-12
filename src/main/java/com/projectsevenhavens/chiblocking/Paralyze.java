@@ -33,18 +33,21 @@ public class Paralyze extends ChiAbility {
 			return;
 		}
 		this.target = targetentity;
-		if (!canReachMeleeTarget(this.target, Math.clamp(getConfig().getDouble("Abilities.Chi.Paralyze.Range", 3), 0, 8))
+		if (!canAffectTarget(targetentity) || !ChiContact.reachable(player, targetentity,
+				Math.clamp(getConfig().getDouble("Abilities.Chi.Paralyze.Range", 3), 0, 8), false)
 				|| !canRestrain()) {
 			return;
 		}
 		this.cooldown = getConfig().getLong("Abilities.Chi.Paralyze.Cooldown");
 		this.duration = getConfig().getLong("Abilities.Chi.Paralyze.Duration");
 		this.castWorld = this.player.getWorld();
+		this.heldTarget = targetentity;
 		this.start();
 	}
 
 	@Override
 	public void progress() {
+		if (closing || isRemoved() || !isStarted()) return;
 		if (!this.canMaintain()) {
 			this.remove();
 			return;
@@ -71,7 +74,6 @@ public class Paralyze extends ChiAbility {
 				return;
 			}
 			this.hold = acquired;
-			this.heldTarget = victim;
 			this.holdTicks = ticks;
 			this.heldAt = this.getRunningTicks();
 			if (!(victim instanceof Player)) victim.getWorld().playSound(victim.getLocation(), Sound.ENTITY_ENDER_DRAGON_HURT, 2, 0);
@@ -81,10 +83,12 @@ public class Paralyze extends ChiAbility {
 	}
 
 	private boolean canMaintain() {
-		return !this.closing && this.player.isOnline() && !this.player.isDead() && this.player.getWorld() == this.castWorld
-				&& (this.hold == null || this.target == this.heldTarget)
-				&& this.bPlayer.canBendIgnoreBindsCooldowns(this) && this.canAffectTarget(this.target) && this.canRestrain()
-				&& this.target.getLocation().distanceSquared(this.player.getLocation()) <= 128 * 128;
+		final Entity victim = heldTarget;
+		return !closing && !isRemoved() && player.isOnline() && !player.isDead() && player.getWorld() == castWorld
+				&& target == victim && bPlayer.canBendIgnoreBindsCooldowns(this) && canAffectTarget(victim)
+				&& target == victim && victim.getWorld() == castWorld && player.getWorld() == castWorld
+				&& canRestrain() && victim.getLocation().distanceSquared(player.getLocation()) <= 128 * 128
+				&& !closing && !isRemoved();
 	}
 
 	private boolean canRestrain() {

@@ -86,6 +86,9 @@ final class ExtractionJournal implements Listener {
 	private final Map<Cell, Receipt> sources = new HashMap<>();
 	private final Map<UUID, Receipt> pending = new HashMap<>();
 	private final java.util.Set<UUID> striking = new java.util.HashSet<>();
+	// A synchronous debit callback must not reconcile its own still-PREPARED source.
+	private final java.util.Set<UUID> inFlight = new java.util.HashSet<>();
+	private org.bukkit.scheduler.BukkitTask retry;
 
 	ExtractionJournal(ProjectSevenHavens plugin) throws IOException {
 		this.plugin = plugin;
@@ -104,8 +107,14 @@ final class ExtractionJournal implements Listener {
 					throw new IOException("Multiple unresolved extraction receipts for " + receipt.player());
 			}
 		}
+		restartRecovery();
+	}
+
+	void restartRecovery() {
+		if (retry != null) retry.cancel();
+		org.bukkit.event.HandlerList.unregisterAll(this);
 		Bukkit.getPluginManager().registerEvents(this, plugin);
-		Bukkit.getScheduler().runTaskTimer(plugin, () -> {
+		retry = Bukkit.getScheduler().runTaskTimer(plugin, () -> {
 			for (UUID id : List.copyOf(pending.keySet())) {
 				Player player = Bukkit.getPlayer(id);
 				if (player != null) recover(player);
@@ -126,6 +135,7 @@ final class ExtractionJournal implements Listener {
 	}
 
 	boolean ready(Player player) {
+		if (inFlight.contains(player.getUniqueId())) return false;
 		recover(player);
 		if (!pending.containsKey(player.getUniqueId())) return true;
 		player.sendMessage("Extraction recovery is pending. Ask an administrator to inspect your extraction receipt.");
@@ -186,7 +196,7 @@ final class ExtractionJournal implements Listener {
 
 	private boolean perform(Player player, Receipt receipt, Receipt previous, BooleanSupplier pay,
 			BooleanSupplier debit, BooleanSupplier untouched) {
-		if (pending.containsKey(receipt.player()) || receipt.slots().isEmpty()) return false;
+		if (pending.containsKey(receipt.player()) || receipt.slots().isEmpty() || !inFlight.add(receipt.player())) return false;
 		try {
 			persist(receipt);
 			if (!pay.getAsBoolean() || !receipt.matches(player, false)) {
@@ -224,6 +234,8 @@ final class ExtractionJournal implements Listener {
 			if (Files.exists(path(receipt)) || pending.containsKey(receipt.player())) retain(receipt);
 			plugin.getLogger().warning("Extraction journal operation failed: " + receipt.id() + " (" + failure.getMessage() + ")");
 			return false;
+		} finally {
+			inFlight.remove(receipt.player());
 		}
 	}
 
@@ -235,7 +247,7 @@ final class ExtractionJournal implements Listener {
 
 	private void recover(Player player) {
 		Receipt receipt = pending.get(player.getUniqueId());
-		if (receipt == null || !player.isOnline()) return;
+		if (receipt == null || !player.isOnline() || inFlight.contains(receipt.player())) return;
 		var world = Bukkit.getWorld(receipt.cell().world());
 		if (world == null) return;
 		Supplier<String> source;
@@ -367,6 +379,7 @@ final class ExtractionJournal implements Listener {
 				|| !arguments.get(3).equalsIgnoreCase("confirm"))
 			throw new IllegalArgumentException("Use inspect, reconcile, forfeit, or retire. Changes require the receipt ID, review token, and confirm.");
 		String token = arguments.get(2);
+		if (inFlight.contains(receipt.player())) throw new IllegalArgumentException("The extraction operation is still in progress.");
 		if (!revision(sender, receipt).equals(token)) throw new IllegalArgumentException("The receipt or native state changed. Inspect it again.");
 
 		Player player = Bukkit.getPlayer(receipt.player());
@@ -374,6 +387,8 @@ final class ExtractionJournal implements Listener {
 		IronGolem golem = golemSource(receipt);
 		if (block != null) requireProtectionAccess(sender, block.getLocation());
 		if (golem != null) requireProtectionAccess(sender, golem.getLocation());
+		if (sources.get(receipt.cell()) != receipt || !revision(sender, receipt).equals(token))
+			throw new IllegalArgumentException("The receipt or native state changed during review. Inspect it again.");
 		if (action.equals("forfeit")) {
 			if (!receipt.phase().isPending() || player == null || !player.isOnline())
 				throw new IllegalArgumentException("Forfeit requires an unresolved receipt and a connected recipient.");

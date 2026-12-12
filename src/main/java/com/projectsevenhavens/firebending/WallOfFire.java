@@ -66,7 +66,8 @@ public class WallOfFire extends FireAbility {
 		this.random = new Random();
 		this.blocks = new ArrayList<>();
 
-		if (this.bPlayer == null || hasAbility(player, WallOfFire.class)) {
+		if (this.bPlayer == null || !bPlayer.canBend(this) || hasAbility(player, WallOfFire.class)
+				|| getAbilities(WallOfFire.class).size() >= 128) {
 			return;
 		} else if (this.bPlayer.isOnCooldown(this)) {
 			return;
@@ -75,7 +76,7 @@ public class WallOfFire extends FireAbility {
 		this.origin = player.getEyeLocation();
 		if (!allowedWallPoint(this.origin)) return;
 		Vector facing = origin.getDirection();
-		for (double distance = .2; distance <= Math.clamp(range, .1, 32); distance += .2) {
+		for (double distance = 0; distance < Math.clamp(range, .1, 32); distance += .2) {
 			Location next = origin.clone().add(facing.clone().multiply(.2));
 			if (!allowedWallPoint(next) || !next.getBlock().getType().isAir()
 					|| origin.getWorld().rayTraceBlocks(origin, facing, .2, org.bukkit.FluidCollisionMode.ALWAYS, true) != null) break;
@@ -85,7 +86,7 @@ public class WallOfFire extends FireAbility {
 		this.time = System.currentTimeMillis();
 		if (!allowedWallPoint(this.origin) || !loadedWallPoint(this.origin)) return;
 		final Block block = this.origin.getBlock();
-		if (block.isLiquid() || GeneralMethods.isSolid(block)) {
+		if (block.isLiquid() || isWater(block.getBlockData()) || GeneralMethods.isSolid(block)) {
 			return;
 		}
 
@@ -137,7 +138,11 @@ public class WallOfFire extends FireAbility {
 		DamageHandler.damageEntity(target, damage, this);
 		if (isRemoved() || !loadedWallPoint(origin) || target.getHealth() + target.getAbsorptionAmount() >= healthBefore
 				|| !canAffectTarget(this, target)) return;
-		if (!target.hasMetadata("BendingImmunity")) GeneralMethods.setVelocity(this, target, new Vector());
+		if (!target.hasMetadata("BendingImmunity")) {
+			GeneralMethods.trySetVelocity(this, target, new Vector(), (affected, applied) ->
+					affected == target && !isRemoved() && loadedWallPoint(origin) && canAffectTarget(this, target)
+							&& allowedWallPoint(target.getLocation().add(applied)));
+		}
 		if (isRemoved() || !loadedWallPoint(origin) || !canAffectTarget(this, target)) return;
 		AirAbility.breakBreathbendingHold(target);
 		target.setFireTicks(Math.max(target.getFireTicks(), Math.clamp((int) (fireTicks * 20), 1, 1200)));
@@ -147,9 +152,12 @@ public class WallOfFire extends FireAbility {
 	private void damage(final List<Block> active) {
 		if (active.isEmpty() || !loadedWallPoint(origin)) return;
 		double radius = Math.max(height, width) + 1;
+		int seen = 0;
 		for (final Entity entity : GeneralMethods.getEntitiesAroundPoint(origin, Math.min(40, radius * 2 + 1))) {
 			if (isRemoved()) return;
-			if (entity == player || !(entity instanceof LivingEntity target) || !canAffectTarget(this, target)) continue;
+			if (entity == player || !(entity instanceof LivingEntity target)) continue;
+			if (++seen > 128) break;
+			if (!canAffectTarget(this, target)) continue;
 			final Location feet = target.getLocation();
 			if (feet.getWorld() != origin.getWorld() || !loadedWallPoint(feet)
 					|| active.stream().noneMatch(cell -> feet.distanceSquared(cell.getLocation()) <= 2.25 && availableCell(cell))) continue;
@@ -206,13 +214,14 @@ public class WallOfFire extends FireAbility {
 	public void progress() {
 		this.time = System.currentTimeMillis();
 
+		final long age = getRunningTicks();
 		if (!player.isOnline() || player.isDead() || !allowedWallPoint(origin)
-				|| this.time > this.getStartTime() + Math.min(duration, 60000)) {
+				|| !bPlayer.canBendIgnoreBindsCooldowns(this) || age > Math.clamp(Math.round(duration / 50.0), 1L, 1200L)) {
 			this.remove();
 			return;
 		}
-		final boolean paint = this.time - this.getStartTime() > this.intervalTick * this.interval;
-		final boolean hit = this.time - this.getStartTime() > this.damageTick * this.damageInterval;
+		final boolean paint = age > this.intervalTick * Math.clamp(Math.round(this.interval / 50.0), 0L, 1200L);
+		final boolean hit = age > this.damageTick * Math.clamp(Math.round(this.damageInterval / 50.0), 0L, 1200L);
 		if (!paint && !hit) return;
 		final List<Block> active = this.blocks.stream().filter(this::availableCell).toList();
 		if (paint) {
@@ -227,6 +236,7 @@ public class WallOfFire extends FireAbility {
 
 	@Override
 	public void remove() {
+		if (isRemoved()) return;
 		super.remove();
 		if (isStarted()) this.bPlayer.addCooldown(this);
 	}

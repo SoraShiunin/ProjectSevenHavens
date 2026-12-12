@@ -20,7 +20,7 @@ import java.util.zip.InflaterInputStream;
 
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.entity.Player;
-import org.bukkit.scheduler.BukkitRunnable;
+import com.projectsevenhavens.ability.util.MultiAbilityManager;
 
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.ProjectSevenHavens;
@@ -82,46 +82,59 @@ public class Preset {
 	 */
 	public static void unloadPreset(final Player player) {
 		final UUID uuid = player.getUniqueId();
+		loading.remove(uuid);
 		presets.remove(uuid);
 	}
 
-	/**
-	 * Load a Player's Presets into memory.
-	 *
-	 * @param player The Player who's Presets should be loaded
-	 */
+	private static final Map<UUID, CompletableFuture<Map<String, HashMap<Integer, String>>>> loading = new HashMap<>();
+
 	public static void loadPresets(final Player player) {
-		new BukkitRunnable() {
-			@Override
-			public void run() {
-				final UUID uuid = player.getUniqueId();
-				if (uuid == null) {
-					return;
-				}
-				try {
-					final PreparedStatement ps = DBConnection.sql.getConnection().prepareStatement(loadQuery);
-					ps.setString(1, uuid.toString());
-					final ResultSet rs = ps.executeQuery();
-					if (rs.next()) { // Presets exist.
-						int i = 0;
-						do {
-							final HashMap<Integer, String> moves = new HashMap<Integer, String>();
-							for (int total = 1; total <= 9; total++) {
-								final String slot = rs.getString("slot" + total);
-								if (slot != null) {
-									moves.put(total, slot);
-								}
-							}
-							new Preset(uuid, rs.getString("name"), moves);
-							i++;
-						} while (rs.next());
-						ProjectSevenHavens.log.info("Loaded " + i + " presets for " + player.getName());
+		UUID uuid = player.getUniqueId();
+		var db = DBConnection.sql;
+		var read = db.submit(connection -> {
+			Map<String, HashMap<Integer, String>> saved = new java.util.LinkedHashMap<>();
+			try (PreparedStatement ps = connection.prepareStatement(loadQuery)) {
+				ps.setString(1, uuid.toString());
+				try (ResultSet rs = ps.executeQuery()) {
+					while (rs.next()) {
+						HashMap<Integer, String> moves = new HashMap<>();
+						for (int slot = 1; slot <= 9; slot++) {
+							String move = rs.getString("slot" + slot);
+							if (move != null && !move.isBlank() && !"null".equalsIgnoreCase(move)) moves.put(slot, move);
+						}
+						saved.put(rs.getString("name"), moves);
 					}
-				} catch (final SQLException ex) {
-					ex.printStackTrace();
 				}
 			}
-		}.runTaskAsynchronously(ProjectSevenHavens.plugin);
+			return saved;
+		});
+		loading.put(uuid, read);
+		read.whenComplete((rows, failure) -> {
+			if (!ProjectSevenHavens.plugin.isEnabled()) return;
+			org.bukkit.Bukkit.getScheduler().runTask(ProjectSevenHavens.plugin, () -> {
+				if (DBConnection.sql == db && loading.get(uuid) == read) ready(player);
+			});
+		});
+	}
+
+	/** Serialize a command arriving in the same tick as a login with the pending SQL read. */
+	public static boolean ready(Player player) {
+		UUID id = player.getUniqueId();
+		var read = loading.get(id);
+		if (read == null) return player.isOnline() && BendingPlayer.getBendingPlayer(player) != null;
+		if (!read.isDone()) DBConnection.sql.flush();
+		if (!player.isOnline() || !read.isDone() || read.isCompletedExceptionally()) return false;
+		if (loading.remove(id, read)) {
+			presets.remove(id);
+			read.join().forEach((name, moves) -> new Preset(id, name, moves));
+		}
+		return true;
+	}
+
+	public static boolean selectable(CoreAbility ability) {
+		return ability != null && ability.isEnabled() && !ability.isHiddenAbility()
+				&& !(ability instanceof com.projectsevenhavens.ability.PassiveAbility)
+				&& !(ability instanceof com.projectsevenhavens.ability.ComboAbility);
 	}
 
 	/**
@@ -134,31 +147,69 @@ public class Preset {
 		loadPresets(player);
 	}
 
-	/**
-	 * Binds the abilities from a Preset for the given Player.
-	 *
-	 * @param player The Player the Preset should be bound for
-	 * @param preset The Preset that should be bound
-	 * @return True if all abilities were successfully bound, or false otherwise
-	 */
-	public static boolean bindPreset(final Player player, final Preset preset) {
-		final BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(player);
-		if (bPlayer == null) {
-			return false;
+	/** The offhand set occupies the first position even before the first successful exchange. */
+	public static List<String> orderedNames(Player player) {
+		List<String> names = new ArrayList<>();
+		for (Preset preset : presets.getOrDefault(player.getUniqueId(), List.of())) {
+			if (!OFFHAND_SWAP.equalsIgnoreCase(preset.name)) names.add(preset.name);
 		}
+		names.sort(String.CASE_INSENSITIVE_ORDER.thenComparing(java.util.Comparator.naturalOrder()));
+		names.addFirst(OFFHAND_SWAP);
+		return names;
+	}
 
-		final HashMap<Integer, String> abilities = new HashMap<>(preset.abilities);
-		boolean boundAll = true;
-		for (int i = 1; i <= 9; i++) {
-			final CoreAbility coreAbil = CoreAbility.getAbility(abilities.get(i));
-			if (coreAbil != null && !bPlayer.canBind(coreAbil)) {
-				abilities.remove(i);
-				boundAll = false;
-			}
+	public static boolean withinLimit(Player player, String name) {
+		int limit = com.projectsevenhavens.GeneralMethods.getMaxPresets(player);
+		return orderedNames(player).stream().limit(Math.max(0, limit)).anyMatch(name::equalsIgnoreCase);
+	}
+
+	public static boolean editingMode(Player player) {
+		return MultiAbilityManager.hasMultiAbilityBound(player)
+				|| com.projectsevenhavens.spirit.ability.spirit.SelfScale.ownsModeInput(player)
+				|| com.projectsevenhavens.spirit.ability.light.LightForm.ownsModeInput(player);
+	}
+
+	private static boolean current(Player player, BendingPlayer profile) {
+		return profile != null && player.isOnline() && profile.getPlayer() == player
+				&& profile == BendingPlayer.getBendingPlayer(player) && !profile.isPermaRemoved();
+	}
+
+	/** A missing move or a reentrant permission callback cannot leave a partial preset behind. */
+	private static HashMap<Integer, String> validated(BendingPlayer profile, Map<Integer, String> slots) {
+		HashMap<Integer, String> result = new HashMap<>();
+		for (int slot = 1; slot <= 9; slot++) {
+			String name = slots.get(slot);
+			if (name == null || name.isBlank() || "null".equalsIgnoreCase(name)) continue;
+			CoreAbility ability = CoreAbility.getAbility(name);
+			if (!selectable(ability) || !profile.canBind(ability)) return null;
+			result.put(slot, ability.getName());
 		}
-		bPlayer.setAbilities(abilities);
+		return result;
+	}
+
+	public static boolean canSave(Player player, BendingPlayer profile, Map<Integer, String> slots) {
+		return current(player, profile) && !editingMode(player) && validated(profile, slots) != null
+				&& current(player, profile) && !editingMode(player) && slots.equals(profile.savedBinds());
+	}
+
+	private static boolean equip(Player player, Map<Integer, String> slots, Preset source) {
+		var profile = BendingPlayer.getBendingPlayer(player);
+		if (!current(player, profile) || editingMode(player)) return false;
+		var before = profile.savedBinds();
+		var incoming = validated(profile, slots);
+		if (incoming == null || !current(player, profile) || editingMode(player) || !before.equals(profile.savedBinds())) return false;
+		if (source != null && (getPreset(player, source.name) != source || !slots.equals(source.abilities)
+				|| !withinLimit(player, source.name))) return false;
+		profile.setAbilities(incoming);
+		if (!current(player, profile)) return false;
 		BendingBoardManager.updateAllSlots(player);
-		return boundAll;
+		return incoming.equals(profile.savedBinds());
+	}
+
+	/** Named presets are checked and equipped as a complete set. */
+	public static boolean bindPreset(final Player player, final Preset preset) {
+		return preset != null && withinLimit(player, preset.name)
+				&& equip(player, new HashMap<>(preset.abilities), preset);
 	}
 
 	/**
@@ -201,6 +252,7 @@ public class Preset {
 	}
 
 	public boolean replaceBindings(Map<Integer, String> bindings) {
+		DBConnection.sql.flush();
         String update = "UPDATE psh_presets SET slot1=?, slot2=?, slot3=?, slot4=?, slot5=?, "
                 + "slot6=?, slot7=?, slot8=?, slot9=? WHERE uuid=? AND name=?";
         try (var connection = DBConnection.sql.openTransactionConnection();
@@ -218,83 +270,116 @@ public class Preset {
         return true;
     }
 
-    public static boolean swapOffhand(Player player, BendingPlayer bender) {
-        final String reserved = OFFHAND_SWAP;
-        final String uuid = player.getUniqueId().toString();
-        final HashMap<Integer, String> outgoing = new HashMap<>(bender.getAbilities());
-        final HashMap<Integer, String> incoming = new HashMap<>();
-        String storedName = reserved;
-        try (var connection = DBConnection.sql.openTransactionConnection()) {
-            connection.setAutoCommit(false);
-            boolean committed = false;
-            try {
-                boolean exists = false;
-                int count = 0;
-                try (var read = connection.prepareStatement(loadQuery)) {
-                    read.setString(1, uuid);
-                    try (var rows = read.executeQuery()) {
-                        while (rows.next()) {
-                            count++;
-                            if (!reserved.equalsIgnoreCase(rows.getString("name"))) continue;
-                            exists = true;
-                            storedName = rows.getString("name");
-                            for (int slot = 1; slot <= 9; slot++) {
-                                String name = rows.getString("slot" + slot);
-                                if (name == null || name.isBlank() || name.equalsIgnoreCase("null")) continue;
-                                CoreAbility ability = CoreAbility.getAbility(name);
-                                if (ability == null || !bender.canBind(ability)) return false;
-                                incoming.put(slot, ability.getName());
-                            }
-                        }
-                    }
-                }
-                if (!exists && count >= com.projectsevenhavens.GeneralMethods.getMaxPresets(player)) return false;
-                if (exists) {
-                    try (var remove = connection.prepareStatement(deleteQuery)) {
-                        remove.setString(1, uuid);
-                        remove.setString(2, storedName);
-                        remove.executeUpdate();
-                    }
-                }
-                try (var store = connection.prepareStatement(insertQuery);
-                     var active = connection.prepareStatement("UPDATE psh_players SET slot1=?, slot2=?, slot3=?, slot4=?, slot5=?, slot6=?, slot7=?, slot8=?, slot9=? WHERE uuid=?")) {
-                    store.setString(1, uuid);
-                    store.setString(2, storedName);
-                    for (int slot = 1; slot <= 9; slot++) {
-                        store.setString(slot + 2, outgoing.get(slot));
-                        active.setString(slot, incoming.getOrDefault(slot, "null"));
-                    }
-                    active.setString(10, uuid);
-                    store.executeUpdate();
-                    active.executeUpdate();
-                }
-                connection.commit();
-                committed = true;
-            } finally {
-                if (!committed) connection.rollback();
-            }
-        } catch (SQLException failure) {
-            ProjectSevenHavens.log.warning("Could not exchange bending presets for " + uuid + ": " + failure.getMessage());
-            return false;
-        }
-        Preset cached = getPreset(player, storedName);
-        if (cached == null) new Preset(player.getUniqueId(), storedName, outgoing);
-        else {
-            cached.abilities.clear();
-            cached.abilities.putAll(outgoing);
-        }
-        bender.getAbilities().clear();
-        bender.getAbilities().putAll(incoming);
-        BendingBoardManager.updateAllSlots(player);
-        return true;
-    }
+	private static final java.util.Set<UUID> swapping = new java.util.HashSet<>();
+
+	public static boolean swapOffhand(Player player, BendingPlayer bender) {
+		if (!org.bukkit.Bukkit.isPrimaryThread() || !current(player, bender) || player.isDead()
+				|| !bender.isToggled() || bender.getElements().isEmpty()
+				|| !player.hasPermission("bending.command.preset.bind") || !ready(player)
+				|| !swapping.add(player.getUniqueId())) return false;
+		try {
+			return exchange(player, bender);
+		} finally {
+			swapping.remove(player.getUniqueId());
+		}
+	}
+
+	private static boolean exchange(Player player, BendingPlayer bender) {
+		String overlay = MultiAbilityManager.getBoundMultiAbility(player);
+		if (overlay != null && !"WaterArms".equals(overlay) && !"Flight".equals(overlay)) return false;
+		var overlayBinds = MultiAbilityManager.playerAbilities.get(player);
+		var outgoing = bender.savedBinds();
+		Preset cached = getPreset(player, OFFHAND_SWAP);
+		Map<Integer, String> stored = cached == null ? Map.of() : new HashMap<>(cached.abilities);
+		// Permission hooks can edit bindings. Run them before opening a SQL transaction.
+		var incoming = validated(bender, stored);
+		if (incoming == null || !current(player, bender) || player.isDead() || !bender.isToggled()
+				|| bender.getElements().isEmpty() || BendingPlayer.isWorldDisabled(player.getWorld())
+				|| overlayBinds != MultiAbilityManager.playerAbilities.get(player) || !outgoing.equals(bender.savedBinds())
+				|| cached != getPreset(player, OFFHAND_SWAP) || cached != null && !stored.equals(cached.abilities)
+				|| !player.hasPermission("bending.command.preset.bind") || !withinLimit(player, OFFHAND_SWAP)) return false;
+
+		var db = DBConnection.sql;
+		db.flush();
+		String id = player.getUniqueId().toString();
+		String storedName = cached == null ? OFFHAND_SWAP : cached.name;
+		try (var connection = db.openTransactionConnection()) {
+			connection.setAutoCommit(false);
+			boolean committed = false;
+			try {
+				// Do not overwrite disabled or unknown addon binds omitted by the live registry.
+				try (var read = connection.prepareStatement("SELECT * FROM psh_players WHERE uuid = ?")) {
+					read.setString(1, id);
+					try (var row = read.executeQuery()) {
+						if (!row.next() || !matches(row, outgoing)) return false;
+					}
+				}
+				boolean found = false;
+				try (var read = connection.prepareStatement(loadQuery)) {
+					read.setString(1, id);
+					try (var rows = read.executeQuery()) {
+						while (rows.next()) {
+							if (!OFFHAND_SWAP.equalsIgnoreCase(rows.getString("name"))) continue;
+							if (found || cached == null || !matches(rows, stored)) return false;
+							found = true;
+						}
+					}
+				}
+				if (found != (cached != null)) return false;
+				if (found) {
+					try (var remove = connection.prepareStatement(deleteQuery)) {
+						remove.setString(1, id);
+						remove.setString(2, storedName);
+						if (remove.executeUpdate() != 1) return false;
+					}
+				}
+				try (var store = connection.prepareStatement(insertQuery);
+					 var active = connection.prepareStatement("UPDATE psh_players SET slot1=?, slot2=?, slot3=?, slot4=?, slot5=?, slot6=?, slot7=?, slot8=?, slot9=? WHERE uuid=?")) {
+					store.setString(1, id);
+					store.setString(2, storedName);
+					for (int slot = 1; slot <= 9; slot++) {
+						store.setString(slot + 2, outgoing.get(slot));
+						active.setString(slot, incoming.getOrDefault(slot, "null"));
+					}
+					active.setString(10, id);
+					if (store.executeUpdate() != 1 || active.executeUpdate() != 1) return false;
+				}
+				connection.commit();
+				committed = true;
+			} finally {
+				if (!committed) connection.rollback();
+			}
+		} catch (SQLException failure) {
+			ProjectSevenHavens.log.warning("Could not exchange bending presets for " + id + ": " + failure.getMessage());
+			return false;
+		}
+		if (cached == null) new Preset(player.getUniqueId(), storedName, outgoing);
+		else {
+			cached.abilities.clear();
+			cached.abilities.putAll(outgoing);
+		}
+		bender.applyOffhandBinds(incoming);
+		if (current(player, bender)) BendingBoardManager.updateAllSlots(player);
+		return true;
+	}
+
+	private static boolean matches(ResultSet row, Map<Integer, String> expected) throws SQLException {
+		for (int slot = 1; slot <= 9; slot++) {
+			String move = row.getString("slot" + slot);
+			if (move == null || move.isBlank() || "null".equalsIgnoreCase(move)) {
+				if (expected.containsKey(slot)) return false;
+			} else if (!move.equalsIgnoreCase(expected.get(slot))) return false;
+		}
+		return true;
+	}
 
     public static void loadExternalPresets() {
+        config = ConfigManager.presetConfig.get();
 		final HashMap<String, ArrayList<String>> presets = new HashMap<String, ArrayList<String>>();
 		for (final String name : config.getKeys(false)) {
 			if (!presets.containsKey(name)) {
 				if (!config.getStringList(name).isEmpty() && config.getStringList(name).size() <= 9) {
-					presets.put(name.toLowerCase(), (ArrayList<String>) config.getStringList(name));
+					presets.put(name.toLowerCase(java.util.Locale.ROOT), new ArrayList<>(config.getStringList(name)));
 				}
 			}
 		}
@@ -331,61 +416,51 @@ public class Preset {
 	}
 
 	public static boolean bindExternalPreset(final Player player, final String name) {
-		boolean boundAll = true;
-		int slot = 0;
-		final BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(player);
-		if (bPlayer == null) {
-			return false;
-		}
-
-		final HashMap<Integer, String> abilities = new HashMap<Integer, String>();
-
-		if (externalPresetExists(name.toLowerCase())) {
-			for (final String ability : externalPresets.get(name.toLowerCase())) {
-				slot++;
-				final CoreAbility coreAbil = CoreAbility.getAbility(ability);
-				if (coreAbil != null) {
-					abilities.put(slot, coreAbil.getName());
-				}
-			}
-
-			for (int i = 1; i <= 9; i++) {
-				final CoreAbility coreAbil = CoreAbility.getAbility(abilities.get(i));
-				if (coreAbil != null && !bPlayer.canBind(coreAbil)) {
-					abilities.remove(i);
-					boundAll = false;
-				}
-			}
-			bPlayer.setAbilities(abilities);
-			BendingBoardManager.updateAllSlots(player);
-			return boundAll;
-		}
-		return false;
+		if (name == null) return false;
+		List<String> preset = externalPresets.get(name.toLowerCase(java.util.Locale.ROOT));
+		if (preset == null || preset.size() > 9) return false;
+		var incoming = new HashMap<Integer, String>();
+		for (int i = 0; i < preset.size(); i++) incoming.put(i + 1, preset.get(i));
+		return equip(player, incoming, null);
 	}
 
 	/**
 	 * Deletes the Preset from the database.
 	 */
 	public CompletableFuture<Boolean> delete() {
-		Preset instance = this;
-		CompletableFuture<Boolean> future = new CompletableFuture<>();
-		new BukkitRunnable() {
-			@Override
-			public void run() {
-				try {
-					final PreparedStatement ps = DBConnection.sql.getConnection().prepareStatement(deleteQuery);
-					ps.setString(1, uuid.toString());
-					ps.setString(2, name);
-					ps.execute();
-					presets.get(uuid).remove(instance);
-					future.complete(true);
-				} catch (final SQLException e) {
-					e.printStackTrace();
-					future.complete(false);
+		return persist(true);
+	}
+
+	private CompletableFuture<Boolean> persist(boolean delete) {
+		final var db = DBConnection.sql;
+		final var bindings = new HashMap<>(abilities);
+		final var result = new CompletableFuture<Boolean>();
+		db.submit(connection -> {
+			try (PreparedStatement statement = connection.prepareStatement(delete ? deleteQuery : insertQuery)) {
+				statement.setString(1, uuid.toString());
+				statement.setString(2, name);
+				if (!delete) {
+					for (int slot = 1; slot <= 9; slot++) statement.setString(2 + slot, bindings.get(slot));
 				}
+				return statement.executeUpdate() == 1;
 			}
-		}.runTaskAsynchronously(ProjectSevenHavens.plugin);
-		return future;
+		}).whenComplete((ok, failure) -> {
+			if (!ProjectSevenHavens.plugin.isEnabled()) {
+				result.cancel(false);
+				return;
+			}
+			org.bukkit.Bukkit.getScheduler().runTask(ProjectSevenHavens.plugin, () -> {
+				if (DBConnection.sql != db) {
+					result.cancel(false);
+					return;
+				}
+				boolean success = failure == null && Boolean.TRUE.equals(ok);
+				List<Preset> cached = presets.get(uuid);
+				if (cached != null && delete == success) cached.remove(this);
+				result.complete(success);
+			});
+		});
+		return result;
 	}
 
 	/**
@@ -401,26 +476,7 @@ public class Preset {
 	 * Saves the Preset to the database async
 	 */
 	public CompletableFuture<Boolean> save(final Player player) {
-		CompletableFuture<Boolean> future = new CompletableFuture<>();
-		new BukkitRunnable() {
-			@Override
-			public void run() {
-				try {
-					PreparedStatement ps = DBConnection.sql.getConnection().prepareStatement(insertQuery);
-					ps.setString(1, uuid.toString());
-					ps.setString(2, name);
-					for (int i = 1; i <= 9; i++) {
-						ps.setString(2 + i, abilities.get(i));
-					}
-					ps.execute();
-					future.complete(true);
-				} catch (final SQLException e) {
-					e.printStackTrace();
-					future.complete(false);
-				}
-			}
-		}.runTaskAsynchronously(ProjectSevenHavens.plugin);
-		return future;
+		return persist(false);
 	}
 
 	/**
@@ -456,6 +512,7 @@ public class Preset {
 	 * @return The created Preset or null if invalid
 	 */
 	public static Preset importFromString(Player player, String encodedString) {
+		if (encodedString == null || encodedString.length() > 16384) return null;
 		try (
 				ByteArrayInputStream bis = new ByteArrayInputStream(Base64.getDecoder().decode(encodedString));
 				InflaterInputStream iis = new InflaterInputStream(bis);
@@ -464,6 +521,7 @@ public class Preset {
 			byte[] buffer = new byte[1024];
 			int len;
 			while ((len = iis.read(buffer)) != -1) {
+				if (bos.size() + len > 8192) return null;
 				bos.write(buffer, 0, len);
 			}
 
@@ -477,7 +535,8 @@ public class Preset {
 				ChatUtil.sendBrandingMessage(player, ChatColor.RED + ConfigManager.languageConfig.get().getString("Commands.Preset.ImportExists"));
 				return null;
 			}
-			if (presetName.matches(PresetCommand.INVALID_NAME) || presetName.isEmpty()) {
+			if (presetName.matches(PresetCommand.INVALID_NAME) || presetName.isBlank() || presetName.length() > 255
+					|| presetName.chars().anyMatch(Character::isISOControl) || OFFHAND_SWAP.equalsIgnoreCase(presetName)) {
 				return null;
 			}
 
@@ -493,11 +552,11 @@ public class Preset {
 						int slot = Integer.parseInt(bindData[0]);
 						if (slot >= 1 && slot <= 9) {
 							final CoreAbility coreAbil = CoreAbility.getAbility(bindData[1]);
-							if (coreAbil == null || !coreAbil.isEnabled()) {
+							if (!selectable(coreAbil)) {
 								ChatUtil.sendBrandingMessage(player, org.bukkit.ChatColor.RED + ConfigManager.languageConfig.get().getString("Commands.Preset.ImportAbilityNotFound").replace("{ability}", bindData[1]));
 								continue;
 							}
-							abilities.put(slot, bindData[1]);
+							abilities.put(slot, coreAbil.getName());
 						}
 					} catch (NumberFormatException e) {
 						// Skip invalid slot
@@ -508,8 +567,7 @@ public class Preset {
 				return null;
 			}
 			return new Preset(player.getUniqueId(), presetName, abilities);
-		} catch (Exception e) {
-			e.printStackTrace();
+		} catch (IllegalArgumentException | IOException e) {
 			return null;
 		}
 	}

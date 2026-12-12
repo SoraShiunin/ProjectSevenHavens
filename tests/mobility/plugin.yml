@@ -1,0 +1,9 @@
+name: PSHMobilityCheck
+version: '1'
+api-version: '1.21.11'
+main: checks.MobilityCheck
+depend: [ProjectSevenHavens]
+commands:
+  mobilitycheck:
+    description: Run the disposable mobility and stance checks from the local console.
+    usage: /mobilitycheck start

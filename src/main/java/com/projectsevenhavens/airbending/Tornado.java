@@ -61,6 +61,7 @@ public class Tornado extends AirAbility {
 		for (int i = 0; i < this.numberOfStreams; i++) {
 			this.angles.put(i, 120 * i);
 		}
+		if (bPlayer == null || hasAbility(player, Tornado.class) || getAbilities(Tornado.class).size() >= 256) return;
 		this.origin = ground();
 		if (this.origin == null || !this.bPlayer.canBend(this) || GeneralMethods.isRegionProtectedFromBuild(this, this.origin)) {
 			return;
@@ -72,9 +73,16 @@ public class Tornado extends AirAbility {
 		player.setAllowFlight(true);
 	}
 
+	public static void release(Player player) {
+		Tornado tornado = getAbility(player, Tornado.class);
+		if (tornado == null || tornado.isRemoved()) return;
+		tornado.bPlayer.addCooldown(tornado);
+		tornado.remove();
+	}
+
 	@Override
 	public void progress() {
-		if (!this.player.getWorld().equals(this.origin.getWorld()) || this.player.getEyeLocation().getBlock().isLiquid() || !this.player.isSneaking() || !this.bPlayer.canBend(this)) {
+		if (!this.player.getWorld().equals(this.origin.getWorld()) || this.player.getEyeLocation().getBlock().isLiquid() || !this.player.isSneaking() || !this.bPlayer.canBendIgnoreBinds(this)) {
 			this.bPlayer.addCooldown(this);
 			this.remove();
 			return;
@@ -82,7 +90,7 @@ public class Tornado extends AirAbility {
 			this.remove();
 			return;
 		} else if (this.duration != 0) {
-			if (this.getStartTime() + this.duration <= System.currentTimeMillis()) {
+			if (getRunningTicks() * 50L >= this.duration) {
 				this.bPlayer.addCooldown(this);
 				this.remove();
 				return;
@@ -262,7 +270,7 @@ public class Tornado extends AirAbility {
     private boolean canPushTarget(final Entity target, final Vector velocity) {
         final double magnitude = velocity.length();
         if (target == player || isRemoved() || origin == null || !player.isOnline() || player.isDead()
-                || !player.isSneaking() || !bPlayer.canBend(this) || !target.isValid() || target.isDead()
+                || !player.isSneaking() || !bPlayer.canBendIgnoreBinds(this) || !target.isValid() || target.isDead()
                 || target.isInsideVehicle() || target.getWorld() != origin.getWorld()
                 || player.getWorld() != origin.getWorld() || !Double.isFinite(magnitude) || magnitude < .00001) {
             return false;

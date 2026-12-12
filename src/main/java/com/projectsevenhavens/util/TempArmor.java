@@ -92,7 +92,7 @@ public class TempArmor {
 				final long current = System.currentTimeMillis();
 				final long remainingA = a.getStartTime() + a.getDuration() - current;
 				final long remainingB = b.getStartTime() + b.getDuration() - current;
-				return (int) (remainingA - remainingB);
+				return Long.compare(remainingA, remainingB);
 			});
 
 			INSTANCES.put(entity, queue);
@@ -214,18 +214,11 @@ public class TempArmor {
 	public void revert(List<ItemStack> drops, boolean keepInv) {
 		final PriorityQueue<TempArmor> queue = INSTANCES.get(this.entity);
 
-		if (queue.contains(this)) {
-			final TempArmor head = queue.peek();
-			if (head.equals(this)) {
-				queue.poll();
-				if (!queue.isEmpty()) {
-					this.updateArmor(queue.peek());
-				}
-			} else {
-				queue.remove(this);
-			}
-		}
-		
+		if (queue == null || !queue.contains(this)) return;
+		boolean visible = queue.peek() == this;
+		queue.remove(this);
+		if (visible && !queue.isEmpty()) this.updateArmor(queue.peek());
+
 		if (drops != null) {
 			for (ItemStack is : newArmor) {
 				if (is != null) {
@@ -257,7 +250,7 @@ public class TempArmor {
 	public static void cleanup() {
 		for (final LivingEntity entity : INSTANCES.keySet()) {
 			final PriorityQueue<TempArmor> queue = INSTANCES.get(entity);
-			while (!queue.isEmpty()) {
+			while (queue != null && !queue.isEmpty()) {
 				final TempArmor tarmor = queue.peek();
 				if (System.currentTimeMillis() >= tarmor.getStartTime() + tarmor.getDuration()) {
 					tarmor.revert();
@@ -274,10 +267,7 @@ public class TempArmor {
 	 */
 	public static void revertAll() {
 		for (final LivingEntity entity : INSTANCES.keySet()) {
-			while (!INSTANCES.get(entity).isEmpty()) {
-				final TempArmor armor = INSTANCES.get(entity).poll();
-				armor.revert();
-			}
+			for (TempArmor armor : getTempArmorList(entity)) armor.revert();
 		}
 	}
 

@@ -121,7 +121,7 @@ public class Element {
 		this.type = type;
 		this.plugin = plugin;
 		this.isAvatarElement = name.equals("Air") || name.equals("Water") || name.equals("Earth") || name.equals("Fire");
-		if (selectable) ALL_ELEMENTS.put(name.toLowerCase(), this);
+		if (selectable) ALL_ELEMENTS.put(name.toLowerCase(java.util.Locale.ROOT), this);
 	}
 
 	public String getPrefix() {
@@ -213,7 +213,7 @@ public class Element {
 	}
 
 	public static Element getElement(String name) {
-		return name == null ? null : ALL_ELEMENTS.get(name.toLowerCase());
+		return name == null ? null : ALL_ELEMENTS.get(name.toLowerCase(java.util.Locale.ROOT));
 	}
 
 	/**

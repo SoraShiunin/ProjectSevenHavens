@@ -58,6 +58,7 @@ public class Combustion extends CombustionAbility {
 			"SPAWNER", "TRIAL_SPAWNER", "VAULT", "COMMAND_BLOCK", "CHAIN_COMMAND_BLOCK",
 			"REPEATING_COMMAND_BLOCK", "STRUCTURE_BLOCK", "JIGSAW");
 	private boolean launched;
+	private boolean resolving;
 	private boolean unstable;
 	private int flightTicks;
 	private Vector launchDirection;
@@ -158,6 +159,76 @@ public class Combustion extends CombustionAbility {
 		}
 
 		this.start(false);
+	}
+
+	public boolean isPreparing() {
+		return isStarted() && !isRemoved() && !launched && !resolving && fuse < 0;
+	}
+
+	private int chargeAge() {
+		return (int) Math.clamp(getRunningTicks(), 0L, (long) maximumCharge);
+	}
+
+	public boolean waitsAfterRelease() {
+		return isPreparing() && CastTiming.charge(chargeAge(), minimumCharge, maximumCharge,
+				false, unequipped, unstable) == CastTiming.ChargeDecision.WAIT;
+	}
+
+	public void slotChanged(int newSlot) {
+		if (newSlot != preparedSlot) unequip();
+	}
+
+	public void bindingChanged(int oneBasedSlot, String replacement) {
+		if (oneBasedSlot == preparedSlot + 1 && !getName().equalsIgnoreCase(replacement)) unequip();
+	}
+
+	private void unequip() {
+		if (!isPreparing()) return;
+		unequipped = true;
+		resolveCharge(player.isSneaking(), false);
+	}
+
+	public void release() {
+		resolveCharge(false, false);
+	}
+
+	private void resolveCharge(boolean sneaking, boolean showCharge) {
+		if (!isPreparing()) return;
+		final Location eye = player.getEyeLocation();
+		if (!player.isOnline() || player.isDead() || eye.getWorld() != origin.getWorld() || !loaded(eye)
+				|| !bPlayer.canBendIgnoreBindsCooldowns(this) || RegionProtection.isRegionProtected(this, eye)) {
+			remove();
+			return;
+		}
+		direction = eye.getDirection();
+		Vector foreheadUp = direction.clone().crossProduct(new Vector(direction.getZ(), 0, -direction.getX()));
+		if (foreheadUp.lengthSquared() < .00001) foreheadUp = new Vector(0, 0, 1);
+		location = eye.add(direction.clone().multiply(.35)).add(foreheadUp.normalize().multiply(sneaking ? .3 : .4));
+		if (!loaded(location) || RegionProtection.isRegionProtected(this, location)) { remove(); return; }
+		final int age = chargeAge();
+		if (showCharge && age % 5 == 0) {
+			location.getWorld().spawnParticle(Particle.SMOKE, location, 1, .02, .02, .02, 0);
+			player.spigot().sendMessage(net.md_5.bungee.api.ChatMessageType.ACTION_BAR,
+					new net.md_5.bungee.api.chat.TextComponent("Combustion: " + Math.min(100, age * 100 / maximumCharge) + "%" + (unstable ? " - unstable" : "")));
+		}
+		final var decision = CastTiming.charge(age, minimumCharge, maximumCharge, sneaking, unequipped, unstable);
+		if (decision == CastTiming.ChargeDecision.WAIT || !isPreparing()) return;
+		resolving = true;
+		if (decision == CastTiming.ChargeDecision.CANCEL
+				|| !com.projectsevenhavens.ability.util.Stamina.spend(this, false)) { remove(); return; }
+		final boolean forfeit = decision == CastTiming.ChargeDecision.FORFEIT;
+		bPlayer.addCooldown(getName(), cooldown + (forfeit ? getConfig().getLong(CONFIG + "ForfeitCooldown", 15000) : 0));
+		if (isRemoved()) return;
+		if (forfeit) {
+			prime();
+			return;
+		}
+		origin = location.clone();
+		launchDirection = direction.clone();
+		steering = Math.clamp((age - minimumCharge) / (double) Math.max(1, maximumCharge - minimumCharge), 0, 1)
+				* Math.clamp(getConfig().getDouble(CONFIG + "MaximumTurn", .05), 0, Math.PI / 2);
+		launched = true;
+		location.getWorld().playSound(location, org.bukkit.Sound.ENTITY_ZOMBIE_INFECT, .4F, 1.5F);
 	}
 
 	public static void explode(final Player player) {
@@ -310,39 +381,10 @@ public class Combustion extends CombustionAbility {
 		}
 		this.ticks++;
 		if (!launched) {
-			final int minimum = minimumCharge;
-			final int maximum = maximumCharge;
-			if (!bPlayer.canBendIgnoreBindsCooldowns(this)) { remove(); return; }
-			direction = player.getEyeLocation().getDirection();
-			Vector foreheadUp = direction.clone().crossProduct(new Vector(direction.getZ(), 0, -direction.getX()));
-            if (foreheadUp.lengthSquared() < .00001) foreheadUp = new Vector(0, 0, 1);
-            location = player.getEyeLocation().add(direction.clone().multiply(.35))
-                    .add(foreheadUp.normalize().multiply(player.isSneaking() ? .3 : .4));
-			// Use the original slot, not only the name: another slot can carry the same bind.
 			unequipped |= player.getInventory().getHeldItemSlot() != preparedSlot
 					|| !getName().equalsIgnoreCase(bPlayer.getBoundAbilityName());
-			if (ticks % 5 == 0) {
-				location.getWorld().spawnParticle(Particle.SMOKE, location, 1, .02, .02, .02, 0);
-				player.spigot().sendMessage(net.md_5.bungee.api.ChatMessageType.ACTION_BAR,
-						new net.md_5.bungee.api.chat.TextComponent("Combustion: " + Math.min(100, ticks * 100 / maximum) + "%" + (unstable ? " - unstable" : "")));
-			}
-			if (!loaded(location) || RegionProtection.isRegionProtected(this, location)) { remove(); return; }
-			final var decision = CastTiming.charge(ticks, minimum, maximum, player.isSneaking(), unequipped, unstable);
-			if (decision == CastTiming.ChargeDecision.WAIT) return;
-			if (decision == CastTiming.ChargeDecision.CANCEL
-					|| !com.projectsevenhavens.ability.util.Stamina.spend(this, false)) { remove(); return; }
-			final boolean forfeit = decision == CastTiming.ChargeDecision.FORFEIT;
-			bPlayer.addCooldown(getName(), cooldown + (forfeit ? getConfig().getLong(CONFIG + "ForfeitCooldown", 15000) : 0));
-			if (forfeit) {
-				prime();
-				return;
-			}
-			origin = location.clone();
-			launchDirection = direction.clone();
-			steering = Math.clamp((ticks - minimum) / (double) Math.max(1, maximum - minimum), 0, 1)
-					* Math.clamp(getConfig().getDouble(CONFIG + "MaximumTurn", .05), 0, Math.PI / 2);
-			launched = true;
-			location.getWorld().playSound(location, org.bukkit.Sound.ENTITY_ZOMBIE_INFECT, .4F, 1.5F);
+			resolveCharge(player.isSneaking(), true);
+			if (!launched || isRemoved()) return;
 		}
 		flightTicks++;
 		int delay = getConfig().getInt("Abilities.Fire.Combustion.CurveDelay", 1);

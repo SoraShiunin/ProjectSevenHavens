@@ -1,5 +1,7 @@
 package com.projectsevenhavens.earthbending.metal;
 
+import com.projectsevenhavens.board.BendingBoardManager;
+
 import java.util.concurrent.ThreadLocalRandom;
 
 import org.bukkit.Location;
@@ -29,6 +31,11 @@ public class Extraction extends MetalAbility {
 			journal = null;
 			ProjectSevenHavens.plugin.getLogger().severe("Extraction disabled until its journal can be read: " + failure.getMessage());
 		}
+	}
+
+	/** Reattach the existing journal after a bending reload removes plugin tasks and listeners. */
+	public static void restartRecovery() {
+		if (journal != null) journal.restartRecovery();
 	}
 
 	public static java.util.List<String> recovery(org.bukkit.command.CommandSender sender, java.util.List<String> args)
@@ -134,8 +141,7 @@ public class Extraction extends MetalAbility {
 		if (hit == null) return;
 		if (hit.getHitEntity() instanceof org.bukkit.entity.IronGolem golem) {
 			ItemStack reward = new ItemStack(Material.IRON_NUGGET, Math.clamp(ironGolemDrops, 1, 64));
-			final var team = player.getScoreboard().getEntryTeam(player.getName());
-			if (golem.isDead() || (team != null && team.hasEntry(golem.getUniqueId().toString()))
+			if (golem.isDead() || BendingBoardManager.isTeammate(player, golem)
 					|| !player.hasLineOfSight(golem) || RegionProtection.isRegionProtected(this, golem.getLocation())
 					|| ironGolemDamage <= 0) return;
 			ItemStack[] rewardSlots = planReward(reward);

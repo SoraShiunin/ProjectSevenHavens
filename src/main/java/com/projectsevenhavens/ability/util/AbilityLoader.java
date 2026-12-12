@@ -4,8 +4,7 @@ import java.io.File;
 import java.io.IOException;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Modifier;
-import java.net.URL;
-import java.net.URLDecoder;
+import java.net.URISyntaxException;
 import java.util.ArrayList;
 import java.util.Enumeration;
 import java.util.List;
@@ -17,39 +16,18 @@ import sun.reflect.ReflectionFactory;
 import org.bukkit.plugin.Plugin;
 import org.bukkit.plugin.java.JavaPlugin;
 
-import com.projectsevenhavens.ProjectSevenHavens;
 import com.projectsevenhavens.event.AbilityLoadEvent;
 
 public class AbilityLoader<T> {
 
 	private final Plugin plugin;
-	private ClassLoader loader;
-	private JarFile jar;
-	private String path;
+	private final ClassLoader loader;
+	private final String path;
 
 	public AbilityLoader(final JavaPlugin plugin, final String packageBase) {
 		this.plugin = plugin;
 		this.loader = plugin.getClass().getClassLoader();
 		this.path = packageBase.replace('.', '/');
-
-		if (plugin == null || this.loader == null) {
-			ProjectSevenHavens.log.severe("Could not find classloader! Will not load abilities from " + packageBase);
-			return;
-		}
-
-		try {
-			final Enumeration<URL> resources = this.loader.getResources(this.path);
-
-			String jarloc = resources.nextElement().getPath();
-			jarloc = jarloc.substring(5, jarloc.length() - this.path.length() - 2);
-
-			final String s = URLDecoder.decode(jarloc, "UTF-8");
-
-			this.jar = new JarFile(new File(s));
-
-		} catch (final IOException e) {
-			e.printStackTrace();
-		}
 	}
 
 	/**
@@ -63,11 +41,23 @@ public class AbilityLoader<T> {
 	public List<T> load(final Class<?> classType, final Class<?> parentClass) {
 		final ArrayList<T> loadables = new ArrayList<>();
 
-		if (this.loader == null || this.jar == null) {
+		// Spigot sets each plugin's code source to its own JAR. A package directory
+		// entry is optional, and form-decoding the URL would corrupt literal '+' signs.
+		final var source = this.plugin.getClass().getProtectionDomain().getCodeSource();
+		if (source == null || source.getLocation() == null) {
+			this.plugin.getLogger().severe("Cannot locate plugin JAR for " + this.path);
 			return loadables;
 		}
+		try (JarFile jar = new JarFile(new File(source.getLocation().toURI()))) {
+			scan(jar, classType, parentClass, loadables);
+		} catch (IOException | URISyntaxException | IllegalArgumentException e) {
+			this.plugin.getLogger().log(java.util.logging.Level.SEVERE, "Cannot scan plugin JAR for " + this.path, e);
+		}
+		return loadables;
+	}
 
-		final Enumeration<JarEntry> entries = this.jar.entries();
+	private void scan(JarFile jar, Class<?> classType, Class<?> parentClass, List<T> loadables) {
+		final Enumeration<JarEntry> entries = jar.entries();
 
 		while (entries.hasMoreElements()) {
 
@@ -99,7 +89,7 @@ public class AbilityLoader<T> {
 				}
 
 				loadables.add(loadable);
-				final AbilityLoadEvent<T> event = new AbilityLoadEvent<T>(this.plugin, loadable, this.jar);
+				final AbilityLoadEvent<T> event = new AbilityLoadEvent<T>(this.plugin, loadable, jar);
 				this.plugin.getServer().getPluginManager().callEvent(event);
 			} catch (Exception | Error e) {
 				if (clazz != null && classType.isAssignableFrom(clazz)) {
@@ -107,8 +97,6 @@ public class AbilityLoader<T> {
 				}
 			}
 		}
-
-		return loadables;
 	}
 
 }

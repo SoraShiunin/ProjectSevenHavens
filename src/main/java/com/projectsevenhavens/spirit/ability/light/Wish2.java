@@ -48,12 +48,28 @@ public final class Wish2 extends LightAbility {
 	private int regenerationPower;
 	private long wishDuration;
 
+    private boolean closing;
+
+    public static void bindingChanged(Player player, int slotOneBased, String replacement) {
+        Wish2 cast = getAbility(player, Wish2.class);
+        if (cast != null && !cast.isRemoved() && cast.releaseTick < 0 && cast.castSlot == slotOneBased
+                && !cast.getName().equalsIgnoreCase(replacement)) cast.remove();
+    }
+
+    public static void release(Player player) {
+        Wish2 cast = getAbility(player, Wish2.class);
+        if (cast != null && !cast.isRemoved() && cast.releaseTick < 0) cast.advance(true);
+    }
+
+    boolean pending() { return releaseTick >= 0; }
+
 	public Wish2(Player player) {
 		super(player);
         castSlot = bPlayer == null ? 0 : bPlayer.getCurrentSlot() + 1;
         castWorld = player == null ? null : player.getWorld();
 
-		if (bPlayer == null || hasAbility(player, Wish2.class) || Wish.isPreparing(player) || !bPlayer.canBend(this)) {
+		if (bPlayer == null || hasAbility(player, Wish2.class) || Wish.isPreparing(player) || !Wish.hasRoom(false)
+                || !Wish.hasRoom(true) || !bPlayer.canBend(this)) {
 			return;
 		}
 
@@ -68,10 +84,12 @@ public final class Wish2 extends LightAbility {
 		wishDuration = config.getLong(path() + "WishDuration", 600);
 
 
-
-		player.getWorld().playSound(player.getLocation(), Sound.BLOCK_PORTAL_AMBIENT, 0.5F, 1F);
-
-		start(false);
+        if (!Wish.reserve(player)) return;
+        try {
+            start(false);
+        } finally {
+            Wish.unreserve(player);
+        }
 	}
 
 	@Override
@@ -94,7 +112,7 @@ public final class Wish2 extends LightAbility {
 		return true;
 	}
 
-    static boolean isPreparing(Player player) {
+    public static boolean isPreparing(Player player) {
         final Wish2 wish = getAbility(player, Wish2.class);
         return wish != null && wish.isStarted() && !wish.isRemoved() && wish.releaseTick < 0;
     }
@@ -107,8 +125,10 @@ public final class Wish2 extends LightAbility {
     }
 
 	@Override
-	public void progress() {
-        if (!player.isOnline() || player.isDead() || castWorld != player.getWorld()) {
+    public void progress() { advance(false); }
+
+    private void advance(boolean releasing) {
+        if (closing || !player.isOnline() || player.isDead() || castWorld != player.getWorld()) {
             remove();
             return;
         }
@@ -118,7 +138,7 @@ public final class Wish2 extends LightAbility {
                 remove();
                 return;
             }
-            if (player.isSneaking()) {
+            if (!releasing && player.isSneaking()) {
                 double charge = Math.min(1, age * 50.0 / Math.max(1, chargeTime));
                 drawFragments(player.getLocation().add(0, .7, 0), charge, age, false);
                 if (charge == 1 && age % 5 == 0)
@@ -129,14 +149,14 @@ public final class Wish2 extends LightAbility {
                 remove();
                 return;
             }
-            if (!com.projectsevenhavens.ability.util.Stamina.spend(this, false)) {
+            if (!Wish.hasRoom(true) || !com.projectsevenhavens.ability.util.Stamina.spend(this, false)) {
                 remove();
                 return;
             }
             releaseTick = age;
             releaseOrigin = player.getLocation().add(0, .7, 0);
-            bPlayer.addCooldown(this);
             drawFragments(releaseOrigin, 1, age, true);
+            if (closing) return;
             player.getWorld().playSound(releaseOrigin, Sound.BLOCK_PORTAL_AMBIENT, .5F, 1F);
 
         }
@@ -145,16 +165,29 @@ public final class Wish2 extends LightAbility {
             for (int i = 0; i < 8; i++) {
                 double angle = i * Math.PI / 4;
                 Location point = releaseOrigin.clone().add(Math.cos(angle) * .5, 2.4, Math.sin(angle) * .5);
-                Methods.spawnParticle(Particle.END_ROD, point, 2, .1F, 1.5F, .1F, 0);
+                if (allowed(point)) Methods.spawnParticle(Particle.END_ROD, point, 2, .1F, 1.5F, .1F, 0);
             }
         }
         if ((age - releaseTick) * 50 >= Math.min(60000, Math.max(0, waitDuration))) {
-            if (bPlayer != null && bPlayer.canBendIgnoreBindsCooldowns(this)
-                    && !GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) {
+            if (canReward() && com.projectsevenhavens.ability.util.Stamina.spend(this, true)) {
                 grantWish();
             }
             remove();
         }
+    }
+
+    @Override public boolean consumesSustainedStamina() { return false; }
+
+    private boolean allowed(Location point) {
+        return point.getWorld() == castWorld && point.getBlockY() >= castWorld.getMinHeight()
+                && point.getBlockY() < castWorld.getMaxHeight() && castWorld.getWorldBorder().isInside(point)
+                && castWorld.isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4)
+                && !GeneralMethods.isRegionProtectedFromBuild(this, point);
+    }
+
+    private boolean canReward() {
+        return !closing && player.isOnline() && !player.isDead() && player.getWorld() == castWorld
+                && bPlayer.canBendIgnoreBindsCooldowns(this) && allowed(player.getLocation());
     }
 
     private void drawFragments(Location center, double progress, long age, boolean released) {
@@ -163,16 +196,18 @@ public final class Wish2 extends LightAbility {
             double radius = released ? .5 : 1.15 - .87 * progress;
             double y = released ? 3 : .22 * Math.sin(angle * 2) * (1 - progress);
             Location point = center.clone().add(Math.cos(angle) * radius, y, Math.sin(angle) * radius);
+            if (closing || !allowed(point)) { clearFragments(); return; }
             point.setYaw(0);
             point.setPitch(0);
             if (fragments.size() <= i) {
                 BlockDisplay fragment = point.getWorld().spawn(point, BlockDisplay.class);
+                if (closing || !fragment.isValid()) { fragment.remove(); clearFragments(); return; }
                 fragment.setBlock(Material.PEARLESCENT_FROGLIGHT.createBlockData());
                 fragment.setPersistent(false);
                 fragments.add(fragment);
             }
             BlockDisplay fragment = fragments.get(i);
-            fragment.teleport(point);
+            if (!fragment.teleport(point) || closing) { clearFragments(); return; }
             float width = released ? .065F : .12F;
             float height = released ? 6 : .12F;
             fragment.setTransformation(new Transformation(new Vector3f(-width / 2, -height / 2, -width / 2),
@@ -190,19 +225,17 @@ public final class Wish2 extends LightAbility {
                 var event = new org.bukkit.event.entity.EntityRegainHealthEvent(player, healing,
                         org.bukkit.event.entity.EntityRegainHealthEvent.RegainReason.CUSTOM);
                 org.bukkit.Bukkit.getPluginManager().callEvent(event);
+                if (!canReward()) return;
                 if (!event.isCancelled() && Double.isFinite(event.getAmount()) && event.getAmount() > 0)
                     player.setHealth(Math.min(maximum.getValue(), player.getHealth() + event.getAmount()));
             }
             grantEffects();
+            if (!canReward()) return;
         }
         var maxHealth = player.getAttribute(Attribute.MAX_HEALTH);
         if (maxHealth != null) {
-            double amount = Math.round(maxHealth.getValue() * Math.clamp(absorptionHealthRatio, 0, 1));
-            double existing = player.getAbsorptionAmount();
-            if (amount > existing && player.addPotionEffect(new PotionEffect(PotionEffectType.ABSORPTION,
-                    (int) Math.clamp(wishDuration, 1, 12000), Math.clamp((int) Math.ceil(amount / 4) - 1, 0, 15), true, false))) {
-                player.setAbsorptionAmount(amount);
-            }
+            double amount = maxHealth.getValue() * Math.clamp(absorptionHealthRatio, 0, 1);
+            if (canReward()) com.projectsevenhavens.spirit.utilities.WishShield.install(this, amount, wishDuration);
         }
 
         Methods.spawnParticle(Particle.END_ROD, center.add(0, 1.1, 0), 32, .8F, .8F, .8F, .1F);
@@ -212,9 +245,9 @@ public final class Wish2 extends LightAbility {
     @Override public String getInstructions() { return "Hold sneak to gather light. Release once charged, then wait for the wish to resolve."; }
 
     private void grantEffects() {
-        if (healthBoostDuration > 0) player.addPotionEffect(new PotionEffect(PotionEffectType.HEALTH_BOOST,
+        if (canReward() && healthBoostDuration > 0) player.addPotionEffect(new PotionEffect(PotionEffectType.HEALTH_BOOST,
                 Math.min(12000, healthBoostDuration), Math.clamp(healthBoostPower, 0, 15)));
-        if (regenerationDuration > 0) player.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION,
+        if (canReward() && regenerationDuration > 0) player.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION,
                 Math.min(12000, regenerationDuration), Math.clamp(regenerationPower, 0, 15)));
     }
 
@@ -225,8 +258,14 @@ public final class Wish2 extends LightAbility {
 
     @Override
     public void remove() {
-        clearFragments();
-        super.remove();
+        if (closing) return;
+        closing = true;
+        try {
+            clearFragments();
+            if (releaseTick >= 0) bPlayer.addCooldown(this);
+        } finally {
+            super.remove();
+        }
     }
     @Override
     public boolean isEnabled() {

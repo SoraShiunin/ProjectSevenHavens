@@ -19,15 +19,11 @@ import com.projectsevenhavens.spirit.ability.api.DarkAbility;
 
 public class Strike extends DarkAbility {
 
-    //TODO: Remove the checkEntities boolean and add an Entity variable instead.
-    //TODO: Add sounds.
-
-    private Entity target;
-    private Location location;
-    private Location origin;
-    private Vector direction;
-
-    private boolean checkEntities;
+    final DarkInputs.Binding binding = DarkInputs.Binding.take(player);
+    private LivingEntity target;
+    private Location location, origin;
+    private long acquired;
+    private boolean committed, closing;
     @Attribute(Attribute.DAMAGE)
     private double damage;
     @Attribute(Attribute.RADIUS)
@@ -40,12 +36,13 @@ public class Strike extends DarkAbility {
     public Strike(Player player) {
         super(player);
 
-        if (!bPlayer.canBend(this)) {
+        if (bPlayer == null || !bPlayer.canBend(this) || hasAbility(player, Strike.class) || getAbilities(Strike.class).size() >= 256) {
             return;
         }
 
         setFields();
-        start();
+        if (!Double.isFinite(radius) || !Double.isFinite(range) || radius <= 0 || range <= 0) return;
+        start(false);
     }
 
     private void setFields() {
@@ -53,60 +50,78 @@ public class Strike extends DarkAbility {
         this.damage = SpiritModule.getConfig().getDouble("Abilities.Spirits.DarkSpirit.Strike.Damage");
         this.range = SpiritModule.getConfig().getDouble("Abilities.Spirits.DarkSpirit.Strike.Range");
         this.radius = SpiritModule.getConfig().getDouble("Abilities.Spirits.DarkSpirit.Strike.Radius");
-        this.origin = player.getLocation().clone().add(0, 1, 0);
-        this.location = origin.clone();
-        this.direction = player.getLocation().getDirection();
-        this.checkEntities = true;
-    }
-
-    @Override
-    public void progress() {
-        strike();
-
+        this.location = player.getEyeLocation();
     }
 
     private final java.util.List<org.bukkit.entity.BlockDisplay> tendril = new java.util.ArrayList<>();
 
-    private void strike() {
-        if (!player.isOnline() || player.isDead() || player.getWorld() != origin.getWorld() || getRunningTicks() > 100) {
+    private boolean acquire(Location eye, double reach) {
+        if (getRunningTicks() > 60) return false;
+        Vector direction = eye.getDirection();
+        double distance = Math.min(reach, .6 + getRunningTicks() * .55);
+        location = eye.clone().add(direction.clone().multiply(distance));
+        var world = eye.getWorld();
+        if (!world.isChunkLoaded(location.getBlockX() >> 4, location.getBlockZ() >> 4)
+                || GeneralMethods.isRegionProtectedFromBuild(this, location)
+                || com.projectsevenhavens.airbending.AirShield.blocksAttack(this, eye, location)
+                || world.rayTraceBlocks(eye, direction, distance, org.bukkit.FluidCollisionMode.NEVER, true) != null)
+            return false;
+        drawTendril(location);
+        if (isRemoved()) return false;
+        double search = Math.min(2, radius) + .5;
+        Vector zone = location.toVector();
+        target = world.getNearbyEntities(location, search, search, search).stream()
+                .filter(LivingEntity.class::isInstance).map(LivingEntity.class::cast)
+                .filter(e -> DarkInputs.opponent(this, e) && player.hasLineOfSight(e))
+                .filter(e -> e.getBoundingBox().getCenter().distanceSquared(zone) <= Math.pow(Math.max(radius, e.getWidth() / 2), 2)
+                        && e.getBoundingBox().getCenter().distanceSquared(eye.toVector()) <= Math.pow(reach + 2, 2))
+                .min(java.util.Comparator.comparingDouble(e -> e.getBoundingBox().getCenter().distanceSquared(zone))).orElse(null);
+        if (target == null) return true;
+        if (isRemoved() || !com.projectsevenhavens.ability.util.Stamina.spend(this, false)) return false;
+        committed = true;
+        acquired = getRunningTicks();
+        origin = player.getLocation();
+        return true;
+    }
+
+    @Override public boolean consumesSustainedStamina() { return false; }
+
+    @Override public void progress() {
+        if (!player.isOnline() || player.isDead() || !binding.valid(this) || bPlayer.getCurrentSlot() + 1 != binding.slot()
+                || !bPlayer.canBendIgnoreBindsCooldowns(this) || GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) {
             remove();
             return;
         }
-        if (checkEntities) {
-            Location previous = location.clone();
-            Location blast = location.add(direction);
-            if (origin.distance(blast) > Math.min(48, range) || !blast.getBlock().isPassable()
-                    || GeneralMethods.isRegionProtectedFromBuild(this, blast)
-                    || com.projectsevenhavens.airbending.AirShield.blocksAttack(this, previous, blast)) {
-                remove();
-                return;
+        double reach = Math.min(24, range);
+        Location eye = player.getEyeLocation();
+        if (target == null && !acquire(eye, reach)) { remove(); return; }
+        if (target == null || isRemoved()) return;
+        double limit = (reach + 2) * (reach + 2);
+        if (getRunningTicks() - acquired > 35 || !binding.valid(this) || origin.distanceSquared(player.getLocation()) > limit
+                || !DarkInputs.opponent(this, target) || !player.hasLineOfSight(target)
+                || target.getBoundingBox().getCenter().distanceSquared(eye.toVector()) > limit) { remove(); return; }
+        Location center = player.getLocation().add(0, .9, 0);
+        location = target.getBoundingBox().getCenter().toLocation(player.getWorld());
+        Vector delta = location.toVector().subtract(center.toVector());
+        if (delta.length() <= Math.max(1.1, target.getWidth() / 2 + .6)) {
+            if (DamageHandler.damageEntityConfirmed(target, damage, this) && !isRemoved() && binding.valid(this)) {
+                player.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION, 40, 1));
+                player.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 60, 7));
+                player.getWorld().playSound(location, Sound.ENTITY_PLAYER_BURP, .2F, .5F);
+                location.getWorld().spawnParticle(Particle.REVERSE_PORTAL, location, 16, .3, .3, .3, 0);
             }
-            drawTendril(blast);
-            double reach = Math.clamp(radius, 0, 4);
-            for (Entity entity : blast.getWorld().getNearbyEntities(blast, reach, reach, reach)) {
-                if (entity instanceof LivingEntity living && com.projectsevenhavens.spirit.utilities.Methods.canTargetOpponent(player, living, this)) {
-                    target = living;
-                    checkEntities = false;
-                    break;
-                }
-            }
+            remove();
             return;
         }
-        if (target instanceof LivingEntity living && com.projectsevenhavens.spirit.utilities.Methods.canTargetOpponent(player, living, this)
-                && living.getLocation().distanceSquared(origin) <= range * range + radius * radius
-                && com.projectsevenhavens.spirit.utilities.SpiritRelocation.canOccupy(this, player, living.getLocation())
-                && player.teleport(living.getLocation())) {
-            double previousVitality = living.getHealth() + living.getAbsorptionAmount();
-            DamageHandler.damageEntity(target, damage, this);
-            if (living.getHealth() + living.getAbsorptionAmount() >= previousVitality) {
-                remove();
-                return;
-            }
-            player.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION, 40, 1));
-            player.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 60, 7));
-            player.getWorld().playSound(location, Sound.ENTITY_PLAYER_BURP, .2F, .2F);
+        Vector motion = delta.normalize().multiply(.9);
+        motion.setY(Math.clamp(motion.getY(), -.5, .5));
+        if (!com.projectsevenhavens.spirit.ability.spirit.Dash.clearRoute(this, player, motion)
+                || com.projectsevenhavens.airbending.AirShield.blocksAttack(this, center, center.clone().add(motion))) {
+            remove();
+            return;
         }
-        remove();
+        GeneralMethods.setVelocity(this, player, motion);
+        if (!isRemoved()) drawTendril(location);
     }
 
     private void drawTendril(Location tip) {
@@ -125,12 +140,14 @@ public class Strike extends DarkAbility {
             Location anchor = previous.clone().setDirection(link);
             if (i == tendril.size()) {
                 var display = anchor.getWorld().spawn(anchor, org.bukkit.entity.BlockDisplay.class);
+                if (isRemoved()) { display.remove(); return; }
                 display.setBlock((i % 2 == 0 ? org.bukkit.Material.OBSIDIAN : org.bukkit.Material.CRYING_OBSIDIAN).createBlockData());
                 display.setPersistent(false);
                 tendril.add(display);
             }
             var display = tendril.get(i);
             display.teleport(anchor);
+            if (isRemoved()) return;
             float width = i == pieces - 1 ? .12F : .22F;
             display.setTransformation(new org.bukkit.util.Transformation(new org.joml.Vector3f(-width / 2, -width / 2, 0),
                     new org.joml.Quaternionf(), new org.joml.Vector3f(width, width, (float) link.length() + .025F),
@@ -141,9 +158,11 @@ public class Strike extends DarkAbility {
     }
     @Override
     public void remove() {
+        if (closing || isRemoved()) return;
+        closing = true;
         tendril.forEach(Entity::remove);
         tendril.clear();
-        bPlayer.addCooldown(this);
+        if (committed) bPlayer.addCooldown(this);
         super.remove();
     }
 

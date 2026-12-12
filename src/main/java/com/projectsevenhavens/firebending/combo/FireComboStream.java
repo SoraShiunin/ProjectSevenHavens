@@ -87,13 +87,16 @@ public class FireComboStream extends BukkitRunnable {
 		this.kickAngle = angle;
 	}
 
+	static boolean ribbonAvailable() {
+		return CoreAbility.getAbilities(FireKick.class).size() + CoreAbility.getAbilities(FireSpin.class).size() < 128;
+	}
+
 	private void advanceRibbon() {
 		final boolean kick = coreAbility instanceof FireKick;
-		final FireSpin spin = coreAbility instanceof FireSpin cast ? cast : null;
-		if (spin != null && (spin.isRemoved() || !player.isOnline() || player.isDead()
+		if (coreAbility.isRemoved() || !player.isOnline() || player.isDead()
 				|| player.getWorld() != initialLocation.getWorld()
-				|| !isLoadedSpinSweep(initialLocation, initialLocation, 0)
-				|| RegionProtection.isRegionProtected(player, initialLocation, spin))) {
+				|| !isLoadedRibbonSweep(initialLocation, initialLocation, 0)
+				|| RegionProtection.isRegionProtected(player, initialLocation, coreAbility)) {
 			remove();
 			return;
 		}
@@ -113,8 +116,8 @@ public class FireComboStream extends BukkitRunnable {
 		Vector delta = heading.clone().multiply(step / count);
 		for (int i = 0; i < count; i++) {
 			Location next = location.clone().add(delta);
-			if ((spin != null && !isLoadedSpinSweep(location, next, .08)) || RegionProtection.isRegionProtected(player, next, coreAbility)
-                    || (spin != null ? com.projectsevenhavens.airbending.AirShield.blocksAttack(coreAbility, location, next) : com.projectsevenhavens.airbending.AirShield.blocksAttack(coreAbility, next)) || com.projectsevenhavens.firebending.FireShield.isWithinShield(next, player) || next.getBlock().isLiquid()
+			if (!isLoadedRibbonSweep(location, next, .08) || RegionProtection.isRegionProtected(player, next, coreAbility)
+                    || com.projectsevenhavens.airbending.AirShield.blocksAttack(coreAbility, location, next) || com.projectsevenhavens.firebending.FireShield.isWithinShield(next, player) || next.getBlock().isLiquid()
 					|| !next.getBlock().isPassable() || location.getWorld().rayTraceBlocks(location, heading, step / count,
 					org.bukkit.FluidCollisionMode.ALWAYS, true) != null) {
 				remove();
@@ -122,24 +125,23 @@ public class FireComboStream extends BukkitRunnable {
 			}
 			location.add(delta);
 			((FireAbility) coreAbility).playFirebendingParticles(location, 1, 0.055, 0.055, 0.055);
-			if (spin != null && !isLoadedSpinSweep(location, location, .65)) continue;
+			if (!isLoadedRibbonSweep(location, location, .65)) continue;
 			for (Entity entity : location.getWorld().getNearbyEntities(location, 0.65, 0.65, 0.65)) {
 				if (!(entity instanceof LivingEntity living) || !FireAbility.canAffectTarget(coreAbility, living)) continue;
-				Location center = spin == null ? living.getLocation().add(0, living.getHeight() / 2, 0)
-						: living.getBoundingBox().getCenter().toLocation(living.getWorld());
-				if (spin != null && (living instanceof Player other
+				Location center = living.getBoundingBox().getCenter().toLocation(living.getWorld());
+				if (living instanceof Player other
 						&& (other.getGameMode() == GameMode.CREATIVE || other.getGameMode() == GameMode.SPECTATOR)
-						|| !isLoadedSpinSweep(location, center, .05) || RegionProtection.isRegionProtected(player, center, spin))) continue;
+						|| !isLoadedRibbonSweep(location, center, .05) || RegionProtection.isRegionProtected(player, center, coreAbility)) continue;
 				Vector line = center.toVector().subtract(location.toVector());
 				if (line.lengthSquared() > 0.0001 && location.getWorld().rayTraceBlocks(location, line.clone().normalize(),
 						line.length(), org.bukkit.FluidCollisionMode.NEVER, true) != null) continue;
 				if ((kick ? ((FireKick) coreAbility).getAffectedEntities() : ((FireSpin) coreAbility).getAffectedEntities()).contains(living)) continue;
 				collision(living, heading, coreAbility);
-				if (spin != null && (isCancelled() || spin.isRemoved())) return;
+				if (isCancelled() || coreAbility.isRemoved()) return;
 			}
 		}
 		traveled += step;
-		if (ribbonAge % 2 == 0 && (spin == null || isLoadedSpinSweep(location, location, 1.2))) for (Block block : GeneralMethods.getBlocksAroundPoint(location, 0.65))
+		if (ribbonAge % 2 == 0 && isLoadedRibbonSweep(location, location, 1.2)) for (Block block : GeneralMethods.getBlocksAroundPoint(location, 0.65))
 			FireAbility.dryContactedBlock(block, location, coreAbility);
 		if (ribbonAge % 3 == 0) ((FireAbility) coreAbility).playFirebendingParticles(location.clone().subtract(heading.multiply(.25)), 1, .1, .1, .1);
 		if (traveled >= limit || ribbonAge >= 160) remove();
@@ -221,10 +223,9 @@ public class FireComboStream extends BukkitRunnable {
 	public void collision(final LivingEntity entity, final Vector direction, final CoreAbility coreAbility) {
 		entity.getLocation().getWorld().playSound(entity.getLocation(), Sound.ENTITY_VILLAGER_HURT, 0.3f, 0.3f);
 
-		if (coreAbility.getName().equalsIgnoreCase("FireKick")) {
-			final FireKick fireKick = CoreAbility.getAbility(this.player, FireKick.class);
+		if (coreAbility instanceof FireKick fireKick) {
 
-			if (fireKick != null && !fireKick.getAffectedEntities().contains(entity)) {
+			if (!fireKick.isRemoved() && !fireKick.getAffectedEntities().contains(entity)) {
 				double before = entity.getHealth() + entity.getAbsorptionAmount();
 				DamageHandler.damageEntity(entity, this.damage, coreAbility);
 				if (entity.getHealth() + entity.getAbsorptionAmount() < before) fireKick.getAffectedEntities().add(entity);
@@ -241,7 +242,10 @@ public class FireComboStream extends BukkitRunnable {
 			fireSpin.getAffectedEntities().add(entity);
 			if (Double.isFinite(newKnockback) && newKnockback > 0 && !entity.hasMetadata("BendingImmunity")) {
 				Vector motion = direction.clone().normalize().multiply(Math.min(4, newKnockback));
-				if (canApplySpinImpulse(fireSpin, entity, motion)) GeneralMethods.setVelocity(fireSpin, entity, motion);
+				if (canApplySpinImpulse(fireSpin, entity, motion)) {
+					GeneralMethods.trySetVelocity(fireSpin, entity, motion, (affected, applied) ->
+							affected == entity && !fireSpin.isRemoved() && canApplySpinImpulse(fireSpin, entity, applied));
+				}
 			}
 		} else if (coreAbility.getName().equalsIgnoreCase("JetBlaze")) {
 			final JetBlaze jetBlaze = CoreAbility.getAbility(this.player, JetBlaze.class);
@@ -265,7 +269,7 @@ public class FireComboStream extends BukkitRunnable {
 		}
 	}
 
-	private static boolean isLoadedSpinSweep(final Location from, final Location to, final double margin) {
+	private static boolean isLoadedRibbonSweep(final Location from, final Location to, final double margin) {
 		final World world = from.getWorld();
 		if (world == null || world != to.getWorld()
 				|| Math.min(from.getY(), to.getY()) - margin < world.getMinHeight()
@@ -284,7 +288,7 @@ public class FireComboStream extends BukkitRunnable {
 		if (!target.isValid() || target.isDead() || player.getWorld() != initialLocation.getWorld()
 				|| target.getWorld() != initialLocation.getWorld()) return false;
 		final Location from = target.getLocation();
-		if (!isLoadedSpinSweep(from, from.clone().add(motion), 0)) return false;
+		if (!isLoadedRibbonSweep(from, from.clone().add(motion), 0)) return false;
 		final int steps = Math.max(1, (int) Math.ceil(motion.length() / .2));
 		for (int i = 0; i <= steps; i++) {
 			Location at = from.clone().add(motion.clone().multiply(i / (double) steps));

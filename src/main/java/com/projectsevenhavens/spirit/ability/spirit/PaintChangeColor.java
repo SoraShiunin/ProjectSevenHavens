@@ -15,7 +15,8 @@ import com.projectsevenhavens.spirit.ability.api.SpiritAbility;
 
 public class PaintChangeColor extends SpiritAbility {
 
-    //TODO: Update sounds.
+    // Keep the legacy palette API, but only the live Paint class may own the bind-facing name.
+    @Override public boolean isEnabled() { return false; }
 
 
 	@Attribute(Attribute.COOLDOWN)
@@ -34,13 +35,8 @@ public class PaintChangeColor extends SpiritAbility {
         super(player);
         if (COLORS.isEmpty()) defineColors();
         setFields();
-        time = System.currentTimeMillis();
-        //start();
-        bPlayer.addCooldown(this);
-        this.start();
     }
 	public static Material handleClickedMaterial(Material clickedMaterial) {
-		System.out.println("Clicked Material in Class B: " + clickedMaterial);
 		return clickedMaterial;
 	}
     private void setFields() {
@@ -163,13 +159,9 @@ public class PaintChangeColor extends SpiritAbility {
 	 * @return The color in RGB/int
 	 */
 	public static int getColor(Material clickedMaterial) {
-	 /*   if (material == null) {
-	    	System.out.println("Material name is Null ");
-	        return 0x7d7d7d; // Default to stone color if material is null
-	    }*/
+		if (COLORS.isEmpty()) defineColors();
 		if (clickedMaterial != null) {
 		    String mat = clickedMaterial.name().toLowerCase();
-		    System.out.println("Material name: " + mat);
 			
 			if (mat.startsWith("waxed_")) { //For copper
 				mat = mat.substring(6);
@@ -223,12 +215,7 @@ public class PaintChangeColor extends SpiritAbility {
    public static void changeColor(Material clickedMaterial2) {
 			 
 
-	   		PaintChangeColor.handleClickedMaterial(clickedMaterial);
-	   		int color2 = PaintChangeColor.getColor(clickedMaterial);
-	   		System.out.println("Color2 of clicked material: " + color2);
-            int color = PaintChangeColor.getColor(clickedMaterial);
-            System.out.println("Color1: " + color);
-			//customDustColor = (Color.fromRGB(getColor(this.clickedMaterial.getColor)));
+        clickedMaterial = handleClickedMaterial(clickedMaterial2);
 
     }
 

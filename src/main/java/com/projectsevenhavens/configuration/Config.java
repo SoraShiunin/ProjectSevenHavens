@@ -1,8 +1,11 @@
 package com.projectsevenhavens.configuration;
 
 import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
 
 import org.bukkit.configuration.ConfigurationSection;
+import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.configuration.file.YamlConfiguration;
 
@@ -20,6 +23,7 @@ public class Config {
 	private final FileConfiguration config;
 	private final Config root;
 	private final String section;
+	private boolean loaded;
 
 	/**
 	 * Creates a new {@link Config} with the file being the configuration file.
@@ -31,8 +35,21 @@ public class Config {
 		this.section = null;
 		this.plugin = ProjectSevenHavens.plugin;
 		this.file = new File(this.plugin.getDataFolder() + File.separator + file);
-		this.config = YamlConfiguration.loadConfiguration(this.file);
+		this.config = new YamlConfiguration();
 		this.reload();
+	}
+
+	// Bukkit's loadConfiguration(File) logs parse errors and returns a configuration
+	// that can be empty. Never allow that fallback to replace an owner's file.
+	static void read(File file, FileConfiguration target) throws IOException, InvalidConfigurationException {
+		target.loadFromString(Files.readString(file.toPath()));
+		if ("config.yml".equals(file.getName())) {
+			for (String key : java.util.List.of("Stamina", "AvatarState", "Spirits")) {
+				if (target.contains(key, true) && !target.isConfigurationSection(key)) {
+					throw new InvalidConfigurationException("Expected a mapping for " + key);
+				}
+			}
+		}
 	}
 
 	/** A file-shaped view backed by a top-level section of the main config. */
@@ -61,26 +78,14 @@ public class Config {
 	 * for the config.
 	 */
 	public void create() {
-		if (this.root != null) return;
-		if (!this.file.getParentFile().exists()) {
-			try {
-				this.file.getParentFile().mkdir();
-				this.plugin.getLogger().info("Generating new directory for " + this.file.getName() + "!");
-				save();
-			} catch (final Exception e) {
-				this.plugin.getLogger().info("Failed to generate directory!");
-				e.printStackTrace();
-			}
-		}
-
-		if (!this.file.exists()) {
-			try {
-				this.file.createNewFile();
+		if (this.root != null || this.file.exists()) return;
+		try {
+			Files.createDirectories(this.file.getParentFile().toPath());
+			if (this.file.createNewFile()) {
 				this.plugin.getLogger().info("Generating new " + this.file.getName() + "!");
-			} catch (final Exception e) {
-				this.plugin.getLogger().info("Failed to generate " + this.file.getName() + "!");
-				e.printStackTrace();
 			}
+		} catch (IOException e) {
+			throw new IllegalStateException("Cannot create " + this.file.getName());
 		}
 	}
 
@@ -104,11 +109,14 @@ public class Config {
 			if (saved != null) copySection(saved, this.config);
 			return;
 		}
+		this.loaded = false;
 		this.create();
 		try {
-			this.config.load(this.file);
-		} catch (final Exception e) {
-			e.printStackTrace();
+			read(this.file, this.config);
+			this.loaded = true;
+		} catch (IOException | InvalidConfigurationException | RuntimeException e) {
+			// Parser exception text can include private configuration values.
+			throw new IllegalStateException("Cannot load " + this.file.getName() + " (" + e.getClass().getSimpleName() + ")");
 		}
 	}
 
@@ -118,6 +126,11 @@ public class Config {
 	 * config.
 	 */
 	public void save() {
+		Config source = this;
+		while (source.root != null) source = source.root;
+		if (!source.loaded) {
+			throw new IllegalStateException("Refusing to overwrite unreadable " + this.file.getName());
+		}
 		if (this.root != null) {
 			this.config.options().copyDefaults(true);
 			ConfigurationSection target = this.root.get().createSection(this.section);

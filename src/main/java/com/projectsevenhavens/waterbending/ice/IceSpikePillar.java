@@ -1,5 +1,7 @@
 package com.projectsevenhavens.waterbending.ice;
 
+import com.projectsevenhavens.board.BendingBoardManager;
+
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
@@ -30,6 +32,7 @@ import com.projectsevenhavens.command.Commands;
 import com.projectsevenhavens.util.DamageHandler;
 import com.projectsevenhavens.util.TempBlock;
 import com.projectsevenhavens.util.TempPotionEffect;
+import com.projectsevenhavens.waterbending.util.WaterSourceVolume;
 
 public class IceSpikePillar extends IceAbility {
 
@@ -68,13 +71,14 @@ public class IceSpikePillar extends IceAbility {
 	private ArrayList<LivingEntity> damaged;
 	private int obstructedSteps;
 	private boolean retracting;
+	private boolean armed;
 	protected boolean inField = false; // If it's part of a field or not.
 
 	public IceSpikePillar(final Player player) {
 		super(player);
 		this.setFields();
 
-		if (this.bPlayer == null || !this.bPlayer.canBendIgnoreCooldowns(this)
+		if (this.bPlayer == null || getAbilities(IceSpikePillar.class).size() >= 128 || !this.bPlayer.canBendIgnoreCooldowns(this)
 				|| this.bPlayer.isOnCooldown("IceSpikePillar")) return;
 
 		this.recalculateAttributes();
@@ -97,6 +101,7 @@ public class IceSpikePillar extends IceAbility {
 		this.location = this.origin.clone();
 		this.start();
 		if (this.isStarted() && !this.isRemoved()) {
+			this.armed = true;
 			this.time = System.currentTimeMillis() - this.interval;
 			this.bPlayer.addCooldown("IceSpikePillar", this.cooldown);
 		}
@@ -133,8 +138,7 @@ public class IceSpikePillar extends IceAbility {
 		if (target instanceof Player other && (!this.player.getWorld().getPVP()
 				|| other.getGameMode() == GameMode.CREATIVE || other.getGameMode() == GameMode.SPECTATOR
 				|| Commands.invincible.contains(other.getName()))) return false;
-		var team = this.player.getScoreboard().getEntryTeam(this.player.getName());
-		return team == null || !team.hasEntry(target instanceof Player ? target.getName() : target.getUniqueId().toString());
+		return !BendingBoardManager.isTeammate(this.player, target);
 	}
 
 	private static boolean loaded(final Location at) {
@@ -156,7 +160,17 @@ public class IceSpikePillar extends IceAbility {
 
 
 	public IceSpikePillar(final Player player, final Location origin, final int damage, final double throwing, final long aoecooldown) {
+		this(player, origin, damage, throwing, aoecooldown, null);
+	}
+
+	IceSpikePillar(IceSpikePillarField field, Location origin, double damage, double throwing, long cooldown) {
+		this(field.getPlayer(), origin, damage, throwing, cooldown, field);
+	}
+
+	private IceSpikePillar(Player player, Location origin, double damage, double throwing, long aoecooldown, IceSpikePillarField field) {
 		super(player);
+		if (bPlayer == null || origin == null || !loaded(origin) || getAbilities(IceSpikePillar.class).size() >= 128) return;
+		this.inField = field != null;
 		this.setFields();
 
 		this.cooldown = aoecooldown;
@@ -167,17 +181,25 @@ public class IceSpikePillar extends IceAbility {
 		this.location = origin.clone();
 		this.source_block = this.location.getBlock();
 
-		if (this.canInstantiate(this.source_block)) {
-			this.start();
-			this.time = System.currentTimeMillis() - this.interval;
+		if (!this.canInstantiate(this.source_block)) return;
+		if (field == null) this.start();
+		else this.start(false);
+		if (!isStarted() || isRemoved()) return;
+		// A cancellable child start may invalidate the column, owner, or entire field.
+		if (field != null && (getAbilities(IceSpikePillar.class).size() > 128 || !canInstantiate(source_block) || isRemoved() || !field.commitPillar(this))) {
+			remove();
+			return;
 		}
+		this.armed = true;
+		this.time = System.currentTimeMillis() - this.interval;
 	}
 
 	private void setFields() {
 		this.direction = new Vector(0, 1, 0);
 		this.speed = getConfig().getDouble("Abilities.Water.IceSpike.Speed");
 		this.slowCooldown = getConfig().getLong("Abilities.Water.IceSpike.SlowCooldown");
-		this.slowPower = getConfig().getInt("Abilities.Water.IceSpike.SlowPower");
+		this.slowPower = getConfig().getInt("Abilities.Water.IceSpike.SlowPower",
+				getConfig().getInt("Abilities.Water.IceSpike.SlowPotency"));
 		this.slowDuration = getConfig().getInt("Abilities.Water.IceSpike.SlowDuration");
 		this.damage = getConfig().getDouble("Abilities.Water.IceSpike.Damage");
 		this.range = getConfig().getDouble("Abilities.Water.IceSpike.Range");
@@ -198,8 +220,7 @@ public class IceSpikePillar extends IceAbility {
 	public static boolean revertBlock(final Block block) {
 		for (final IceSpikePillar iceSpike : getAbilities(IceSpikePillar.class)) {
 			if (iceSpike.ice_blocks.containsKey(block)) {
-				iceSpike.ice_blocks.get(block).revertBlock();
-				iceSpike.ice_blocks.remove(block);
+				WaterSourceVolume.releaseLayer(iceSpike.ice_blocks.remove(block));
 				return true;
 			}
 		}
@@ -216,7 +237,7 @@ public class IceSpikePillar extends IceAbility {
 				|| !this.isIcebendable(base.getType()) || base.getType() == Material.POWDER_SNOW_CAULDRON
 				|| base.getState() instanceof TileState) return false;
 		TempBlock temporary = TempBlock.get(base);
-		if (temporary != null && !(temporary.isBendableSource() || WaterAbility.isBendableWaterTempBlock(temporary))) return false;
+		if (temporary != null && (!temporary.isExposed() || !(temporary.isBendableSource() || WaterAbility.isBendableWaterTempBlock(temporary)))) return false;
 
 		final Location eye = this.player.getEyeLocation();
 		if (base.getX() == eye.getBlockX() && base.getZ() == eye.getBlockZ()) return false;
@@ -234,7 +255,15 @@ public class IceSpikePillar extends IceAbility {
 
 
 	@Override
+	public boolean consumesSustainedStamina() { return !inField; }
+
+	@Override
 	public void progress() {
+		if (!armed || isRemoved()) return;
+		if (origin == null || player.getWorld() != origin.getWorld() || !bPlayer.canBendIgnoreBindsCooldowns(this)) {
+			remove();
+			return;
+		}
 		if (System.currentTimeMillis() - this.time >= this.interval) {
 			this.time = System.currentTimeMillis();
 			if (!retracting && this.progress < this.height) {
@@ -271,8 +300,7 @@ public class IceSpikePillar extends IceAbility {
 				final LivingEntity le = (LivingEntity) en;
 				if (RegionProtection.isRegionProtected(this, le.getLocation())) continue;
 				if (le instanceof Player other) {
-					var team = player.getScoreboard().getEntryTeam(player.getName());
-					if (!player.getWorld().getPVP() || (team != null && team.hasEntry(other.getName()))
+					if (!player.getWorld().getPVP() || BendingBoardManager.isTeammate(player, other)
 							|| com.projectsevenhavens.command.Commands.invincible.contains(other.getName())) continue;
 				}
 				this.affect(le);
@@ -286,9 +314,15 @@ public class IceSpikePillar extends IceAbility {
             return false;
         }
         obstructedSteps = 0;
-        this.progress++;
-        this.location.add(this.direction);
+        if (isRemoved() || !this.canPlacePillarCell(affectedBlock)) return false;
         final TempBlock b = new TempBlock(affectedBlock, Material.ICE.createBlockData(), this).setCanSuffocate(false);
+		if (isRemoved() || !b.isExposed()) {
+			WaterSourceVolume.releaseLayer(b);
+			retracting = true;
+			return false;
+		}
+		this.progress++;
+		this.location.add(this.direction);
 		this.ice_blocks.put(affectedBlock, b);
 
 		if (!this.inField || new Random().nextInt((int) ((this.height + 1) * 1.5)) == 0) {
@@ -324,10 +358,19 @@ public class IceSpikePillar extends IceAbility {
     public boolean sinkPillar() {
         if (progress <= 0) return false;
         TempBlock layer = ice_blocks.remove(location.getBlock());
-        if (layer != null) layer.revertBlock();
+        WaterSourceVolume.releaseLayer(layer);
         location.subtract(direction);
         return --progress > 0;
     }
+	@Override
+	public void remove() {
+		if (isRemoved()) return;
+		armed = false;
+		super.remove();
+		for (TempBlock layer : new ArrayList<>(ice_blocks.values())) WaterSourceVolume.releaseLayer(layer);
+		ice_blocks.clear();
+	}
+
 	@Override
 	public String getName() {
 		return "IceSpike";

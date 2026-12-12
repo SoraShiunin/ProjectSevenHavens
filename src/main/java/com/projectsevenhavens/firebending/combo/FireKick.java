@@ -44,7 +44,7 @@ public class FireKick extends FireAbility implements ComboAbility {
 	public FireKick(final Player player) {
 		super(player);
 
-		if (this.bPlayer == null || !this.bPlayer.canBendIgnoreBindsCooldowns(this)
+		if (this.bPlayer == null || !FireComboStream.ribbonAvailable() || !this.bPlayer.canBendIgnoreBindsCooldowns(this)
 				|| (this.bPlayer.isOnCooldown(this) && !this.bPlayer.isAvatarState())) return;
 		final Location start = player.getLocation().add(0, .75, 0);
 		if (!this.allowedOrigin(start)) return;
@@ -62,7 +62,6 @@ public class FireKick extends FireAbility implements ComboAbility {
 		this.aim = player.getEyeLocation().getDirection();
 		this.start();
 		if (this.isStarted() && !this.isRemoved()) {
-			this.bPlayer.addCooldown(this);
 			start.getWorld().playSound(start, Sound.ITEM_FIRECHARGE_USE, .55F, 1.15F);
 		}
 	}
@@ -104,7 +103,8 @@ public class FireKick extends FireAbility implements ComboAbility {
 	@Override
 	public void progress() {
 		this.tasks.removeIf(task -> task instanceof FireComboStream stream && stream.isCancelled());
-		if (++age > 180 || !this.bPlayer.canBendIgnoreBindsCooldowns(this) || !this.allowedOrigin(destination)) { remove(); return; }
+		age = (int) getRunningTicks();
+		if (age > 180 || !this.bPlayer.canBendIgnoreBindsCooldowns(this) || !this.allowedOrigin(destination)) { remove(); return; }
 		Vector desired = player.getEyeLocation().getDirection();
 		double angle = aim.angle(desired);
 		if (angle <= Math.toRadians(8)) aim.copy(desired);
@@ -129,7 +129,9 @@ public class FireKick extends FireAbility implements ComboAbility {
 
 	@Override
 	public void remove() {
+		if (isRemoved()) return;
 		super.remove();
+		if (isStarted()) bPlayer.addCooldown(this);
 		for (final BukkitRunnable task : this.tasks) {
 			task.cancel();
 		}

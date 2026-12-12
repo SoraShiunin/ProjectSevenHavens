@@ -1,5 +1,7 @@
 package com.projectsevenhavens.ability;
 
+import com.projectsevenhavens.board.BendingBoardManager;
+
 import com.projectsevenhavens.Element;
 import com.projectsevenhavens.Element.SubElement;
 import com.projectsevenhavens.GeneralMethods;
@@ -171,10 +173,11 @@ public abstract class FireAbility extends ElementalAbility {
 		if (caster.equals(target) || !target.isValid() || target.isDead()
 				|| !caster.getWorld().equals(target.getWorld())
 				|| GeneralMethods.isRegionProtectedFromBuild(ability, target.getLocation())) return false;
+		if (target.hasMetadata("BendingImmunity") || target instanceof org.bukkit.entity.ArmorStand
+				|| target.isInvulnerable() || BendingBoardManager.isTeammate(caster, target)) return false;
 		if (!(target instanceof Player other)) return true;
-		var scoreboard = org.bukkit.Bukkit.getScoreboardManager().getMainScoreboard();
-		var team = scoreboard.getEntryTeam(caster.getName());
-		return caster.getWorld().getPVP() && (team == null || !team.hasEntry(other.getName()))
+		return caster.getWorld().getPVP() && other.isOnline() && caster.canSee(other)
+				&& other.getGameMode() != org.bukkit.GameMode.SPECTATOR && other.getGameMode() != org.bukkit.GameMode.CREATIVE
 				&& !com.projectsevenhavens.command.Commands.invincible.contains(other.getName());
 	}
 	protected void dryProjectileBlock(Block block, Location source, java.util.Map<Block, TempBlock> drying) {

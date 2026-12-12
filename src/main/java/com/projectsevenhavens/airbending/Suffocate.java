@@ -75,7 +75,7 @@ public class Suffocate extends AirAbility {
 		this.ability = this;
 		if (this.bPlayer == null || this.bPlayer.isOnCooldown(this)) {
 			return;
-		} else if (hasAbility(player, Suffocate.class)) {
+		} else if (hasAbility(player, Suffocate.class) || getAbilities(Suffocate.class).size() >= 256) {
 			return;
 		}
 
@@ -212,11 +212,9 @@ public class Suffocate extends AirAbility {
 			double aimRadius = Math.clamp(this.constantAimRadius, .05, 16);
             final var aim = org.bukkit.util.BoundingBox.of(targetLoc.toVector(), aimRadius, aimRadius, aimRadius);
 
-			for (int i = 0; i < this.targets.size(); i++) {
-				final LivingEntity target = this.targets.get(i);
+			for (LivingEntity target : List.copyOf(targets)) {
 				if (!aim.overlaps(target.getBoundingBox())) {
 					this.breakSuffocateLocal(target);
-					i--;
 				}
 			}
 			if (this.targets.size() == 0) {

@@ -1,0 +1,9 @@
+name: SpiritFieldsHarness
+main: checks.FieldsCheck
+version: '1'
+api-version: '1.21.11'
+depend: [ProjectSevenHavens]
+commands:
+  fieldscheck:
+    usage: /fieldscheck start
+    description: Run the one-shot Spirit fields check from local console.

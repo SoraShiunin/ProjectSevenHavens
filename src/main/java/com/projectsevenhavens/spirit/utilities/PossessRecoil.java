@@ -9,6 +9,9 @@ public class PossessRecoil extends SpiritAbility {
 
     public PossessRecoil(Possess possess) {
         super(possess.getPlayer());
+        // This hidden damage label has no separate Enabled setting or player cast.
+        this.player = possess.getPlayer();
+        this.bPlayer = possess.getBendingPlayer();
     }
 
     @Override
@@ -18,7 +21,7 @@ public class PossessRecoil extends SpiritAbility {
 
     @Override
     public String getAbilityType() {
-        return null;
+        return OFFENSE;
     }
 
     @Override
@@ -56,6 +59,6 @@ public class PossessRecoil extends SpiritAbility {
 
     @Override
     public Location getLocation() {
-        return null;
+        return player == null ? null : player.getLocation();
     }
 }

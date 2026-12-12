@@ -130,7 +130,7 @@ public class Lightning extends LightningAbility {
 		super(player);
 		this.castWorld = player == null ? null : player.getWorld();
 
-		if (bPlayer == null || !bPlayer.canBend(this)
+		if (bPlayer == null || !bPlayer.canBend(this) || getAbilities(Lightning.class).size() >= 256
 				|| getAbilities(player, Lightning.class).stream().anyMatch(active -> active.state == State.START)) return;
 
 		this.charged = false;
@@ -256,7 +256,7 @@ public class Lightning extends LightningAbility {
 	@Override
 	public void progress() {
 		if (!player.isOnline() || player.isDead() || (!allowOnFireJet && CoreAbility.hasAbility(player, FireJet.class))
-				|| (state == State.START ? !bPlayer.canBend(this) : !bPlayer.canBendIgnoreBindsCooldowns(this))
+				|| (state == State.START ? !bPlayer.canBendIgnoreBinds(this) : !bPlayer.canBendIgnoreBindsCooldowns(this))
 				|| this.castWorld != player.getWorld()) {
 			remove();
 			return;
@@ -293,7 +293,7 @@ public class Lightning extends LightningAbility {
 	private boolean canReleaseCharge() {
 		return state == State.START && !isRemoved() && player.isOnline() && !player.isDead()
 				&& player.getWorld() == this.castWorld && getRunningTicks() <= 1200
-				&& (allowOnFireJet || !CoreAbility.hasAbility(player, FireJet.class)) && bPlayer.canBend(this);
+				&& (allowOnFireJet || !CoreAbility.hasAbility(player, FireJet.class)) && bPlayer.canBendIgnoreBinds(this);
 	}
 
 	private boolean isReady(final long age) {
@@ -336,7 +336,6 @@ public class Lightning extends LightningAbility {
 	private void launch(final Location eye) {
 		state = State.STRIKE;
 		origin = eye;
-		bPlayer.addCooldown(this);
 		if (isRemoved()) return;
 		if (!player.isOnline() || player.isDead() || !allowed(origin)) {
 			remove();
@@ -737,6 +736,7 @@ public class Lightning extends LightningAbility {
 		holds.clear();
 		visual.close();
 		super.remove();
+		if (isStarted() && committed) bPlayer.addCooldown(this);
 	}
 
 	/**

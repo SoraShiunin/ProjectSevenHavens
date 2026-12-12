@@ -4,11 +4,8 @@ import java.util.ArrayList;
 import java.util.concurrent.ThreadLocalRandom;
 
 import org.bukkit.Particle;
-import org.bukkit.Color;
 import org.bukkit.Location;
-import org.bukkit.Particle.DustOptions;
 import org.bukkit.Sound;
-import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import com.projectsevenhavens.spirit.utilities.SpiritFieldTargets;
 import org.bukkit.entity.Player;
@@ -16,7 +13,6 @@ import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 
 import com.projectsevenhavens.BendingPlayer;
-import com.projectsevenhavens.Element;
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.ComboAbility;
 import com.projectsevenhavens.ability.util.ComboManager.AbilityInformation;
@@ -31,17 +27,15 @@ import com.projectsevenhavens.spirit.ability.api.LightAbility;
 
 public class Rejuvenate extends LightAbility implements ComboAbility {
 
-    //TODO: Add sounds.
 
-    private Location circleCenter, location, location2, location3;
+    private Location circleCenter;
 
     private boolean damageDarkSpirits, damageMonsters;
     @Attribute(Attribute.DAMAGE)
     private double damage;
     @Attribute(Attribute.RADIUS)
     private double radius;
-    private double counter;
-    private int currPoint, effectInt;
+    private int effectInt;
     @Attribute(Attribute.COOLDOWN)
     private long cooldown;
     @Attribute(Attribute.DURATION)
@@ -52,14 +46,14 @@ public class Rejuvenate extends LightAbility implements ComboAbility {
     public Rejuvenate(Player player) {
         super(player);
 
-        if (bPlayer == null || !bPlayer.canBendIgnoreBinds(this) || hasAbility(player, Rejuvenate.class)
+        if (bPlayer == null || !bPlayer.canBendIgnoreBinds(this)
                 || GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) {
             return;
         }
         setFields();
-        player.getWorld().playSound(player.getLocation(), Sound.ENTITY_WITHER_SPAWN, 0.07F, 5);
-        start();
-        if (isStarted() && !isRemoved()) bPlayer.addCooldown(this);
+        if (!Double.isFinite(radius) || !SpiritFieldTargets.begin(this)) return;
+        player.getWorld().playSound(player.getLocation(), Sound.ENTITY_WITHER_SPAWN, .07F, 5);
+        bPlayer.addCooldown(this);
     }
 
     private void setFields() {
@@ -72,15 +66,12 @@ public class Rejuvenate extends LightAbility implements ComboAbility {
         this.damageMonsters = SpiritModule.getConfig().getBoolean("Abilities.Spirits.LightSpirit.Combo.Rejuvenate.HurtMonsters");
         this.regenduration = SpiritModule.getConfig().getInt("Abilities.Spirits.LightSpirit.Combo.Rejuvenate.RegenDuration");
         this.regenpower = SpiritModule.getConfig().getInt("Abilities.Spirits.LightSpirit.Combo.Rejuvenate.RegenPower");
-        location = player.getLocation();
-        location2 = player.getLocation();
-        location3 = player.getLocation();
         circleCenter = player.getLocation();
     }
 
     @Override
     public void progress() {
-        if (!player.isOnline() || player.isDead() || !bPlayer.canBendIgnoreBindsCooldowns(this) || !player.getWorld().equals(circleCenter.getWorld()) || GeneralMethods.isRegionProtectedFromBuild(this, circleCenter)) {
+        if (!player.isOnline() || player.isDead() || !bPlayer.canBendIgnoreBindsCooldowns(this) || !player.getWorld().equals(circleCenter.getWorld()) || !SpiritFieldTargets.allowed(this, circleCenter)) {
             remove();
             return;
         }
@@ -88,54 +79,16 @@ public class Rejuvenate extends LightAbility implements ComboAbility {
             remove();
             return;
         }
-        spawnCircle();
-        grabEntities();
-    }
-
-    private void spawnCircle() {
-        Methods.createPolygon(location, 8, radius, 0.2, Particle.ENCHANT);
-        for (int i = 0; i < 6; i++) {
-            this.currPoint += 360 / 300;
-            if (this.currPoint > 360) {
-                this.currPoint = 0;
-            }
-            double angle = this.currPoint * Math.PI / 180.0D;
-            double x = radius * Math.cos(angle);
-            double x2 = radius * Math.sin(angle);
-            double z = radius * Math.sin(angle);
-            double z2 = radius * Math.cos(angle);
-            location2.add(x, 0, z);
-            Methods.spawnParticle(Particle.END_ROD, location2, 0, 0, 0, 0, 1);
-            location2.subtract(x, 0, z);
-
-            location3.add(x2, 0, z2);
-            Methods.spawnParticle(Particle.END_ROD, location3, 0, 0, 0, 0, 1);
-            location3.subtract(x2, 0, z2);
-        }
-        counter += Math.PI / 32;
-        if (!(counter >= Math.PI * 4)) {
-            for (double i = 0; i <= Math.PI * 2; i += Math.PI / 1.2) {
-                double x = 0.5 * (Math.PI * 4 - counter) * Math.cos(counter - i);
-                double y = 0.4 * counter;
-                double z = 0.5 * (Math.PI * 4 - counter) * Math.sin(counter - i);
-                location.add(x, y, z);
-                Methods.playSpiritParticles(SpiritElement.LIGHT, location, 0, 0, 0, 0, 1);
-                player.getWorld().spawnParticle(Particle.DUST, location, 1, 0.1, 0.1, 0.1, 0, new DustOptions(Color.fromBGR(255, 255, 255), 1));
-                location.subtract(x, y, z);
-            }
-        }
-
-        Methods.spawnParticle(Particle.ENCHANT, location, 10, (float)(radius / 2), 0.4F, (float)(radius / 2), 0);
+        SpiritFieldTargets.lightRing(this, circleCenter, radius, false);
+        if (!isRemoved()) grabEntities();
     }
 
     private void grabEntities() {
         if (!Double.isFinite(radius) || radius <= 0) return;
         if (SpiritFieldTargets.within(this, circleCenter, radius, player, true)) roll(player);
-        int checked = 0;
-        for (Entity entity : circleCenter.getWorld().getNearbyEntities(circleCenter, radius, radius, radius)) {
-            if (entity == player) continue;
-            if (++checked > 128) break;
-            if (entity instanceof LivingEntity living && SpiritFieldTargets.within(this, circleCenter, radius, living, false)) roll(living);
+        for (LivingEntity living : SpiritFieldTargets.candidates(circleCenter, radius, player)) {
+            if (isRemoved()) return;
+            if (SpiritFieldTargets.within(this, circleCenter, radius, living, false)) roll(living);
         }
     }
 
@@ -147,15 +100,15 @@ public class Rejuvenate extends LightAbility implements ComboAbility {
         boolean harmful = damageMonsters && SpiritFieldTargets.monster(target);
         if (target instanceof Player recipient) {
             BendingPlayer bender = BendingPlayer.getBendingPlayer(recipient);
-            harmful = damageDarkSpirits && bender != null && bender.hasElement(Element.getElement("DarkSpirit"))
-                    && !bender.hasElement(Element.getElement("LightSpirit"));
+            harmful = damageDarkSpirits && bender != null && bender.hasElement(SpiritElement.DARK)
+                    && !bender.hasElement(SpiritElement.LIGHT);
         }
         if (harmful) {
-            if (Methods.canTargetOpponent(player, target, this)) DamageHandler.damageEntity(target, damage, this);
+            if (Double.isFinite(damage) && damage > 0 && SpiritFieldTargets.hostile(this, target)) DamageHandler.damageEntity(target, damage, this);
             return;
         }
-        target.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION,
-                Math.clamp(regenduration, 1, 12000), Math.clamp(regenpower, 0, 10)));
+        if (!target.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION,
+                Math.clamp(regenduration, 1, 12000), Math.clamp(regenpower, 0, 10))) || isRemoved()) return;
         Methods.spawnParticle(Particle.HEART, target.getLocation().add(0, 2, 0), 0, 0, 0, 0, 1);
     }
     @Override
@@ -180,7 +133,7 @@ public class Rejuvenate extends LightAbility implements ComboAbility {
 
     @Override
     public Location getLocation() {
-        return location;
+        return circleCenter;
     }
 
     @Override

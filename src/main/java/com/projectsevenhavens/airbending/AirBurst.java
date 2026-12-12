@@ -18,6 +18,38 @@ import com.projectsevenhavens.attribute.Attribute;
 
 public class AirBurst extends AirAbility {
 
+	private static final java.util.Set<java.util.UUID> FALLING = new java.util.HashSet<>();
+
+	public static void automatic(Player player) {
+		double distance = player.getFallDistance();
+		if (player.isOnGround() || !Double.isFinite(distance) || distance < 1) {
+			forgetFall(player);
+			return;
+		}
+		double threshold = Math.clamp(com.projectsevenhavens.configuration.ConfigManager.getConfig()
+				.getDouble("Abilities.Air.AirBurst.FallThreshold", 10), 1, 1024);
+		if (distance < threshold) {
+			forgetFall(player);
+			return;
+		}
+		if (FALLING.contains(player.getUniqueId())) return;
+		var profile = com.projectsevenhavens.BendingPlayer.getBendingPlayer(player);
+		if (profile == null || !"AirBurst".equalsIgnoreCase(profile.getBoundAbilityName())
+				|| !profile.canCurrentlyBendWithWeapons() || com.projectsevenhavens.BendingListener.spiritInputReserved(player, "AirBurst")) return;
+		new AirBurst(player, true);
+	}
+
+	static void forgetFall(Player player) {
+		FALLING.remove(player.getUniqueId());
+	}
+
+	public static void discardCharge(Player player) {
+		for (AirBurst burst : List.copyOf(getAbilities(player, AirBurst.class))) {
+			if (burst.pendingCharge()) burst.remove();
+		}
+	}
+
+	private int preparedSlots;
 	private boolean isCharged;
 	private boolean chargeResolved;
 	private boolean observedSneak;
@@ -48,24 +80,24 @@ public class AirBurst extends AirAbility {
 
 	public AirBurst(final Player player, final boolean isFallBurst) {
 		super(player);
-		if (this.bPlayer == null || this.bPlayer.isOnCooldown(this)) {
-			this.remove();
-			return;
-		}
+		if (bPlayer == null || bPlayer.isOnCooldown(this) || !bPlayer.canBend(this)) return;
 		if (!isFallBurst && getAbilities(player, AirBurst.class).stream().anyMatch(burst ->
 				!burst.isFallBurst && burst.waveOrigin == null && !burst.isRemoved())) return;
-		if (isFallBurst && hasAbility(player, AirBurst.class) && !getAbility(player, AirBurst.class).isCharged()) return;
+		if (isFallBurst && (!FALLING.add(player.getUniqueId()) || com.projectsevenhavens.BendingListener.spiritInputReserved(player, getName())
+				|| getAbilities(player, AirBurst.class).stream().anyMatch(AirBurst::pendingCharge))) return;
+		if (getAbilities(AirBurst.class).size() >= 256) return;
+		this.preparedSlots = AirInput.slots(this);
 
 		this.isFallBurst = isFallBurst;
 		this.isCharged = false;
 		this.playerFallDistance = player.getFallDistance();
 		this.chargeTime = getConfig().getLong("Abilities.Air.AirBurst.ChargeTime");
 		this.cooldown = getConfig().getLong("Abilities.Air.AirBurst.Cooldown");
-		this.fallThreshold = getConfig().getDouble("Abilities.Air.AirBurst.FallThreshold");
+		this.fallThreshold = Math.clamp(getConfig().getDouble("Abilities.Air.AirBurst.FallThreshold"), 1, 1024);
 		this.pushFactor = getConfig().getDouble("Abilities.Air.AirBurst.PushFactor");
 		this.damage = getConfig().getDouble("Abilities.Air.AirBurst.Damage");
-		this.blastAnglePhi = getConfig().getDouble("Abilities.Air.AirBurst.AnglePhi");
-		this.blastAngleTheta = getConfig().getDouble("Abilities.Air.AirBurst.AngleTheta");
+		this.blastAnglePhi = Math.max(1, getConfig().getDouble("Abilities.Air.AirBurst.AnglePhi"));
+		this.blastAngleTheta = Math.max(1, getConfig().getDouble("Abilities.Air.AirBurst.AngleTheta"));
 		this.sneakParticles = getConfig().getInt("Abilities.Air.AirBurst.SneakParticles");
 		this.particlePercentage = getConfig().getDouble("Abilities.Air.AirBurst.ParticlePercentage");
 		this.blasts = new ArrayList<>();
@@ -82,7 +114,8 @@ public class AirBurst extends AirAbility {
 			progressWave();
 			return;
 		}
-		if (this.player.getWorld() != this.castWorld || !this.bPlayer.canBend(this)) {
+		if (this.player.getWorld() != this.castWorld || !this.bPlayer.canBendIgnoreBinds(this)
+				|| !isFallBurst && (getRunningTicks() > 1200 || !AirInput.retains(this, preparedSlots))) {
 			this.remove();
 			return;
 		}
@@ -111,7 +144,7 @@ public class AirBurst extends AirAbility {
 		if (this.chargeReady()) playAirbendingParticles(this.player.getEyeLocation(), this.sneakParticles);
 	}
 
-	private boolean pendingCharge() {
+	boolean pendingCharge() {
 		return this.isStarted() && !this.isRemoved() && !this.isFallBurst && this.waveOrigin == null && !this.chargeResolved;
 	}
 
@@ -124,7 +157,8 @@ public class AirBurst extends AirAbility {
 
 	private void resolveHeld(final boolean cone) {
 		if (!this.pendingCharge()) return;
-		if (this.player.getWorld() != this.castWorld || !this.bPlayer.canBend(this)) {
+		if (this.player.getWorld() != this.castWorld || !this.bPlayer.canBendIgnoreBinds(this)
+				|| !isFallBurst && (getRunningTicks() > 1200 || !AirInput.retains(this, preparedSlots))) {
 			this.chargeResolved = true;
 			this.remove();
 			return;
@@ -181,13 +215,11 @@ public class AirBurst extends AirAbility {
 		Vector offset = point.toVector().subtract(waveOrigin.toVector());
 		double distance = offset.length();
 		if (distance < .001 || waveCone && offset.dot(waveAim) < .5 * distance) return false;
-		if (com.projectsevenhavens.region.RegionProtection.isRegionProtected(this, point)) return false;
-		return waveOrigin.getWorld().rayTraceBlocks(waveOrigin, offset.multiply(1 / distance), distance,
-				org.bukkit.FluidCollisionMode.NEVER, true) == null;
+		return AirMovementRoute.clear(this, waveOrigin, offset, .05);
 	}
 
 	private void progressWave() {
-		if (player.getWorld() != waveOrigin.getWorld() || com.projectsevenhavens.region.RegionProtection.isRegionProtected(this, waveOrigin)) {
+		if (player.getWorld() != waveOrigin.getWorld() || !bPlayer.canBendIgnoreBindsCooldowns(this) || com.projectsevenhavens.region.RegionProtection.isRegionProtected(this, waveOrigin)) {
 			remove();
 			return;
 		}
@@ -216,11 +248,18 @@ public class AirBurst extends AirAbility {
 			double distance = center.distance(waveOrigin);
 			if (distance > waveRadius + entity.getWidth() / 2 || distance < previous - 1.5 || AirShield.blocksAttack(this, center) || !reachable(center)) continue;
 			waveHits.add(entity.getUniqueId());
-			if (damage > 0) com.projectsevenhavens.util.DamageHandler.damageEntity(living, damage, this);
+			if (damage > 0) {
+				double before = living.getHealth() + living.getAbsorptionAmount();
+				com.projectsevenhavens.util.DamageHandler.damageEntity(living, damage, this);
+				if (isRemoved()) return;
+				if (living.isDead() || living.getHealth() + living.getAbsorptionAmount() >= before) continue;
+			}
 			Vector push = center.toVector().subtract(waveOrigin.toVector());
             if (push.lengthSquared() < .000001) push.setY(1);
             push.normalize().multiply(pushFactor);
-			com.projectsevenhavens.GeneralMethods.setVelocity(this, entity, push);
+			com.projectsevenhavens.GeneralMethods.trySetVelocity(this, entity, push, (affected, actual) ->
+					affected == entity && !isRemoved() && living.isValid() && !living.hasMetadata("BendingImmunity")
+							&& AirWallImpact.allowed(this, living) && AirMovementRoute.permitted(this, entity.getLocation(), actual));
 			if (entity.getFireTicks() > 0) entity.setFireTicks(0);
 		}
 		if (waveRadius >= maximum) remove();

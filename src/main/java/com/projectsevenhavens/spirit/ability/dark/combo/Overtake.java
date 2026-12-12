@@ -43,6 +43,8 @@ public final class Overtake extends DarkAbility implements ComboAbility {
     private double range, targetRange;
     private int age;
     private long durationMillis;
+    private boolean closing;
+    private org.bukkit.World castWorld;
 
     private final class Link {
         final Mob mob;
@@ -57,11 +59,11 @@ public final class Overtake extends DarkAbility implements ComboAbility {
 
         boolean targetAllowed(LivingEntity victim) {
             return validMob(mob, range) && victim != null && victim.isValid() && !victim.isDead()
-                    && victim != mob && !victim.isInvulnerable() && !(victim instanceof ArmorStand)
+                    && victim != mob && victim != player && victim.getWorld() == mob.getWorld() && !victim.isInvulnerable() && !(victim instanceof ArmorStand)
                     && !(victim instanceof Player other && (other.getGameMode() == org.bukkit.GameMode.CREATIVE
                             || other.getGameMode() == org.bukkit.GameMode.SPECTATOR))
                     && !CONTROLLED.containsKey(victim.getUniqueId())
-                    && FireAbility.canAffectTarget(Overtake.this, victim)
+                    && FireAbility.canAffectTarget(Overtake.this, victim) && com.projectsevenhavens.spirit.ability.dark.DarkInputs.opponent(Overtake.this, victim)
                     && victim.getLocation().distanceSquared(mob.getLocation()) <= targetRange * targetRange;
         }
 
@@ -109,6 +111,7 @@ public final class Overtake extends DarkAbility implements ComboAbility {
                         visual.setInterpolationDuration(2);
                         visual.addScoreboardTag("psh_overtake_tendril");
                     });
+                    if (closing || CONTROLLED.get(mob.getUniqueId()) != this) { display.remove(); return; }
                     displays.add(display);
                 } else {
                     display = displays.get(i);
@@ -118,6 +121,7 @@ public final class Overtake extends DarkAbility implements ComboAbility {
                         return;
                     }
                     display.teleport(at);
+                    if (closing || CONTROLLED.get(mob.getUniqueId()) != this) return;
                 }
                 Vector span = next.toVector().subtract(at.toVector());
                 double length = span.length();
@@ -151,6 +155,7 @@ public final class Overtake extends DarkAbility implements ComboAbility {
         double selection = Math.min(range, finite(cfg.getDouble(PATH + "SelectionRange", 12), 12, 1, 40));
         targetRange = finite(cfg.getDouble(PATH + "TargetRange", 16), 16, 1, 32);
         durationMillis = Math.max(0, cfg.getLong(PATH + "Duration", 0));
+        castWorld = player.getWorld();
         Location origin = player.getLocation();
         List<Mob> candidates = player.getWorld().getNearbyEntities(origin, selection, selection, selection).stream()
                 .filter(Mob.class::isInstance).map(Mob.class::cast)
@@ -161,6 +166,7 @@ public final class Overtake extends DarkAbility implements ComboAbility {
         start();
         if (!isStarted() || isRemoved()) return;
         for (Mob mob : candidates) {
+            if (isRemoved()) return;
             if (!validMob(mob, selection) || CONTROLLED.size() >= MAX_LEASES) continue;
             Link link = new Link(mob);
             if (CONTROLLED.putIfAbsent(mob.getUniqueId(), link) != null) continue;
@@ -203,8 +209,8 @@ public final class Overtake extends DarkAbility implements ComboAbility {
     }
 
     @Override public void progress() {
-        if (!player.isOnline() || player.isDead() || !bPlayer.canBendIgnoreBindsCooldowns(this)
-                || durationMillis > 0 && System.currentTimeMillis() - getStartTime() >= durationMillis) {
+        if (!player.isOnline() || player.isDead() || player.getWorld() != castWorld || !bPlayer.canBendIgnoreBindsCooldowns(this)
+                || durationMillis > 0 && getRunningTicks() * 50L > durationMillis) {
             remove();
             return;
         }
@@ -215,7 +221,11 @@ public final class Overtake extends DarkAbility implements ComboAbility {
                 continue;
             }
             if (!Stamina.spendForAction(this, "PerMobPerTick")) { remove(); return; }
+            var current = link.mob.getTarget();
+            if (current != null && !link.targetAllowed(current)) link.mob.setTarget(null);
+            if (closing || CONTROLLED.get(link.mob.getUniqueId()) != link) return;
             link.draw();
+            if (closing) return;
             if (age <= 1 || age % 10 == 0) {
                 Location origin = link.mob.getLocation();
                 var candidates = origin.getWorld().getNearbyEntities(origin, targetRange, targetRange, targetRange).stream()
@@ -224,6 +234,7 @@ public final class Overtake extends DarkAbility implements ComboAbility {
                         .sorted(Comparator.comparingDouble(target -> target.getLocation().distanceSquared(origin))).toList();
                 for (LivingEntity target : candidates) {
                     link.mob.setTarget(target);
+                    if (closing || CONTROLLED.get(link.mob.getUniqueId()) != link) return;
                     if (target.equals(link.mob.getTarget())) { link.last = target.getUniqueId(); break; }
                 }
                 var existing = link.mob.getTarget();
@@ -235,8 +246,9 @@ public final class Overtake extends DarkAbility implements ComboAbility {
     }
 
     @Override public void remove() {
-        if (isRemoved()) return;
-        links.values().forEach(Link::close);
+        if (closing || isRemoved()) return;
+        closing = true;
+        List.copyOf(links.values()).forEach(Link::close);
         links.clear();
         if (isStarted()) bPlayer.addCooldown(this);
         super.remove();

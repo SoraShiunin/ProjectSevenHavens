@@ -3,7 +3,7 @@ package com.projectsevenhavens.spirit.ability.spirit;
 import java.util.Comparator;
 
 import org.bukkit.Color;
-import org.bukkit.FluidCollisionMode;
+import com.projectsevenhavens.airbending.AirMovementRoute;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Particle;
@@ -40,9 +40,9 @@ public class Vortex extends SpiritAbility {
     public Vortex(Player player) {
         super(player);
         if (bPlayer == null || !player.isSneaking() || !bPlayer.canBendIgnoreBinds(this)
-                || hasAbility(player, Vortex.class)) return;
+                || getAbilities(Vortex.class).size() >= 256 || hasAbility(player, Vortex.class)) return;
         Location center = player.getLocation();
-        if (GeneralMethods.isRegionProtectedFromBuild(this, center)) return;
+        if (!permits(center)) return;
         var cfg = SpiritModule.getConfig();
         cooldown = Math.max(0, cfg.getLong(CONFIG + "Cooldown", 8500));
         long duration = cfg.getLong(CONFIG + "Duration", 3600);
@@ -58,8 +58,13 @@ public class Vortex extends SpiritAbility {
         origin = center;
         start();
         if (!isStarted() || isRemoved()) return;
-        bPlayer.addCooldown(this);
         origin.getWorld().playSound(origin, Sound.BLOCK_BELL_RESONATE, .6f, 2f);
+    }
+
+    @Override public void remove() {
+        if (isRemoved()) return;
+        super.remove();
+        if (isStarted()) bPlayer.addCooldown(this);
     }
 
     @Override public boolean consumesSustainedStamina() { return isStarted() && !isRemoved(); }
@@ -67,13 +72,13 @@ public class Vortex extends SpiritAbility {
     @Override public void progress() {
         long age = getRunningTicks();
         if (origin == null || !player.isOnline() || player.isDead() || player.getWorld() != origin.getWorld()
-                || age >= durationTicks || !bPlayer.canBendIgnoreBindsCooldowns(this)
-                || GeneralMethods.isRegionProtectedFromBuild(this, origin)) {
+                || age > durationTicks || !bPlayer.canBendIgnoreBindsCooldowns(this)
+                || !permits(origin)) {
             remove();
             return;
         }
         if (!GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) pullTargets();
-        if (age % 4 == 0) draw(age);
+        if (!isRemoved() && age % 4 == 0) draw(age);
     }
 
     private void pullTargets() {
@@ -84,13 +89,14 @@ public class Vortex extends SpiritAbility {
                 .filter(this::eligible).sorted(Comparator.comparingDouble(e -> e.getLocation().distanceSquared(origin)))
                 .limit(128).toList();
         for (var entity : nearby) {
+            if (isRemoved() || player.getWorld() != world) return;
+            if (entity.getWorld() != world) continue;
             var struckAt = entity.getLocation();
             if (!permits(struckAt)) continue;
             var center = entity.getBoundingBox().getCenter().toLocation(world);
             if (center.distanceSquared(origin) >= radius * radius) continue;
             var direction = center.toVector().subtract(from.toVector());
-            double distance = direction.length();
-            if (distance > 1e-6 && world.rayTraceBlocks(from, direction, distance, FluidCollisionMode.NEVER, true) != null) continue;
+            if (!permits(center) || !AirMovementRoute.clear(this, from, direction, .1)) continue;
             var proposal = Motion.nextVelocity(entity.getVelocity(), pull);
             var event = new AbilityVelocityAffectEntityEvent(this, entity, proposal);
             player.getServer().getPluginManager().callEvent(event);
@@ -99,6 +105,7 @@ public class Vortex extends SpiritAbility {
                     || !Double.isFinite(approved.lengthSquared())) continue;
             approved = new Vector(Math.clamp(approved.getX(), -4, 4), Math.clamp(approved.getY(), -1.5, 4),
                     Math.clamp(approved.getZ(), -4, 4));
+            if (approved.lengthSquared() > 25) approved.normalize().multiply(5);
             if (!permitsPull(entity, struckAt, approved)) continue;
             entity.setVelocity(approved);
             if (entity instanceof LivingEntity living) living.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, pulseSlowTicks, effectLevel));
@@ -128,13 +135,15 @@ public class Vortex extends SpiritAbility {
     static final class Motion {
         private Motion() {}
         static Vector nextVelocity(Vector initial, double downward) {
-            return new Vector(initial.getX() * .95, Math.max(-1.5, initial.getY() - downward), initial.getZ() * .95);
+            Vector next = new Vector(initial.getX() * .95, Math.max(-1.5, initial.getY() - downward), initial.getZ() * .95);
+            return next.lengthSquared() > 25 ? next.normalize().multiply(5) : next;
         }
     }
 
     private boolean eligible(Entity entity) {
         if (entity.equals(player) || !entity.isValid() || entity.isDead()
-                || entity instanceof Display || entity instanceof ArmorStand
+                || entity instanceof Display || entity instanceof ArmorStand || entity.hasMetadata("BendingImmunity")
+                || entity instanceof LivingEntity && entity.isInvulnerable()
                 || GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation())) return false;
         if (entity instanceof Player other
                 && (other.getGameMode() == GameMode.CREATIVE || other.getGameMode() == GameMode.SPECTATOR)) return false;

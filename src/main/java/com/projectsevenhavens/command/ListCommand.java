@@ -2,6 +2,8 @@ package com.projectsevenhavens.command;
 
 import com.projectsevenhavens.configuration.ConfigManager;
 import com.projectsevenhavens.ability.util.PassiveManager;
+import com.projectsevenhavens.ability.util.ComboManager;
+import com.projectsevenhavens.ability.util.MultiAbilityManager;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -88,8 +90,12 @@ public class ListCommand extends BendingCommand {
         Element element = all || activeOnly ? null : Element.fromString(scope);
         if (!words.isEmpty() || element == null && !all && !activeOnly || page < 1) { help(sender, false); return; }
         var bp = player == null ? null : BendingPlayer.getBendingPlayer(player);
+        if (player != null && bp == null && !catalog) {
+            sender.sendMessage(ConfigManager.languageConfig.get().getString("Commands.Bind.LoadingInfo", "Bending data is still loading."));
+            return;
+        }
         var abilities = CoreAbility.getAbilitiesByName().stream().filter(a -> a.isEnabled()
-                && (!a.isHiddenAbility() || a instanceof ComboAbility || a instanceof PassiveAbility))
+                && (!a.isHiddenAbility() || a instanceof PassiveAbility))
                 .filter(a -> !activeOnly || !a.isHiddenAbility() && !(a instanceof ComboAbility || a instanceof PassiveAbility))
                 .filter(a -> element == null || a.getElement() == element || a.getElement() instanceof Element.SubElement sub && sub.getParentElement() == element)
                 .filter(a -> catalog || player == null || known(player, bp, a))
@@ -97,7 +103,8 @@ public class ListCommand extends BendingCommand {
         String selected = tab == null ? TABS.stream().filter(t -> abilities.stream().anyMatch(a -> category(a).equals(t))).findFirst().orElse("Combat") : tab;
         var entries = abilities.stream().filter(a -> category(a).equals(selected)).collect(java.util.stream.Collectors.toCollection(ArrayList::new));
         if (bp != null && selected.equals("Combos")) {
-            entries.sort(Comparator.comparingInt(a -> known(player, bp, a) ? missingBinds(bp, (ComboAbility) a).isEmpty() ? 0 : 1 : 2));
+            entries.sort(Comparator.comparingInt(a -> !known(player, bp, a) ? 2
+                    : missingBinds(bp, a).filter(List::isEmpty).isPresent() ? 0 : 1));
         }
         int pages = Math.max(1, (entries.size() + 7) / 8);
         page = Math.min(page, pages);
@@ -121,15 +128,31 @@ public class ListCommand extends BendingCommand {
         for (var a : entries.subList((page - 1) * 8, Math.min(page * 8, entries.size()))) {
             var name = new TextComponent(a.getName());
             name.setColor(a.getElement().getColor());
-            name.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/b help " + a.getName()));
+            if (sender.hasPermission("bending.command.help")) {
+                name.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/b help " + a.getName()));
+            }
             var hover = new StringBuilder(Objects.toString(a.getDescription(), ""));
             String instructions = Objects.toString(a.getInstructions(), "");
             if (!instructions.isBlank()) hover.append("\n").append(instructions);
-            if (player != null && !known(player, bp, a)) {
+            if (a instanceof ComboAbility) {
+                for (String line : HelpCommand.recipeLines(a.getName())) hover.append("\n").append(line);
+            }
+            if (bp != null && !known(player, bp, a)) {
                 name.addExtra(" · Unavailable");
-            } else if (bp != null && a instanceof ComboAbility combo) {
-                var missing = missingBinds(bp, combo);
-                name.addExtra(missing.isEmpty() ? " · Binds ready" : " · Bind " + String.join(", ", missing));
+            } else if (bp != null && a instanceof ComboAbility) {
+                if (HelpCommand.automatic(a.getName()) != null) {
+                    name.addExtra(" · Automatic");
+                } else {
+                    missingBinds(bp, a).ifPresent(missing ->
+                            name.addExtra(missing.isEmpty() ? " · Binds ready" : " · Bind " + String.join(", ", missing)));
+                    if (a.getName().equals("EarthDome")) {
+                        CoreAbility projected = CoreAbility.getAbility("EarthDomeOthers");
+                        if (projected != null && projected.isEnabled() && known(player, bp, projected)) {
+                            missingBinds(bp, projected).ifPresent(missing -> hover.append("\n")
+                                    .append(missing.isEmpty() ? "Projected binds ready" : "Projected · Bind " + String.join(", ", missing)));
+                        }
+                    }
+                }
             } else if (bp != null && a instanceof PassiveAbility) {
                 var own = a.getElement();
                 var parent = own instanceof Element.SubElement sub ? sub.getParentElement() : own;
@@ -158,16 +181,22 @@ public class ListCommand extends BendingCommand {
         if (bender == null) return false;
         if (ability instanceof PassiveAbility) return PassiveCommand.available(player, bender, ability);
         if (!player.hasPermission("bending.ability." + ability.getName())) return false;
-        return bender.hasElement(ability.getElement());
+        return bender.hasElement(ability.getElement()) || ability instanceof AvatarAbility avatar && !avatar.requireAvatar();
     }
 
-    private static List<String> missingBinds(BendingPlayer bender, ComboAbility combo) {
+    private static java.util.Optional<List<String>> missingBinds(BendingPlayer bender, CoreAbility combo) {
+        if (HelpCommand.automatic(combo.getName()) != null) return java.util.Optional.empty();
+        var recipe = ComboManager.getComboAbilities().get(combo.getName());
+        if (recipe == null) return java.util.Optional.empty();
         Set<String> bound = new HashSet<>();
-        bender.getAbilities().values().stream().filter(Objects::nonNull).map(n -> n.toLowerCase(Locale.ROOT)).forEach(bound::add);
-        var sequence = combo.getCombination();
-        if (sequence == null) return List.of();
-        return sequence.stream().map(step -> step.getAbilityName()).distinct()
-                .filter(name -> !bound.contains(name.toLowerCase(Locale.ROOT))).toList();
+        var saved = MultiAbilityManager.playerAbilities.get(bender.getPlayer());
+        (saved == null ? bender.getAbilities() : saved).values().stream()
+                .filter(Objects::nonNull).map(n -> n.toLowerCase(Locale.ROOT)).forEach(bound::add);
+        return Stream.of(recipe.getAbilities(), recipe.getAlternateAbilities())
+                .filter(sequence -> sequence != null && !sequence.isEmpty())
+                .map(sequence -> sequence.stream().map(ComboManager.AbilityInformation::getAbilityName)
+                        .distinct().filter(name -> !bound.contains(name.toLowerCase(Locale.ROOT))).toList())
+                .min(Comparator.comparingInt(List::size));
     }
 
     @Override

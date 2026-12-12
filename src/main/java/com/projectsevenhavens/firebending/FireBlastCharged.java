@@ -46,6 +46,7 @@ public class FireBlastCharged extends FireAbility {
 	@Attribute(Attribute.COOLDOWN) @DayNightFactor(invert = true)
 	private long cooldown;
 	private long interval;
+	private long lastStep;
 	@Attribute("Min" + Attribute.DAMAGE) @DayNightFactor
 	private double minDamage;
 	@Attribute("Max" + Attribute.DAMAGE) @DayNightFactor
@@ -70,7 +71,8 @@ public class FireBlastCharged extends FireAbility {
 	public FireBlastCharged(final Player player) {
 		super(player);
 
-		if (this.bPlayer == null || !this.bPlayer.canBend(this) || hasAbility(player, FireBlastCharged.class)) {
+		if (this.bPlayer == null || !this.bPlayer.canBend(this) || hasAbility(player, FireBlastCharged.class)
+				|| FireBlast.blastCapacityUsed() >= 256) {
 			return;
 		}
 
@@ -122,6 +124,17 @@ public class FireBlastCharged extends FireAbility {
 
 	public static FireBlastCharged getFireball(final Entity entity) {
 		return entity != null ? EXPLOSIONS.get(entity) : null;
+	}
+
+	// The cast ends before TNT ticks. Keep its damage attribution through detonation.
+	public static void cleanupExplosions() {
+		EXPLOSIONS.keySet().removeIf(entity -> !entity.isValid());
+	}
+
+	public static void clearExplosions() {
+		EXPLOSIONS.forEach((entity, cast) -> {
+			if (EXPLOSIONS.remove(entity, cast) && entity.isValid()) entity.remove();
+		});
 	}
 
 	/** A second slot bound to FireBlast is still a different preparation owner. */
@@ -218,6 +231,13 @@ public class FireBlastCharged extends FireAbility {
 	}
 
 	private void explode(java.util.Set<LivingEntity> touching) {
+		if (isRemoved() || player.getWorld() != preparedWorld || location.getWorld() != preparedWorld) return;
+		double bounds = Math.max(3, Math.max(damageRadius, Math.max(collisionRadius + 1, explosionRadius)));
+		if (!Double.isFinite(bounds) || bounds > 128 || !FireBlast.hasLoadedPath(
+				location.clone().subtract(bounds, bounds, bounds), location.clone().add(bounds, bounds, bounds))) {
+			remove();
+			return;
+		}
 		boolean explode = true;
 		for (final Block block : GeneralMethods.getBlocksAroundPoint(this.location, Math.max(3, this.damageRadius))) {
 			if (GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())) {
@@ -228,11 +248,17 @@ public class FireBlastCharged extends FireAbility {
 
 		if (explode) {
 			if (this.canDamageBlocks && this.explosionRadius > 0 && canFireGrief()) {
-				this.explosion = this.player.getWorld().spawn(this.location, TNTPrimed.class);
-				this.explosion.setFuseTicks(0);
-				double yield = this.explosionRadius;
-
-				this.explosion.setYield((float) yield);
+				this.explosion = preparedWorld.spawn(this.location, TNTPrimed.class, tnt -> {
+					tnt.setPersistent(false);
+					tnt.setFuseTicks(0);
+					tnt.setYield((float) explosionRadius);
+				});
+				if (isRemoved() || !explosion.isValid() || explosion.getWorld() != preparedWorld
+						|| player.getWorld() != preparedWorld) {
+					explosion.remove();
+					if (!isRemoved()) remove();
+					return;
+				}
 				EXPLOSIONS.put(this.explosion, this);
 			} else {
 				final List<Entity> entities = GeneralMethods.getEntitiesAroundPoint(this.location, this.damageRadius);
@@ -263,8 +289,8 @@ public class FireBlastCharged extends FireAbility {
 			}
 		}
 
-		this.ignite(this.location);
-		this.remove();
+		if (explode && !isRemoved() && player.getWorld() == preparedWorld) this.ignite(this.location);
+		if (!isRemoved()) this.remove();
 	}
 
 	@Override
@@ -283,7 +309,7 @@ public class FireBlastCharged extends FireAbility {
 	}
 	private void ignite(final Location location) {
 		for (final Block block : GeneralMethods.getBlocksAroundPoint(location, this.collisionRadius)) {
-			if (isIgnitable(block) && !com.projectsevenhavens.util.TempBlock.isTempBlock(block)
+			if (FireBlast.safeToInspectFire(block.getLocation()) && isIgnitable(block) && !com.projectsevenhavens.util.TempBlock.isTempBlock(block)
                     && !GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())) {
 				createTempFire(block.getLocation());
 			}
@@ -291,7 +317,8 @@ public class FireBlastCharged extends FireAbility {
 	}
 
 	private boolean preparedEligible() {
-		return player.isOnline() && !player.isDead() && player.getWorld() == this.preparedWorld
+		return getRunningTicks() <= Math.max(1200L, chargeTime / 50 + 20L)
+				&& player.isOnline() && !player.isDead() && player.getWorld() == this.preparedWorld
 				&& player.getInventory().getHeldItemSlot() == this.preparedSlot
 				&& bPlayer != null && getName().equalsIgnoreCase(bPlayer.getBoundAbilityName())
 				&& bPlayer.canBendIgnoreBinds(this);
@@ -364,9 +391,10 @@ public class FireBlastCharged extends FireAbility {
 			return;
 		}
 
-		if (System.currentTimeMillis() > this.time + this.interval) {
+		if (getRunningTicks() - lastStep > Math.max(0L, interval) / 50) {
+			lastStep = getRunningTicks();
 			if (this.launched) {
-				if (GeneralMethods.isRegionProtectedFromBuild(this, this.location)) {
+				if (!FireBlast.hasLoadedPath(this.location, this.location) || GeneralMethods.isRegionProtectedFromBuild(this, this.location)) {
 					this.remove();
 					return;
 				}
@@ -388,7 +416,7 @@ public class FireBlastCharged extends FireAbility {
 			Vector step = direction.clone().multiply(speed / steps);
 			for (int i = 0; i < steps; i++) {
 				Location next = location.clone().add(step);
-				if (next.distanceSquared(origin) > range * range || GeneralMethods.isRegionProtectedFromBuild(this, next)
+				if (!FireBlast.hasLoadedPath(location, next) || next.distanceSquared(origin) > range * range || GeneralMethods.isRegionProtectedFromBuild(this, next)
 						|| com.projectsevenhavens.airbending.AirShield.blocksAttack(this, next) || FireShield.isWithinShield(next, player) || next.getBlock().isLiquid()) {
 					remove();
 					return;
@@ -490,6 +518,7 @@ public class FireBlastCharged extends FireAbility {
 
 	public void setTime(final long time) {
 		this.time = time;
+		lastStep = getRunningTicks() - (System.currentTimeMillis() - Math.max(0L, time)) / 50;
 	}
 
 	public long getChargeTime() {

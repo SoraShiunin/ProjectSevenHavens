@@ -4,7 +4,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Random;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import com.projectsevenhavens.attribute.markers.DayNightFactor;
@@ -19,7 +18,8 @@ import org.bukkit.entity.Player;
 import org.bukkit.util.Vector;
 
 import com.projectsevenhavens.GeneralMethods;
-import com.projectsevenhavens.ability.ElementalAbility;
+import com.projectsevenhavens.ability.util.Stamina;
+import com.projectsevenhavens.waterbending.util.WaterSourceVolume;
 import com.projectsevenhavens.ability.IceAbility;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.util.TempBlock;
@@ -51,7 +51,6 @@ public class PhaseChange extends IceAbility {
 	private static Map<TempBlock, Player> PLAYER_BY_BLOCK = new HashMap<>();
 	private static List<Block> BLOCKS = new ArrayList<>();
 	private final CopyOnWriteArrayList<TempBlock> blocks = new CopyOnWriteArrayList<>();
-	private final Random r = new Random();
 	private final World castWorld;
 
 	@Attribute(Attribute.SELECT_RANGE)
@@ -71,7 +70,6 @@ public class PhaseChange extends IceAbility {
 	private final java.util.ArrayDeque<Block> meltShell = new java.util.ArrayDeque<>();
 	private Location meltLoc;
 	private final java.util.Map<Block, TempBlock> ownedMelt = new java.util.HashMap<>();
-	private int age;
 	@Attribute("Melt" + Attribute.COOLDOWN) @DayNightFactor(invert = true)
 	private long meltCooldown = 7000;
 	private int meltRadius;
@@ -84,135 +82,172 @@ public class PhaseChange extends IceAbility {
 	private boolean allowMeltFlow;
 	private final CopyOnWriteArrayList<Block> melted_blocks = new CopyOnWriteArrayList<>();
 
+	private static final int MAX_CELLS = 4096;
+	private static final java.util.Set<java.util.UUID> OPENING = new java.util.HashSet<>();
+	private boolean committed;
+	private boolean paying;
+	private boolean updating;
+	private boolean closing;
+
 	public PhaseChange(final Player player, final PhaseChangeType type) {
 		super(player);
 		this.castWorld = player == null ? null : player.getWorld();
-		this.startNewType(type);
-		this.start();
+		if (bPlayer == null || type == null || isCooling(type) || hasAbility(player, PhaseChange.class)
+				|| getAbilities(PhaseChange.class).size() + OPENING.size() >= 256 || !OPENING.add(player.getUniqueId())) return;
+		try {
+			if (type != PhaseChangeType.CUSTOM && !bPlayer.canBend(this)) return;
+			// Cache both lanes before CoreAbility applies day/night and other attribute modifiers.
+			setFields(PhaseChangeType.CUSTOM);
+			start(false);
+		} finally {
+			OPENING.remove(player.getUniqueId());
+		}
+		if (isStarted() && !isRemoved()) {
+			startNewType(type);
+			closeIfIdle();
+		}
+	}
+
+	private boolean isCooling(PhaseChangeType type) {
+		return type == PhaseChangeType.FREEZE && bPlayer.isOnCooldown("PhaseChangeFreeze")
+				|| type == PhaseChangeType.MELT && bPlayer.isOnCooldown("PhaseChangeMelt");
+	}
+
+	private boolean live() {
+		return isStarted() && !isRemoved() && !closing && player.isOnline() && !player.isDead()
+				&& player.getWorld() == castWorld && getRunningTicks() <= 2400;
+	}
+
+	/** One activation per live terrain session. Only a validated edit may trigger it. */
+	private boolean commitEdit() {
+		if (!live() || paying) return false;
+		if (committed) return true;
+		paying = true;
+		try {
+			if (!bPlayer.canBendIgnoreBindsCooldowns(this) || !live()) return false;
+			committed = Stamina.spend(this, false);
+			if (!committed) remove();
+			return committed && live();
+		} finally {
+			paying = false;
+		}
+	}
+
+	@Override
+	public boolean consumesSustainedStamina() { return committed; }
+
+	private void closeIfIdle() {
+		if (closing || updating || isRemoved()) return;
+		if (blocks.isEmpty()) active_types.remove(PhaseChangeType.FREEZE);
+		if (active_types.isEmpty() && ownedMelt.isEmpty()) remove();
+	}
+
+	private void retireFrozen(TempBlock layer) {
+		blocks.remove(layer);
+		PLAYER_BY_BLOCK.remove(layer);
+		BLOCKS.remove(layer.getBlock());
+		WaterSourceVolume.releaseLayer(layer);
+	}
+
+	private void prune() {
+		for (TempBlock layer : blocks) {
+			var at = layer.getLocation();
+			if (layer.isReverted() || layer.forgetIfExternallyChanged() || at.getWorld() != castWorld
+					|| at.add(.5, .5, .5).distanceSquared(player.getLocation()) > controlRadius * controlRadius) retireFrozen(layer);
+		}
+		ownedMelt.entrySet().removeIf(entry -> {
+			var layer = entry.getValue();
+			if (!layer.isReverted() && !layer.forgetIfExternallyChanged()) return false;
+			melted_blocks.remove(entry.getKey());
+			return true;
+		});
 	}
 
 	@Override
 	public void progress() {
-		if (++age > 2400 || !this.player.isOnline() || this.player.isDead() || this.player.getWorld() != this.castWorld) {
-			this.remove();
-			return;
-		}
-
-		if (this.active_types.contains(PhaseChangeType.FREEZE)) {
-			if (this.blocks.isEmpty()) {
-				this.active_types.remove(PhaseChangeType.FREEZE);
-				return;
-			}
-
-			for (final TempBlock tb : this.blocks) {
-				if (tb.getLocation().getWorld() != this.player.getWorld()) {
-					tb.revertBlock();
-					this.blocks.remove(tb);
-					PLAYER_BY_BLOCK.remove(tb);
-					BLOCKS.remove(tb.getBlock());
-				} else if (tb.getLocation().distanceSquared(this.player.getLocation()) > (this.controlRadius * this.controlRadius)) {
-					tb.revertBlock();
-					this.blocks.remove(tb);
-					PLAYER_BY_BLOCK.remove(tb);
-					BLOCKS.remove(tb.getBlock());
-				}
+		if (updating || closing || isRemoved()) return;
+		if (!live() || !bPlayer.canBendIgnoreBindsCooldowns(this)) { remove(); return; }
+		prune();
+		if (active_types.contains(PhaseChangeType.MELT)) {
+			if (!player.isSneaking() || !bPlayer.canBend(this)) {
+				finishMelt();
+			} else {
+				if (meltRadius > meltMaxRadius) meltRadius = 1;
+				final Block aimed = aimedBlock();
+				if (loadedMeltCell(aimed) && (isIce(aimed) || isSnow(aimed))) resetMeltLocation(aimed.getLocation());
+				if (meltLoc != null) meltArea(meltLoc, meltRadius);
 			}
 		}
-
-		if (this.active_types.contains(PhaseChangeType.MELT)) {
-			if (!this.player.isSneaking() || !this.bPlayer.canBend(this)) {
-				this.finishMelt();
-				return;
-			}
-			if (this.meltRadius > this.meltMaxRadius) {
-				this.meltRadius = 1;
-			}
-			final Block aimed = aimedBlock();
-			if (this.loadedMeltCell(aimed) && (isIce(aimed) || isSnow(aimed))) this.resetMeltLocation(aimed.getLocation());
-			if (this.meltLoc != null) this.meltArea(this.meltLoc, this.meltRadius);
-		}
-
-		if (this.active_types.contains(PhaseChangeType.CUSTOM)) {
-			for (final TempBlock tb : this.blocks) {
-				if (tb.getLocation().getWorld() != this.player.getWorld()) {
-					tb.revertBlock();
-					this.blocks.remove(tb);
-					PLAYER_BY_BLOCK.remove(tb);
-					BLOCKS.remove(tb.getBlock());
-				} else if (tb.getLocation().distanceSquared(this.player.getLocation()) > (this.controlRadius * this.controlRadius)) {
-					tb.revertBlock();
-					this.blocks.remove(tb);
-					PLAYER_BY_BLOCK.remove(tb);
-					BLOCKS.remove(tb.getBlock());
-				}
-			}
-		}
-
-		ownedMelt.entrySet().removeIf(entry -> {
-			if (TempBlock.get(entry.getKey()) == entry.getValue()) return false;
-			melted_blocks.remove(entry.getKey());
-			return true;
-		});
-		if (this.active_types.isEmpty() && ownedMelt.isEmpty()) {
-			this.remove();
-		}
+		closeIfIdle();
 	}
 
 	public void startNewType(final PhaseChangeType type) {
-		if (this.player == null || this.player.getWorld() != this.castWorld) return;
-		if (type == PhaseChangeType.MELT) {
-			if (this.active_types.contains(PhaseChangeType.MELT) || this.bPlayer.isOnCooldown("PhaseChangeMelt")) {
+		if (type == null || updating || paying || closing || !isStarted() || isRemoved() || isCooling(type)) return;
+		if (!live()) { remove(); return; }
+		if (committed) {
+			// A timer or foreign edit can retire the last lease between the scheduler and this input.
+			prune();
+			closeIfIdle();
+			if (isRemoved()) {
+				new PhaseChange(player, type);
 				return;
 			}
 		}
-
-		this.active_types.add(type);
-		this.setFields(type);
+		updating = true;
+		try {
+			if (type != PhaseChangeType.CUSTOM && (!bPlayer.canBend(this) || !live())) return;
+			if (isCooling(type)) return;
+			if (type == PhaseChangeType.FREEZE) {
+				Block aimed = aimedBlock();
+				if (aimed != null) freezeArea(aimed.getLocation());
+			} else if (!active_types.contains(type)) {
+				active_types.add(type);
+				if (type == PhaseChangeType.MELT) {
+					meltChanged = false;
+					meltRadius = 1;
+					meltTicks = 1;
+					meltLoc = null;
+					meltShell.clear();
+				}
+			}
+		} finally {
+			updating = false;
+			closeIfIdle();
+		}
 	}
 
+	/** Configuration only. No terrain changes or activation during setup. */
 	public void setFields(final PhaseChangeType type) {
 		this.sourceRange = getConfig().getDouble("Abilities.Water.PhaseChange.Range", 7);
-		switch (type) {
-			case FREEZE:
-				this.depth = (int) getConfig().getInt("Abilities.Water.PhaseChange.Freeze.Depth");
-				this.controlRadius = getConfig().getDouble("Abilities.Water.PhaseChange.Freeze.ControlRadius");
-				this.freezeCooldown = getConfig().getLong("Abilities.Water.PhaseChange.Freeze.Cooldown");
-				this.freezeRadius = getConfig().getInt("Abilities.Water.PhaseChange.Freeze.Radius");
-
-				this.recalculateAttributes();
-				Block aimed = aimedBlock();
-				if (aimed != null) this.freezeArea(aimed.getLocation());
-				return;
-			case MELT:
-				this.meltChanged = false;
-				this.meltRadius = 1;
-				this.meltTicks = 1;
-				this.meltLoc = null;
-				this.meltShell.clear();
-				this.meltCooldown = getConfig().getLong("Abilities.Water.PhaseChange.Melt.Cooldown");
-				this.meltSpeed = getConfig().getDouble("Abilities.Water.PhaseChange.Melt.Speed");
-				this.meltMaxRadius = getConfig().getDouble("Abilities.Water.PhaseChange.Melt.Radius");
-				this.allowMeltFlow = getConfig().getBoolean("Abilities.Water.PhaseChange.Melt.AllowFlow");
-				return;
-			case CUSTOM:
-				this.depth = (int) getConfig().getInt("Abilities.Water.PhaseChange.Freeze.Depth");
-				this.controlRadius = getConfig().getDouble("Abilities.Water.PhaseChange.Freeze.ControlRadius");
-				this.freezeCooldown = getConfig().getLong("Abilities.Water.PhaseChange.Freeze.Cooldown");
-				this.freezeRadius = getConfig().getDouble("Abilities.Water.PhaseChange.Freeze.Radius");
-
-				this.meltRadius = 1;
-				this.meltTicks = 1;
-				this.meltLoc = null;
-				this.meltShell.clear();
-				this.meltCooldown = getConfig().getLong("Abilities.Water.PhaseChange.Melt.Cooldown");
-				this.meltSpeed = getConfig().getDouble("Abilities.Water.PhaseChange.Melt.Speed");
-				this.meltMaxRadius = getConfig().getDouble("Abilities.Water.PhaseChange.Melt.Radius");
-				this.allowMeltFlow = getConfig().getBoolean("Abilities.Water.PhaseChange.Melt.AllowFlow");
+		if (type != PhaseChangeType.MELT) {
+			this.depth = getConfig().getInt("Abilities.Water.PhaseChange.Freeze.Depth");
+			this.controlRadius = getConfig().getDouble("Abilities.Water.PhaseChange.Freeze.ControlRadius");
+			this.freezeCooldown = getConfig().getLong("Abilities.Water.PhaseChange.Freeze.Cooldown");
+			this.freezeRadius = getConfig().getDouble("Abilities.Water.PhaseChange.Freeze.Radius");
+		}
+		if (type != PhaseChangeType.FREEZE) {
+			this.meltCooldown = getConfig().getLong("Abilities.Water.PhaseChange.Melt.Cooldown");
+			this.meltSpeed = getConfig().getDouble("Abilities.Water.PhaseChange.Melt.Speed");
+			this.meltMaxRadius = getConfig().getDouble("Abilities.Water.PhaseChange.Melt.Radius");
+			this.allowMeltFlow = getConfig().getBoolean("Abilities.Water.PhaseChange.Melt.AllowFlow");
 		}
 	}
 
 	private Block aimedBlock() {
-		return player.getTargetBlockExact((int) Math.ceil(Math.clamp(sourceRange, 0, 128)), org.bukkit.FluidCollisionMode.ALWAYS);
+		if (!live() || !Double.isFinite(sourceRange) || sourceRange <= 0) return null;
+		Location eye = player.getEyeLocation();
+		Vector direction = eye.getDirection();
+		double reach = Math.min(128, sourceRange);
+		double loaded = 0;
+		for (double d = Math.min(.25, reach); d > 0; d = Math.min(d + .25, reach)) {
+			Location probe = eye.clone().add(direction.clone().multiply(d));
+			if (!castWorld.isChunkLoaded(probe.getBlockX() >> 4, probe.getBlockZ() >> 4)) break;
+			loaded = d;
+			if (d == reach) break;
+		}
+		if (loaded <= 0) return null;
+		var hit = castWorld.rayTraceBlocks(eye, direction, loaded, org.bukkit.FluidCollisionMode.ALWAYS, false);
+		return hit == null ? null : hit.getHitBlock();
 	}
 
 	public void resetMeltLocation(final Location loc) {
@@ -256,12 +291,14 @@ public class PhaseChange extends IceAbility {
 		for (int x = -r; x <= r; x++) for (int z = -r; z <= r; z++) for (int y = -r; y < r; y++) {
 			if (x*x + y*y + z*z >= r*r) continue;
 			Block cell = base.getRelative(x,y,z);
-			if ((!isWater(cell) && cell.getType() != Material.BUBBLE_COLUMN) || TempBlock.isTempBlock(cell) && TempBlock.get(cell) != ownedMelt.get(cell)) continue;
+			if (!loadedMeltCell(cell) || TempBlock.isTempBlock(cell)
+					|| cell.getType() != Material.WATER && cell.getType() != Material.BUBBLE_COLUMN) continue;
 			boolean exposed = cell.equals(aimed);
 			for (BlockFace face : faces) {
 				if (exposed) break;
 				for (int i = 1; i <= depth; i++) {
 					Block neighbor = cell.getRelative(face, i);
+					if (!loadedMeltCell(neighbor)) break;
 					if (neighbor.getType().isAir()) { exposed = true; break; }
 					if (!isWater(neighbor) && neighbor.getType() != Material.BUBBLE_COLUMN && !BLOCKS.contains(neighbor)) break;
 				}
@@ -276,24 +313,14 @@ public class PhaseChange extends IceAbility {
 	}
 
 	public void freezeArea(final Location center, final double radius, final PhaseChangeType type) {
-		if (type == PhaseChangeType.FREEZE) {
-			if (this.bPlayer.isOnCooldown("PhaseChangeFreeze")) {
-				return;
-			}
+		if (!live() || center == null || center.getWorld() != castWorld || !loadedMeltCell(center.getBlock())
+				|| type == PhaseChangeType.FREEZE && isCooling(type)) return;
+		boolean changed = false;
+		for (Block cell : getBlocksToFreeze(center, radius)) {
+			if (!live() || blocks.size() >= MAX_CELLS) break;
+			changed |= freezeCell(cell);
 		}
-
-		int before = this.blocks.size();
-
-		final ArrayList<Block> toFreeze = this.getBlocksToFreeze(center, radius);
-		for (final Block b : toFreeze) {
-			this.freeze(b);
-		}
-
-		if (this.blocks.size() > before) {
-			if (type == PhaseChangeType.FREEZE) {
-				this.bPlayer.addCooldown("PhaseChangeFreeze", this.freezeCooldown);
-			}
-		}
+		if (changed && type == PhaseChangeType.FREEZE) bPlayer.addCooldown("PhaseChangeFreeze", freezeCooldown);
 	}
 
 	public void freezeArea(final Location center, final double radius) {
@@ -309,37 +336,32 @@ public class PhaseChange extends IceAbility {
 	}
 
 	public void freeze(final Block b) {
-		if (b.getWorld() != this.player.getWorld()) {
-			return;
-		}
+		freezeCell(b);
+	}
 
-		if (b.getLocation().distanceSquared(this.player.getLocation()) > this.controlRadius * this.controlRadius) {
-			return;
-		}
+	private boolean editable(Block cell) {
+		return live() && loadedMeltCell(cell)
+				&& cell.getLocation().add(.5, .5, .5).distanceSquared(player.getLocation()) <= controlRadius * controlRadius
+				&& !RegionProtection.isRegionProtected(player, cell.getLocation(), this);
+	}
 
-		if (RegionProtection.isRegionProtected(this.player, b.getLocation(), this)) {
-			return;
+	private boolean freezeCell(Block b) {
+		if (blocks.size() >= MAX_CELLS || !editable(b) || TempBlock.isTempBlock(b)
+				|| b.getType() != Material.WATER && b.getType() != Material.BUBBLE_COLUMN
+				|| !b.getWorld().getNearbyEntities(b.getLocation().add(.5, .5, .5), .5, .5, .5,
+						entity -> entity instanceof org.bukkit.entity.LivingEntity && !entity.isDead()).isEmpty()
+				|| !commitEdit()) return false;
+		TempBlock layer = new TempBlock(b, Material.ICE.createBlockData(), this).setCanSuffocate(false);
+		if (!live() || !layer.isExposed()) {
+			WaterSourceVolume.releaseLayer(layer);
+			return false;
 		}
-
-		if ((!isWater(b) && b.getType() != Material.BUBBLE_COLUMN) || !b.getWorld().getNearbyEntities(b.getLocation().add(.5,.5,.5), .5,.5,.5,
-				entity -> entity instanceof org.bukkit.entity.LivingEntity).isEmpty()) {
-			return;
-		}
-
-		TempBlock existing = TempBlock.get(b);
-		if (existing != null) {
-			if (existing != ownedMelt.get(b)) return;
-			ownedMelt.remove(b);
-			melted_blocks.remove(b);
-			existing.revertBlock();
-			if (!isWater(b)) return;
-		}
-		TempBlock tb = new TempBlock(b, Material.ICE);
-		tb.setCanSuffocate(false);
-		this.blocks.add(tb);
-		PLAYER_BY_BLOCK.put(tb, this.player);
-		BLOCKS.add(tb.getBlock());
+		if (!active_types.contains(PhaseChangeType.FREEZE)) active_types.add(PhaseChangeType.FREEZE);
+		blocks.add(layer);
+		PLAYER_BY_BLOCK.put(layer, player);
+		BLOCKS.add(b);
 		playIcebendingSound(b.getLocation());
+		return true;
 	}
 
 	public static void releaseMelt(final Player player) {
@@ -361,6 +383,7 @@ public class PhaseChange extends IceAbility {
 		this.meltRadius = 1;
 		this.meltTicks = 0;
 		if (changed) this.bPlayer.addCooldown("PhaseChangeMelt", this.meltCooldown);
+		closeIfIdle();
 	}
 
 	private boolean loadedMeltCell(final Block block) {
@@ -370,7 +393,7 @@ public class PhaseChange extends IceAbility {
 	}
 
 	public void meltArea(final Location center, final int radius) {
-		if (center == null || center.getWorld() != this.castWorld || !this.loadedMeltCell(center.getBlock())) return;
+		if (!live() || center == null || center.getWorld() != this.castWorld || !this.loadedMeltCell(center.getBlock())) return;
 		int r = Math.clamp(radius, 1, 12);
 		if (meltShell.isEmpty()) {
 			var cells = new ArrayList<Block>();
@@ -382,7 +405,7 @@ public class PhaseChange extends IceAbility {
 			meltShell.addAll(cells);
 		}
 		meltTicks = Math.min(8, meltTicks + Math.clamp(meltSpeed, .01, 128) / 20);
-		for (int inspected = 0; inspected < 32 && meltTicks >= 1 && !meltShell.isEmpty(); inspected++) {
+		for (int inspected = 0; live() && inspected < 32 && meltTicks >= 1 && !meltShell.isEmpty(); inspected++) {
 			Block cell = meltShell.removeFirst();
 			if (!this.loadedMeltCell(cell) || (!isIce(cell) && !isSnow(cell))) continue;
 			final TempBlock beforeLayer = TempBlock.get(cell);
@@ -401,40 +424,31 @@ public class PhaseChange extends IceAbility {
 	}
 
 	public void melt(final Block b) {
-		if (!this.loadedMeltCell(b)) {
-			return;
-		}
-		if (b.getLocation().distanceSquared(this.player.getLocation()) > this.controlRadius * this.controlRadius) {
-			return;
-		}
-		if (RegionProtection.isRegionProtected(this.player, b.getLocation(), this)) {
-			return;
-		}
-		if (SurgeWall.getWallBlocks().containsKey(b)) {
-			return;
-		}
-		if (SurgeWave.isBlockWave(b)) {
+		if (!editable(b) || !isIce(b) && !isSnow(b) || b.getType() == Material.POWDER_SNOW_CAULDRON
+				|| b.getState() instanceof org.bukkit.block.TileState || SurgeWall.getWallBlocks().containsKey(b)
+				|| SurgeWave.isBlockWave(b)) return;
+		TempBlock existing = TempBlock.get(b);
+		if (existing != null && !existing.isExposed()) return;
+		if (existing != null && PLAYER_BY_BLOCK.containsKey(existing)) {
+			Player owner = PLAYER_BY_BLOCK.get(existing);
+			PhaseChange current = owner == null ? null : getAbility(owner, PhaseChange.class);
+			if (current != null && current.blocks.contains(existing) && commitEdit()) thaw(existing);
 			return;
 		}
 		if (!SurgeWave.canThaw(b)) {
-			SurgeWave.thaw(b);
+			if (existing != null && existing.getAbility().orElse(null) instanceof SurgeWave && commitEdit()) SurgeWave.thaw(b);
 			return;
 		}
 		if (!Torrent.canThaw(b)) {
-			Torrent.thaw(b);
+			if (commitEdit()) Torrent.thaw(b);
 			return;
 		}
 		if (WaterArmsSpear.canThaw(b)) {
-			WaterArmsSpear.thaw(b);
+			if (existing != null && existing.getAbility().orElse(null) instanceof WaterArmsSpear && commitEdit()) WaterArmsSpear.thaw(b);
 			return;
 		}
 		if (WaterSpoutWave.canThaw(b)) {
-			WaterSpoutWave.thaw(b);
-			return;
-		}
-		TempBlock existing = TempBlock.get(b);
-		if (existing != null && PLAYER_BY_BLOCK.containsKey(existing)) {
-			thaw(existing);
+			if (existing != null && WaterSpoutWave.getFrozenBlocks().get(b) == existing && commitEdit()) WaterSpoutWave.thaw(b);
 			return;
 		}
 		if (existing != null && existing != ownedMelt.get(b)) return;
@@ -449,13 +463,19 @@ public class PhaseChange extends IceAbility {
 		} else return;
 
 		if (!layers && allowMeltFlow) {
+			if (existing != null || !commitEdit()) return;
 			b.setBlockData(next);
 		} else {
-			if (existing != null) existing.revertBlock();
-			if (ownedMelt.size() >= 4096 && !ownedMelt.containsKey(b)) return;
+			if ((ownedMelt.size() >= MAX_CELLS && existing == null) || !commitEdit()) return;
+			// Install the next snow layer first so retiring the previous one cannot expose the original terrain.
 			TempBlock change = new TempBlock(b, next, layers ? 120000L : 0L, this);
+			if (!live() || !change.isExposed()) {
+				WaterSourceVolume.releaseLayer(change);
+				return;
+			}
 			ownedMelt.put(b, change);
 			melted_blocks.addIfAbsent(b);
+			WaterSourceVolume.releaseLayer(existing);
 		}
 		playWaterbendingSound(b.getLocation());
 	}
@@ -467,23 +487,14 @@ public class PhaseChange extends IceAbility {
 	 * @return true when it is thawed successfully
 	 */
 	public static boolean thaw(final TempBlock tb) {
-		if (!PLAYER_BY_BLOCK.containsKey(tb)) {
-			return false;
-		} else {
-			final Player p = PLAYER_BY_BLOCK.get(tb);
-			final PhaseChange pc = getAbility(p, PhaseChange.class);
-			if (pc == null) {
-				return false;
-			}
-			PLAYER_BY_BLOCK.remove(tb);
-			BLOCKS.remove(tb.getBlock());
-			if (pc.getFrozenBlocks() != null) {
-				pc.getFrozenBlocks().remove(tb);
-				tb.revertBlock();
-				return true;
-			}
-			return false;
-		}
+		if (tb == null || !tb.isExposed()) return false;
+		Player owner = PLAYER_BY_BLOCK.get(tb);
+		if (owner == null) return false;
+		PhaseChange phase = getAbility(owner, PhaseChange.class);
+		if (phase == null || !phase.blocks.contains(tb)) return false;
+		phase.retireFrozen(tb);
+		phase.closeIfIdle();
+		return true;
 	}
 
 	/**
@@ -509,31 +520,26 @@ public class PhaseChange extends IceAbility {
 	}
 
 	public void revertFrozenBlocks() {
-		if (this.active_types.contains(PhaseChangeType.FREEZE) || this.active_types.contains(PhaseChangeType.CUSTOM)) {
-			for (final TempBlock tb : this.blocks) {
-				PLAYER_BY_BLOCK.remove(tb);
-				BLOCKS.remove(tb.getBlock());
-				tb.revertBlock();
-			}
-			this.blocks.clear();
-		}
+		for (TempBlock layer : blocks) retireFrozen(layer);
 	}
 
 	public void revertMeltedBlocks() {
-		for (var change : ownedMelt.entrySet()) {
-			if (TempBlock.get(change.getKey()) == change.getValue()) change.getValue().revertBlock();
-		}
+		for (var layer : List.copyOf(ownedMelt.values())) WaterSourceVolume.releaseLayer(layer);
 		ownedMelt.clear();
 		melted_blocks.clear();
 	}
 
 	@Override
 	public void remove() {
-		if (this.isRemoved()) return;
-		if (this.isStarted()) this.finishMelt();
-		super.remove();
-		this.revertFrozenBlocks();
-		this.revertMeltedBlocks();
+		if (closing || isRemoved()) return;
+		closing = true;
+		try {
+			if (isStarted()) finishMelt();
+		} finally {
+			super.remove();
+			revertFrozenBlocks();
+			revertMeltedBlocks();
+		}
 	}
 
 	@Override

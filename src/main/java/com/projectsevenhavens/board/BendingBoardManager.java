@@ -24,7 +24,9 @@ import org.bukkit.Bukkit;
 import org.bukkit.NamespacedKey;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.configuration.ConfigurationSection;
+import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
+import org.bukkit.scoreboard.Scoreboard;
 
 import net.md_5.bungee.api.ChatColor;
 
@@ -38,12 +40,36 @@ public final class BendingBoardManager {
 	private static final NamespacedKey BOARD_PREFERENCE = new NamespacedKey("projectsevenhavens", "bending_board_visible");
 	private static final Set<String> disabledWorlds = new HashSet<>();
 	private static final Map<String, ChatColor> trackedCooldowns = new ConcurrentHashMap<>();
+	private static final Map<String, ChatColor> configuredCooldowns = new ConcurrentHashMap<>();
 	private static final Set<UUID> disabledPlayers = Collections.synchronizedSet(new HashSet<>());
 	private static final Map<Player, BendingBoard> scoreboardPlayers = new ConcurrentHashMap<>();
 
 	public static Function<BendingPlayer, BendingBoard> boardSupplier = BendingBoard::new;
 
 	private static boolean enabled;
+
+	/** The sidebar uses a private scoreboard. Team rules still come from gameplay scoreboards. */
+	public static boolean isTeammate(Player caster, Entity target) {
+		return sharesTeam(caster, target, false);
+	}
+
+	public static boolean blocksFriendlyFire(Player caster, Entity target) {
+		return sharesTeam(caster, target, true);
+	}
+
+	private static boolean sharesTeam(Player caster, Entity target, boolean checkFriendlyFire) {
+		String entry = target instanceof Player ? target.getName() : target.getUniqueId().toString();
+		Scoreboard main = Bukkit.getScoreboardManager().getMainScoreboard();
+		if (teamed(main, caster, entry, checkFriendlyFire)) return true;
+		BendingBoard sidebar = scoreboardPlayers.get(caster);
+		Scoreboard personal = sidebar == null ? caster.getScoreboard() : sidebar.gameplayScoreboard();
+		return personal != null && personal != main && teamed(personal, caster, entry, checkFriendlyFire);
+	}
+
+	private static boolean teamed(Scoreboard board, Player caster, String entry, boolean checkFriendlyFire) {
+		var team = board.getEntryTeam(caster.getName());
+		return team != null && team.hasEntry(entry) && (!checkFriendlyFire || !team.allowFriendlyFire());
+	}
 
 	public static void setup() {
 		loadDisabledPlayers();
@@ -59,12 +85,27 @@ public final class BendingBoardManager {
 	}
 
     public static void shutdown() {
+        ChatUtil.clearFeedback();
         scoreboardPlayers.values().forEach(BendingBoard::destroy);
         scoreboardPlayers.clear();
     }
 
 	public static void refreshStatus() {
-		scoreboardPlayers.values().forEach(BendingBoard::refreshStatus);
+		if (enabled) {
+			for (Player player : Bukkit.getOnlinePlayers()) {
+				if (!scoreboardPlayers.containsKey(player)) getBoard(player);
+			}
+		}
+        scoreboardPlayers.forEach((player, board) -> {
+            if (!player.isOnline() || BendingPlayer.getBendingPlayer(player) != board.bendingPlayer
+                    || !player.hasPermission("bending.command.board") || isDisabled(player)
+                    || disabledWorlds.contains(player.getWorld().getName())) {
+                if (scoreboardPlayers.remove(player, board)) board.destroy();
+            } else {
+                board.showInitially();
+                board.refreshStatus();
+            }
+        });
 	}
 
 	private static void initialize() {
@@ -73,15 +114,16 @@ public final class BendingBoardManager {
 		disabledWorlds.clear();
 		disabledWorlds.addAll(ConfigManager.ownerSettings().getStringList("Properties.DisabledWorlds"));
 		
+		configuredCooldowns.clear();
 		ConfigurationSection section = ConfigManager.languageConfig.get().getConfigurationSection("Board.Extras");
 		if (section != null) {
 
 			for (String key : section.getKeys(false)) {
 				try {
-					trackedCooldowns.put(key, ChatColor.of(section.getString(key)));
+					configuredCooldowns.put(key, ChatColor.of(section.getString(key)));
 				} catch (Exception e) {
 					ProjectSevenHavens.plugin.getLogger().warning("Couldn't parse color from 'Board.Extras." + key + "', using white.");
-					trackedCooldowns.put(key, ChatColor.WHITE);
+					configuredCooldowns.put(key, ChatColor.WHITE);
 				}
 			}
 		}
@@ -98,7 +140,12 @@ public final class BendingBoardManager {
 	}
 
 	public static void changeWorld(Player player) {
-		getBoard(player).ifPresent((b) -> b.setVisible(!disabledWorlds.contains(player.getWorld().getName())));
+        if (disabledWorlds.contains(player.getWorld().getName())) {
+            var old = scoreboardPlayers.remove(player);
+            if (old != null) old.destroy();
+            return;
+        }
+        getBoard(player).ifPresent(BendingBoard::showInitially);
 	}
 
 	/**
@@ -131,7 +178,8 @@ public final class BendingBoardManager {
 	 * @return empty if the board is disabled
 	 */
 	public static Optional<BendingBoard> getBoard(Player player) {
-		if (!enabled || isDisabled(player) || !player.hasPermission("bending.command.board")) {
+		if (!enabled || isDisabled(player) || !player.hasPermission("bending.command.board")
+                || disabledWorlds.contains(player.getWorld().getName())) {
 			return Optional.empty();
 		}
 
@@ -139,16 +187,13 @@ public final class BendingBoardManager {
 			return Optional.empty();
 		}
 
-		if (!scoreboardPlayers.containsKey(player)) {
-			BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(player);
-			if (bPlayer == null) {
-				return Optional.empty();
-			}
-			
-			scoreboardPlayers.put(player, boardSupplier.apply(bPlayer));
+		BendingPlayer profile = BendingPlayer.getBendingPlayer(player);
+		BendingBoard current = scoreboardPlayers.get(player);
+		if (current != null && current.bendingPlayer != profile && scoreboardPlayers.remove(player, current)) {
+			current.destroy();
 		}
-
-		return Optional.of(scoreboardPlayers.get(player));
+		if (profile == null) return Optional.empty();
+		return Optional.ofNullable(scoreboardPlayers.computeIfAbsent(player, ignored -> boardSupplier.apply(profile)));
 	}
 
 	/**
@@ -177,23 +222,25 @@ public final class BendingBoardManager {
 	public static void updateBoard(Player player, String name, boolean forceCooldown, int slot) {
 		getBoard(player).ifPresent((board) -> {
 			if (MultiAbilityManager.hasMultiAbilityBound(player)) {
-				scoreboardPlayers.get(player).updateAll();
+				board.updateAll();
+				if (scoreboardPlayers.get(player) != board) return;
 			}
 			
 			if (name == null || name.isEmpty()) {
-				scoreboardPlayers.get(player).clearSlot(slot);
+				board.clearSlot(slot);
 				return;
 			}
 			
 			CoreAbility coreAbility = CoreAbility.getAbility(name);
+			ChatColor color = cooldownColor(name, null);
 			if (coreAbility instanceof ComboAbility) {
-				scoreboardPlayers.get(player).updateMisc(name, coreAbility.getElement().getColor(), forceCooldown);
-			} else if (coreAbility == null && trackedCooldowns.containsKey(name)) {
-				scoreboardPlayers.get(player).updateMisc(name, trackedCooldowns.get(name), forceCooldown);
+				board.updateMisc(name, color == null ? coreAbility.getElement().getColor() : color, forceCooldown);
+			} else if (coreAbility == null && color != null) {
+				board.updateMisc(name, color, forceCooldown);
 			} else if (coreAbility != null && slot > 0) {
-				scoreboardPlayers.get(player).setSlot(slot, name, forceCooldown);
+				board.setSlot(slot, name, forceCooldown);
 			} else {
-				scoreboardPlayers.get(player).setAbilityCooldown(name, forceCooldown);
+				board.setAbilityCooldown(name, forceCooldown);
 			}
 		});
 	}
@@ -218,6 +265,10 @@ public final class BendingBoardManager {
 		trackedCooldowns.put(cooldownName, color);
 	}
 
+	static ChatColor cooldownColor(String key, ChatColor fallback) {
+		return trackedCooldowns.getOrDefault(key, configuredCooldowns.getOrDefault(key, fallback));
+	}
+
 	/**
 	 * Load into memory the list of players who have toggled the bending board off.
 	 */
@@ -225,7 +276,12 @@ public final class BendingBoardManager {
         Set<UUID> disabled = new HashSet<>();
         try (var statement = DBConnection.sql.getConnection().prepareStatement("SELECT uuid FROM psh_board WHERE enabled = 0");
              ResultSet rows = statement.executeQuery()) {
-            while (rows.next()) disabled.add(UUID.fromString(rows.getString("uuid")));
+            while (rows.next()) {
+				String id = rows.getString("uuid");
+				if (id == null) continue;
+				try { disabled.add(UUID.fromString(id)); }
+				catch (IllegalArgumentException malformed) { /* Ignore malformed legacy preferences. */ }
+			}
         } catch (SQLException failure) {
             ProjectSevenHavens.plugin.getLogger().warning("Could not read legacy bending board preferences: " + failure.getMessage());
             return;
@@ -236,6 +292,7 @@ public final class BendingBoardManager {
 
     /** Releases the owned scoreboard when the player leaves. */
     public static void clean(final Player player) {
+        ChatUtil.clearFeedback(player);
         var board = scoreboardPlayers.remove(player);
         if (board != null) board.destroy();
     }

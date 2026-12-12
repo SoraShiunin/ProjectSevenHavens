@@ -31,6 +31,7 @@ public class AcrobatStance extends ChiAbility implements StanceAbility {
 	private final StanceEffects effects = new StanceEffects();
 	private World castWorld;
 	private boolean ending;
+	private boolean selected;
 
 	public AcrobatStance(final Player player) {
 		super(player);
@@ -51,11 +52,12 @@ public class AcrobatStance extends ChiAbility implements StanceAbility {
 		this.paralyzeDodgeBoost = getConfig().getDouble("Abilities.Chi.AcrobatStance.ParalyzeChanceDecrease");
 
 		this.castWorld = this.player.getWorld();
-		this.start();
+		this.start(false);
 		if (!isStarted() || isRemoved()) return;
-		if (this.player.getWorld() != this.castWorld) { this.remove(); return; }
+		if (player.getWorld() != castWorld || !bPlayer.enterStance(stance, this)) { remove(); return; }
+		selected = true;
 		if (stance instanceof CoreAbility previous) previous.remove();
-		this.bPlayer.setStance(this);
+		if (!canMaintainStance()) { remove(); return; }
 		player.playSound(player.getLocation(), Sound.ENTITY_ENDER_DRAGON_HURT, 0.5F, 2F);
 	}
 
@@ -67,7 +69,7 @@ public class AcrobatStance extends ChiAbility implements StanceAbility {
 		}
 
 		effects.maintain(player, PotionEffectType.SPEED, Math.clamp(speed, 0, 10));
-		effects.maintain(player, PotionEffectType.JUMP_BOOST, Math.clamp(jump, 0, 10));
+		if (!ending && !isRemoved()) effects.maintain(player, PotionEffectType.JUMP_BOOST, Math.clamp(jump, 0, 10));
 	}
 
 	private boolean canMaintainStance() {
@@ -93,8 +95,8 @@ public class AcrobatStance extends ChiAbility implements StanceAbility {
 			if (this.player != null) this.effects.clear(this.player);
 		} finally {
 			super.remove();
-			if (this.bPlayer != null && this.bPlayer.getStance() == this) {
-				this.bPlayer.setStance(null);
+			if (selected && bPlayer != null) {
+				bPlayer.endStance(this);
 				this.bPlayer.addCooldown(this);
 				if (this.player.getWorld() == this.castWorld) {
 					this.player.playSound(this.player.getLocation(), Sound.ENTITY_ENDER_DRAGON_SHOOT, 0.5F, 2F);

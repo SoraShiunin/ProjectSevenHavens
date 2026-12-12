@@ -4,15 +4,12 @@ import java.util.ArrayList;
 import java.util.List;
 
 import com.projectsevenhavens.util.ChatUtil;
-import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
-import org.bukkit.OfflinePlayer;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.configuration.ConfigManager;
-import com.projectsevenhavens.event.PlayerChangeElementEvent;
 import com.projectsevenhavens.event.PlayerChangeElementEvent.Result;
 
 /**
@@ -56,40 +53,27 @@ public class PermaremoveCommand extends BendingCommand {
 	 * @param target The Player who's bending should be permaremoved
 	 */
 	private void permaremove(final CommandSender sender, final String target) {
-		final OfflinePlayer player = Bukkit.getOfflinePlayer(target);
-		if (!player.isOnline() && !player.hasPlayedBefore()) {
-			ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.invalidPlayer);
-			return;
-		}
-
-		BendingPlayer.getOrLoadOfflineAsync(player).thenAccept(bPlayer -> {
-			boolean online = bPlayer instanceof BendingPlayer;
-			if (bPlayer.isPermaRemoved()) {
-				bPlayer.setPermaRemoved(false);
-				if (online) ChatUtil.sendBrandingMessage((Player) player, ChatColor.GREEN + this.restored);
-				if (!(sender instanceof Player) || !sender.getName().equalsIgnoreCase(target)) {
-					ChatUtil.sendBrandingMessage(sender, ChatColor.GREEN + this.restoredConfirm.replace("{target}", ChatColor.DARK_AQUA + player.getName() + ChatColor.GREEN));
+		editProfile(sender, target, invalidPlayer, profile -> {
+			if (!hasPermission(sender)) return;
+			boolean restoring = profile.isPermaRemoved();
+			if (restoring) {
+				profile.setPermaRemoved(false);
+				if (profile instanceof BendingPlayer online) {
+					online.fixSubelements();
+					com.projectsevenhavens.ability.util.PassiveManager.registerPassives(online.getPlayer());
+					com.projectsevenhavens.board.BendingBoardManager.updateAllSlots(online.getPlayer());
 				}
-			} else {
-				PlayerChangeElementEvent event = new PlayerChangeElementEvent(sender, player, null, Result.PERMAREMOVE);
-
-				bPlayer.getElements().clear();
-				bPlayer.saveElements();
-				bPlayer.setPermaRemoved(true);
-				if (online) {
-					((BendingPlayer)bPlayer).removeUnusableAbilities();
-					ChatUtil.sendBrandingMessage((Player) player, ChatColor.RED + this.removed);
-					Bukkit.getServer().getPluginManager().callEvent(new PlayerChangeElementEvent(sender, (Player) player, null, Result.PERMAREMOVE));
-				}
-
-				if (!(sender instanceof Player) || !sender.getName().equalsIgnoreCase(target)) {
-					ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.removedConfirm.replace("{target}", ChatColor.DARK_AQUA + player.getName() + ChatColor.RED));
-				}
-
+			} else if (!ElementEdits.change(sender, profile, null, Result.PERMAREMOVE, () -> currentProfile(sender, profile)
+					&& sender.hasPermission("bending.admin.permaremove"))) return;
+			ChatColor color = restoring ? ChatColor.GREEN : ChatColor.RED;
+			if (profile instanceof BendingPlayer online) {
+				ChatUtil.sendBrandingMessage(online.getPlayer(), color + (restoring ? restored : removed));
+			}
+			if (!(sender instanceof Player p) || !p.getUniqueId().equals(profile.getUUID())) {
+				ChatUtil.sendBrandingMessage(sender, color + (restoring ? restoredConfirm : removedConfirm)
+						.replace("{target}", ChatColor.DARK_AQUA + profile.getName() + color));
 			}
 		});
-
-
 	}
 
 	/**
@@ -109,7 +93,7 @@ public class PermaremoveCommand extends BendingCommand {
 
 	@Override
 	protected List<String> getTabCompletion(final CommandSender sender, final List<String> args) {
-		if (args.size() >= 1 || !sender.hasPermission("bending.command.permaremove")) {
+		if (args.size() >= 1 || !sender.hasPermission("bending.admin.permaremove")) {
 			return new ArrayList<String>();
 		}
 		return getOnlinePlayerNames(sender);

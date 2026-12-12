@@ -36,7 +36,27 @@ public final class TrueConnections extends SpiritAbility implements ComboAbility
     // Each admission owns its own glow, including a new login with the same UUID.
     private static final class Connection {
         final Player target;
-        Connection(Player target) { this.target = target; }
+        final TetherAbility light;
+        final int elements;
+        final long renewAt = getCurrentTick() + 9000;
+        Connection(Player target, TetherAbility light, int elements) {
+            this.target = target;
+            this.light = light;
+            this.elements = elements;
+        }
+
+        boolean current(Player player, TetherAbility source, int mask) {
+            return target == player && light == source && mask == elements && getCurrentTick() < renewAt;
+        }
+    }
+
+    private static int enabledElements() {
+        var config = SpiritModule.getConfig();
+        if (!config.getBoolean(PATH + "Enabled", true)) return 0;
+        int mask = 0;
+        for (int i = 0; i < BASIC.size(); i++)
+            if (config.getBoolean(PATH + "Lend." + BASIC.get(i).getName(), true)) mask |= 1 << i;
+        return mask;
     }
 
     public TrueConnections(Player player) { super(player); }
@@ -46,17 +66,29 @@ public final class TrueConnections extends SpiritAbility implements ComboAbility
      * Callers still enforce per-ability permission, toggles, cooldown and region protection.
      */
     public static boolean lendsElement(Player recipient, CoreAbility ability) {
+		return lendsElement(recipient, ability, true);
+	}
+
+	/** Listing commands can see an existing loan without opening, closing or renewing a connection. */
+	public static boolean lendsElement(Player recipient, CoreAbility ability, boolean allowAdmission) {
         if (recipient == null || ability == null || !Bukkit.isPrimaryThread() || ability instanceof PassiveAbility) return false;
-        Element element = ability.getElement();
-        if (clearing || (element != Element.AIR && element != Element.WATER
-                && element != Element.EARTH && element != Element.FIRE)) return false;
+        int bit = BASIC.indexOf(ability.getElement());
+        if (clearing || bit < 0) return false;
+        int mask = enabledElements();
+        if ((mask & (1 << bit)) == 0) return false;
         long before = generation;
-        var cfg = SpiritModule.getConfig();
-        if (!cfg.getBoolean(PATH + "Enabled", true)
-                || !cfg.getBoolean(PATH + "Lend." + element.getName(), true)) return false;
-        if (!eligible(recipient) || !TetherAbility.hasChargedTether("LightTether", recipient)
-                || !TetherAbility.hasChargedTether("DarkTether", recipient)) return false;
-        return generation == before && admit(recipient) != null;
+        var light = connectionSource(recipient);
+        if (light == null || generation != before) return false;
+		if (allowAdmission) return admit(recipient, light, mask) != null;
+		var existing = JOINED.get(recipient.getUniqueId());
+		return existing != null && existing.current(recipient, light, mask);
+    }
+
+    private static TetherAbility connectionSource(Player recipient) {
+        if (!eligible(recipient)) return null;
+        var light = TetherAbility.sourceOf("LightTether", recipient);
+        return light != null && TetherAbility.hasChargedTether("DarkTether", recipient)
+                && !light.isRemoved() ? light : null;
     }
 
     private static boolean eligible(Player target) {
@@ -66,12 +98,17 @@ public final class TrueConnections extends SpiritAbility implements ComboAbility
     }
 
     // Main-thread only. Admission between pulses uses the same slots as the automatic combo.
-    private static Connection admit(Player target) {
+    private static Connection admit(Player target, TetherAbility light, int mask) {
         UUID id = target.getUniqueId();
         Connection existing = JOINED.get(id);
-        if (existing != null) return existing.target == target ? existing : null;
+        if (existing != null) {
+            if (existing.current(target, light, mask)) return existing;
+            long before = generation;
+            close(existing);
+            if (generation != before || JOINED.containsKey(id) || light.isRemoved()) return null;
+        }
         if (JOINED.size() >= MAX_JOINED || clearing) return null;
-        Connection connection = new Connection(target);
+        Connection connection = new Connection(target, light, mask);
         JOINED.put(id, connection);
         return connection;
     }
@@ -94,29 +131,26 @@ public final class TrueConnections extends SpiritAbility implements ComboAbility
 
     public static void pulse() {
         if (clearing || !Bukkit.isPrimaryThread()) return;
-        var cfg = SpiritModule.getConfig();
-        if (!cfg.getBoolean(PATH + "Enabled", true)
-                || BASIC.stream().noneMatch(element -> cfg.getBoolean(PATH + "Lend." + element.getName(), true))) {
-            clearConnections();
+        int mask = enabledElements();
+        if (mask == 0) {
+            if (!JOINED.isEmpty()) clearConnections();
             return;
         }
-        // A protection or potion callback can synchronously tear down the module.
         long before = generation;
-        var dark = TetherAbility.connectedPlayers("DarkTether");
-        var candidates = new HashMap<UUID, Player>();
-        for (Player target : TetherAbility.connectedPlayerEntities("LightTether")) {
-            UUID id = target.getUniqueId();
-            if (dark.contains(id) && eligible(target)) candidates.put(id, target);
+        var candidates = new HashMap<Player, TetherAbility>();
+        for (Player target : TetherAbility.connectedRecipients()) {
+            var light = connectionSource(target);
+            if (light != null) candidates.put(target, light);
         }
-
-        // Retain live admissions before filling vacancies, regardless of iteration order.
         for (Connection connection : List.copyOf(JOINED.values())) {
             if (generation != before) return;
-            if (candidates.get(connection.target.getUniqueId()) != connection.target) close(connection);
+            if (!connection.current(connection.target, candidates.get(connection.target), mask)) close(connection);
         }
-        for (Player target : candidates.values()) {
+        for (var entry : candidates.entrySet()) {
             if (generation != before) return;
-            Connection connection = admit(target);
+            Player target = entry.getKey();
+            if (entry.getValue().isRemoved() || !eligible(target)) continue;
+            Connection connection = admit(target, entry.getValue(), mask);
             if (connection != null) SpiritBuffs.maintain(target, connection, PotionEffectType.GLOWING, 0);
         }
     }

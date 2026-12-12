@@ -1,11 +1,13 @@
 package com.projectsevenhavens.chiblocking;
 
 import org.bukkit.Location;
+import org.bukkit.World;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 
 import com.projectsevenhavens.ability.ChiAbility;
+import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.chiblocking.passive.ChiPassive;
 import com.projectsevenhavens.util.DamageHandler;
@@ -19,44 +21,78 @@ public class SwiftKick extends ChiAbility {
 	@Attribute(Attribute.COOLDOWN)
 	private long cooldown;
 	private Entity target;
+	private Entity contact;
+	private World castWorld;
+	private boolean resolving, closing;
 	private double range;
 	private long chiDuration;
 
 	public SwiftKick(final Player sourceplayer, final Entity targetentity) {
 		super(sourceplayer);
-		if (bPlayer == null || !this.bPlayer.canBend(this) || hasAbility(player, SwiftKick.class)) {
+		if (bPlayer == null || !this.bPlayer.canBend(this) || hasAbility(player, SwiftKick.class)
+				|| hasAbility(player, RapidPunch.class) || player.isOnGround()) {
 			return;
 		}
 		this.damage = getConfig().getDouble("Abilities.Chi.SwiftKick.Damage");
 		this.blockChance = getConfig().getInt("Abilities.Chi.SwiftKick.ChiBlockChance");
-		this.cooldown = getConfig().getInt("Abilities.Chi.SwiftKick.Cooldown");
+		this.cooldown = getConfig().getLong("Abilities.Chi.SwiftKick.Cooldown");
 		this.range = Math.max(0, Math.min(8, getConfig().getDouble("Abilities.Chi.SwiftKick.Range", 3)));
 		this.chiDuration = getConfig().getLong("Abilities.Chi.SwiftKick.ChiDuration");
-		if (!canReachMeleeTarget(targetentity, range) || player.isOnGround()) return;
+		if (!Double.isFinite(damage) || damage <= 0 || !canAffectTarget(targetentity)
+				|| !ChiContact.reachable(player, targetentity, range, false)) return;
 		this.target = targetentity;
+		this.contact = targetentity;
+		this.castWorld = player.getWorld();
 		this.start();
+		// Resolve in the accepted attack, before landing can invalidate the airborne input.
+		if (isStarted() && !isRemoved()) progress();
 	}
 
 	@Override
 	public void progress() {
-		if (!bPlayer.canBendIgnoreBinds(this) || !canReachMeleeTarget(target, range) || player.isOnGround()) {
-			this.remove();
-			return;
-		}
-		LivingEntity victim = (LivingEntity) target;
-		double previousHealth = victim.getHealth() + victim.getAbsorptionAmount();
-		DamageHandler.damageEntity(target, damage, this);
-		if (victim.getHealth() + victim.getAbsorptionAmount() < previousHealth) {
+		if (!isStarted() || isRemoved() || resolving || closing) return;
+		resolving = true;
+		try {
+			if (!Double.isFinite(damage) || damage <= 0 || !bPlayer.canBendIgnoreBinds(this)
+					|| !ownsContact() || !ChiContact.reachable(player, contact, range, false)) return;
+			LivingEntity victim = (LivingEntity) contact;
+			if (!DamageHandler.damageEntityConfirmed(victim, damage, this) || !ownsContact()) return;
+			victim.getWorld().playSound(victim.getBoundingBox().getCenter().toLocation(castWorld),
+					org.bukkit.Sound.ENTITY_PLAYER_ATTACK_KNOCKBACK, .5f, 1f);
 			if (getConfig().getBoolean("Abilities.Chi.SwiftKick.ExtraKnockback", false)) {
-				target.getWorld().playSound(target.getLocation(), org.bukkit.Sound.ENTITY_PLAYER_ATTACK_KNOCKBACK, .5f, 1f);
-				com.projectsevenhavens.GeneralMethods.setVelocity(this, target, player.getEyeLocation().getDirection().multiply(.7));
+				GeneralMethods.trySetVelocity(this, victim, player.getEyeLocation().getDirection().multiply(.7),
+						(affected, velocity) -> {
+							if (affected != victim || !Double.isFinite(velocity.lengthSquared()) || !ownsContact()) return false;
+							Location end = victim.getLocation().add(velocity);
+							return end.getBlockY() >= castWorld.getMinHeight() && end.getBlockY() < castWorld.getMaxHeight()
+									&& castWorld.isChunkLoaded(end.getBlockX() >> 4, end.getBlockZ() >> 4)
+									&& castWorld.getWorldBorder().isInside(end)
+									&& !GeneralMethods.isRegionProtectedFromBuild(this, end) && ownsContact();
+						});
 			}
-			if (target instanceof Player hitPlayer && ChiPassive.willAbilityChiBlock(player, hitPlayer, blockChance)) {
+			if (victim instanceof Player hitPlayer && ownsContact() && ChiPassive.willAbilityChiBlock(player, hitPlayer, blockChance)) {
 				ChiPassive.blockChi(hitPlayer, chiDuration);
 			}
+		} finally {
+			remove();
 		}
-		this.bPlayer.addCooldown(this);
-		this.remove();
+	}
+
+	private boolean ownsContact() {
+		return !closing && !isRemoved() && player.isOnline() && !player.isDead() && player.getWorld() == castWorld
+				&& target == contact && canAffectTarget(contact) && !isRemoved() && target == contact
+				&& player.getWorld() == castWorld && contact.getWorld() == castWorld;
+	}
+
+	@Override
+	public void remove() {
+		if (closing || isRemoved()) return;
+		closing = true;
+		try {
+			if (isStarted()) bPlayer.addCooldown(this);
+		} finally {
+			super.remove();
+		}
 	}
 
 	@Override

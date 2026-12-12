@@ -4,7 +4,6 @@ import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Particle;
 import org.bukkit.attribute.Attribute;
-import org.bukkit.entity.ArmorStand;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.event.entity.EntityRegainHealthEvent;
@@ -12,8 +11,10 @@ import org.bukkit.event.entity.FoodLevelChangeEvent;
 
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.CoreAbility;
-import com.projectsevenhavens.ability.FireAbility;
 import com.projectsevenhavens.ability.util.MultiAbilityManager;
+import com.projectsevenhavens.airbending.AirMovementRoute;
+import com.projectsevenhavens.board.BendingBoardManager;
+import com.projectsevenhavens.spirit.utilities.Methods;
 import com.projectsevenhavens.spirit.ability.spirit.EnergyScreech;
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.DarkAbility;
@@ -23,14 +24,16 @@ import com.projectsevenhavens.util.DamageHandler;
 public final class Sap extends DarkAbility {
     private static final String PATH = "Abilities.Spirits.DarkSpirit.Sap.";
     private int age;
-    private int castSlot;
+    private boolean closing;
+    private FoodCharge openingCharge;
+    int castSlot;
     private org.bukkit.World castWorld;
     private double maxRadius, damage;
     private int growthTicks, foodIntervalTicks;
 
     public Sap(Player player) {
         super(player);
-        if (player == null || bPlayer == null || !player.isSneaking() || !bPlayer.canBend(this)
+        if (player == null || bPlayer == null || !bPlayer.canBend(this)
                 || CoreAbility.hasAbility(player, Sap.class) || CoreAbility.hasAbility(player, EnergyScreech.class)
                 || GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) return;
         var config = SpiritModule.getConfig();
@@ -40,11 +43,12 @@ public final class Sap extends DarkAbility {
         foodIntervalTicks = Math.clamp(config.getInt(PATH + "HungerIntervalTicks", 40), 1, 1200);
         castWorld = player.getWorld();
         castSlot = bPlayer.getCurrentSlot() + 1;
-        var foodChange = foodChange();
-        if (foodChange == null || !canContinue() || !foodChange.stillPayable(player)
-                || CoreAbility.hasAbility(player, Sap.class) || CoreAbility.hasAbility(player, EnergyScreech.class)) return;
-        start();
-        if (isStarted() && !isRemoved() && !payFood(foodChange)) remove();
+        // Reserve both channels before the cancellable food callback can dispatch another cast.
+        if (beginChannel(() -> {
+            openingCharge = foodChange();
+            return openingCharge != null && validChannel() && openingCharge.stillPayable(player);
+        }) && !payFood(openingCharge, true)) remove();
+        openingCharge = null;
     }
 
     private static double finite(double value, double fallback, double min, double max) {
@@ -71,8 +75,8 @@ public final class Sap extends DarkAbility {
                 ? new FoodCharge(initial, event.getFoodLevel()) : null;
     }
 
-    private boolean payFood(FoodCharge charge) {
-        if (charge == null || isRemoved() || !canContinue() || !charge.stillPayable(player)) return false;
+    private boolean payFood(FoodCharge charge, boolean opening) {
+        if (charge == null || isRemoved() || !(opening ? validChannel() : canContinue()) || !charge.stillPayable(player)) return false;
         player.setFoodLevel(charge.after());
         player.setSaturation(Math.min(player.getSaturation(), player.getFoodLevel()));
         return true;
@@ -86,7 +90,12 @@ public final class Sap extends DarkAbility {
     }
 
     private boolean canContinue() {
-        return player.isOnline() && !player.isDead() && player.isSneaking()
+        return player.isSneaking() && validChannel();
+    }
+
+    // PlayerToggleSneakEvent fires before Bukkit flips the sneak flag.
+    private boolean validChannel() {
+        return player.isOnline() && !player.isDead()
                 && ownsChannel() && bPlayer.canBendIgnoreBindsCooldowns(this)
                 && !GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation());
     }
@@ -96,7 +105,7 @@ public final class Sap extends DarkAbility {
             remove();
             return;
         }
-        if (age > 0 && age % foodIntervalTicks == 0 && !payFood(foodChange())) {
+        if (age > 0 && age % foodIntervalTicks == 0 && !payFood(foodChange(), false)) {
             remove();
             return;
         }
@@ -112,10 +121,8 @@ public final class Sap extends DarkAbility {
         if (age % 20 == 0 && damage > 0) {
             for (var entity : center.getWorld().getNearbyEntities(center, radius, radius, radius)) {
                 if (isRemoved() || !canContinue()) { remove(); return; }
-                if (!(entity instanceof LivingEntity target) || target instanceof ArmorStand
-                        || !FireAbility.canAffectTarget(this, target)
-                        || target instanceof Player other && (other.getGameMode() == GameMode.CREATIVE
-                            || other.getGameMode() == GameMode.SPECTATOR)
+                if (!(entity instanceof LivingEntity target) || !Methods.canHarm(this, target)
+                        || !(target instanceof Player) && BendingBoardManager.isTeammate(player, target)
                         || target.getBoundingBox().getCenter().distanceSquared(center.toVector()) > radius * radius
                         || !clear(center, target)) continue;
                 double before = target.getHealth();
@@ -131,9 +138,7 @@ public final class Sap extends DarkAbility {
 
     private boolean clear(Location center, LivingEntity target) {
         var direction = target.getBoundingBox().getCenter().subtract(center.toVector());
-        double length = direction.length();
-        return length < 1e-6 || center.getWorld().rayTraceBlocks(center, direction.multiply(1 / length), length,
-                org.bukkit.FluidCollisionMode.NEVER, true) == null;
+        return AirMovementRoute.clear(this, center, direction, .05);
     }
 
     private void heal(double amount) {
@@ -154,7 +159,9 @@ public final class Sap extends DarkAbility {
     }
 
     @Override public void remove() {
-        if (isStarted() && !isRemoved()) bPlayer.addCooldown(this);
+        if (closing || isRemoved()) return;
+        closing = true;
+        if (isStarted()) bPlayer.addCooldown(this);
         super.remove();
     }
     @Override public String getName() { return "Sap"; }

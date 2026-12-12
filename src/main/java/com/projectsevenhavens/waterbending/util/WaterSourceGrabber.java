@@ -53,13 +53,17 @@ public class WaterSourceGrabber {
 	public void progress() {
 		if (this.state == AnimationState.FAILED || this.state == AnimationState.FINISHED) {
 			return;
+		} else if (!player.isOnline() || player.isDead() || !allowed(currentLoc)) {
+			remove();
+			return;
 		} else if (this.state == AnimationState.RISING) {
 			this.revertBlocks();
 			final double locDiff = this.player.getEyeLocation().getY() - this.currentLoc.getY();
-			this.currentLoc.add(0, this.animimationSpeed * Math.signum(locDiff), 0);
+			this.currentLoc.add(0, Math.min(this.animimationSpeed, Math.abs(locDiff)) * Math.signum(locDiff), 0);
+			if (!allowed(currentLoc)) { remove(); return; }
 			final Block block = this.currentLoc.getBlock();
 
-			if (!(WaterAbility.isWaterbendable(this.player, null, block) || ElementalAbility.isAir(block.getType())) || RegionProtection.isRegionProtected(this.player, block.getLocation(), "WaterSpout")) {
+			if (!passable(block)) {
 				this.remove();
 				return;
 			}
@@ -73,10 +77,15 @@ public class WaterSourceGrabber {
 			final Location eyeLoc = this.player.getTargetBlock((HashSet<Material>) null, 2).getLocation();
 			eyeLoc.setY(this.player.getEyeLocation().getY());
 			final Vector vec = GeneralMethods.getDirection(this.currentLoc, eyeLoc);
-			this.currentLoc.add(vec.normalize().multiply(this.animimationSpeed));
+			if (vec.lengthSquared() < .000001) {
+				state = AnimationState.FINISHED;
+				return;
+			}
+			this.currentLoc.add(vec.clone().normalize().multiply(Math.min(vec.length(), this.animimationSpeed)));
+			if (!allowed(currentLoc)) { remove(); return; }
 
 			final Block block = this.currentLoc.getBlock();
-			if (!(WaterAbility.isWaterbendable(this.player, null, block) || ElementalAbility.isAir(block.getType())) || RegionProtection.isRegionProtected(this.player, block.getLocation(), "WaterManipulation")) {
+			if (!passable(block)) {
 				this.remove();
 				return;
 			}
@@ -95,13 +104,27 @@ public class WaterSourceGrabber {
 
 	public void remove() {
 		this.state = AnimationState.FAILED;
+		revertBlocks();
+	}
+
+	private boolean allowed(Location at) {
+		return at.getWorld() == player.getWorld() && at.getBlockY() >= player.getWorld().getMinHeight()
+				&& at.getBlockY() < player.getWorld().getMaxHeight()
+				&& player.getWorld().isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4)
+				&& !RegionProtection.isRegionProtected(player, at, "IceBullet");
+	}
+
+	private boolean passable(Block block) {
+		return !TempBlock.isTempBlock(block) && !(block.getState() instanceof org.bukkit.block.TileState)
+				&& (WaterAbility.isWaterbendable(player, "IceBullet", block) || ElementalAbility.isAir(block.getType()));
 	}
 
 	public void revertBlocks() {
 		final Iterator<Block> keys = this.affectedBlocks.keySet().iterator();
 		while (keys.hasNext()) {
 			final Block block = keys.next();
-			this.affectedBlocks.get(block).revertBlock();
+			TempBlock owned = this.affectedBlocks.get(block);
+			WaterSourceVolume.releaseLayer(owned);
 			this.affectedBlocks.remove(block);
 		}
 	}

@@ -19,8 +19,8 @@ import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.OfflinePlayer;
 
-import java.sql.ResultSet;
-import java.sql.SQLException;
+import com.projectsevenhavens.storage.PlayerProfile;
+import com.projectsevenhavens.storage.Database;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -34,16 +34,12 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.ExecutionException;
-import java.util.function.Predicate;
 
 import com.projectsevenhavens.Element.SubElement;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 import org.bukkit.event.Cancellable;
 import org.bukkit.event.Event;
-import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.scheduler.BukkitTask;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -67,11 +63,6 @@ public class OfflineBendingPlayer {
      */
     protected static final PriorityQueue<Pair<Player, Long>> TEMP_ELEMENTS = new PriorityQueue<>(Comparator.comparingLong(Pair<Player, Long>::getRight));
 
-    /**
-     * Map of all the players that are currently loading
-     */
-    private static final Map<UUID, CompletableFuture<OfflineBendingPlayer>> LOADING = new ConcurrentHashMap<>();
-
     protected final OfflinePlayer player;
     protected final UUID uuid;
     protected boolean permaRemoved;
@@ -83,7 +74,10 @@ public class OfflineBendingPlayer {
     protected final List<SubElement> subelements = new ArrayList<>();
     protected Map<Element, Long> tempElements = new HashMap<>();
     protected Map<SubElement, Long> tempSubElements = new HashMap<>();
+    private record GrantEvent(Element element, Enum<?> action) {}
+    private final Set<GrantEvent> dispatchingGrants = new HashSet<>();
     protected HashMap<Integer, String> abilities = new HashMap<>();
+	private final Set<Integer> editingSlots = new HashSet<>();
     protected final Map<String, Cooldown> cooldowns = new HashMap<>();
     protected final Set<Element> toggledElements = new HashSet<>();
     protected final Set<Element> toggledPassives = new HashSet<>();
@@ -106,7 +100,10 @@ public class OfflineBendingPlayer {
     }
 
     public OfflineBendingPlayer(@NotNull OfflineBendingPlayer player) {
-        this.player = player.player;
+        this.player = Bukkit.getOfflinePlayer(player.uuid);
+        this.missingElements.addAll(player.missingElements);
+        this.missingSubs.addAll(player.missingSubs);
+        this.missingTemporary.putAll(player.missingTemporary);
         this.uuid = player.uuid;
         this.permaRemoved = player.permaRemoved;
         this.toggled = player.toggled;
@@ -130,485 +127,258 @@ public class OfflineBendingPlayer {
         this(Bukkit.getOfflinePlayer(playerUUID));
     }
 
+    // Only the detached SQL read runs off-thread. The main thread publishes a fully resolved
+    // profile for the current login, or drops this request if a reload retired its database.
+    private record Load(Database db, CompletableFuture<PlayerProfile> data, CompletableFuture<OfflineBendingPlayer> ready) {}
+    private static final Map<UUID, Load> LOADING = new ConcurrentHashMap<>();
+    private static volatile boolean retiring;
+    static void resumeLoads() { retiring = false; }
+
+    private static final Set<CompletableFuture<OfflineBendingPlayer>> scheduledLoads = ConcurrentHashMap.newKeySet();
+    private final Set<String> missingElements = new java.util.LinkedHashSet<>();
+    private final Set<String> missingSubs = new java.util.LinkedHashSet<>();
+    private final Map<String, Long> missingTemporary = new HashMap<>();
+
     protected static CompletableFuture<OfflineBendingPlayer> loadAsync(@NotNull final UUID uuid, boolean onStartup) {
-        CompletableFuture<OfflineBendingPlayer> future = new CompletableFuture<>();
-        OfflinePlayer offlinePlayer = Bukkit.getOfflinePlayer(uuid);
-
-        if (LOADING.containsKey(uuid)) { //If it is already loading, return the loading one
-            return LOADING.get(uuid);
-        }
-
-        //If we already have the players data cached from an OfflineBendingPlayer instance
-        if (PLAYERS.get(uuid) != null) {
-            OfflineBendingPlayer oBendingPlayer = PLAYERS.get(uuid); //Get cached instance
-            if (offlinePlayer.isOnline() && !(oBendingPlayer instanceof BendingPlayer)) {
-                BendingPlayer bendingPlayer = convertToOnline(oBendingPlayer);
-                oBendingPlayer = bendingPlayer;
-                bendingPlayer.postLoad();
+        if (retiring) return CompletableFuture.failedFuture(new java.util.concurrent.CancellationException("Player data is reloading"));
+        if (!Bukkit.isPrimaryThread()) {
+            var result = new CompletableFuture<OfflineBendingPlayer>();
+            final var requested = DBConnection.sql;
+            if (requested == null || !DBConnection.isOpen()) return CompletableFuture.failedFuture(new IllegalStateException("Player database is unavailable"));
+            scheduledLoads.add(result);
+            result.whenComplete((v, error) -> scheduledLoads.remove(result));
+            if (retiring || requested != DBConnection.sql || !DBConnection.isOpen()) {
+                result.cancel(false);
+                return result;
             }
-            if (!(oBendingPlayer instanceof BendingPlayer)) {
-                oBendingPlayer.lastAccessed = System.currentTimeMillis();
-            }
-            future.complete(oBendingPlayer);
-            return future;
-        }
-
-        LOADING.put(uuid, future); //Put the future in the loading map
-
-        Runnable loadTask = () -> {
-            OfflineBendingPlayer bPlayer = new OfflineBendingPlayer(offlinePlayer);
-            if (offlinePlayer.isOnline()) {
-                bPlayer = new BendingPlayer(offlinePlayer.getPlayer());
-                ONLINE_PLAYERS.put(uuid, (BendingPlayer) bPlayer);
-            }
-            PLAYERS.put(uuid, bPlayer);
-
-            final ResultSet rs2 = DBConnection.sql.readQuery("SELECT * FROM psh_players WHERE uuid = ?", uuid.toString());
-            try {
-                if (!rs2.next()) { // Data doesn't exist, we want a completely new player.
-                    DBConnection.sql.modifyQuery("INSERT INTO psh_players (uuid, player, slot1, slot2, slot3, slot4, slot5, slot6, slot7, slot8, slot9) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", uuid.toString(), offlinePlayer.getName(), "null", "null", "null", "null", "null", "null", "null", "null", "null");
-                    Bukkit.getScheduler().runTask(ProjectSevenHavens.plugin, () -> ProjectSevenHavens.log.info("Created new BendingPlayer for " + offlinePlayer.getName()));
-                    OfflineBendingPlayer newPlayer;
-                    if (offlinePlayer.isOnline()) {
-                        BendingPlayer onlinePlayer = new BendingPlayer(offlinePlayer.getPlayer());
-                        // Call postLoad() on the main thread and wait for it to complete
-                        Bukkit.getScheduler().callSyncMethod(ProjectSevenHavens.plugin, () -> {
-                            onlinePlayer.postLoad();
-                            return true;
-                        }).get();
-                        ONLINE_PLAYERS.put(uuid, onlinePlayer);
-                        newPlayer = onlinePlayer;
-                    } else {
-                        newPlayer = new OfflineBendingPlayer(offlinePlayer);
-                    }
-
-                    PLAYERS.put(uuid, newPlayer);
-                    Bukkit.getScheduler().callSyncMethod(ProjectSevenHavens.plugin, () -> {
-                        Bukkit.getPluginManager().callEvent(new BendingPlayerLoadEvent(newPlayer));
-                        return true;
-                    });
-                    future.complete(newPlayer);
-                    LOADING.remove(uuid);
-                } else {
-                    // The player has at least played before.
-                    final String player2 = rs2.getString("player");
-                    if (!offlinePlayer.getName().equalsIgnoreCase(player2)) {
-                        DBConnection.sql.modifyQuery("UPDATE psh_players SET player = ? WHERE uuid = ?", offlinePlayer.getName(), uuid.toString());
-                        // They have changed names.
-                        ProjectSevenHavens.log.info("Updating Player Name for " + offlinePlayer.getName());
-                    }
-                    final String subelementField = rs2.getString("subelement");
-                    final String elementField = rs2.getString("element");
-                    final String permaremovedField = rs2.getString("permaremoved");
-
-                    //Load the elements
-                    if (elementField != null && !elementField.equalsIgnoreCase("NULL")) {
-                        final boolean hasAddon = elementField.contains(";");
-                        final String[] split = elementField.split(";");
-                        if (split.length > 0 && !split[0].equals("")) { // Player has an element.
-                            if (split[0].contains("a")) {
-                                bPlayer.elements.add(Element.AIR);
-                            }
-                            if (split[0].contains("w")) {
-                                bPlayer.elements.add(Element.WATER);
-                            }
-                            if (split[0].contains("e")) {
-                                bPlayer.elements.add(Element.EARTH);
-                            }
-                            if (split[0].contains("f")) {
-                                bPlayer.elements.add(Element.FIRE);
-                            }
-                            if (split[0].contains("c")) {
-                                bPlayer.elements.add(Element.CHI);
-                            }
-                        }
-                        if (hasAddon) {
-                            /*
-                             * Because plugins which depend on ProjectSevenHavens
-                             * would be loaded after ProjectSevenHavens, addon
-                             * elements would = null. To work around this, we
-                             * keep trying to load in the elements from the
-                             * database until it successfully loads everything
-                             * in, or it times out.
-                             */
-                            final CopyOnWriteArrayList<String> addonClone = new CopyOnWriteArrayList<>(Arrays.asList(split[split.length - 1].split(",")));
-                            final long startTime = System.currentTimeMillis();
-                            final long timeoutLength = 5_000; // How long until it should time out attempting to load addons in.
-                            OfflineBendingPlayer finalBPlayer = bPlayer;
-                            Predicate<List<String>> func = (elements) -> {
-                                if (System.currentTimeMillis() - startTime > timeoutLength) {
-                                    ProjectSevenHavens.log.severe("Project Seven Havens has timed out after attempting to load in the following addon elements: " + addonClone.toString());
-                                    ProjectSevenHavens.log.severe("These elements have taken too long to load in, resulting in users having lost these element.");
-                                    return true;
-                                } else {
-                                    ProjectSevenHavens.log.info("Attempting to load in the following addon elements... " + elements.toString());
-                                    for (final String addon : elements) {
-                                        if (Element.getElement(addon) != null) {
-                                            finalBPlayer.elements.add(Element.getElement(addon));
-                                            elements.remove(addon);
-                                        }
-                                    }
-                                    if (elements.isEmpty()) {
-                                        ProjectSevenHavens.log.info("Successfully loaded in all addon elements!");
-                                        return true;
-                                    }
-                                }
-                                return false;
-                            };
-
-                            if (onStartup) { //If we are doing this on startup, addon elements aren't loaded yet. So do this async
-                                new BukkitRunnable() {
-                                    @Override
-                                    public void run() {
-                                        if (func.test(addonClone)) {
-                                            this.cancel();
-                                        }
-                                    }
-                                }.runTaskTimer(ProjectSevenHavens.plugin, 0, 5);
-                            } else func.test(addonClone); //Addon elements should be loaded so
-                        }
-
-                    }
-
-                    //Load subelements
-                    if (subelementField != null && !subelementField.equalsIgnoreCase("NULL")) {
-                        final boolean hasAddon = subelementField.contains(";");
-                        final String[] split = subelementField.split(";");
-
-                        //If the subelements aren't defined, we give them now
-                        if (subelementField.equals("-")) {
-                            boolean shouldSave = false;
-                            if (offlinePlayer instanceof Player) { //Only if the player is online though
-                                subloop:
-                                for (final SubElement sub : Element.getAllSubElements()) {
-                                    if (sub instanceof Element.MultiSubElement) { //If it's a multisub, check if they have any of the parent element and perm for the sub of that parent
-                                        for (Element parent : ((Element.MultiSubElement) sub).getParentElements()) {
-                                            if (((Player) offlinePlayer).hasPermission("bending." + parent.getName() + "." + sub.getName() + sub.getType().getBending()) && bPlayer.elements.contains(sub.getParentElement())) {
-                                                bPlayer.subelements.add(sub);
-                                                continue subloop;
-                                            }
-                                        }
-                                    } else if (((Player)offlinePlayer).hasPermission("bending." + sub.getParentElement().getName().toLowerCase() + "." + sub.getName().toLowerCase() + sub.getType().getBending())
-                                            && bPlayer.elements.contains(sub.getParentElement())) {
-                                        bPlayer.subelements.add(sub);
-                                        shouldSave = true;
-                                    }
-                                }
-                                if (shouldSave) bPlayer.saveSubElements();
-                            }
-                        } else if (split.length > 0 && !split[0].equals("")) {
-                            if (split[0].contains("m")) {
-                                bPlayer.subelements.add(Element.METAL);
-                            }
-                            if (split[0].contains("v")) {
-                                bPlayer.subelements.add(Element.LAVA);
-                            }
-                            if (split[0].contains("s")) {
-                                bPlayer.subelements.add(Element.SAND);
-                            }
-                            if (split[0].contains("c")) {
-                                bPlayer.subelements.add(Element.COMBUSTION);
-                            }
-                            if (split[0].contains("l")) {
-                                bPlayer.subelements.add(Element.LIGHTNING);
-                            }
-                            if (split[0].contains("t")) {
-                                bPlayer.subelements.add(Element.SPIRITUAL);
-                            }
-                            if (split[0].contains("f")) {
-                                bPlayer.subelements.add(Element.FLIGHT);
-                            }
-                            if (split[0].contains("i")) {
-                                bPlayer.subelements.add(Element.ICE);
-                            }
-                            if (split[0].contains("h")) {
-                                bPlayer.subelements.add(Element.HEALING);
-                            }
-                            if (split[0].contains("b")) {
-                                bPlayer.subelements.add(Element.BLOOD);
-                            }
-                            if (split[0].contains("p")) {
-                                bPlayer.subelements.add(Element.PLANT);
-                            }
-                            if (split[0].contains("r")) {
-                                bPlayer.subelements.add(Element.BLUE_FIRE);
-                            }
-                        }
-                        if (hasAddon) {
-                            final CopyOnWriteArrayList<String> addonClone = new CopyOnWriteArrayList<String>(Arrays.asList(split[split.length - 1].split(",")));
-                            final long startTime = System.currentTimeMillis();
-                            final long timeoutLength = 5_000; // How long until it should time out attempting to load addons in.
-                            OfflineBendingPlayer finalBPlayer1 = bPlayer;
-                            Predicate<List<String>> func = (elements) -> {
-                                if (System.currentTimeMillis() - startTime > timeoutLength) {
-                                    ProjectSevenHavens.log.severe("Project Seven Havens has timed out after attempting to load in the following addon subelements: " + addonClone.toString());
-                                    ProjectSevenHavens.log.severe("These subelements have taken too long to load in, resulting in users having lost these subelement.");
-                                    return true;
-                                } else {
-                                    ProjectSevenHavens.log.info("Attempting to load in the following addon subelements... " + elements.toString());
-                                    for (final String addon : elements) {
-                                        if (Element.getElement(addon) != null && Element.getElement(addon) instanceof SubElement) {
-                                            finalBPlayer1.subelements.add((SubElement) Element.getElement(addon));
-                                            elements.remove(addon);
-                                        }
-                                    }
-
-                                    if (elements.isEmpty()) {
-                                        ProjectSevenHavens.log.info("Successfully loaded in all addon subelements!");
-                                        return true;
-                                    }
-                                    return false;
-                                }
-                            };
-                            if (onStartup) { //If we are doing this on startup, addon elements aren't loaded yet. So do this async
-                                new BukkitRunnable() {
-                                    @Override
-                                    public void run() {
-                                        if (func.test(addonClone)) {
-                                            this.cancel();
-                                        }
-                                    }
-                                }.runTaskTimer(ProjectSevenHavens.plugin, 0, 5);
-                            } else func.test(addonClone); //Addon elements should be loaded by now
-                        }
-                    }
-
-                    //Load the abilities
-                    final ConcurrentHashMap<Integer, String> abilitiesClone = new ConcurrentHashMap<>();
-                    for (int i = 1; i <= 9; i++) {
-                        final String ability = rs2.getString("slot" + i);
-                        abilitiesClone.put(i, ability);
-                    }
-                    final long startTime = System.currentTimeMillis();
-                    final long timeoutLength = 5_000; // How long until it should time out attempting to load addons in.
-                    OfflineBendingPlayer finalBPlayer2 = bPlayer;
-                    Predicate<Map<Integer, String>> func = (abils) -> {
-                        if (System.currentTimeMillis() - startTime > timeoutLength) {
-                            ProjectSevenHavens.log.severe("Project Seven Havens has timed out after attempting to load in the following abilities: " + abilitiesClone.toString());
-                            ProjectSevenHavens.log.severe("These abilities have taken too long to load in, resulting in users having lost these abilities.");
-                            return true;
-                        } else {
-                            for (final Map.Entry<Integer, String> set : abils.entrySet()) {
-                                if (set.getValue() == null || set.getValue().equalsIgnoreCase("null")) {
-                                    abils.remove(set.getKey());
-                                } else if (CoreAbility.getAbility(set.getValue()) != null && CoreAbility.getAbility(set.getValue()).isEnabled()) {
-                                    finalBPlayer2.abilities.put(set.getKey(), set.getValue());
-                                    abils.remove(set.getKey());
-                                }
-                            }
-
-                            if (abils.isEmpty()) {
-                                ProjectSevenHavens.log.info("Successfully loaded in all abilities!");
-                                return true;
-                            }
-                            return false;
-                        }
-                    };
-                    if (onStartup) { //If we are doing this on startup, addon elements aren't loaded yet. So do this async
-                        new BukkitRunnable() {
-                            @Override
-                            public void run() {
-                                if (func.test(abilitiesClone)) {
-                                    this.cancel();
-                                }
-                            }
-                        }.runTaskTimer(ProjectSevenHavens.plugin, 0, 5);
-                    } else func.test(abilitiesClone); //Addon elements should be loaded by now
-
-                    //Load permaRemove
-                    if (permaremovedField != null && permaremovedField.equalsIgnoreCase("true")) bPlayer.permaRemoved = true;
-
-                    //Load cooldowns
-                    if (ProjectSevenHavens.isDatabaseCooldownsEnabled()) {
-                        try (ResultSet rs = DBConnection.sql.readQuery("SELECT * FROM psh_cooldowns WHERE uuid = ?", uuid.toString())) {
-                            while (rs.next()) {
-                                final String name = rs.getString("cooldown");
-                                final long value = rs.getLong("value");
-                                bPlayer.cooldowns.put(name, new Cooldown(value, true));
-                            }
-                        } catch (final SQLException e) {
-                            e.printStackTrace();
-                        }
-                    }
-
-                    //Load tempelements from the database
-                   try (ResultSet rs3 = DBConnection.sql.readQuery("SELECT * FROM psh_temp_elements WHERE uuid = ?", uuid.toString())) {
-                       Map<Element, Long> elements = new HashMap<>();
-                       Map<SubElement, Long> subElements = new HashMap<>();
-
-                       while (rs3.next()) {
-                            Element element = Element.getElement(rs3.getString("element"));
-                            long time = rs3.getLong("expiry");
-
-                            if (element instanceof SubElement) subElements.put((SubElement) element, time);
-                            else elements.put(element, time);
-                       }
-
-                       bPlayer.tempElements = elements;
-                       bPlayer.tempSubElements = subElements;
-                   } catch (SQLException e) {
-                       e.printStackTrace();
-                   }
-
-
-                    bPlayer.loading = false;
-                    //Call postLoad() on the main thread and wait for it to complete
-                    if (bPlayer instanceof BendingPlayer) {
-                        BendingPlayer finalBPlayer3 = (BendingPlayer) bPlayer;
-                        Bukkit.getScheduler().callSyncMethod(ProjectSevenHavens.plugin, () -> {
-                            finalBPlayer3.postLoad();
-                            return true;
-                        }).get();
-                    } else {
-                        bPlayer.uncacheAfter(30_000);
-                    }
-
-                    OfflineBendingPlayer finalBPlayer4 = bPlayer;
-                    Bukkit.getScheduler().runTask(ProjectSevenHavens.plugin, () -> {
-                        Bukkit.getPluginManager().callEvent(new BendingPlayerLoadEvent(finalBPlayer4));
-                        LOADING.remove(uuid);
-                        future.complete(finalBPlayer4);
-                    });
+            Bukkit.getScheduler().runTask(ProjectSevenHavens.plugin, () -> {
+                if (requested != DBConnection.sql || result.isDone()) {
+                    result.cancel(false);
+                    return;
                 }
-            } catch (final SQLException | ExecutionException | InterruptedException ex) {
-                ex.printStackTrace();
-                LOADING.remove(uuid);
-                future.cancel(true);
+                try {
+                    loadAsync(uuid, onStartup).whenComplete((value, error) -> {
+                        if (error == null) result.complete(value);
+                        else result.completeExceptionally(error);
+                    });
+                } catch (RuntimeException failure) {
+                    result.completeExceptionally(failure);
+                }
+            });
+            return result;
+        }
+        OfflineBendingPlayer cached = PLAYERS.get(uuid);
+        if (cached != null) {
+            Player current = Bukkit.getPlayer(uuid);
+            if (current != null && (!(cached instanceof BendingPlayer bp) || bp.getPlayer() != current)) {
+                cached = convertToOnline(cached);
             }
-        };
+            if (cached != null) {
+                cached.lastAccessed = System.currentTimeMillis();
+                return CompletableFuture.completedFuture(cached);
+            }
+        }
+        Load pending = LOADING.get(uuid);
+        if (pending != null) return pending.ready();
+        if (!DBConnection.isOpen()) return CompletableFuture.failedFuture(new IllegalStateException("Player database is unavailable"));
 
-        Bukkit.getScheduler().runTaskAsynchronously(ProjectSevenHavens.plugin, loadTask);
-
-        return future;
+        Database db = DBConnection.sql;
+        String name = Bukkit.getOfflinePlayer(uuid).getName();
+        boolean includeCooldowns = ProjectSevenHavens.isDatabaseCooldownsEnabled();
+        var data = db.submit(connection -> PlayerProfile.read(connection, uuid, name, includeCooldowns));
+        Load request = new Load(db, data, new CompletableFuture<>());
+        LOADING.put(uuid, request);
+        data.whenComplete((profile, error) -> {
+            if (LOADING.get(uuid) != request || !ProjectSevenHavens.plugin.isEnabled()) return;
+            Bukkit.getScheduler().runTask(ProjectSevenHavens.plugin, () -> finishLoad(uuid, request, onStartup ? 20 : 0));
+        });
+        return request.ready();
     }
 
-    /**
-     * Saves the subelements of a BendingPlayer to the database.
-     */
-    public void saveSubElements() {
-        Bukkit.getScheduler().runTaskLater(ProjectSevenHavens.plugin, () -> {
-            final StringBuilder subs = new StringBuilder();
-            if (this.hasSubElement(Element.METAL)) {
-                subs.append("m");
-            }
-            if (this.hasSubElement(Element.LAVA)) {
-                subs.append("v");
-            }
-            if (this.hasSubElement(Element.SAND)) {
-                subs.append("s");
-            }
-            if (this.hasSubElement(Element.COMBUSTION)) {
-                subs.append("c");
-            }
-            if (this.hasSubElement(Element.LIGHTNING)) {
-                subs.append("l");
-            }
-            if (this.hasSubElement(Element.SPIRITUAL)) {
-                subs.append("t");
-            }
-            if (this.hasSubElement(Element.FLIGHT)) {
-                subs.append("f");
-            }
-            if (this.hasSubElement(Element.ICE)) {
-                subs.append("i");
-            }
-            if (this.hasSubElement(Element.HEALING)) {
-                subs.append("h");
-            }
-            if (this.hasSubElement(Element.BLOOD)) {
-                subs.append("b");
-            }
-            if (this.hasSubElement(Element.PLANT)) {
-                subs.append("p");
-            }
-            if (this.hasSubElement(Element.BLUE_FIRE)) {
-                subs.append("r");
-            }
-            boolean hasAddon = false;
-            List<SubElement> addonSubs = Arrays.asList(Element.getAddonSubElements());
-            for (final Element element : this.getSubElements()) {
-                if (addonSubs.contains(element)) {
-                    if (!hasAddon) {
-                        hasAddon = true;
-                        subs.append(";");
-                    }
-                    subs.append(element.getName() + ",");
-                }
-            }
-
-            if (subs.length() == 0) {
-                subs.append("NULL");
-            }
-
-            DBConnection.sql.modifyQuery("UPDATE psh_players SET subelement = ? WHERE uuid = ?", subs.toString(), uuid.toString());
-        }, 1L);
+    /** Legacy synchronous callers on the server thread may wait for SQL, never for a Bukkit task. */
+    protected static OfflineBendingPlayer loadNow(UUID uuid) {
+        var ready = loadAsync(uuid, false);
+        Load request = LOADING.get(uuid);
+        if (!ready.isDone() && request != null) {
+            request.db().flush();
+            finishLoad(uuid, request, 0);
+        }
+        return ready.getNow(null);
     }
 
-    /**
-     * Saves the elements of a BendingPlayer to the database.
-     */
+    private static void finishLoad(UUID uuid, Load request, int retries) {
+        if (LOADING.get(uuid) != request || DBConnection.sql != request.db()) return;
+        try {
+            PlayerProfile data = request.data().join();
+            // At initial enable, dependent plugins may register elements and moves a few ticks later.
+            if (retries > 0 && (hasUnknownAddon(data.elements()) || hasUnknownAddon(data.subelements())
+                    || data.slots().values().stream().anyMatch(name -> CoreAbility.getAbility(name) == null))) {
+                Bukkit.getScheduler().runTaskLater(ProjectSevenHavens.plugin, () -> finishLoad(uuid, request, retries - 1), 5L);
+                return;
+            }
+            Player online = Bukkit.getPlayer(uuid);
+            OfflineBendingPlayer result = online == null ? new OfflineBendingPlayer(uuid) : new BendingPlayer(online);
+            result.restore(data);
+            result.loading = false;
+            PLAYERS.put(uuid, result);
+            if (result instanceof BendingPlayer active) {
+                ONLINE_PLAYERS.put(uuid, active);
+                active.postLoad();
+            } else {
+                result.uncacheAfter(30_000);
+            }
+            if (LOADING.remove(uuid, request)) {
+                Bukkit.getPluginManager().callEvent(new BendingPlayerLoadEvent(result));
+                request.ready().complete(result);
+            }
+        } catch (RuntimeException failure) {
+            if (LOADING.remove(uuid, request)) {
+                OfflineBendingPlayer partial = PLAYERS.remove(uuid);
+                if (partial instanceof BendingPlayer online) ONLINE_PLAYERS.remove(uuid, online);
+                request.ready().completeExceptionally(failure);
+                ProjectSevenHavens.log.log(java.util.logging.Level.SEVERE, "Could not load bending data for " + uuid, failure);
+            }
+        }
+    }
+
+    private static boolean hasUnknownAddon(String stored) {
+        if (stored == null || !stored.contains(";")) return false;
+        for (String name : stored.substring(stored.indexOf(';') + 1).split(",")) {
+            if (!name.isBlank() && Element.getElement(name) == null) return true;
+        }
+        return false;
+    }
+
+    private static String codes(String stored) {
+        return stored == null || "null".equalsIgnoreCase(stored) ? "" : stored.split(";", 2)[0];
+    }
+
+    private void restore(PlayerProfile data) {
+        String primary = codes(data.elements());
+        if (primary.contains("a")) elements.add(Element.AIR);
+        if (primary.contains("w")) elements.add(Element.WATER);
+        if (primary.contains("e")) elements.add(Element.EARTH);
+        if (primary.contains("f")) elements.add(Element.FIRE);
+        if (primary.contains("c")) elements.add(Element.CHI);
+        restoreExtras(data.elements(), false);
+
+        String secondary = codes(data.subelements());
+        if (secondary.contains("m")) subelements.add(Element.METAL);
+        if (secondary.contains("v")) subelements.add(Element.LAVA);
+        if (secondary.contains("s")) subelements.add(Element.SAND);
+        if (secondary.contains("c")) subelements.add(Element.COMBUSTION);
+        if (secondary.contains("l")) subelements.add(Element.LIGHTNING);
+        if (secondary.contains("t")) subelements.add(Element.SPIRITUAL);
+        if (secondary.contains("f")) subelements.add(Element.FLIGHT);
+        if (secondary.contains("i")) subelements.add(Element.ICE);
+        if (secondary.contains("h")) subelements.add(Element.HEALING);
+        if (secondary.contains("b")) subelements.add(Element.BLOOD);
+        if (secondary.contains("p")) subelements.add(Element.PLANT);
+        if (secondary.contains("r")) subelements.add(Element.BLUE_FIRE);
+        restoreExtras(data.subelements(), true);
+        permaRemoved = data.removed();
+        data.slots().forEach((slot, name) -> {
+            CoreAbility ability = CoreAbility.getAbility(name);
+            if (ability != null && ability.isEnabled()) abilities.put(slot, ability.getName());
+        });
+        data.cooldowns().forEach((name, until) -> {
+            if (name != null && until > System.currentTimeMillis()) cooldowns.put(name, new Cooldown(until, true));
+        });
+        data.temporary().forEach((name, until) -> {
+            if (name == null || name.isBlank()) return;
+            Element element = Element.getElement(name);
+            if (element instanceof SubElement sub) tempSubElements.put(sub, until);
+            else if (element != null) tempElements.put(element, until);
+            else missingTemporary.put(name, until);
+        });
+    }
+
+    private void restoreExtras(String stored, boolean sub) {
+        if (stored == null || !stored.contains(";")) return;
+        for (String name : stored.substring(stored.indexOf(';') + 1).split(",")) {
+            if (name.isBlank()) continue;
+            Element extra = Element.getElement(name);
+            if (sub && extra instanceof SubElement child) {
+                if (!subelements.contains(child)) subelements.add(child);
+            } else if (!sub && extra != null && !(extra instanceof SubElement)) {
+                if (!elements.contains(extra)) elements.add(extra);
+            } else {
+                (sub ? missingSubs : missingElements).add(name);
+            }
+        }
+    }
+
+    static void prepareForShutdown() {
+        retiring = true;
+        // Retire cross-thread requests before the scheduler cancels their main-thread bridge.
+        scheduledLoads.forEach(future -> future.cancel(false));
+        for (var entry : LOADING.entrySet()) {
+            if (LOADING.remove(entry.getKey(), entry.getValue())) entry.getValue().ready().cancel(false);
+        }
+        if (DBConnection.isOpen() && ProjectSevenHavens.isDatabaseCooldownsEnabled()) {
+            for (BendingPlayer player : ONLINE_PLAYERS.values()) player.saveCooldowns(true);
+        }
+    }
+
+    /** Snapshot permanent grants only. hasElement also includes temporary access. */
     public void saveElements() {
-        Bukkit.getScheduler().runTaskLater(ProjectSevenHavens.plugin, () -> {
-            final StringBuilder elements = new StringBuilder();
-            if (this.hasElement(Element.AIR)) {
-                elements.append("a");
-            }
-            if (this.hasElement(Element.WATER)) {
-                elements.append("w");
-            }
-            if (this.hasElement(Element.EARTH)) {
-                elements.append("e");
-            }
-            if (this.hasElement(Element.FIRE)) {
-                elements.append("f");
-            }
-            if (this.hasElement(Element.CHI)) {
-                elements.append("c");
-            }
-            boolean hasAddon = false;
-            List<Element> addonElements = Arrays.asList(Element.getAddonElements());
-            for (final Element element : this.getElements()) {
-                if (addonElements.contains(element)) {
-                    if (!hasAddon) {
-                        hasAddon = true;
-                        elements.append(";");
-                    }
-                    elements.append(element.getName()).append(",");
-                }
-            }
+		DBConnection.sql.modifyQuery("UPDATE psh_players SET element = ? WHERE uuid = ?", storedElements(), uuid.toString());
+	}
 
-            if (elements.length() == 0) {
-                elements.append("NULL");
-            }
-
-            DBConnection.sql.modifyQuery("UPDATE psh_players SET element = ? WHERE uuid = ?", elements.toString(), uuid.toString());
-        }, 1L);
+	private String storedElements() {
+        StringBuilder saved = new StringBuilder();
+        if (elements.contains(Element.AIR)) saved.append('a');
+        if (elements.contains(Element.WATER)) saved.append('w');
+        if (elements.contains(Element.EARTH)) saved.append('e');
+        if (elements.contains(Element.FIRE)) saved.append('f');
+        if (elements.contains(Element.CHI)) saved.append('c');
+        appendExtras(saved, elements, Arrays.asList(Element.getAddonElements()), missingElements);
+        return saved.toString();
     }
 
-    /**
-     * Saves all temporary elements to the database
-     */
+    public void saveSubElements() {
+		DBConnection.sql.modifyQuery("UPDATE psh_players SET subelement = ? WHERE uuid = ?", storedSubElements(), uuid.toString());
+	}
+
+	/** Persist one admin edit as one SQL update, including the permanent removal flag. */
+	public void saveElementAccess() {
+		DBConnection.sql.modifyQuery("UPDATE psh_players SET element = ?, subelement = ?, permaremoved = ? WHERE uuid = ?",
+				storedElements(), storedSubElements(), Boolean.toString(permaRemoved), uuid.toString());
+	}
+
+	private String storedSubElements() {
+        StringBuilder saved = new StringBuilder();
+        if (subelements.contains(Element.METAL)) saved.append('m');
+        if (subelements.contains(Element.LAVA)) saved.append('v');
+        if (subelements.contains(Element.SAND)) saved.append('s');
+        if (subelements.contains(Element.COMBUSTION)) saved.append('c');
+        if (subelements.contains(Element.LIGHTNING)) saved.append('l');
+        if (subelements.contains(Element.SPIRITUAL)) saved.append('t');
+        if (subelements.contains(Element.FLIGHT)) saved.append('f');
+        if (subelements.contains(Element.ICE)) saved.append('i');
+        if (subelements.contains(Element.HEALING)) saved.append('h');
+        if (subelements.contains(Element.BLOOD)) saved.append('b');
+        if (subelements.contains(Element.PLANT)) saved.append('p');
+        if (subelements.contains(Element.BLUE_FIRE)) saved.append('r');
+        appendExtras(saved, subelements, Arrays.asList(Element.getAddonSubElements()), missingSubs);
+        return saved.toString();
+    }
+
+    private static void appendExtras(StringBuilder saved, List<? extends Element> owned,
+                                     List<? extends Element> addons, Set<String> missing) {
+        Set<String> names = new java.util.LinkedHashSet<>();
+        for (Element element : owned) if (addons.contains(element)) names.add(element.getName());
+        names.addAll(missing);
+        if (!names.isEmpty()) saved.append(';').append(String.join(",", names)).append(',');
+        if (saved.isEmpty()) saved.append("NULL");
+    }
+
     public void saveTempElements() {
-        Bukkit.getScheduler().runTaskLater(ProjectSevenHavens.plugin, () -> {
-
-            try {
-                DBConnection.sql.getConnection().setAutoCommit(false);
-                DBConnection.sql.modifyQuery("DELETE FROM psh_temp_elements WHERE uuid = ?", uuid.toString());
-                DBConnection.sql.getConnection().commit(); //Force the delete statement to go through before the next SQL statement
-                for (Element e : this.tempElements.keySet()) {
-                    DBConnection.sql.modifyQuery("INSERT INTO psh_temp_elements (uuid, element, expiry) VALUES (?, ?, ?)", uuid.toString(), e.getName(), this.tempElements.get(e));
-                }
-                for (Element e : this.tempSubElements.keySet()) {
-                    DBConnection.sql.modifyQuery("INSERT INTO psh_temp_elements (uuid, element, expiry) VALUES (?, ?, ?)", uuid.toString(), e.getName(), this.tempSubElements.get(e));
-                }
-                DBConnection.sql.getConnection().commit(); //Force the delete statement to go through before the next SQL statement
-                DBConnection.sql.getConnection().setAutoCommit(true);
-            } catch (SQLException e) {
-                throw new RuntimeException(e);
-            }
-
-
-        }, 1L);
+        if (!ownsProfile()) return;
+        Map<String, Long> times = new HashMap<>(missingTemporary);
+        tempElements.forEach((element, time) -> times.put(element.getName(), time));
+        tempSubElements.forEach((element, time) -> times.put(element.getName(), time));
+        PlayerProfile.saveTimes(DBConnection.sql, uuid, times, false, true);
     }
 
     /**
@@ -629,29 +399,61 @@ public class OfflineBendingPlayer {
      * @see #bindAbility(String)
      */
     public void bindAbility(final String ability, final int slot) {
-        boolean realPlayer = this instanceof BendingPlayer;
-        if (realPlayer && MultiAbilityManager.playerAbilities.containsKey((Player)this.getPlayer())) {
-            ChatUtil.sendBrandingMessage((Player)this.getPlayer(), ChatColor.RED + ConfigManager.languageConfig.get().getString("Commands.Bind.CantEditBinds"));
+        if (slot < 1 || slot > 9) return;
+        if (this instanceof BendingPlayer active && MultiAbilityManager.hasMultiAbilityBound(active.getPlayer())) {
+            ChatUtil.sendBrandingMessage(active.getPlayer(), ChatColor.RED + ConfigManager.languageConfig.get().getString("Commands.Bind.CantEditBinds"));
             return;
         }
-
-        final CoreAbility coreAbil = CoreAbility.getAbility(ability);
-        if (coreAbil == null) return;
-        final String fixedName = coreAbil.getName();
-
-        PlayerBindChangeEvent event = new PlayerBindChangeEvent(this.getPlayer(), fixedName, slot, ability != null, false);
-        ProjectSevenHavens.plugin.getServer().getPluginManager().callEvent(event);
-        if (event.isCancelled()) {
-            return;
+        var move = CoreAbility.getAbility(ability);
+        if (move == null || !editSlot(slot, move)) return;
+        if (this instanceof BendingPlayer active) {
+            ChatUtil.sendBrandingMessage(active.getPlayer(), move.getElement().getColor() + ConfigManager.languageConfig.get()
+                    .getString("Commands.Bind.SuccessfullyBound").replace("{ability}", move.getName()).replace("{slot}", String.valueOf(slot)));
         }
+    }
 
-        this.getAbilities().put(slot, fixedName);
+    public boolean clearBinding(int slot) {
+        return slot >= 1 && slot <= 9 && editSlot(slot, null);
+    }
 
-        if (realPlayer) {
-            ChatUtil.sendBrandingMessage((Player)this.getPlayer(), coreAbil.getElement().getColor() + ConfigManager.languageConfig.get().getString("Commands.Bind.SuccessfullyBound").replace("{ability}", fixedName).replace("{slot}", String.valueOf(slot)));
+    boolean editingSlot(int slot) {
+        return editingSlots.contains(slot);
+    }
+
+    private boolean currentForEdit() {
+        if (retiring || PLAYERS.get(uuid) != this) return false;
+        if (this instanceof BendingPlayer active) {
+            return active.getPlayer().isOnline() && ONLINE_PLAYERS.get(uuid) == this
+                    && !MultiAbilityManager.hasMultiAbilityBound(active.getPlayer());
         }
+        return Bukkit.getPlayer(uuid) == null;
+    }
 
-        this.saveAbility(fixedName, slot);
+    private boolean editSlot(int slot, CoreAbility move) {
+        if (!currentForEdit() || !editingSlots.add(slot)) return false;
+        try {
+            var original = abilities;
+            String previous = original.get(slot);
+            String replacement = move == null ? null : move.getName();
+            if (previous == null && move == null) return true;
+            var event = new PlayerBindChangeEvent(getPlayer(), move == null ? previous : replacement, slot, move != null, false);
+            Bukkit.getPluginManager().callEvent(event);
+            if (event.isCancelled() || !currentForEdit()) return false;
+            if (move != null && (isPermaRemoved() || CoreAbility.getAbility(replacement) != move
+                    || this instanceof BendingPlayer active && !active.canBind(move))) return false;
+            // Include permission callbacks in the comparison. A preset or a new overlay wins the race.
+            if (!currentForEdit() || original != abilities || !java.util.Objects.equals(previous, original.get(slot))) return false;
+            if (move == null) original.remove(slot);
+            else original.put(slot, replacement);
+            saveAbility(replacement, slot);
+            if (this instanceof BendingPlayer active) {
+                BendingListener.bindingChanged(active.getPlayer(), slot, previous, replacement);
+                if (currentForEdit()) com.projectsevenhavens.board.BendingBoardManager.updateAllSlots(active.getPlayer());
+            }
+            return true;
+        } finally {
+            editingSlots.remove(slot);
+        }
     }
 
     /**
@@ -660,6 +462,7 @@ public class OfflineBendingPlayer {
      * @param slot The slot we are saving
      */
     public void saveAbility(final String ability, final int slot) {
+        if (slot < 1 || slot > 9) return;
         // Temp code to block modifications of binds, Should be replaced when bind event is added.
         if (this instanceof BendingPlayer && MultiAbilityManager.playerAbilities.containsKey((Player)this.getPlayer())) {
             return;
@@ -776,7 +579,7 @@ public class OfflineBendingPlayer {
      * @param element The element to add.
      */
     public void addElement(final Element element) {
-        this.elements.add(element);
+		if (!this.elements.contains(element)) this.elements.add(element);
     }
 
     /**
@@ -785,7 +588,7 @@ public class OfflineBendingPlayer {
      * @param subelement The subelement to add.
      */
     public void addSubElement(final SubElement subelement) {
-        this.subelements.add(subelement);
+        if (!this.subelements.contains(subelement)) this.subelements.add(subelement);
     }
 
     /**
@@ -864,7 +667,8 @@ public class OfflineBendingPlayer {
      * @return true if the cooldown map contains the ability
      */
     public boolean isOnCooldown(final String ability) {
-        return this.cooldowns.containsKey(ability);
+        Cooldown value = this.cooldowns.get(ability);
+		return value != null && value.getCooldown() > System.currentTimeMillis();
     }
 
     public void addCooldown(final Ability ability, final long cooldown, final boolean database) {
@@ -898,7 +702,8 @@ public class OfflineBendingPlayer {
             return;
         }
 
-        this.cooldowns.put(ability, new Cooldown(cooldown + System.currentTimeMillis(), database));
+        long now = System.currentTimeMillis();
+		this.cooldowns.put(ability, new Cooldown(now + Math.min(cooldown, Long.MAX_VALUE - now), database));
 
         CooldownCommand.addCooldownType(ability);
     }
@@ -906,27 +711,13 @@ public class OfflineBendingPlayer {
     /**
      * Commits cooldowns to the database
      */
-    private void saveCooldownsForce() {
-        DBConnection.sql.modifyQuerySync("DELETE FROM psh_cooldowns WHERE uuid = ?", this.uuid.toString());
-        for (final Map.Entry<String, Cooldown> entry : this.cooldowns.entrySet()) {
-            final String name = entry.getKey();
-            final Cooldown cooldown = entry.getValue();
-            if (!cooldown.isDatabase()) continue;
-            try (ResultSet rs = DBConnection.sql.readQuery("SELECT value FROM psh_cooldowns WHERE uuid = ? AND cooldown = ?", this.uuid.toString(), name)) {
-                if (rs.next()) {
-                    DBConnection.sql.modifyQuerySync("UPDATE psh_cooldowns SET value = ? WHERE uuid = ? AND cooldown = ?", cooldown.getCooldown(), this.uuid.toString(), name);
-                } else {
-                    DBConnection.sql.modifyQuerySync("INSERT INTO psh_cooldowns (uuid, cooldown, value) VALUES (?, ?, ?)", this.uuid.toString(), name, cooldown.getCooldown());
-                }
-            } catch (final SQLException e) {
-                e.printStackTrace();
-            }
-        }
-    }
-
     public void saveCooldowns(boolean async) {
-        if (async) Bukkit.getScheduler().runTaskAsynchronously(ProjectSevenHavens.plugin, this::saveCooldownsForce);
-        else this.saveCooldownsForce();
+        Map<String, Long> times = new HashMap<>();
+        long now = System.currentTimeMillis();
+        cooldowns.forEach((name, cooldown) -> {
+            if (cooldown.isDatabase() && cooldown.getCooldown() > now) times.put(name, cooldown.getCooldown());
+        });
+        PlayerProfile.saveTimes(DBConnection.sql, uuid, times, true, async);
     }
 
     public void saveCooldowns() {
@@ -990,8 +781,16 @@ public class OfflineBendingPlayer {
      * @return true If the player has the subelement
      */
     public boolean hasTempSubElement(@NotNull final SubElement sub) {
-        return this.tempSubElements.containsKey(sub) && (this.tempSubElements.get(sub) == -1 || //-1 means that the time is linked to the parent element
-                this.tempSubElements.get(sub) > System.currentTimeMillis());
+        long expiry = tempSubElements.getOrDefault(sub, 0L);
+        return expiry == -1L ? hasTemporaryParent(sub) : expiry > System.currentTimeMillis();
+    }
+
+    protected boolean hasTemporaryParent(SubElement sub) {
+        if (sub instanceof Element.MultiSubElement multi) {
+            for (Element parent : multi.getParentElements()) if (hasTempElement(parent)) return true;
+            return false;
+        }
+        return hasTempElement(sub.getParentElement());
     }
 
     /**
@@ -1040,11 +839,8 @@ public class OfflineBendingPlayer {
      * @return The relative time the element expires, or 0 if it is not temporary
      */
     public long getTempElementRelativeTime(@NotNull final Element element) {
-        if (element instanceof SubElement) return this.getTempSubElementTime((SubElement) element);
-
-        long time = this.tempElements.getOrDefault(element, 0L);
-        if (time == 0) return time;
-        return time - System.currentTimeMillis();
+        if (element instanceof SubElement sub) return getTempSubElementRelativeTime(sub);
+        return Math.max(0, tempElements.getOrDefault(element, 0L) - System.currentTimeMillis());
     }
 
     /**
@@ -1053,9 +849,17 @@ public class OfflineBendingPlayer {
      * @return The relative time the subelement expires, or 0 if it is not temporary
      */
     public long getTempSubElementRelativeTime(@NotNull final SubElement sub) {
-        long time = this.tempSubElements.getOrDefault(sub, 0L);
-        if (time == 0) return time;
-        return time - System.currentTimeMillis();
+        long expiry = tempSubElements.getOrDefault(sub, 0L);
+        if (expiry == -1L) {
+            expiry = 0;
+            for (var entry : tempElements.entrySet()) {
+                Element parent = entry.getKey();
+                if (sub.childOf(parent) || (parent == Element.AVATAR && sub.getParentElement().isAvatarElement())) {
+                    expiry = Math.max(expiry, entry.getValue());
+                }
+            }
+        }
+        return Math.max(0, expiry - System.currentTimeMillis());
     }
 
     /**
@@ -1122,6 +926,49 @@ public class OfflineBendingPlayer {
         return this.allPassivesToggled;
     }
 
+    /** Snapshot the real hotbar even when ability-specific controls are temporarily displayed. */
+    public HashMap<Integer, String> savedBinds() {
+        if (this instanceof BendingPlayer online) {
+            var underlying = MultiAbilityManager.playerAbilities.get(online.getPlayer());
+            if (underlying != null) return new HashMap<>(underlying);
+        }
+        return new HashMap<>(abilities);
+    }
+
+    /** Install a whole hotbar after an atomic preset swap or a permission change. */
+    public void applySavedBinds(Map<Integer, String> bindings) {
+        applySavedBinds(bindings, false);
+    }
+
+    /** Install a committed offhand exchange before ending old casts or dispatching unbind callbacks. */
+    public void applyOffhandBinds(Map<Integer, String> bindings) {
+        applySavedBinds(bindings, true);
+    }
+
+    private void applySavedBinds(Map<Integer, String> bindings, boolean offhand) {
+        var before = savedBinds();
+        var replacement = new HashMap<>(bindings);
+        if (this instanceof BendingPlayer online) {
+            Player active = online.getPlayer();
+            if (MultiAbilityManager.playerAbilities.containsKey(active)) {
+                MultiAbilityManager.playerAbilities.put(active, replacement);
+            } else {
+                abilities = replacement;
+            }
+            if (offhand) BendingListener.interruptLoadout(active);
+            for (int slot = 1; slot <= 9; slot++) {
+                if (online != BendingPlayer.getBendingPlayer(active)) return;
+                // A prior ability's end handler can replace the whole bar or edit another slot.
+                var live = MultiAbilityManager.playerAbilities.getOrDefault(active, abilities);
+                if (java.util.Objects.equals(live.get(slot), bindings.get(slot))) {
+                    BendingListener.bindingChanged(active, slot, before.get(slot), bindings.get(slot));
+                }
+            }
+        } else {
+            abilities = replacement;
+        }
+    }
+
     /**
      * Sets the {@link BendingPlayer}'s abilities. This method also saves the
      * abilities to the database.
@@ -1129,10 +976,8 @@ public class OfflineBendingPlayer {
      * @param abilities The abilities to set/save
      */
     public void setAbilities(@NotNull final HashMap<Integer, String> abilities) {
-        if (this.abilities.equals(abilities)) return;
-
-        this.abilities = abilities;
-
+        if (!ownsProfile() || savedBinds().equals(abilities)) return;
+        // Queue the complete edit first. Slot changes made by end handlers must be saved after it.
         final Object[] values = new Object[10];
         for (int slot = 1; slot <= 9; slot++) {
             final String ability = abilities.get(slot);
@@ -1141,6 +986,7 @@ public class OfflineBendingPlayer {
         values[9] = this.uuid.toString();
         DBConnection.sql.modifyQuery("UPDATE psh_players SET slot1 = ?, slot2 = ?, slot3 = ?, "
                 + "slot4 = ?, slot5 = ?, slot6 = ?, slot7 = ?, slot8 = ?, slot9 = ? WHERE uuid = ?", values);
+        applySavedBinds(abilities);
     }
 
     /**
@@ -1154,12 +1000,16 @@ public class OfflineBendingPlayer {
         this.elements.add(element);
     }
 
-    /**
-     * Sets the permanent removed state of the {@link BendingPlayer}.
-     *
-     * @param permaRemoved If they should be permaremoved
-     */
-    public void setPermaRemoved(final boolean permaRemoved) {
+    /** Revoke permanent grants together. Temporary grants keep expiring while access is suspended. */
+	public void revokePermanentBending() {
+		this.permaRemoved = true;
+		elements.clear();
+		subelements.clear();
+		saveElementAccess();
+	}
+
+	/** Change the access flag without granting elements. */
+	public void setPermaRemoved(final boolean permaRemoved) {
         this.permaRemoved = permaRemoved;
         DBConnection.sql.modifyQuery("UPDATE psh_players SET permaremoved = ? WHERE uuid = ?", Boolean.toString(permaRemoved), uuid.toString());
     }
@@ -1287,7 +1137,7 @@ public class OfflineBendingPlayer {
     }
 
     protected static BendingPlayer convertToOnline(@NotNull OfflineBendingPlayer offlineBendingPlayer) {
-        Player player = offlineBendingPlayer.player.getPlayer();
+        Player player = Bukkit.getPlayer(offlineBendingPlayer.uuid);
         if (player == null) {
             return null;
         }
@@ -1300,16 +1150,13 @@ public class OfflineBendingPlayer {
         PLAYERS.put(player.getUniqueId(), bendingPlayer);
         ONLINE_PLAYERS.put(player.getUniqueId(), bendingPlayer);
 
-        Bukkit.getScheduler().callSyncMethod(ProjectSevenHavens.plugin, () -> {
-            Bukkit.getPluginManager().callEvent(new BendingPlayerLoadEvent(bendingPlayer));
-            return true;
-        });
-
+        bendingPlayer.postLoad();
+        Bukkit.getPluginManager().callEvent(new BendingPlayerLoadEvent(bendingPlayer));
         return bendingPlayer;
     }
 
     protected static OfflineBendingPlayer convertToOffline(@NotNull BendingPlayer bendingPlayer) {
-        if (bendingPlayer.getPlayer() != null && bendingPlayer.getPlayer().isOnline()) return bendingPlayer;
+        if (ONLINE_PLAYERS.get(bendingPlayer.uuid) != bendingPlayer || (bendingPlayer.getPlayer() != null && bendingPlayer.getPlayer().isOnline())) return bendingPlayer;
 
         OfflineBendingPlayer offlineBendingPlayer = new OfflineBendingPlayer(bendingPlayer);
         offlineBendingPlayer.lastAccessed = System.currentTimeMillis();
@@ -1336,9 +1183,7 @@ public class OfflineBendingPlayer {
             return;
         }
 
-        PLAYERS.remove(this.player.getUniqueId());
-        ONLINE_PLAYERS.remove(this.player.getUniqueId());
-        LOADING.remove(this.player.getUniqueId());
+        PLAYERS.remove(this.uuid, this);
     }
 
     /**
@@ -1351,6 +1196,31 @@ public class OfflineBendingPlayer {
         uncache();
     }
 
+    protected final boolean ownsProfile() {
+        if (!Bukkit.isPrimaryThread() || retiring || PLAYERS.get(uuid) != this) return false;
+        Player current = Bukkit.getPlayer(uuid);
+        return this instanceof BendingPlayer active
+                ? current != null && current == active.getPlayer() && current.isOnline() && ONLINE_PLAYERS.get(uuid) == this
+                : current == null;
+    }
+
+    // A listener can renew a grant while it expires, change its parent, or reload the plugin.
+    // Reject recursive dispatch of the same action, but allow independent nested edits.
+    protected final boolean grantEvent(Element element, Cancellable event) {
+        if (!ownsProfile()) return false;
+        var key = new GrantEvent(element, event instanceof PlayerChangeElementEvent parent
+                ? parent.getResult() : ((PlayerChangeSubElementEvent) event).getResult());
+        if (!dispatchingGrants.add(key)) return false;
+        try {
+            Map<?, Long> grants = element instanceof SubElement ? tempSubElements : tempElements;
+            Long previous = grants.get(element);
+            Bukkit.getPluginManager().callEvent((Event) event);
+            return !event.isCancelled() && ownsProfile() && java.util.Objects.equals(previous, grants.get(element));
+        } finally {
+            dispatchingGrants.remove(key);
+        }
+    }
+
     /**
      * Adds a temporary element to the player. Does not check for existing temporary elements. Does not send messages.
      * @param element The element to add. Null for all elements.
@@ -1359,6 +1229,7 @@ public class OfflineBendingPlayer {
      * @return true If the element was added successfully
      */
     public boolean addTempElement(@Nullable Element element, @Nullable CommandSender sender, long time) {
+		if (!ownsProfile() || isPermaRemoved() || element == Element.GLOBAL) return false;
         if (element == null) { // All elements
             boolean added = false;
             for (Element other : Element.getAllElements()) {
@@ -1370,13 +1241,14 @@ public class OfflineBendingPlayer {
         }
 
         SubElement subElement = element instanceof SubElement sub ? sub : null;
-        long expiry = time + System.currentTimeMillis();
+        if (time <= 0L) return false;
+        long now = System.currentTimeMillis();
+        long expiry = now + Math.min(time, Long.MAX_VALUE - now);
 
         //Check the event isn't cancelled
         Cancellable event = subElement != null ? new PlayerChangeSubElementEvent(sender, this.player, subElement, PlayerChangeSubElementEvent.Result.TEMP_ADD) :
                 new PlayerChangeElementEvent(sender, this.player, element, PlayerChangeElementEvent.Result.TEMP_ADD);
-        Bukkit.getPluginManager().callEvent((Event) event);
-        if (event.isCancelled()) return false;
+        if (!grantEvent(element, event) || isPermaRemoved()) return false;
 
         if (subElement != null) {
             this.getTempSubElements().put(subElement, expiry);
@@ -1395,21 +1267,19 @@ public class OfflineBendingPlayer {
             }
         }
 
-        if (this instanceof BendingPlayer bPlayer) {
-            bPlayer.recalculateTempElements(false);
-        } else {
-            saveTempElements();
-        }
-
-        return true;
+        if (!ownsProfile()) return false;
+        if (this instanceof BendingPlayer bPlayer) bPlayer.recalculateTempElements(false);
+        else saveTempElements();
+        return ownsProfile() && !isPermaRemoved() && getTempElementTime(element) == expiry;
     }
 
     private void addTempElementsSubs(@NotNull Element element, @Nullable CommandSender sender, BendingPlayer bPlayer) {
         for (final SubElement sub : Element.getSubElements(element)) {
-            if (bPlayer.hasSubElementPermission(sub) && !this.getSubElements().contains(sub)) {
+            if (!ownsProfile() || isPermaRemoved() || !hasTempElement(element)) return;
+            if (bPlayer.hasSubElementPermission(sub) && !this.getSubElements().contains(sub) && !hasTempSubElement(sub)) {
                 PlayerChangeSubElementEvent subEvent = new PlayerChangeSubElementEvent(sender, this.player, sub, PlayerChangeSubElementEvent.Result.TEMP_PARENT_ADD);
-                Bukkit.getPluginManager().callEvent(subEvent);
-                if (subEvent.isCancelled()) continue; //Continue for subs which shouldn't be added due to the event cancelling
+                if (!grantEvent(sub, subEvent) || !bPlayer.hasSubElementPermission(sub) || !ownsProfile()
+                        || isPermaRemoved() || !hasTempElement(element) || hasSubElement(sub)) continue;
 
                 this.getTempSubElements().put(sub, -1L); //Set the expiry to -1 to indicate that the time is linked to the parent element
             }
@@ -1425,6 +1295,7 @@ public class OfflineBendingPlayer {
      * @return true If the element expiry was successfully set
      */
     public boolean setTempElement(@Nullable Element element, @Nullable CommandSender sender, long time) {
+		if (!ownsProfile() || element == Element.GLOBAL || time > 0 && isPermaRemoved()) return false;
         if (element == null) { // All elements
             boolean added = false;
             for (Element other : Element.getAllElements()) {
@@ -1436,20 +1307,11 @@ public class OfflineBendingPlayer {
         }
 
         SubElement subElement = element instanceof SubElement sub ? sub : null;
-        boolean remove = time == 0 || (this.hasTempElement(element) && this.getTempElementRelativeTime(element) <= time);
-        boolean add = time > 0 && !this.hasTempElement(element);
-        long expiry = time + System.currentTimeMillis();
-
-        if (add || remove) {
-            //Check the event isn't cancelled
-            Cancellable event = subElement != null ? new PlayerChangeSubElementEvent(sender, this.player, subElement, add ? PlayerChangeSubElementEvent.Result.TEMP_ADD : PlayerChangeSubElementEvent.Result.TEMP_REMOVE)
-                    : new PlayerChangeElementEvent(sender, this.player, element, add ? PlayerChangeElementEvent.Result.TEMP_ADD : PlayerChangeElementEvent.Result.TEMP_REMOVE);
-            Bukkit.getPluginManager().callEvent((Event) event);
-            if (event.isCancelled()) return false;
-
-            return add ? this.removeTempElement(element, sender) : this.addTempElement(element, sender, time);
-        }
-
+        if (time < 0) time = Math.max(0L, getTempElementRelativeTime(element) + time);
+        if (time == 0) return removeTempElement(element, sender);
+        if (getTempElementTime(element) <= System.currentTimeMillis()) return addTempElement(element, sender, time);
+        long now = System.currentTimeMillis();
+        long expiry = now + Math.min(time, Long.MAX_VALUE - now);
         if (subElement != null) {
             this.getTempSubElements().put(subElement, expiry);
         } else {
@@ -1462,7 +1324,7 @@ public class OfflineBendingPlayer {
             saveTempElements();
         }
 
-        return true;
+        return ownsProfile() && getTempElementTime(element) == expiry;
     }
 
     /**
@@ -1472,19 +1334,21 @@ public class OfflineBendingPlayer {
      * @return true If the element was removed successfully
      */
     public boolean removeTempElement(@Nullable Element element, @Nullable CommandSender sender) {
-        if (element == null) { //All elements
+        if (!ownsProfile()) return false;
+        if (element == null) {
             boolean removed = false;
-            for (Element e1 : Element.getAllElements()) {
-                if (e1.equals(Element.AVATAR)) continue;
-                if (removeTempElement(e1, sender)) removed = true;
-            }
-            for (Element e1 : Element.getAllSubElements()) {
-                if (removeTempElement(e1, sender)) removed = true;
+            Map<Element, Long> original = new java.util.LinkedHashMap<>(tempElements);
+            original.putAll(tempSubElements);
+            for (var entry : original.entrySet()) {
+                if (!ownsProfile()) break;
+                if (getTempElementTime(entry.getKey()) == entry.getValue().longValue())
+                    removed |= removeTempElement(entry.getKey(), sender);
             }
             return removed;
         }
-
-        if (!this.hasTempElement(element)) return false;
+        // Avatar's implicit access to a parent is not an independent timed grant.
+        if (element instanceof SubElement child ? !hasTempSubElement(child)
+                : tempElements.getOrDefault(element, 0L) <= System.currentTimeMillis()) return false;
 
         SubElement subElement = element instanceof SubElement sub ? sub : null;
         BendingPlayer online = this instanceof BendingPlayer bPlayer ? bPlayer : null;
@@ -1493,10 +1357,7 @@ public class OfflineBendingPlayer {
         Cancellable event = subElement != null
                 ? new PlayerChangeSubElementEvent(sender, player, subElement, PlayerChangeSubElementEvent.Result.TEMP_REMOVE)
                 : new PlayerChangeElementEvent(sender, player, element, PlayerChangeElementEvent.Result.TEMP_REMOVE);
-        Bukkit.getPluginManager().callEvent((Event) event);
-        if (event.isCancelled()) {
-            return false;
-        }
+        if (!grantEvent(element, event)) return false;
 
         if (subElement != null) {
             if (online != null) {
@@ -1515,37 +1376,11 @@ public class OfflineBendingPlayer {
                 tempElements.put(element, 0L);
             }
 
-            if (element == Element.AVATAR) {
-                Iterator<SubElement> subIterator1 = tempSubElements.keySet().iterator();
-                SubElement s1;
-                while (subIterator1.hasNext() && (s1 = subIterator1.next()) != null) {
-                    // Only remove if the sub-element is connected to the parent element's time and is an avatar element
-                    if (tempSubElements.get(s1) != -1L || !s1.getParentElement().isAvatarElement()) {
-                        continue;
-                    }
-
-                    if (!hasTempElement(s1.getParentElement())) {
-                        PlayerChangeSubElementEvent subEvent = new PlayerChangeSubElementEvent(sender, player, s1, PlayerChangeSubElementEvent.Result.TEMP_PARENT_REMOVE);
-                        Bukkit.getPluginManager().callEvent(subEvent);
-                        // Skip sub elements not to be removed due to the event
-                        if (!subEvent.isCancelled()) {
-                            subIterator1.remove();
-                        }
-                    }
-                }
-            } else {
-                // Remove all subs that are tied to the parent element
-                for (SubElement tempSub : tempSubElements.keySet()) {
-                    long expiry = tempSubElements.get(tempSub);
-                    if (tempSub.childOf(element) && expiry == -1L) { // If the sub expiry is linked to the parent element
-                        PlayerChangeSubElementEvent subEvent = new PlayerChangeSubElementEvent(sender, player, tempSub, PlayerChangeSubElementEvent.Result.TEMP_PARENT_REMOVE);
-                        Bukkit.getPluginManager().callEvent(subEvent);
-                        // Skip sub elements not to be removed due to the event
-                        if (!subEvent.isCancelled()) {
-                            tempSubElements.remove(tempSub);
-                        }
-                    }
-                }
+            for (SubElement child : List.copyOf(tempSubElements.keySet())) {
+                if (tempSubElements.getOrDefault(child, 0L) != -1L || hasTemporaryParent(child)) continue;
+                PlayerChangeSubElementEvent subEvent = new PlayerChangeSubElementEvent(sender, player, child, PlayerChangeSubElementEvent.Result.TEMP_PARENT_REMOVE);
+                if (grantEvent(child, subEvent) && !hasTemporaryParent(child)) tempSubElements.remove(child, -1L);
+                if (!ownsProfile()) return false;
             }
         }
 
@@ -1555,7 +1390,8 @@ public class OfflineBendingPlayer {
             saveTempElements();
         }
 
-        return true;
+        Map<?, Long> grants = subElement == null ? tempElements : tempSubElements;
+        return ownsProfile() && (online == null ? Long.valueOf(0L).equals(grants.get(element)) : !grants.containsKey(element));
     }
 
 }

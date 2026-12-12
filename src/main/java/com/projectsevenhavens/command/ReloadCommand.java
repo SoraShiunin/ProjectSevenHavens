@@ -2,7 +2,6 @@ package com.projectsevenhavens.command;
 
 import java.util.List;
 
-import org.bukkit.ChatColor;
 import org.bukkit.command.CommandSender;
 
 import com.projectsevenhavens.GeneralMethods;
@@ -23,7 +22,6 @@ public class ReloadCommand extends BendingCommand {
 			return;
 		}
 		GeneralMethods.reloadPlugin(sender);
-		sender.sendMessage(ChatColor.AQUA + ConfigManager.languageConfig.get().getString("Commands.Reload.SuccessfullyReloaded"));
 	}
 
 }

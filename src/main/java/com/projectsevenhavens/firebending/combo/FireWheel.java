@@ -44,14 +44,15 @@ public class FireWheel extends FireAbility implements ComboAbility {
 	@Attribute(Attribute.DAMAGE) @DayNightFactor
 	private double damage;
 	private ArrayList<LivingEntity> affectedEntities;
+	private final java.util.Set<java.util.UUID> hit = new java.util.HashSet<>();
+	private static final java.util.Set<java.util.UUID> starting = new java.util.HashSet<>();
 
 	public FireWheel(final Player player) {
 		super(player);
 
-		if (this.bPlayer.isOnCooldown("FireWheel") && !this.bPlayer.isAvatarState()) {
-			this.remove();
-			return;
-		}
+		if (bPlayer == null || !bPlayer.canBendIgnoreBindsCooldowns(this)
+				|| bPlayer.isOnCooldown(this) && !bPlayer.isAvatarState()
+				|| hasAbility(player, FireWheel.class) || starting.contains(player.getUniqueId())) return;
 
 		this.damage = getConfig().getDouble("Abilities.Fire.FireWheel.Damage");
 		this.range = getConfig().getDouble("Abilities.Fire.FireWheel.Range");
@@ -62,14 +63,20 @@ public class FireWheel extends FireAbility implements ComboAbility {
 
 		this.affectedEntities = new ArrayList<>();
 		this.location = player.getLocation();
-		this.location.setPitch(0);
-		this.direction = this.location.getDirection();
+		this.direction = this.location.getDirection().setY(0);
+		if (direction.lengthSquared() < 1e-8) return;
+		direction.normalize();
 		this.launchAngle = Math.atan2(direction.getZ(), direction.getX());
 		this.location.add(direction.clone().multiply(1.2)).add(0, 1, 0);
 		if (support(location.clone().subtract(0, 1, 0), 3) == null
 				|| !allowedWheelPoint(location)) return;
-		this.start();
-		if (isStarted() && !isRemoved()) this.bPlayer.addCooldown(this);
+		if (getAbilities(FireWheel.class).size() + starting.size() >= 128 || hasAbility(player, FireWheel.class)
+				|| !starting.add(player.getUniqueId())) return;
+		try {
+			this.start();
+		} finally {
+			starting.remove(player.getUniqueId());
+		}
 	}
 
 	@Override
@@ -91,7 +98,8 @@ public class FireWheel extends FireAbility implements ComboAbility {
 
 	@Override
 	public void progress() {
-		if (++age > 400 || traveled >= range || !this.bPlayer.canBendIgnoreBindsCooldowns(this)
+		age = (int) getRunningTicks();
+		if (age >= 400 || traveled >= range || !this.bPlayer.canBendIgnoreBindsCooldowns(this)
 				|| !allowedWheelPoint(location)) {
 			remove();
 			return;
@@ -126,17 +134,30 @@ public class FireWheel extends FireAbility implements ComboAbility {
 		if (age % 8 == 0) location.getWorld().playSound(location, Sound.BLOCK_FIRE_AMBIENT, .5F, 1.15F);
 		double reach = radius + .7;
 		for (Entity entity : location.getWorld().getNearbyEntities(location, reach, reach, reach)) {
-			if (!(entity instanceof LivingEntity living) || !canAffectTarget(this, living) || affectedEntities.contains(living)) continue;
+			if (isRemoved() || !allowedWheelPoint(location)) return;
+			if (!(entity instanceof LivingEntity living) || hit.contains(living.getUniqueId())
+					|| !loadedWheelPoint(living.getLocation()) || !canAffectTarget(this, living)) continue;
 			Location center = living.getLocation().add(0, living.getHeight() / 2, 0);
 			if (center.distanceSquared(location) >= reach * reach || GeneralMethods.isRegionProtectedFromBuild(this, center) || !clear(center, .10)
                     || com.projectsevenhavens.airbending.AirShield.blocksAttack(this, center) || com.projectsevenhavens.firebending.FireShield.isWithinShield(center, player)) continue;
 			double health = living.getHealth() + living.getAbsorptionAmount();
 			DamageHandler.damageEntity(living, damage, this);
 			if (living.getHealth() + living.getAbsorptionAmount() >= health) continue;
+			hit.add(living.getUniqueId());
 			affectedEntities.add(living);
+			if (isRemoved() || !allowedWheelPoint(location)) return;
+			if (fireTicks <= 0 || !loadedWheelPoint(living.getLocation()) || !canAffectTarget(this, living)) continue;
 			living.setFireTicks(Math.max(living.getFireTicks(), Math.clamp((int) (fireTicks * 20), 1, 1200)));
 			new FireDamageTimer(living, player, this);
 		}
+	}
+
+	@Override
+	public void remove() {
+		if (isRemoved()) return;
+		boolean recover = isStarted();
+		super.remove();
+		if (recover) bPlayer.addCooldown(this);
 	}
 
 	private Block support(final Location feet, final int drop) {

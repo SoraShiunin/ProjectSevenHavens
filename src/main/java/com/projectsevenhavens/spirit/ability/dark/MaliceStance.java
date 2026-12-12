@@ -24,6 +24,8 @@ public final class MaliceStance extends DarkAbility implements StanceAbility {
     private double range;
     private Fragment[] fragments = new Fragment[0];
     private int age;
+    private org.bukkit.World castWorld;
+    private boolean selected, closing;
 
     private static final class Fragment {
         BlockDisplay display;
@@ -43,10 +45,14 @@ public final class MaliceStance extends DarkAbility implements StanceAbility {
         if (!bPlayer.canBend(this) || GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) return;
         double configured = SpiritModule.getConfig().getDouble(PATH + "Range", 16);
         range = Double.isFinite(configured) ? Math.clamp(configured, 1, 32) : 16;
-        start();
+        castWorld = player.getWorld();
+        start(false);
         if (!isStarted() || isRemoved()) return;
+        if (player.getWorld() == castWorld) bPlayer.enterStance(previous, this);
+        if (bPlayer.getStance() != this || isRemoved()) { remove(); return; }
+        selected = true;
         if (previous instanceof CoreAbility active) active.remove();
-        bPlayer.setStance(this);
+        if (isRemoved() || bPlayer.getStance() != this) { remove(); return; }
         fragments = new Fragment[3 + Math.floorMod(player.getUniqueId().hashCode(), 4)];
         for (int i = 0; i < fragments.length; i++) fragments[i] = new Fragment();
         deter();
@@ -54,7 +60,7 @@ public final class MaliceStance extends DarkAbility implements StanceAbility {
     }
 
     @Override public void progress() {
-        if (!player.isOnline() || player.isDead() || bPlayer.getStance() != this
+        if (!player.isOnline() || player.isDead() || castWorld != player.getWorld() || bPlayer.getStance() != this
                 || !bPlayer.canBendIgnoreBindsCooldowns(this)
                 || GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) {
             remove();
@@ -67,6 +73,7 @@ public final class MaliceStance extends DarkAbility implements StanceAbility {
 
     private void deter() {
         for (var entity : player.getWorld().getNearbyEntities(player.getLocation(), range, range, range)) {
+            if (closing) return;
             if (entity instanceof Mob mob && player.equals(mob.getTarget()) && !mob.hasMetadata("BendingImmunity")
                     && !GeneralMethods.isRegionProtectedFromBuild(this, mob.getLocation()))
                 mob.setTarget(null);
@@ -107,6 +114,7 @@ public final class MaliceStance extends DarkAbility implements StanceAbility {
                     visual.addScoreboardTag("psh_malice_shard");
                 });
             } else fragment.display.teleport(at);
+            if (closing) { fragment.close(); return; }
             float size = (float) (.12 * (1 - frame / 24.0));
             Vector3f axis = new Vector3f((float) Math.sin(frame * .04 + i), .3f,
                     (float) Math.cos(frame * .04 + i)).normalize();
@@ -119,11 +127,13 @@ public final class MaliceStance extends DarkAbility implements StanceAbility {
     }
 
     @Override public void remove() {
+        if (isRemoved() || closing) return;
+        closing = true;
         for (var fragment : fragments) fragment.close();
         if (bPlayer != null && bPlayer.getStance() == this) {
-            bPlayer.setStance(null);
-            if (getCooldown() > 0) bPlayer.addCooldown(this);
+            bPlayer.endStance(this);
         }
+        if (selected && getCooldown() > 0) bPlayer.addCooldown(this);
         super.remove();
     }
     @Override public String getName() { return "MaliceStance"; }

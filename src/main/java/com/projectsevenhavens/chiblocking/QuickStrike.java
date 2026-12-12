@@ -38,7 +38,8 @@ public class QuickStrike extends ChiAbility {
 		this.blockChance = getConfig().getInt("Abilities.Chi.QuickStrike.ChiBlockChance");
 		this.range = Math.max(0, Math.min(8, getConfig().getDouble("Abilities.Chi.QuickStrike.Range", 3)));
 		this.chiDuration = getConfig().getLong("Abilities.Chi.QuickStrike.ChiDuration");
-		if (!canReachMeleeTarget(targetentity, range)) return;
+		if (!Double.isFinite(damage) || damage <= 0 || !canAffectTarget(targetentity)
+				|| !ChiContact.reachable(player, targetentity, range, false)) return;
 		this.target = targetentity;
 		this.reservedTarget = targetentity;
 		this.castWorld = player.getWorld();
@@ -51,15 +52,14 @@ public class QuickStrike extends ChiAbility {
 		if (closing || resolving || isRemoved()) return;
 		resolving = true;
 		try {
-			if (!committed || !player.isOnline() || player.getWorld() != castWorld
+			if (!committed || !Double.isFinite(damage) || damage <= 0 || !player.isOnline() || player.getWorld() != castWorld
 					|| target != reservedTarget || !bPlayer.canBendIgnoreBinds(this)
-					|| !canReachMeleeTarget(reservedTarget, range) || isRemoved() || target != reservedTarget) return;
+					|| !canAffectTarget(reservedTarget) || !ChiContact.reachable(player, reservedTarget, range, true)
+					|| isRemoved() || target != reservedTarget || player.getWorld() != castWorld) return;
 			final LivingEntity victim = (LivingEntity) reservedTarget;
-			final double previousHealth = victim.getHealth() + victim.getAbsorptionAmount();
-			DamageHandler.damageEntity(victim, damage, this);
-			if (!isRemoved() && target == victim && player.getWorld() == castWorld
+			if (DamageHandler.damageEntityConfirmed(victim, damage, this)
+					&& !isRemoved() && target == victim && player.getWorld() == castWorld
 					&& victim instanceof Player hitPlayer && canAffectTarget(hitPlayer)
-					&& hitPlayer.getHealth() + hitPlayer.getAbsorptionAmount() < previousHealth
 					&& ChiPassive.willAbilityChiBlock(player, hitPlayer, blockChance)
 					&& !isRemoved() && target == victim && player.getWorld() == castWorld && hitPlayer.getWorld() == castWorld) {
 				ChiPassive.blockChi(hitPlayer, chiDuration);

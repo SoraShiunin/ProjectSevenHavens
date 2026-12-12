@@ -28,6 +28,8 @@ public class WarriorStance extends ChiAbility implements StanceAbility {
 	private boolean referenceBuffs, damageMultipliers;
 	private org.bukkit.World castWorld;
 	private final StanceEffects effects = new StanceEffects();
+	private boolean ending;
+	private boolean selected;
 
 	public WarriorStance(final Player player) {
 		super(player);
@@ -53,11 +55,13 @@ public class WarriorStance extends ChiAbility implements StanceAbility {
 			this.strength = getConfig().getInt("Abilities.Chi.WarriorStance.StrengthLevel", 1) - 1;
 			this.resistance = getConfig().getInt("Abilities.Chi.WarriorStance.ResistanceLevel", 1) - 1;
 		}
-		this.start();
-		if (!isStarted() || isRemoved()) return;
-		if (stance instanceof CoreAbility previous) previous.remove();
 		this.castWorld = player.getWorld();
-		this.bPlayer.setStance(this);
+		this.start(false);
+		if (!isStarted() || isRemoved()) return;
+		if (player.getWorld() != castWorld || !bPlayer.enterStance(stance, this)) { remove(); return; }
+		selected = true;
+		if (stance instanceof CoreAbility previous) previous.remove();
+		if (!canMaintainStance()) { remove(); return; }
 		player.playSound(player.getLocation(), Sound.ENTITY_ENDER_DRAGON_HURT, 0.5F, 2F);
 	}
 
@@ -84,15 +88,19 @@ public class WarriorStance extends ChiAbility implements StanceAbility {
 
 	@Override
 	public void remove() {
-		if (player != null) effects.clear(player);
-		super.remove();
-		if (bPlayer == null || bPlayer.getStance() != this) return;
-		this.bPlayer.addCooldown(this);
-		this.bPlayer.setStance(null);
-		if (this.player != null) {
-			this.player.playSound(this.player.getLocation(), Sound.ENTITY_ENDER_DRAGON_SHOOT, 0.5F, 2F);
-
-
+		if (ending || isRemoved()) return;
+		ending = true;
+		try {
+			if (player != null) effects.clear(player);
+		} finally {
+			super.remove();
+			if (selected && bPlayer != null) {
+				bPlayer.endStance(this);
+				bPlayer.addCooldown(this);
+				if (player.getWorld() == castWorld) {
+					player.playSound(player.getLocation(), Sound.ENTITY_ENDER_DRAGON_SHOOT, 0.5F, 2F);
+				}
+			}
 		}
 	}
 
@@ -132,7 +140,7 @@ public class WarriorStance extends ChiAbility implements StanceAbility {
 	}
 
 	private boolean canMaintainStance() {
-		return isStarted() && !isRemoved() && player != null && bPlayer != null && bPlayer.getStance() == this
+		return !ending && isStarted() && !isRemoved() && player != null && bPlayer != null && bPlayer.getStance() == this
 				&& player.isOnline() && !player.isDead() && player.getWorld() == castWorld
 				&& (duration == 0 || getRunningTicks() < CastTiming.ticksFromMillis(duration))
 				&& bPlayer.hasElement(Element.CHI) && bPlayer.canBendIgnoreBinds(this);

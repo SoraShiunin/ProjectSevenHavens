@@ -1,20 +1,22 @@
 package com.projectsevenhavens.spirit.ability.light;
 
-import java.util.UUID;
+import org.bukkit.World;
+import org.bukkit.GameMode;
 import com.projectsevenhavens.BendingPlayer;
-import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.spirit.utilities.SpiritRelocation;
+import com.projectsevenhavens.spirit.utilities.PrimalConnectionLease;
 import com.projectsevenhavens.ability.util.Stamina;
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.LightAbility;
-import org.bukkit.Bukkit;
-import org.bukkit.FluidCollisionMode;
+import com.projectsevenhavens.airbending.AirMovementRoute;
 import org.bukkit.Location;
 import org.bukkit.Particle;
 import org.bukkit.entity.Player;
 
 public final class EnergyTransfer extends LightAbility {
     private static final String PATH = "Abilities.Spirits.LightSpirit.EnergyTransfer.";
-    private UUID recipient;
+    private Player recipient;
+    private World world;
     private double range;
     private double rate;
     private double efficiency;
@@ -34,15 +36,23 @@ public final class EnergyTransfer extends LightAbility {
         reserve = bounded(cfg.getDouble(PATH + "Reserve", 50), 1, 1000, 50);
         maximum = bounded(cfg.getDouble(PATH + "MaximumDonation", 200), 1, 1000, 200);
         cooldown = Math.clamp(cfg.getLong(PATH + "Cooldown", 5000), 0L, 60000L);
+        world = player.getWorld();
         Location eye = player.getEyeLocation();
-        var direction = eye.getDirection();
-        var blocked = player.getWorld().rayTraceBlocks(eye, direction, range, FluidCollisionMode.NEVER, true);
-        double visibleRange = blocked == null ? range : eye.toVector().distance(blocked.getHitPosition());
-        if (visibleRange < .1) return;
-        var selection = player.getWorld().rayTraceEntities(eye, direction, visibleRange, .25, e -> e instanceof Player p && valid(p));
-        if (selection == null || !(selection.getHitEntity() instanceof Player target)) return;
-        recipient = target.getUniqueId();
-        start(false);
+        var direction = eye.getDirection().normalize();
+        double nearest = Double.POSITIVE_INFINITY;
+        for (var candidate : world.getNearbyEntities(eye, range + 1, range + 1, range + 1)) {
+            if (!(candidate instanceof Player target) || target == player) continue;
+            var bounds = target.getBoundingBox();
+            var offset = bounds.getCenter().subtract(eye.toVector());
+            double distance = offset.lengthSquared();
+            if (distance >= nearest) continue;
+            double radius = bounds.getWidthX() / 2 + .25;
+            var projection = direction.clone().multiply(Math.clamp(offset.dot(direction), 0, range));
+            if (offset.distanceSquared(projection) > radius * radius || !valid(target)) continue;
+            recipient = target;
+            nearest = distance;
+        }
+        if (recipient != null && beginSelection() && (!selectedAtOrigin(world) || !valid(recipient))) remove();
     }
 
     private static double bounded(double value, double minimum, double maximum, double fallback) {
@@ -52,35 +62,41 @@ public final class EnergyTransfer extends LightAbility {
     private boolean valid(Player target) {
         var targetProfile = BendingPlayer.getBendingPlayer(target);
         return target != player && target.isOnline() && target.isValid() && !target.isDead()
-                && target.getWorld() == player.getWorld() && !target.isInsideVehicle()
+                && target.getWorld() == world && player.getWorld() == world && !target.isInsideVehicle()
+                && !target.hasMetadata("NPC") && !target.isInvisible() && player.canSee(target)
+                && target.getGameMode() != GameMode.SPECTATOR && !PrimalConnectionLease.controlsCaster(target)
                 && target.getPassengers().isEmpty() && targetProfile != null && !targetProfile.isChiBlocked()
                 && player.getLocation().distanceSquared(target.getLocation()) <= range * range
-                && player.hasLineOfSight(target)
-                && !GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())
-                && !GeneralMethods.isRegionProtectedFromBuild(this, target.getLocation());
+                && SpiritRelocation.allowed(this, player.getLocation()) && SpiritRelocation.allowed(this, target.getLocation())
+                && AirMovementRoute.clear(this, player.getEyeLocation(),
+                    target.getBoundingBox().getCenter().subtract(player.getEyeLocation().toVector()), .05);
     }
 
+    @Override public boolean consumesSustainedStamina() { return donated > 0; }
+
     @Override public void progress() {
-        Player target = recipient == null ? null : Bukkit.getPlayer(recipient);
-        if (target == null || !player.isOnline() || player.isDead() || !player.isSneaking() || getRunningTicks() > 1200
-                || !bPlayer.canBendIgnoreCooldowns(this) || !valid(target)) {
+        Player target = recipient;
+        if (!selectedAtOrigin(world) || target == null || !player.isSneaking() || getRunningTicks() > 1200
+                || !bPlayer.canBendIgnoreCooldowns(this) || !valid(target) || isRemoved()) {
             remove();
             return;
         }
         if (getRunningTicks() % 5 != 0) return;
         double offered = Math.min(rate / 4, maximum - donated);
-        double gained = Stamina.transfer(player, target, offered, efficiency, reserve);
+        double gained = Stamina.transfer(player, target, offered, efficiency, reserve, donated == 0 ? this : null);
         if (gained <= 1e-9) {
             remove();
             return;
         }
-        if (donated == 0) bPlayer.addCooldown(this);
+        boolean first = donated == 0;
         donated += gained / efficiency;
+        if (first) bPlayer.addCooldown(this);
+        if (isRemoved() || !selectedAtOrigin(world) || target.getWorld() != world) { remove(); return; }
         Location from = player.getLocation().add(0, 1, 0);
         var delta = target.getLocation().add(0, 1, 0).toVector().subtract(from.toVector());
         for (int step = 1; step <= 6; step++) {
             Location point = from.clone().add(delta.clone().multiply(step / 6.0));
-            if (!GeneralMethods.isRegionProtectedFromBuild(this, point)) point.getWorld().spawnParticle(Particle.END_ROD, point, 1, 0, 0, 0, 0);
+            if (SpiritRelocation.allowed(this, point)) point.getWorld().spawnParticle(Particle.END_ROD, point, 1, 0, 0, 0, 0);
         }
         if (donated >= maximum - 1e-9) remove();
     }
@@ -94,6 +110,5 @@ public final class EnergyTransfer extends LightAbility {
     @Override public boolean isHarmlessAbility() { return true; }
     @Override public boolean isExplosiveAbility() { return false; }
     @Override public boolean isIgniteAbility() { return false; }
-    @Override public String getDescription() { return "Donate stamina to a selected player. By default they receive 80% of what you give; you keep at least 50 and donate at most 200 per cast."; }
-    @Override public String getInstructions() { return "Aim at a player and hold sneak. Keep line of sight; release sneak or change selected moves to stop."; }
+
 }

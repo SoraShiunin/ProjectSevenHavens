@@ -17,8 +17,10 @@ public final class LightDome extends LightAbility {
     private static final String PATH = "Abilities.Spirits.LightSpirit.LightDome.";
     private static final int RELEASE_TICKS = 12;
     private static final double BASE_RADIUS = .12;
+    private final int castSlot;
     private Location center;
     private BlockDisplay display;
+    private boolean closing;
     private double radius = BASE_RADIUS;
     private double releaseRadius;
     private double maximum;
@@ -26,42 +28,77 @@ public final class LightDome extends LightAbility {
     private int released = -1;
     private long cooldown;
 
+    private static final java.util.Set<java.util.UUID> opening = new java.util.HashSet<>();
+
     public LightDome(Player player) {
         super(player);
-        if (bPlayer == null || !bPlayer.canBend(this) || hasAbility(player, LightDome.class)) return;
+        castSlot = bPlayer == null ? 0 : bPlayer.getCurrentSlot() + 1;
+        if (bPlayer == null || getAbilities(LightDome.class).size() >= 256 || !bPlayer.canBend(this) || hasAbility(player, LightDome.class)) return;
         var cfg = SpiritModule.getConfig();
         maximum = Math.clamp(cfg.getDouble(PATH + "Radius", 9), BASE_RADIUS, 16);
-        growth = Math.clamp(cfg.getInt(PATH + "GrowthTicks", 60), 1, 1200);
+        growth = Math.clamp(cfg.getInt(PATH + "GrowthTicks", 60), 1, 2400);
         cooldown = Math.clamp(cfg.getLong(PATH + "Cooldown", 4000), 0L, 60000L);
         center = player.getLocation().add(0, .9, 0);
         if (!allowed(center)) return;
-        start();
+        var id = player.getUniqueId();
+        if (getAbilities(LightDome.class).size() + opening.size() >= 256 || !opening.add(id)) return;
+        try {
+            start();
+        } finally {
+            opening.remove(id);
+        }
         if (!isStarted() || isRemoved()) return;
+        if (!ownsDome() || !allowed(center)) { remove(); return; }
         display = center.getWorld().spawn(center, BlockDisplay.class, entity -> {
             entity.setBlock(Material.WHITE_STAINED_GLASS.createBlockData());
             entity.setPersistent(false);
             entity.setBrightness(new Display.Brightness(15, 15));
         });
+        if (isRemoved()) { display.remove(); display = null; return; }
         draw();
     }
 
+    private boolean ownsDome() {
+        var saved = com.projectsevenhavens.ability.util.MultiAbilityManager.playerAbilities.get(player);
+        var binds = saved != null ? saved : bPlayer.getAbilities();
+        return getName().equalsIgnoreCase(binds.get(castSlot));
+    }
+
     private boolean allowed(Location at) {
-        return !GeneralMethods.isRegionProtectedFromBuild(this, at);
+        var world = at.getWorld();
+        return world == player.getWorld() && at.getBlockY() >= world.getMinHeight() && at.getBlockY() < world.getMaxHeight()
+                && world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4)
+                && !GeneralMethods.isRegionProtectedFromBuild(this, at);
+    }
+
+    public static void bindingChanged(Player player, int slotOneBased, String replacement) {
+        LightDome cast = getAbility(player, LightDome.class);
+        if (cast != null && !cast.isRemoved() && cast.castSlot == slotOneBased
+                && !cast.getName().equalsIgnoreCase(replacement)) cast.remove();
+    }
+
+    public static void release(Player player) {
+        LightDome dome = getAbility(player, LightDome.class);
+        if (dome != null && !dome.isRemoved()) dome.beginFade();
+    }
+
+    private void beginFade() {
+        if (closing || released >= 0) return;
+        released = (int) getRunningTicks();
+        releaseRadius = radius;
+        bPlayer.addCooldown(this);
     }
 
     @Override public void progress() {
         if (display == null || !display.isValid() || !player.isOnline() || player.isDead()
-                || player.getWorld() != center.getWorld() || getRunningTicks() >= 2400
+                || !ownsDome() || !allowed(center) || getRunningTicks() >= 2400
                 || !bPlayer.canBendIgnoreBindsCooldowns(this)) {
             remove();
             return;
         }
         int age = (int) getRunningTicks();
-        if (released < 0 && !player.isSneaking()) {
-            released = age;
-            releaseRadius = radius;
-            bPlayer.addCooldown(this);
-        }
+        if (released < 0 && !player.isSneaking()) beginFade();
+        if (closing) return;
         if (released >= 0) {
             int fade = age - released + 1;
             if (fade >= RELEASE_TICKS) {
@@ -87,19 +124,21 @@ public final class LightDome extends LightAbility {
                 }
             }
         }
+        if (isRemoved() || display == null) return;
         draw();
-        if (radius >= .5 && age % (released < 0 ? 8 : 4) == 0) {
-            for (double y : new double[] { Math.min(.6, radius * .5), -radius * .65 }) {
+        if (!closing && radius >= .5 && (released < 0 ? age % 8 == 0 : (age - released + 1) % 4 == 0)) {
+            double edge = Math.max(0, radius - .12);
+            for (double y : new double[] { Math.min(.6, edge * .5), -edge * .65 }) {
                 for (int i = -1; i <= 1; i++) {
-                    double along = i * .7 * radius;
-                    glow(center.clone().add(radius, y, along));
-                    glow(center.clone().add(-radius, y, along));
-                    glow(center.clone().add(along, y, radius));
-                    glow(center.clone().add(along, y, -radius));
+                    double along = i * .7 * edge;
+                    glow(center.clone().add(edge, y, along));
+                    glow(center.clone().add(-edge, y, along));
+                    glow(center.clone().add(along, y, edge));
+                    glow(center.clone().add(along, y, -edge));
                 }
             }
-            glow(center.clone().add(0, radius, 0));
-            glow(center.clone().add(0, -radius, 0));
+            glow(center.clone().add(0, edge, 0));
+            glow(center.clone().add(0, -edge, 0));
         }
     }
 
@@ -108,18 +147,20 @@ public final class LightDome extends LightAbility {
     }
 
     private void cleanse(LivingEntity target) {
-        if (!target.isValid() || target.isDead() || !allowed(target.getLocation())) return;
+        if (isRemoved() || released >= 0 || !target.isValid() || target.isDead() || !allowed(target.getLocation())
+                || target instanceof Player other && other.getGameMode() == org.bukkit.GameMode.SPECTATOR) return;
         var p = target.getBoundingBox().getCenter();
-        if (Math.max(Math.abs(p.getX() - center.getX()),
+        if (!allowed(p.toLocation(target.getWorld())) || Math.max(Math.abs(p.getX() - center.getX()),
                 Math.max(Math.abs(p.getY() - center.getY()), Math.abs(p.getZ() - center.getZ()))) > radius) return;
-        for (var effect : target.getActivePotionEffects()) {
+        for (var effect : java.util.List.copyOf(target.getActivePotionEffects())) {
+            if (isRemoved() || released >= 0) return;
             if (effect.getType().getCategory() == PotionEffectTypeCategory.HARMFUL) target.removePotionEffect(effect.getType());
         }
     }
 
     private void draw() {
         float r = (float) Math.max(.001, radius);
-        display.teleport(center);
+        if (!display.teleport(center) || isRemoved() || display == null) { remove(); return; }
         var transform = display.getTransformation();
         transform.getTranslation().set(-r, -r, -r);
         transform.getScale().set(new Vector3f(2 * r));
@@ -132,12 +173,17 @@ public final class LightDome extends LightAbility {
     }
 
     @Override public void remove() {
-        if (display != null) {
-            if (released < 0 && bPlayer != null) bPlayer.addCooldown(this);
-            display.remove();
-            display = null;
+        if (closing) return;
+        closing = true;
+        try {
+            if (display != null) {
+                display.remove();
+                display = null;
+            }
+            if (isStarted() && released < 0 && bPlayer != null) bPlayer.addCooldown(this);
+        } finally {
+            super.remove();
         }
-        super.remove();
     }
     @Override public String getName() { return "LightDome"; }
     @Override public String getAbilityType() { return UTILITY; }

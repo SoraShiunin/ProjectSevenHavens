@@ -5,7 +5,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
-import com.projectsevenhavens.ability.util.MultiAbilityManager;
+import com.projectsevenhavens.object.Preset;
 import com.projectsevenhavens.util.ChatUtil;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
@@ -50,17 +50,18 @@ public class CopyCommand extends BendingCommand {
 
 			getPlayer(args.get(0)).thenAccept(player -> {
 
-				if (!player.isOnline() && !player.hasPlayedBefore()) {
+				if (player == null || !player.isOnline() && !player.hasPlayedBefore()) {
 					ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.playerNotFound);
 					return;
 				}
 
-				if (player instanceof Player && MultiAbilityManager.hasMultiAbilityBound((Player) player)) {
+				if (Preset.editingMode((Player) sender)) {
 					ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.cantEditBinds);
 					return;
 				}
 
 				this.assignAbilities(sender, player, (Player) sender, true).thenAccept(boundAll -> {
+				if (boundAll == null) return;
 					ChatUtil.sendBrandingMessage(sender, ChatColor.GREEN + this.copied.replace("{target}", ChatColor.YELLOW + player.getName() + ChatColor.GREEN));
 					if (!boundAll) {
 						ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.failedToBindAll);
@@ -79,10 +80,10 @@ public class CopyCommand extends BendingCommand {
 				return;
 			}
 
-			final Player orig = ProjectSevenHavens.plugin.getServer().getPlayer(args.get(0));
-			final Player target = ProjectSevenHavens.plugin.getServer().getPlayer(args.get(1));
+			final Player orig = ProjectSevenHavens.plugin.getServer().getPlayerExact(args.get(0));
+			final Player target = ProjectSevenHavens.plugin.getServer().getPlayerExact(args.get(1));
 
-			if (MultiAbilityManager.hasMultiAbilityBound(target)) {
+			if (target != null && Preset.editingMode(target)) {
 				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.cantEditBindsOther.replace("{target}", ChatColor.YELLOW + target.getName() + ChatColor.RED));
 				return;
 			}
@@ -93,6 +94,7 @@ public class CopyCommand extends BendingCommand {
 			}
 
 			this.assignAbilities(sender, orig, target, false).thenAccept(boundAll -> {
+				if (boundAll == null) return;
 				ChatUtil.sendBrandingMessage(sender, ChatColor.GREEN + this.copiedOther.replace("{target1}", ChatColor.YELLOW + target.getName() + ChatColor.GREEN).replace("{target2}", ChatColor.YELLOW + orig.getName() + ChatColor.GREEN));
 				ChatUtil.sendBrandingMessage(target, ChatColor.GREEN + this.copied.replace("{target}", ChatColor.YELLOW + orig.getName() + ChatColor.GREEN));
 				if (!boundAll) {
@@ -105,33 +107,45 @@ public class CopyCommand extends BendingCommand {
 	private CompletableFuture<Boolean> assignAbilities(final CommandSender sender, final OfflinePlayer player, final Player player2, final boolean self) {
 
 		BendingPlayer target = BendingPlayer.getBendingPlayer(player2);
-		CompletableFuture<Boolean> future = new CompletableFuture<>();
-		BendingPlayer.getOrLoadOfflineAsync(player).thenAccept(orig -> {
-			if (orig.isPermaRemoved()) {
-				if (self) {
-					ChatUtil.sendBrandingMessage(sender, ChatColor.RED + ConfigManager.languageConfig.get().getString("Commands.Preset.BendingPermanentlyRemoved"));
-				} else {
-					ChatUtil.sendBrandingMessage(sender, ChatColor.RED + ConfigManager.languageConfig.get().getString("Commands.Preset.Other.BendingPermanentlyRemoved"));
-				}
-				future.complete(false);
+		if (target == null || target.getPlayer() != player2 || !currentProfile(sender, target)) {
+			return CompletableFuture.completedFuture(null);
+		}
+		var before = target.savedBinds();
+		String permission = self ? "bending.command.copy" : "bending.command.copy.assign";
+		return BendingPlayer.getOrLoadOfflineAsync(player).thenApply(orig -> {
+			if (!currentProfile(sender, target) || !currentProfile(sender, orig)
+					|| !sender.hasPermission(permission) || !before.equals(target.savedBinds())) return null;
+			if (orig.isPermaRemoved() || target.isPermaRemoved()) {
+				String path = self ? "Commands.Preset.BendingPermanentlyRemoved" : "Commands.Preset.Other.BendingPermanentlyRemoved";
+				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + ConfigManager.languageConfig.get().getString(path));
+				return null;
 			}
-
-			final HashMap<Integer, String> abilities = (HashMap<Integer, String>) orig.getAbilities().clone();
+			if (Preset.editingMode(player2)) {
+				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.cantEditBinds);
+				return null;
+			}
+			HashMap<Integer, String> abilities = orig.savedBinds();
 			boolean boundAll = true;
-			for (int i = 1; i <= 9; i++) {
-				final CoreAbility coreAbil = CoreAbility.getAbility(abilities.get(i));
-				if (coreAbil != null && !target.canBind(coreAbil)) {
-					abilities.remove(i);
+			for (int slot = 1; slot <= 9; slot++) {
+				if (!abilities.containsKey(slot)) continue;
+				CoreAbility move = CoreAbility.getAbility(abilities.get(slot));
+				if (!Preset.selectable(move) || !target.canBind(move)) {
+					abilities.remove(slot);
 					boundAll = false;
 				}
 			}
+			if (!currentProfile(sender, target) || !currentProfile(sender, orig) || target.isPermaRemoved()
+					|| orig.isPermaRemoved() || !sender.hasPermission(permission) || Preset.editingMode(player2)
+					|| !before.equals(target.savedBinds())) return null;
+			if (!boundAll && abilities.isEmpty()) {
+				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.failedToBindAll);
+				return null;
+			}
 			target.setAbilities(abilities);
+			if (!currentProfile(sender, target) || !abilities.equals(target.savedBinds())) return null;
 			BendingBoardManager.updateAllSlots(player2);
-			future.complete(boundAll);
+			return boundAll;
 		});
-
-
-		return future;
 	}
 
 	@Override

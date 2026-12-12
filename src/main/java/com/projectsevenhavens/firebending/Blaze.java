@@ -28,7 +28,7 @@ public class Blaze extends FireAbility {
 		this.arc = getConfig().getInt("Abilities.Fire.Blaze.Arc");
 		this.range = getConfig().getDouble("Abilities.Fire.Blaze.Range");
 
-		if (!this.bPlayer.canBend(this) || this.bPlayer.isOnCooldown("BlazeArc")) {
+		if (bPlayer == null || !this.bPlayer.canBend(this) || this.bPlayer.isOnCooldown("BlazeArc")) {
 			return;
 		}
 

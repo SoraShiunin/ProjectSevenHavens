@@ -11,6 +11,7 @@ import com.projectsevenhavens.ability.util.MultiAbilityManager;
 import com.projectsevenhavens.ability.util.Stamina;
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.LightAbility;
+import com.projectsevenhavens.spirit.ability.api.SpiritBuffs;
 import com.projectsevenhavens.spirit.ability.spirit.SelfScale;
 import com.projectsevenhavens.spirit.utilities.Methods;
 import com.projectsevenhavens.util.ActionBar;
@@ -35,9 +36,7 @@ public final class LightForm extends LightAbility {
     private static final int FREE = -1, RETURN = -2, SHOT = 5, EXIT = 6;
     private static final int[] COST = {2, 2, 1, 1, 2, 1};
     private static final String[] NAMES = {"Shower", "Armor", "Attack", "Hover", "Float", "Shoot", "Exit"};
-    private record Buff(long applied, int amplifier, int duration) {}
-    private final Map<PotionEffectType, Buff> owned = new HashMap<>();
-    private final Map<UUID, Long> hindered = new HashMap<>();
+    private static final Map<UUID, Long> HINDERED = new HashMap<>();
     private final Cluster[] clusters = new Cluster[4];
     private final World world;
     private final int oldSlot;
@@ -62,18 +61,21 @@ public final class LightForm extends LightAbility {
         oldSlot = player == null ? -1 : player.getInventory().getHeldItemSlot();
         cooldown = integer("Cooldown", 2000, 0, 60000);
         returnTicks = integer("ReturnTicks", 50, 1, 1200);
-        if (bPlayer == null || !bPlayer.canBend(this) || hasAbility(player, LightForm.class)
+        if (bPlayer == null || !bPlayer.canCurrentlyBendWithWeapons() || !bPlayer.canBend(this) || hasAbility(player, LightForm.class)
                 || hasAbility(player, SelfScale.class) || MultiAbilityManager.hasMultiAbilityBound(player)
                 || !allowed(player.getLocation())) return;
         for (int i = 0; i < clusters.length; i++) {
             Cluster c = clusters[i] = new Cluster(orbit(i));
             if (bPlayer.isOnCooldown(key(i))) {
-                c.ready = getRunningTicks() + returnTicks;
+                c.ready = Math.max(1L, (long) Math.ceil((bPlayer.getCooldown(key(i)) - System.currentTimeMillis()) / 50d));
                 c.job = RETURN;
             }
         }
         start();
         if (!isStarted() || isRemoved()) return;
+        if (player.getWorld() != world || !bPlayer.canBend(this) || !allowed(player.getLocation())
+                || player.getInventory().getHeldItemSlot() != oldSlot || hasAbility(player, SelfScale.class)
+                || MultiAbilityManager.hasMultiAbilityBound(player)) { remove(); return; }
         committed = true;
         bPlayer.addCooldown(this);
         player.getInventory().setHeldItemSlot(0);
@@ -84,18 +86,26 @@ public final class LightForm extends LightAbility {
     private int mode() { return player.getInventory().getHeldItemSlot(); }
     private boolean live() {
         return committed && !closed && player.isOnline() && !player.isDead() && player.getWorld() == world
-                && !MultiAbilityManager.hasMultiAbilityBound(player) && bPlayer.canBendIgnoreBindsCooldowns(this)
+                && !MultiAbilityManager.hasMultiAbilityBound(player) && getName().equalsIgnoreCase(bPlayer.getAbilities().get(oldSlot + 1))
+                && bPlayer.canBendIgnoreBindsCooldowns(this)
                 && allowed(player.getLocation());
     }
     private boolean allowed(Location at) {
-        return at.getWorld() == world && !GeneralMethods.isRegionProtectedFromBuild(this, at);
+        return at.getWorld() == world && at.getBlockY() >= world.getMinHeight() && at.getBlockY() < world.getMaxHeight()
+                && world.getWorldBorder().isInside(at) && world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4)
+                && !GeneralMethods.isRegionProtectedFromBuild(this, at);
     }
     public static boolean ownsModeInput(Player player) {
         var form = getAbility(player, LightForm.class);
-        return form != null && form.committed && !form.closed && form.mode() < NAMES.length;
+        return form != null && form.committed && !form.closed;
+    }
+    public static boolean modeSlot(Player player, int slot) {
+        if (!ownsModeInput(player)) return false;
+        if (slot >= 0 && slot < NAMES.length) ActionBar.sendActionBar("LightForm · " + NAMES[slot], player);
+        return true;
     }
     private Location orbit(int i) {
-        double angle = getRunningTicks() * .06 + i * Math.PI / 2;
+        double angle = (isStarted() ? getRunningTicks() : 0) * .06 + i * Math.PI / 2;
         return player.getLocation().add(Math.cos(angle) * 1.1, 1.2 + Math.sin(angle * .5) * .15, Math.sin(angle) * 1.1);
     }
     private boolean active(int mode) {
@@ -105,7 +115,9 @@ public final class LightForm extends LightAbility {
     private void show() {
         int free = 0;
         for (var c : clusters) if (c.job == FREE) free++;
-        ActionBar.sendActionBar("LightForm | 1 Shower · 2 Armor · 3 Attack · 4 Hover · 5 Float · 6 Shoot · 7 Exit | " + free + "/4", player);
+        var labels = new java.util.StringJoiner(" · ");
+        for (int i = 0; i < NAMES.length; i++) labels.add((i + 1) + " " + NAMES[i] + (i < SHOT && active(i) ? " ✓" : ""));
+        ActionBar.sendActionBar("LightForm | " + labels + " | " + free + "/4", player);
     }
     private void recover(int index) {
         Cluster c = clusters[index];
@@ -126,7 +138,7 @@ public final class LightForm extends LightAbility {
         int mode = mode();
         if (!live() || mode >= NAMES.length) return;
         if (mode == EXIT) { remove(); return; }
-        if (mode != SHOT && active(mode)) { release(mode); return; }
+        if (mode != SHOT && active(mode)) { release(mode); show(); return; }
         int opposite = mode == 4 ? 3 : mode == 3 ? 4 : -999;
         var available = new ArrayList<Integer>();
         for (int i = 0; i < clusters.length; i++)
@@ -145,23 +157,14 @@ public final class LightForm extends LightAbility {
         }
         if (opposite >= 0) release(opposite);
         if (mode == 4) floatStart = player.getLocation().getY();
+        show();
     }
 
-    private boolean matches(PotionEffect current, Buff buff) {
-        return current != null && buff != null && current.isAmbient() && !current.hasParticles() && !current.hasIcon()
-                && current.getAmplifier() == buff.amplifier()
-                && Math.abs(current.getDuration() - (buff.duration() - (getRunningTicks() - buff.applied()))) <= 2;
-    }
     private void selfBuff(PotionEffectType type, int amplifier) {
-        PotionEffect before = player.getPotionEffect(type);
-        Buff old = owned.get(type);
-        if (before != null && !matches(before, old)) { owned.remove(type); return; }
-        if (before != null && before.getDuration() > 5) return;
-        if (player.addPotionEffect(new PotionEffect(type, 15, amplifier, true, false, false)))
-            owned.put(type, new Buff(getRunningTicks(), amplifier, 15));
+        if (!closed) SpiritBuffs.maintain(player, this, type, amplifier);
     }
     private void clearBuff(PotionEffectType type) {
-        if (matches(player.getPotionEffect(type), owned.remove(type))) player.removePotionEffect(type);
+        SpiritBuffs.release(player, this, type);
     }
     private Location center(LivingEntity e) { return e.getBoundingBox().getCenter().toLocation(world); }
     private boolean clear(Location a, Location b) {
@@ -169,31 +172,42 @@ public final class LightForm extends LightAbility {
         return d.lengthSquared() < .000001 || world.rayTraceBlocks(a, d, d.length(), FluidCollisionMode.NEVER, true) == null;
     }
     private boolean hostile(LivingEntity target) {
-        return target != player && !target.isDead() && Methods.canTargetOpponent(player, target, this);
+        return target != player && !target.isDead() && !target.isInvulnerable() && player.canSee(target)
+                && !(target instanceof org.bukkit.entity.ArmorStand) && !target.hasMetadata("BendingImmunity")
+                && (!(target instanceof Player other) || other.getGameMode() != org.bukkit.GameMode.CREATIVE
+                    && other.getGameMode() != org.bukkit.GameMode.SPECTATOR)
+                && Methods.canTargetOpponent(player, target, this);
     }
     private void shower() {
-        double r = decimal("ShowerRadius", 4, .25, 16);
+        double r = decimal("ShowerRadius", 4, 0, 32);
         Location feet = player.getLocation();
         for (var entity : world.getNearbyEntities(feet, r, r, r)) {
-            if (!(entity instanceof LivingEntity living) || living == player || living.isDead()) continue;
+            if (!(entity instanceof LivingEntity living) || living == player || living.isDead()
+                    || living instanceof Player other && other.getGameMode() == org.bukkit.GameMode.SPECTATOR) continue;
             Location at = center(living);
-            if (at.distanceSquared(feet) <= r*r && allowed(at) && clear(player.getEyeLocation(), at))
+            if (allowed(at) && clear(player.getEyeLocation(), at))
                 living.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION, 40, 0));
         }
         player.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION, 40, 0));
     }
-    private void hinder(long tick) {
-        hindered.entrySet().removeIf(entry -> entry.getValue() <= tick);
-        double r = decimal("AttackRange", 8, .25, 24);
+    private void hinder(long now) {
+        HINDERED.entrySet().removeIf(entry -> entry.getValue() <= now);
+        double r = decimal("AttackRange", 8, 0, 32);
         Location eye = player.getEyeLocation();
+        LivingEntity chosen = null;
+        double nearest = Double.POSITIVE_INFINITY;
         for (var entity : world.getNearbyEntities(eye, r, r, r)) {
-            if (!(entity instanceof LivingEntity target) || hindered.containsKey(target.getUniqueId()) || !hostile(target)) continue;
+            if (!(entity instanceof LivingEntity target) || HINDERED.containsKey(target.getUniqueId()) || !hostile(target)) continue;
             Location at = center(target);
-            if (at.distanceSquared(eye) > r*r || !allowed(at) || !clear(eye, at) || AirShield.blocksAttack(this, eye, at)) continue;
-            target.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 60, 0));
-            target.addPotionEffect(new PotionEffect(PotionEffectType.MINING_FATIGUE, 60, 0));
-            hindered.put(target.getUniqueId(), tick + integer("AttackRecoveryTicks", 100, 1, 1200));
-            break;
+            double distance = at.distanceSquared(eye);
+            if (distance >= nearest || !allowed(at) || !clear(eye, at) || AirShield.blocksAttack(this, eye, at)) continue;
+            nearest = distance;
+            chosen = target;
+        }
+        if (chosen != null && !closed && hostile(chosen)) {
+            HINDERED.put(chosen.getUniqueId(), now + integer("AttackRecoveryTicks", 100, 1, 1200));
+            chosen.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 60, 0));
+            if (!closed && hostile(chosen)) chosen.addPotionEffect(new PotionEffect(PotionEffectType.MINING_FATIGUE, 60, 0));
         }
     }
     private static boolean harmsUndead(LivingEntity target) {
@@ -210,7 +224,8 @@ public final class LightForm extends LightAbility {
         Location end = c.point.clone().add(c.direction.clone().multiply(step));
         if (!allowed(end) || AirShield.blocksAttack(this, c.point, end)) { c.job = RETURN; return; }
         var ray = world.rayTrace(c.point, c.direction, step, FluidCollisionMode.NEVER, true, .2,
-                e -> e != player && e instanceof LivingEntity && !e.isDead());
+                e -> e != player && e instanceof LivingEntity && !e.isDead()
+                        && (!(e instanceof Player other) || other.getGameMode() != org.bukkit.GameMode.SPECTATOR));
         if (ray != null) {
             c.point = ray.getHitPosition().toLocation(world);
             if (ray.getHitEntity() instanceof LivingEntity target && allowed(c.point) && allowed(target.getLocation())
@@ -222,7 +237,8 @@ public final class LightForm extends LightAbility {
                         var event = new org.bukkit.event.entity.EntityRegainHealthEvent(target, 4,
                                 org.bukkit.event.entity.EntityRegainHealthEvent.RegainReason.MAGIC);
                         org.bukkit.Bukkit.getPluginManager().callEvent(event);
-                        if (!event.isCancelled() && Double.isFinite(event.getAmount()) && event.getAmount() > 0 && !target.isDead())
+                        if (!event.isCancelled() && Double.isFinite(event.getAmount()) && event.getAmount() > 0 && !target.isDead()
+                                && target.isValid() && live() && allowed(target.getLocation()))
                             target.setHealth(Math.min(max.getValue(), target.getHealth() + event.getAmount()));
                     }
                 }
@@ -241,15 +257,18 @@ public final class LightForm extends LightAbility {
         if (tick % 20 == 0) { show(); if (active(0)) shower(); }
         if (active(1)) selfBuff(PotionEffectType.RESISTANCE, 1);
         if (active(3)) selfBuff(PotionEffectType.SLOW_FALLING, 0);
-        if (active(2) && tick % 10 == 0) hinder(tick);
+        if (active(2) && tick % 10 == 0) hinder(getCurrentTick());
+        if (closed) return;
         if (active(4)) {
             if (tick % 20 == 0 && !Stamina.spendForAction(this, "Float")) release(4);
             else {
                 Location eye = player.getEyeLocation(), above = eye.clone().add(0, .5, 0);
                 if (allowed(above) && clear(eye, above)) {
                     var v = player.getVelocity();
-                    player.setVelocity(v.setY(player.getLocation().getY() - floatStart < decimal("FloatHeight", 16, 1, 32) ? .1 : 0));
-                    player.setFallDistance(0);
+                    v.setY(player.getLocation().getY() - floatStart < decimal("FloatHeight", 16, 1, 32) ? .1 : 0);
+                    if (GeneralMethods.trySetVelocity(this, player, v, (affected, velocity) -> affected == player && live()
+                            && Double.isFinite(velocity.lengthSquared()) && allowed(player.getLocation().add(velocity))))
+                        player.setFallDistance(0);
                 }
             }
         }
@@ -265,18 +284,19 @@ public final class LightForm extends LightAbility {
                 double length = delta.length();
                 if (length > .65) delta.multiply(.65 / length);
                 c.point.add(delta);
-                if (c.job == RETURN && length < .15 && tick >= c.ready) c.job = FREE;
+                if (c.job == RETURN && length < .15 && tick >= c.ready && !bPlayer.isOnCooldown(key(i))) c.job = FREE;
             }
             if (tick % 3 == 0 && allowed(c.point)) world.spawnParticle(Particle.END_ROD, c.point, 2, .08, .08, .08, .01);
         }
     }
     @Override public void remove() {
+        if (closed || isRemoved()) return;
         if (!closed && committed) {
             closed = true;
             clearBuff(PotionEffectType.RESISTANCE);
             clearBuff(PotionEffectType.SLOW_FALLING);
             for (int i = 0; i < clusters.length; i++) if (clusters[i].job != FREE) recover(i);
-            if (player.isOnline() && !player.isDead() && player.getWorld() == world && mode() < NAMES.length)
+            if (player.isOnline() && !MultiAbilityManager.hasMultiAbilityBound(player))
                 player.getInventory().setHeldItemSlot(oldSlot);
         }
         super.remove();
@@ -304,6 +324,7 @@ public final class LightForm extends LightAbility {
         public void punch(PlayerAnimationEvent event) {
             if (event.getAnimationType() != PlayerAnimationType.ARM_SWING) return;
             Player player = event.getPlayer();
+            if (SelfScale.ownsModeInput(player)) return;
             var active = getAbility(player, LightForm.class);
             if (active != null) { active.punch(); return; }
             var bender = BendingPlayer.getBendingPlayer(player);

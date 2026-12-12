@@ -18,6 +18,7 @@ public class EntityBendingDeathEvent extends Event {
 
 	private final Entity entity;
 	private final Ability ability;
+	private final Player attacker;
 	private final double damage;
 
 	/**
@@ -28,6 +29,11 @@ public class EntityBendingDeathEvent extends Event {
 	 * @param ability the ability used to kill the entity
 	 */
 	public EntityBendingDeathEvent(final Entity entity, final double damage, final Ability ability) {
+		this(entity, damage, ability, ability.getPlayer());
+	}
+
+	public EntityBendingDeathEvent(final Entity entity, final double damage, final Ability ability, final Player attacker) {
+		this.attacker = attacker;
 		this.entity = entity;
 		this.ability = ability;
 		this.damage = damage;
@@ -46,7 +52,7 @@ public class EntityBendingDeathEvent extends Event {
 	 * @return the player who killed the entity
 	 */
 	public Player getAttacker() {
-		return this.ability.getPlayer();
+		return this.attacker;
 	}
 
 	/**

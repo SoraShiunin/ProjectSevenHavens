@@ -1,17 +1,13 @@
 package com.projectsevenhavens.ability;
 
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Map;
-import java.util.Set;
 
-import com.projectsevenhavens.region.RegionProtection;
 import org.bukkit.*;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.data.Levelled;
 import org.bukkit.entity.Player;
-import org.bukkit.util.Vector;
 
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.Element;
@@ -91,6 +87,7 @@ public abstract class WaterAbility extends ElementalAbility {
 	}
 
 	public static boolean isBendableWaterTempBlock(final TempBlock tempBlock) {
+		if (tempBlock == null || !tempBlock.isExposed()) return false;
 		boolean legacyDetection = PhaseChange.getFrozenBlocksMap().containsKey(tempBlock) || HeatControl.getMeltedBlocks().contains(tempBlock)
 				|| SurgeWall.SOURCE_BLOCKS.contains(tempBlock) || Torrent.getFrozenBlocks().containsKey(tempBlock);
 		return (tempBlock.isBendableSource() && isWaterbendable(tempBlock.getBlock().getType())) || legacyDetection;
@@ -137,21 +134,9 @@ public abstract class WaterAbility extends ElementalAbility {
 	}
 
 	public static Block getIceSourceBlock(final Player player, final double range) {
-		final Location location = player.getEyeLocation();
-		final Vector vector = location.getDirection().clone().normalize();
-		for (double i = 0; i <= range; i++) {
-			final Block block = location.clone().add(vector.clone().multiply(i)).getBlock();
-			if (RegionProtection.isRegionProtected(player, location,"IceBlast")) {
-				continue;
-			}
-			if (isIcebendable(player, block.getType(), false)) {
-				if (TempBlock.isTempBlock(block) && !isBendableWaterTempBlock(block)) {
-					continue;
-				}
-				return block;
-			}
-		}
-		return null;
+		Block block = BlockSource.aimed(player, range);
+		return BlockSource.permitted(player, block) && isIcebendable(player, block.getType(), false)
+				&& isSource(player, block) ? block : null;
 	}
 
 	public static double getNightFactor() {
@@ -171,21 +156,9 @@ public abstract class WaterAbility extends ElementalAbility {
 	}
 
 	public static Block getPlantSourceBlock(final Player player, final double range, final boolean onlyLeaves) {
-		final Location location = player.getEyeLocation();
-		final Vector vector = location.getDirection().clone().normalize();
-
-		for (double i = 0; i <= range; i++) {
-			final Block block = location.clone().add(vector.clone().multiply(i)).getBlock();
-			if (RegionProtection.isRegionProtected(player, location, "PlantDisc")) {
-				continue;
-			} else if (isPlantbendable(player, block.getType(), onlyLeaves)) {
-				if (TempBlock.isTempBlock(block) && !isBendableWaterTempBlock(block)) {
-					continue;
-				}
-				return block;
-			}
-		}
-		return null;
+		Block block = BlockSource.aimed(player, range);
+		return BlockSource.permitted(player, block) && isPlantbendable(player, block.getType(), onlyLeaves)
+				&& isSource(player, block) ? block : null;
 	}
 
 	/**
@@ -200,41 +173,23 @@ public abstract class WaterAbility extends ElementalAbility {
 	 * @return a valid Water source block, or null if one could not be found.
 	 */
 	public static Block getWaterSourceBlock(final Player player, final double range, final boolean plantbending) {
-		final Location location = player.getEyeLocation();
-		final Vector vector = location.getDirection().clone().normalize();
+		Block block = BlockSource.aimed(player, range);
+		return BlockSource.permitted(player, block) && isSource(player, block)
+				&& (plantbending || !isPlant(block)) ? block : null;
+	}
 
-		final BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(player);
-		final Set<Material> trans = getTransparentMaterialSet();
-
-		if (plantbending) {
-			final Set<Material> remove = new HashSet<>();
-			for (final Material m : trans) {
-				if (isPlant(m)) {
-					remove.add(m);
-				}
-			}
-			trans.removeAll(remove);
-		}
-
-		final Block testBlock = player.getTargetBlock(trans, Math.max(1, Math.min(3, (int)range)));
-		if (bPlayer == null) {
-			return null;
-		} else if (isWaterbendable(player, null, testBlock) && (!isPlant(testBlock) || plantbending)) {
-			return testBlock;
-		}
-
-		for (double i = 0; i <= range; i++) {
-			final Block block = location.clone().add(vector.clone().multiply(i)).getBlock();
-			if ((!isTransparent(player, block) && !isIce(block) && !isPlant(block) && !isSnow(block) && !isCauldron(block) && !isMud(block) && !isSponge(block)) || RegionProtection.isRegionProtected(player, location, "WaterManipulation")) {
-				continue;
-			} else if (isWaterbendable(player, null, block) && (!isPlant(block) || plantbending)) {
-				if (TempBlock.isTempBlock(block) && !isBendableWaterTempBlock(block)) {
-					continue;
-				}
-				return block;
-			}
-		}
-		return null;
+	/** Eligibility for a source is separate from permission to replace a cell during a cast. */
+	public static boolean isSource(Player player, Block block) {
+		if (block == null || block.getWorld() != player.getWorld() || !BlockSource.loaded(block.getLocation())) return false;
+		if (!isWaterbendable(block.getType()) && !(block.getBlockData() instanceof org.bukkit.block.data.Waterlogged wet && wet.isWaterlogged())) return false;
+		var profile = BendingPlayer.getBendingPlayer(player);
+		if (profile == null || block.getState() instanceof org.bukkit.block.TileState) return false;
+		TempBlock layer = TempBlock.get(block);
+		if (layer != null && (!layer.isExposed() || !isBendableWaterTempBlock(layer))) return false;
+		if (block.getBlockData() instanceof org.bukkit.block.data.Waterlogged data && data.isWaterlogged()) return true;
+		if (isIce(block) || isSnow(block) || block.getType() == Material.POWDER_SNOW_CAULDRON)
+			return profile.canIcebend();
+		return isWaterbendable(player, null, block);
 	}
 
 	public static boolean isAdjacentToFrozenBlock(final Block block) {
@@ -274,7 +229,7 @@ public abstract class WaterAbility extends ElementalAbility {
 	}
 
 	public static boolean isSnow(final Material material) {
-		return material == Material.SNOW || material == Material.SNOW_BLOCK;
+		return material == Material.SNOW || material == Material.SNOW_BLOCK || material == Material.POWDER_SNOW;
 	}
 	
 	public static boolean isCauldron(final Block block) {

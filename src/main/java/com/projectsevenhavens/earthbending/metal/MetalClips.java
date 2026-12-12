@@ -1,13 +1,16 @@
 package com.projectsevenhavens.earthbending.metal;
 
+import com.projectsevenhavens.board.BendingBoardManager;
+
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 import com.projectsevenhavens.Element;
 import com.projectsevenhavens.configuration.ConfigManager;
@@ -22,6 +25,7 @@ import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Skeleton;
 import org.bukkit.entity.Zombie;
+import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.util.Vector;
 
@@ -35,6 +39,7 @@ import com.projectsevenhavens.util.TempArmor;
 
 public class MetalClips extends MetalAbility {
 
+	private static final org.bukkit.NamespacedKey PENDING_IRON = org.bukkit.NamespacedKey.fromString("projectsevenhavens:pending_clips");
 	private static final Map<Entity, Integer> ENTITY_CLIPS_COUNT = new ConcurrentHashMap<>();
 	private static final Map<Entity, MetalClips> TARGET_TO_ABILITY = new ConcurrentHashMap<>();
 	private static final Material[] METAL_ITEMS = { Material.IRON_INGOT, Material.IRON_HELMET, Material.IRON_CHESTPLATE, Material.IRON_LEGGINGS, Material.IRON_BOOTS, Material.IRON_BLOCK, Material.IRON_AXE, Material.IRON_PICKAXE, Material.IRON_SWORD, Material.IRON_HOE, Material.IRON_SHOVEL, Material.IRON_DOOR };
@@ -74,16 +79,21 @@ public class MetalClips extends MetalAbility {
 	@Attribute(Attribute.DAMAGE)
 	private double damage;
 	private LivingEntity targetEntity;
-	private final java.util.Map<LivingEntity, Long> wrapped = new java.util.LinkedHashMap<>();
+	private record Wrap(long expiry, int count) {}
+	private final java.util.Map<LivingEntity, Wrap> wrapped = new java.util.LinkedHashMap<>();
+	private final org.bukkit.World castWorld;
 	private int idleTicks;
 	private boolean fired;
-    private boolean paid;
+	private boolean paid;
+	private boolean transferring;
+	private boolean closing;
 	private List<Item> trackedIngots;
 	private String actionBarMessage;
 
 	public MetalClips(final Player player, final int abilityType) {
 		super(player);
-		if (hasAbility(player, MetalClips.class)) {
+		castWorld = player == null ? null : player.getWorld();
+		if (hasAbility(player, MetalClips.class) || getAbilities(MetalClips.class).size() >= 128) {
 			return;
 		}
 
@@ -128,46 +138,157 @@ public class MetalClips extends MetalAbility {
         return paid;
     }
 
-    public void shootMetal() {
-		if (this.bPlayer.isOnCooldown("MetalClips Shoot")) {
+	/** Read and change one slot only. Bukkit spawn and velocity callbacks may edit other slots. */
+	private record Source(ItemStack before, Supplier<ItemStack> read, Consumer<ItemStack> write) {
+		static Source capture(Supplier<ItemStack> read, Consumer<ItemStack> write) {
+			ItemStack item = read.get();
+			return item == null || item.getType().isAir() || item.getAmount() < 1 ? null
+					: new Source(item.clone(), read, write);
+		}
+
+		boolean matches(ItemStack expected) {
+			ItemStack current = read.get();
+			return expected == null ? current == null || current.getType().isAir() : expected.equals(current);
+		}
+	}
+
+	private static Source storage(Player owner, int index) {
+		return Source.capture(() -> owner.getInventory().getItem(index), item -> owner.getInventory().setItem(index, item));
+	}
+
+	public void shootMetal() {
+		if (transferring || closing || isRemoved() || trackedIngots.size() >= 8 || bPlayer.isOnCooldown("MetalClips Shoot")) return;
+		ItemStack plain = new ItemStack(Material.IRON_INGOT);
+		int size = player.getInventory().getStorageContents().length;
+		for (int index = 0; index < size; index++) {
+			Source source = storage(player, index);
+			if (source == null || !source.before().isSimilar(plain)) continue;
+			Item shot = transfer(player, source, true);
+			if (shot != null) {
+				trackedIngots.add(shot);
+				fired = true;
+				idleTicks = 0;
+				bPlayer.addCooldown("MetalClips Shoot", shootCooldown);
+			}
 			return;
 		}
-		
-		final ItemStack is = new ItemStack(Material.IRON_INGOT, 1);
+	}
 
-		if (!this.player.getInventory().containsAtLeast(is, 1)) {
-			return;
+	private boolean launch(Item item) {
+		Entity target = GeneralMethods.getTargetedEntity(player, range, new ArrayList<Entity>());
+		Location aim = target == null ? GeneralMethods.getTargetedLocation(player, range) : target.getLocation();
+		if (aim == null || aim.getWorld() != castWorld || !Double.isFinite(shootSpeed) || shootSpeed <= 0) return false;
+		Vector vector = GeneralMethods.getDirection(player.getLocation(), aim);
+		return vector.lengthSquared() > .0001 && GeneralMethods.trySetVelocity(this, item, vector.normalize().multiply(shootSpeed),
+				(affected, velocity) -> affected == item && !isRemoved() && item.isValid() && item.getWorld() == castWorld
+						&& velocity.lengthSquared() > .0001 && Double.isFinite(velocity.lengthSquared()));
+	}
+
+	private boolean namedMagnet() {
+		ItemStack held = player.getInventory().getItemInMainHand();
+		return canLoot && player.hasPermission("bending.ability.MetalClips.loot")
+				&& held.getType() == Material.IRON_INGOT && held.hasItemMeta()
+				&& "Magnet".equalsIgnoreCase(held.getItemMeta().getDisplayName());
+	}
+
+	private boolean mayTransfer(LivingEntity owner, boolean shot) {
+		if (closing || isRemoved() || !player.isOnline() || player.isDead() || player.getWorld() != castWorld
+				|| !bPlayer.canBendIgnoreCooldowns(this)) return false;
+		if (shot) return owner == player && !bPlayer.isOnCooldown("MetalClips Shoot") && trackedIngots.size() < 8;
+		return isMagnetized && player.isSneaking() && namedMagnet() && mayControl(owner)
+				&& TempArmor.getTempArmorList(owner).isEmpty() && player.hasLineOfSight(owner)
+				&& player.getLocation().distanceSquared(owner.getLocation()) <= (double) magnetRange * magnetRange;
+	}
+
+	private boolean validDrop(Item item, ItemStack expected, Location at) {
+		return !RegionProtection.isRegionProtected(this, at) && !isRemoved() && !closing
+				&& item.isValid() && !item.isDead() && item.getWorld() == at.getWorld()
+				&& item.getLocation().distanceSquared(at) < .000001 && item.getItemStack().equals(expected);
+	}
+
+	private Item transfer(LivingEntity owner, Source source, boolean shot) {
+		if (transferring || source == null || !Arrays.asList(METAL_ITEMS).contains(source.before().getType())) return null;
+		transferring = true;
+		Item item = null;
+		boolean attempted = false;
+		boolean complete = false;
+		ItemStack before = source.before();
+		ItemStack remainder = null;
+		if (shot && before.getAmount() > 1) {
+			remainder = before.clone();
+			remainder.setAmount(before.getAmount() - 1);
 		}
-
-		if (trackedIngots.size() >= 32 || !commit() || fired && !com.projectsevenhavens.ability.util.Stamina.spendForAction(this, "Shot")) return;
-		fired = true;
-		this.bPlayer.addCooldown("MetalClips Shoot", this.shootCooldown);
-		idleTicks = 0;
-		final Item item = this.player.getWorld().dropItem(this.player.getLocation().add(0, 1, 0), is, thrown -> thrown.setPickupDelay(61));
-		Vector vector;
-
-		final Entity targetedEntity = GeneralMethods.getTargetedEntity(this.player, this.range, new ArrayList<Entity>());
-		if (targetedEntity != null) {
-			vector = GeneralMethods.getDirection(this.player.getLocation(), targetedEntity.getLocation());
-		} else {
-			vector = GeneralMethods.getDirection(this.player.getLocation(), GeneralMethods.getTargetedLocation(this.player, this.range));
+		try {
+			if (!mayTransfer(owner, shot) || !source.matches(before)) return null;
+			Location at = owner.getLocation().add(0, shot ? 1 : 0, 0);
+			if (at.getWorld() != castWorld || RegionProtection.isRegionProtected(this, at)) return null;
+			ItemStack expected = before.clone();
+			if (shot) expected.setAmount(1);
+			item = castWorld.dropItem(at, expected.clone(), drop -> {
+				if (shot) drop.setPickupDelay(61);
+			});
+			if (!validDrop(item, expected, at) || shot && !launch(item)) return null;
+			if (!mayTransfer(owner, shot) || !validDrop(item, expected, at) || !source.matches(before)
+					|| !commit() || shot && fired && !com.projectsevenhavens.ability.util.Stamina.spendForAction(this, "Shot")) return null;
+			if (!mayTransfer(owner, shot) || !validDrop(item, expected, at) || !source.matches(before)
+					|| owner.getWorld() != castWorld || owner.getLocation().add(0, shot ? 1 : 0, 0).distanceSquared(at) > .000001) return null;
+			attempted = true;
+			source.write().accept(remainder == null ? null : remainder.clone());
+			if (!validDrop(item, expected, at) || !source.matches(remainder)) return null;
+			complete = true;
+			return item;
+		} finally {
+			try {
+				if (!complete) {
+					if (item != null && item.isValid()) item.remove();
+					if (attempted && source.matches(remainder)) source.write().accept(before.clone());
+				}
+			} finally {
+				transferring = false;
+			}
 		}
+	}
 
-		GeneralMethods.setVelocity(this, item, vector.normalize().multiply(this.shootSpeed));
-		this.trackedIngots.add(item);
-		this.player.getInventory().removeItem(is);
+	private void lootMetal(LivingEntity owner) {
+		if (!(owner instanceof Player || owner instanceof Zombie || owner instanceof Skeleton)
+				|| owner.getEquipment() == null || !mayTransfer(owner, false)) return;
+		List<Source> slots = new ArrayList<>();
+		if (owner instanceof Player victim) {
+			int count = victim.getInventory().getStorageContents().length;
+			for (int index = 0; index < count; index++) slots.add(storage(victim, index));
+		}
+		for (EquipmentSlot slot : List.of(EquipmentSlot.FEET, EquipmentSlot.LEGS, EquipmentSlot.CHEST, EquipmentSlot.HEAD, EquipmentSlot.HAND)) {
+			if (slot == EquipmentSlot.HAND && owner instanceof Player) continue;
+			slots.add(Source.capture(() -> owner.getEquipment().getItem(slot), value -> owner.getEquipment().setItem(slot, value)));
+		}
+		for (Source source : slots) {
+			if (isRemoved()) return;
+			transfer(owner, source, false);
+		}
 	}
 
     public void formArmor() {
-        if (targetEntity == null || !armorTarget(targetEntity) || !mayControl(targetEntity)
+        formArmor(null);
+    }
+
+    private void formArmor(Item shot) {
+        final LivingEntity victim = targetEntity;
+        if (victim == null || !armorTarget(victim) || !mayControl(victim) || isRemoved() || targetEntity != victim
+                || TARGET_TO_ABILITY.containsKey(victim) && TARGET_TO_ABILITY.get(victim) != this
                 || metalClipsCount >= (canUse4Clips ? 4 : 3)) return;
         ItemStack[] armor = new ItemStack[4];
         armor[2] = new ItemStack(Material.IRON_CHESTPLATE);
         if (metalClipsCount >= 1) armor[0] = new ItemStack(Material.IRON_BOOTS);
         if (metalClipsCount >= 2) armor[1] = new ItemStack(Material.IRON_LEGGINGS);
         if (metalClipsCount >= 3) armor[3] = new ItemStack(Material.IRON_HELMET);
-        new TempArmor(targetEntity, armorTime, this, armor);
-        ENTITY_CLIPS_COUNT.put(targetEntity, ++metalClipsCount);
+        TempArmor layer = new TempArmor(victim, armorTime, this, armor);
+        if (isRemoved() || targetEntity != victim || !mayControl(victim)
+                || TARGET_TO_ABILITY.containsKey(victim) && TARGET_TO_ABILITY.get(victim) != this
+                || shot != null && !validShot(shot)) {
+            if (TempArmor.getTempArmorList(victim).contains(layer)) layer.revert();
+            return;
+        }
+        ENTITY_CLIPS_COUNT.put(victim, ++metalClipsCount);
         armorStartTime = System.currentTimeMillis();
         isBeingWorn = true;
     }
@@ -185,57 +306,77 @@ public class MetalClips extends MetalAbility {
 	}
 
 	private void release(LivingEntity victim) {
-		if (wrapped.remove(victim) == null) return;
-		int count = ENTITY_CLIPS_COUNT.getOrDefault(victim, 0);
-		for (TempArmor armor : new ArrayList<>(TempArmor.getTempArmorList(victim))) {
-			if (armor.getAbility() == this) armor.revert();
-		}
-		if (count > 0) dropIngots(victim.getLocation(), count);
-		TARGET_TO_ABILITY.remove(victim, this);
-		ENTITY_CLIPS_COUNT.remove(victim);
+		Wrap mark = wrapped.remove(victim);
+		if (mark == null) return;
+		// Equipment and item spawn callbacks may synchronously install another owner's mark.
+		if (TARGET_TO_ABILITY.remove(victim, this)) ENTITY_CLIPS_COUNT.remove(victim);
 		if (targetEntity == victim) {
 			targetEntity = null;
 			metalClipsCount = 0;
 			isBeingWorn = false;
 			isControlling = false;
 		}
+		for (TempArmor armor : TempArmor.getTempArmorList(victim)) {
+			if (armor.getAbility() == this && TempArmor.getTempArmorList(victim).contains(armor)) armor.revert();
+		}
+		if (mark.count() > 0) dropIngots(victim.getLocation(), mark.count());
 	}
 
 	public boolean fullyWrapped() {
-		int required = Math.clamp(getConfig().getInt("Abilities.Earth.MetalClips.ClipsRequired", 4), 1, canUse4Clips ? 4 : 3);
-		return targetEntity != null && metalClipsCount >= required;
+		return targetEntity != null && metalClipsCount >= requiredClips();
+	}
+
+	private int requiredClips() {
+		return Math.clamp(getConfig().getInt("Abilities.Earth.MetalClips.ClipsRequired", 4), 1, canUse4Clips ? 4 : 3);
+	}
+
+	private double controlRange() {
+		return Math.clamp(getConfig().getDouble("Abilities.Earth.MetalClips.ControlRange", 20), 0, 48);
+	}
+
+	private boolean liveMark(LivingEntity victim) {
+		Wrap mark = wrapped.get(victim);
+		return mark != null && TARGET_TO_ABILITY.get(victim) == this && mayControl(victim)
+				&& mark.expiry() > System.currentTimeMillis() && mark == wrapped.get(victim)
+				&& victim.getLocation().distanceSquared(player.getLocation()) <= Math.pow(controlRange() + 2, 2)
+				&& TempArmor.getTempArmorList(victim).stream().anyMatch(armor -> armor.getAbility() == this);
 	}
 
 	public void selectForControl() {
 		var eye = player.getEyeLocation();
-		var contact = player.getWorld().rayTraceEntities(eye, eye.getDirection(), getConfig().getDouble("Abilities.Earth.MetalClips.ControlRange", 20),
-				.12, entity -> wrapped.containsKey(entity) && player.hasLineOfSight(entity));
+		var contact = player.getWorld().rayTraceEntities(eye, eye.getDirection(), controlRange(),
+				.12, entity -> entity instanceof LivingEntity living && ENTITY_CLIPS_COUNT.getOrDefault(entity, 0) >= requiredClips()
+						&& liveMark(living) && player.hasLineOfSight(entity));
 		if (contact != null && contact.getHitEntity() instanceof LivingEntity victim) {
 			targetEntity = victim;
 			metalClipsCount = ENTITY_CLIPS_COUNT.getOrDefault(victim, 0);
 			isControlling = mayControl(victim);
-		} else isControlling = targetEntity != null && mayControl(targetEntity) && player.hasLineOfSight(targetEntity);
+		} else isControlling = false;
 		isMagnetized = !isControlling && !bPlayer.isOnCooldown("MetalClips Magnet");
 	}
 
 	public void launch() {
-		if (!this.canThrow) {
-			return;
-		}
+		if (!canThrow || !fullyWrapped() || !liveMark(targetEntity) || !bPlayer.canBendIgnoreCooldowns(this)) return;
+		double strength = Math.clamp(getConfig().getDouble("Abilities.Earth.MetalClips.ThrowStrength", 1), 0, 3);
+		moveMark(targetEntity, player.getEyeLocation().getDirection().multiply(strength));
+	}
 
-		if (this.targetEntity == null) {
-			return;
-		}
+	public void releaseControl() {
+		if (isRemoved() || !isControlling) return;
+		isControlling = false;
+		launch();
+	}
 
-		if (!mayControl(targetEntity)) return;
-		Vector away = targetEntity.getLocation().toVector().subtract(player.getLocation().toVector());
-		if (away.lengthSquared() > .0001) GeneralMethods.setVelocity(this, targetEntity, away.normalize()
-				.multiply(metalClipsCount / 2.0 * getConfig().getDouble("Abilities.Earth.MetalClips.ThrowStrength", 1)));
-		release(targetEntity);
+	private void moveMark(LivingEntity victim, Vector motion) {
+		if (!Double.isFinite(motion.lengthSquared()) || motion.lengthSquared() < .0001) return;
+		GeneralMethods.trySetVelocity(this, victim, motion, (affected, velocity) ->
+				affected == victim && !isRemoved() && liveMark(victim)
+				&& Double.isFinite(velocity.lengthSquared()) && velocity.lengthSquared() >= .0001
+				&& canPullAlong(victim.getLocation().add(0, victim.getHeight() / 2, 0), velocity));
 	}
 
 	public void crush() {
-		if (!fullyWrapped() || !mayControl(targetEntity) || this.bPlayer.isOnCooldown("MetalClips Crush")) {
+		if (!isControlling || !fullyWrapped() || !liveMark(targetEntity) || this.bPlayer.isOnCooldown("MetalClips Crush")) {
 			return;
 		}
 		if (!com.projectsevenhavens.ability.util.Stamina.spendForAction(this, "Crush")) return;
@@ -244,12 +385,14 @@ public class MetalClips extends MetalAbility {
 	}
 
 	private boolean mayControl(LivingEntity victim) {
-		if (victim == null || victim.equals(player) || victim.getWorld() != player.getWorld() || !victim.isValid()
+		if (isRemoved() || !player.isOnline() || player.isDead() || player.getWorld() != castWorld
+				|| victim == null || victim.equals(player) || victim.getWorld() != castWorld || !victim.isValid()
 				|| victim.isDead() || victim.hasMetadata("BendingImmunity")
 				|| RegionProtection.isRegionProtected(this, victim.getLocation())) return false;
-		if (victim instanceof Player && (!player.getWorld().getPVP() || Commands.invincible.contains(victim.getName()))) return false;
-		var team = player.getScoreboard().getEntryTeam(player.getName());
-		return team == null || !team.hasEntry(victim instanceof Player ? victim.getName() : victim.getUniqueId().toString());
+		if (victim.isInvulnerable() || victim instanceof Player target && (!target.isOnline() || !player.canSee(target)
+				|| target.getGameMode() == org.bukkit.GameMode.CREATIVE || target.getGameMode() == org.bukkit.GameMode.SPECTATOR
+				|| !player.getWorld().getPVP() || Commands.invincible.contains(victim.getName()))) return false;
+		return !BendingBoardManager.isTeammate(player, victim);
 	}
 
 	private void attractLooseIngots(final boolean extendedMagnet) {
@@ -275,14 +418,17 @@ public class MetalClips extends MetalAbility {
 			if (++checked > 128) break;
 			if (!this.canPullAlong(from, delta) || !this.commit()) continue;
 			double distance = Math.sqrt(distanceSquared);
-			GeneralMethods.setVelocity(this, ingot, delta.multiply(Math.min(speed / distance, 1)));
+			GeneralMethods.trySetVelocity(this, ingot, delta.multiply(Math.min(speed / distance, 1)),
+					(affected, velocity) -> affected == ingot && !isRemoved() && ingot.isValid() && ingot.getWorld() == castWorld
+							&& velocity.lengthSquared() <= speed * speed + .000001 && canPullAlong(ingot.getLocation(), velocity));
 		}
 	}
 
 	private boolean canPullAlong(final Location from, final Vector delta) {
 		var world = from.getWorld();
-		if (world == null || world != this.player.getWorld()) return false;
+		if (isRemoved() || world == null || world != castWorld || world != this.player.getWorld()) return false;
 		double distance = delta.length();
+		if (!Double.isFinite(distance) || distance < .00001 || distance > 64) return false;
 		int steps = Math.max(1, (int) Math.ceil(distance / .2));
 		final Location at = from.clone();
 		for (int i = 0; i <= steps; i++) {
@@ -298,151 +444,97 @@ public class MetalClips extends MetalAbility {
 			for (int x = minX; x <= maxX; x++) {
 				for (int z = minZ; z <= maxZ; z++) if (!world.isChunkLoaded(x, z)) return false;
 			}
-			if (RegionProtection.isRegionProtected(this, at) || !at.getBlock().isPassable()) return false;
+			if (!world.getWorldBorder().isInside(at) || RegionProtection.isRegionProtected(this, at) || !at.getBlock().isPassable()) return false;
 		}
 		return world.rayTraceBlocks(from, delta.clone().normalize(), distance, FluidCollisionMode.NEVER, true) == null;
 	}
 
 	@Override
 	public void progress() {
-		if (!this.bPlayer.canBendIgnoreCooldowns(this) || !"MetalClips".equalsIgnoreCase(bPlayer.getBoundAbilityName())) {
+		if (player.getWorld() != castWorld || getRunningTicks() > 2400 || !this.bPlayer.canBendIgnoreCooldowns(this) || !"MetalClips".equalsIgnoreCase(bPlayer.getBoundAbilityName())) {
 			this.remove();
 			return;
 		}
 
 		for (LivingEntity victim : new ArrayList<>(wrapped.keySet())) {
-			if (!mayControl(victim)
-					|| victim.getLocation().distanceSquared(player.getLocation()) > Math.pow(getConfig().getDouble("Abilities.Earth.MetalClips.ControlRange",20), 2)
-					|| System.currentTimeMillis() >= wrapped.get(victim) || TempArmor.getTempArmorList(victim).stream()
-                    .noneMatch(armor -> armor.getAbility() == this)) release(victim);
+			if (!liveMark(victim)) release(victim);
+			if (isRemoved()) return;
 		}
 		if (!player.isSneaking()) {
-			if (isControlling) launch();
-			isControlling = false;
-			if (isMagnetized) { remove(); return; }
-		}
+			releaseControl();
+			if (isMagnetized && wrapped.isEmpty() && trackedIngots.isEmpty()) { remove(); return; }
+			isMagnetized = false;
+		} else if (!isControlling && !wrapped.isEmpty()) selectForControl();
 		if (wrapped.isEmpty() && trackedIngots.isEmpty() && !player.isSneaking() && ++idleTicks > Math.max(20, armorTime/50)) { remove(); return; }
 		if (this.isMagnetized) {
-			final ItemStack itemInHand = this.player.getInventory().getItemInMainHand();
-			final boolean namedMagnet = canLoot && itemInHand.getType() == Material.IRON_INGOT && itemInHand.hasItemMeta()
-					&& "Magnet".equalsIgnoreCase(itemInHand.getItemMeta().getDisplayName());
-			this.attractLooseIngots(namedMagnet);
-			final List<Entity> lootTargets = namedMagnet && this.magnetRange > 0
-					? GeneralMethods.getEntitiesAroundPoint(this.player.getLocation(), this.magnetRange) : List.of();
-			for (final Entity entity : lootTargets) {
-				if (!(entity instanceof LivingEntity living) || RegionProtection.isRegionProtected(this, living.getLocation())
-						|| !player.hasLineOfSight(living)) continue;
-				final boolean loot = TempArmor.getTempArmorList(living).isEmpty();
-
-				if (entity instanceof Player target && mayControl(target) && loot) {
-					final Player targetPlayer = (Player) entity;
-
-					if (targetPlayer.getEntityId() == this.player.getEntityId()) {
-						continue;
-					}
-
-					final ItemStack[] inventory = targetPlayer.getInventory().getStorageContents();
-
-					for (final ItemStack is : inventory) {
-						if (is == null) {
-							continue;
-						}
-						if (is != null && Arrays.asList(METAL_ITEMS).contains(is.getType()) && commit()) {
-							targetPlayer.getWorld().dropItem(targetPlayer.getLocation(), is);
-
-							is.setType(Material.AIR);
-							is.setAmount(0);
-						}
-					}
-
-					targetPlayer.getInventory().setStorageContents(inventory);
-					final ItemStack[] armor = targetPlayer.getInventory().getArmorContents();
-
-					for (final ItemStack is : armor) {
-						if (is != null && Arrays.asList(METAL_ITEMS).contains(is.getType()) && commit()) {
-							targetPlayer.getWorld().dropItem(targetPlayer.getLocation(), is);
-							is.setType(Material.AIR);
-						}
-					}
-
-					targetPlayer.getInventory().setArmorContents(armor);
-
+			boolean extended = namedMagnet();
+			attractLooseIngots(extended);
+			if (isRemoved()) return;
+			if (extended && magnetRange > 0) {
+				for (Entity entity : GeneralMethods.getEntitiesAroundPoint(player.getLocation(), magnetRange)) {
+					if (isRemoved() || !namedMagnet()) return;
+					if (entity instanceof LivingEntity living) lootMetal(living);
 				}
-
-				if ((entity instanceof Zombie || entity instanceof Skeleton) && mayControl((LivingEntity) entity) && loot) {
-					final LivingEntity livingEntity = (LivingEntity) entity;
-
-					final ItemStack[] armor = livingEntity.getEquipment().getArmorContents();
-
-					for (final ItemStack istack : armor) {
-						if (istack != null && Arrays.asList(METAL_ITEMS).contains(istack.getType()) && commit()) {
-							livingEntity.getWorld().dropItem(livingEntity.getLocation(), istack);
-							istack.setType(Material.AIR);
-						}
-					}
-
-					livingEntity.getEquipment().setArmorContents(armor);
-
-					if (Arrays.asList(METAL_ITEMS).contains(livingEntity.getEquipment().getItemInMainHand().getType()) && commit()) {
-						livingEntity.getWorld().dropItem(livingEntity.getLocation(), livingEntity.getEquipment().getItemInMainHand());
-						livingEntity.getEquipment().setItemInMainHand(new ItemStack(Material.AIR, 1));
-					}
-				}
-
 			}
 		}
 
-		if (isControlling && player.isSneaking() && mayControl(targetEntity) && player.hasLineOfSight(targetEntity) && com.projectsevenhavens.ability.util.Stamina.spendForAction(this, "ControlTick")) {
+		if (isControlling && player.isSneaking() && fullyWrapped() && liveMark(targetEntity) && player.hasLineOfSight(targetEntity) && com.projectsevenhavens.ability.util.Stamina.spendForAction(this, "ControlTick")) {
 			Location eye = player.getEyeLocation();
 			Location center = targetEntity.getLocation().add(0, targetEntity.getHeight() / 2, 0);
-			Location sameRange = eye.clone().add(eye.getDirection().multiply(eye.distance(center)));
-			double error = sameRange.distance(center);
 			double speed = Math.clamp(getConfig().getDouble("Abilities.Earth.MetalClips.ControlSpeed", .6), 0, 2);
-			Location aim = metalClipsCount == 1 ? player.getLocation() : eye.clone().add(eye.getDirection().multiply(10));
+			Location aim = eye.clone().add(eye.getDirection().multiply(Math.min(6, controlRange())));
 			Vector motion = aim.toVector().subtract(center.toVector());
-			double stride = metalClipsCount < 3 ? Math.min(speed, .2) : Math.min(speed, .5);
-			if (error <= (metalClipsCount == 1 ? .5 : 1.2)) motion.zero();
-			else if (motion.lengthSquared() > stride * stride) motion.normalize().multiply(stride);
-			if (motion.lengthSquared() > .001 && !RegionProtection.isRegionProtected(this, center.clone().add(motion))
-					&& center.getWorld().rayTraceBlocks(center, motion.clone().normalize(), motion.length(), org.bukkit.FluidCollisionMode.NEVER, true) == null)
-				GeneralMethods.setVelocity(this, targetEntity, motion);
-			if (metalClipsCount >= 3) targetEntity.setFallDistance(0);
+			if (motion.lengthSquared() > .001 && canPullAlong(center, motion)) {
+				if (motion.lengthSquared() > speed * speed) motion.normalize().multiply(speed);
+				moveMark(targetEntity, motion);
+			}
+			if (metalClipsCount >= 3 && targetEntity != null) targetEntity.setFallDistance(0);
 			if (targetEntity instanceof Player victim && !actionBarMessage.isEmpty()) ChatUtil.sendActionBar(Element.METAL.getColor() + actionBarMessage, victim);
 		}
 
-		final Iterator<Item> it = this.trackedIngots.iterator();
-		while (it.hasNext()) {
-			final Item ii = it.next();
-			if (!ii.isValid() || ii.isOnGround() || ii.getWorld() != player.getWorld() || ii.getLocation().distanceSquared(player.getLocation()) > range * range) {
-				it.remove();
+		for (Item ii : new ArrayList<>(trackedIngots)) {
+			if (isRemoved()) return;
+			if (!validShot(ii)) {
+				trackedIngots.remove(ii);
 				continue;
 			}
-            if (ii.getLocation().getBlock().getType().isSolid() || RegionProtection.isRegionProtected(this, ii.getLocation())) {
-                it.remove();
-                continue;
-            }
-            for (Entity entity : GeneralMethods.getEntitiesAroundPoint(ii.getLocation(), 1.8)) {
-                if (!(entity instanceof LivingEntity victim) || !mayControl(victim) || !player.hasLineOfSight(victim)
-                        || TARGET_TO_ABILITY.containsKey(victim) && TARGET_TO_ABILITY.get(victim) != this) continue;
-                if (!armorTarget(victim)) {
-                    DamageHandler.damageEntity(victim, player, damage, this);
-                    it.remove();
-                    break;
-                }
-                if (targetEntity != null && targetEntity != victim) release(targetEntity);
-                targetEntity = victim;
-                metalClipsCount = ENTITY_CLIPS_COUNT.getOrDefault(victim, 0);
-                				int prior = metalClipsCount;
-				formArmor();
-				if (metalClipsCount > prior) {
+			if (ii.getLocation().getBlock().getType().isSolid() || RegionProtection.isRegionProtected(this, ii.getLocation())) {
+				trackedIngots.remove(ii);
+				continue;
+			}
+			for (Entity entity : GeneralMethods.getEntitiesAroundPoint(ii.getLocation(), 1.8)) {
+				if (!(entity instanceof LivingEntity victim) || !mayControl(victim) || !player.hasLineOfSight(victim)
+						|| TARGET_TO_ABILITY.containsKey(victim) && TARGET_TO_ABILITY.get(victim) != this) continue;
+				trackedIngots.remove(ii);
+				if (!DamageHandler.damageEntityConfirmed(victim, damage, this) || isRemoved() || !validShot(ii)
+						|| victim.getWorld() != castWorld || victim.getLocation().distanceSquared(ii.getLocation()) > 1.8 * 1.8
+						|| !player.hasLineOfSight(victim) || RegionProtection.isRegionProtected(this, ii.getLocation())
+						|| !mayControl(victim) || !armorTarget(victim) || wrapped.size() >= 8 && !wrapped.containsKey(victim)
+						|| TARGET_TO_ABILITY.containsKey(victim) && TARGET_TO_ABILITY.get(victim) != this) break;
+				final LivingEntity previous = targetEntity;
+				targetEntity = victim;
+				metalClipsCount = ENTITY_CLIPS_COUNT.getOrDefault(victim, 0);
+				int prior = metalClipsCount;
+				formArmor(ii);
+				if (isRemoved()) return;
+				if (targetEntity == victim && metalClipsCount > prior) {
 					TARGET_TO_ABILITY.put(victim, this);
-					wrapped.put(victim, System.currentTimeMillis() + armorTime);
+					wrapped.put(victim, new Wrap(System.currentTimeMillis() + armorTime, metalClipsCount));
 					ii.remove();
 				}
-				it.remove();
+				if (isControlling && previous != victim || !wrapped.containsKey(victim)) {
+					targetEntity = previous;
+					metalClipsCount = previous == null ? 0 : ENTITY_CLIPS_COUNT.getOrDefault(previous, 0);
+				}
 				break;
 			}
 		}
+	}
+
+	private boolean validShot(Item item) {
+		return item.isValid() && !item.isOnGround() && item.getWorld() == castWorld && player.getWorld() == castWorld
+				&& item.getItemStack().equals(new ItemStack(Material.IRON_INGOT))
+				&& item.getLocation().distanceSquared(player.getLocation()) <= range * range;
 	}
 
 	public void dropIngots(final Location loc) {
@@ -450,12 +542,39 @@ public class MetalClips extends MetalAbility {
 	}
 
 	public void dropIngots(final Location loc, final int amount) {
-		final Item i = loc.getWorld().dropItem(loc, new ItemStack(Material.IRON_INGOT, amount));
-		i.setPickupDelay(61);
+		if (amount <= 0) return;
+		ItemStack refund = new ItemStack(Material.IRON_INGOT, amount);
+		Item returned = loc.getWorld().dropItem(loc, refund.clone(), item -> item.setPickupDelay(61));
+		if (returned.isValid() && !returned.isDead()) return;
+		// Pair the balance with the player's saved inventory. Do not retry a vetoed world drop.
+		var owner = org.bukkit.Bukkit.getPlayer(player.getUniqueId());
+		if (owner == null) owner = player;
+		var data = owner.getPersistentDataContainer();
+		var number = org.bukkit.persistence.PersistentDataType.LONG;
+		long due = Math.max(0, data.getOrDefault(PENDING_IRON, number, 0L));
+		data.set(PENDING_IRON, number, Math.min(due, Long.MAX_VALUE - amount) + amount);
+		returnPendingIron(owner);
+	}
+
+	/** Retry at most one stack per second, including after death, reconnect or reload. */
+	public static void returnPendingIron(Player owner) {
+		if (!owner.isOnline() || owner.isDead() || owner.getGameMode() == org.bukkit.GameMode.SPECTATOR) return;
+		var data = owner.getPersistentDataContainer();
+		var number = org.bukkit.persistence.PersistentDataType.LONG;
+		long due = data.getOrDefault(PENDING_IRON, number, 0L);
+		if (due <= 0) return;
+		int attempt = (int) Math.min(due, Material.IRON_INGOT.getMaxStackSize());
+		var remainder = owner.getInventory().addItem(new ItemStack(Material.IRON_INGOT, attempt));
+		int delivered = attempt - remainder.values().stream().mapToInt(ItemStack::getAmount).sum();
+		if (delivered <= 0) return;
+		if (due == delivered) data.remove(PENDING_IRON);
+		else data.set(PENDING_IRON, number, due - delivered);
 	}
 
 	@Override
 	public void remove() {
+		if (closing || isRemoved()) return;
+		closing = true;
 		super.remove();
 
 		for (LivingEntity victim : new ArrayList<>(wrapped.keySet())) release(victim);
@@ -464,10 +583,7 @@ public class MetalClips extends MetalAbility {
 		this.trackedIngots.clear();
 		this.metalClipsCount = 0;
 
-		if (this.targetEntity != null) {
-			ENTITY_CLIPS_COUNT.remove(this.targetEntity);
-			TARGET_TO_ABILITY.remove(this.targetEntity);
-		}
+		this.targetEntity = null;
 	}
 
 	public static boolean isControlled(final LivingEntity player) {

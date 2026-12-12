@@ -30,7 +30,7 @@ public class WishfulThinking extends LightAbility implements PassiveAbility {
 	public WishfulThinking(Player player) {
 		super(player);
 		
-		if (!isEnabled() || !bPlayer.hasElement(SpiritElement.LIGHT)) {
+		if (bPlayer == null || !isEnabled() || !bPlayer.hasElement(SpiritElement.LIGHT)) {
 			return;
 		}
 		
@@ -40,7 +40,7 @@ public class WishfulThinking extends LightAbility implements PassiveAbility {
 		regenDuration = (int) Math.clamp(effectDuration * 20.0, 1, 1200);
 		
 		triggerWorld = player.getWorld();
-		start();
+		start(false);
 	}
 	
     @Override
@@ -79,8 +79,6 @@ public class WishfulThinking extends LightAbility implements PassiveAbility {
 		Methods.spawnParticle(Particle.HEART, player.getLocation().add(0, 2, 0), 1, 0F, 0F, 0F, 0F);
 		Methods.displaySpellInstantParticle(player.getLocation().add(0, 1, 0), 5, 0.3F, 0.3F, 0.3F, 0.3F);
 		player.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION, regenDuration, regenPower));
-
-		bPlayer.addCooldown(this);
 		remove();
 		return;
 	}

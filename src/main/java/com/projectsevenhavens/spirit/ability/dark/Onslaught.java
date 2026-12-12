@@ -20,7 +20,8 @@ import com.projectsevenhavens.spirit.ability.api.DarkAbility;
 import com.projectsevenhavens.spirit.ability.api.SpiritAbility;
 
 public class Onslaught extends DarkAbility {
-    private final com.projectsevenhavens.spirit.utilities.TemporarySpiritEffects resistance = new com.projectsevenhavens.spirit.utilities.TemporarySpiritEffects();
+    final DarkInputs.Binding binding = DarkInputs.Binding.take(player);
+    private boolean closing;
 	
 	private static String path = "Abilities.Spirits.DarkSpirit.Onslaught.";
 	FileConfiguration config = SpiritModule.getConfig();
@@ -34,13 +35,12 @@ public class Onslaught extends DarkAbility {
 	private double hitRadius;
 	private long poisonDuration;
 	
-	private double time;
 	
 	private Vector direction;
 
 	public Onslaught(Player player) {
 		super(player);
-		if (!player.isSneaking() || !bPlayer.canBend(this) || hasAbility(player, Onslaught.class)) return;
+		if (bPlayer == null || getAbilities(Onslaught.class).size() >= 256 || !player.isSneaking() || !bPlayer.canBend(this) || hasAbility(player, Onslaught.class)) return;
 		setFields();
 		start();
 		if (!isStarted() || isRemoved()) return;
@@ -57,11 +57,11 @@ public class Onslaught extends DarkAbility {
 		damage = config.getDouble(path + "Damage");
 		duration = config.getDouble(path + "Duration");
 		poisonDuration = config.getLong(path + "EffectDuration");
-		potionPower = config.getInt(path + "EffectAmplifier");
+		potionPower = Math.clamp(config.getInt(path + "EffectAmplifier"), 0, 10);
 		
 		direction = player.getLocation().getDirection();
 		
-		potionDuration = Math.toIntExact((poisonDuration * 1000) / 50);
+		potionDuration = Math.clamp(poisonDuration, 1, 60) * 20;
 		
 		hitRadius = Math.clamp(config.getDouble(path + "Radius", 2), 0, 4);
     }
@@ -90,7 +90,7 @@ public class Onslaught extends DarkAbility {
 	public void progress() {
 		Vector velocity = direction.clone().multiply(speed);
 		if (velocity.lengthSquared() > 0) velocity.normalize();
-		if (!player.isOnline() || player.isDead() || !player.isSneaking() || getRunningTicks() >= duration * 20
+		if (!binding.valid(this) || !player.isOnline() || player.isDead() || !player.isSneaking() || getRunningTicks() >= duration * 20
 				|| !bPlayer.canBendIgnoreBindsCooldowns(this)
 				|| !com.projectsevenhavens.spirit.ability.spirit.Dash.clearRoute(this, player, velocity)) {
 			remove();
@@ -101,13 +101,15 @@ public class Onslaught extends DarkAbility {
 		Location chest = player.getLocation().add(0, 1, 0);
 		Methods.spawnParticle(Particle.WITCH, chest, 5, .2F, .2F, .2F, 1F);
 		Methods.spawnParticle(Particle.DRAGON_BREATH, chest, 5, 0F, 0F, 0F, .05F, 1F);
-		resistance.maintain(player, PotionEffectType.RESISTANCE, 1);
+		if (isRemoved()) return;
+		com.projectsevenhavens.spirit.ability.api.SpiritBuffs.maintain(player, this, PotionEffectType.RESISTANCE, 1);
 		int checked = 0;
         for (Entity entity : player.getWorld().getNearbyEntities(player.getLocation(), hitRadius, hitRadius, hitRadius)) {
-            if (++checked > 128) break;
-			if (!(entity instanceof LivingEntity living) || !Methods.canTargetOpponent(player, living, this)
+            if (isRemoved()) return;
+			if (!(entity instanceof LivingEntity living) || !DarkInputs.opponent(this, living)
                     || !player.hasLineOfSight(living)) continue;
-			DamageHandler.damageEntity(living, damage, this);
+			if (++checked > 128) break;
+			if (!DamageHandler.damageEntityConfirmed(living, damage, this) || isRemoved()) continue;
 			player.getWorld().playSound(player.getLocation(), Sound.ENTITY_ZOMBIE_BREAK_WOODEN_DOOR, .4F, .5F);
 			Methods.spawnParticle(Particle.EXPLOSION, living.getLocation(), 1);
 			living.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, potionDuration, potionPower));
@@ -117,7 +119,9 @@ public class Onslaught extends DarkAbility {
 
 	@Override
 	public void remove() {
-        resistance.release(player);
+        if (closing || isRemoved()) return;
+        closing = true;
+        com.projectsevenhavens.spirit.ability.api.SpiritBuffs.release(player, this, PotionEffectType.RESISTANCE);
 		if (isStarted() && !isRemoved()) {
 			bPlayer.addCooldown(this);
 			if (player.isOnline()) smoke(10, .1F);

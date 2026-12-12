@@ -13,9 +13,10 @@ import com.projectsevenhavens.spirit.ability.api.DarkAbility;
 /** One cast-owned stance at a time; released on replacement, invalidation, or plugin cleanup. */
 abstract class WildsSpiritStance extends DarkAbility implements StanceAbility {
     private int age;
-    private boolean wasSelected;
+    private boolean wasSelected, closing;
+    private final org.bukkit.World castWorld;
 
-    protected WildsSpiritStance(Player player) { super(player); }
+    protected WildsSpiritStance(Player player) { super(player); castWorld = player == null ? null : player.getWorld(); }
 
     protected final boolean toggle() {
         if (player == null || bPlayer == null) return false;
@@ -27,17 +28,17 @@ abstract class WildsSpiritStance extends DarkAbility implements StanceAbility {
         }
         if (!bPlayer.canBend(this) || GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation()))
             return false;
-        start();
+        start(false);
         if (!isStarted() || isRemoved()) return false;
-        bPlayer.setStance(this);
+        if (player.getWorld() == castWorld) bPlayer.enterStance(previous, this);
         if (bPlayer.getStance() != this) { remove(); return false; }
         wasSelected = true;
         if (previous instanceof CoreAbility active) active.remove();
-        return true;
+        return !closing && !isRemoved() && bPlayer.getStance() == this;
     }
 
     protected final boolean stillActive() {
-        return !isRemoved() && player != null && player.isOnline() && !player.isDead()
+        return !closing && !isRemoved() && player != null && player.getWorld() == castWorld && player.isOnline() && !player.isDead()
                 && bPlayer != null && bPlayer.getStance() == this && bPlayer.canBendIgnoreBindsCooldowns(this)
                 && !GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation());
     }
@@ -50,9 +51,10 @@ abstract class WildsSpiritStance extends DarkAbility implements StanceAbility {
                 player.getLocation().add(0, 1, 0), 3, .35, .35, .35);
     }
     @Override public void remove() {
-        if (isRemoved()) return;
+        if (isRemoved() || closing) return;
+        closing = true;
         if (wasSelected && getCooldown() > 0) bPlayer.addCooldown(this);
-        if (bPlayer != null && bPlayer.getStance() == this) bPlayer.setStance(null);
+        if (bPlayer != null && bPlayer.getStance() == this) bPlayer.endStance(this);
         super.remove();
     }
     @Override public final String getStanceName() { return getName(); }

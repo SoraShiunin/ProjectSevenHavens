@@ -84,7 +84,7 @@ public class Commands {
 				if (args.length > 0) {
 					final List<String> sendingArgs = Arrays.asList(args).subList(1, args.length);
 					for (final BendingCommand command : BendingCommand.instances.values()) {
-						if (Arrays.asList(command.getAliases()).contains(args[0].toLowerCase())) {
+						if (Arrays.asList(command.getAliases()).contains(args[0].toLowerCase(java.util.Locale.ROOT))) {
 							command.execute(s, sendingArgs);
 							return true;
 						}

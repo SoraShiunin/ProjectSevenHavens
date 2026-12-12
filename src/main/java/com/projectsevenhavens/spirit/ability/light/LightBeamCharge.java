@@ -1,7 +1,5 @@
 package com.projectsevenhavens.spirit.ability.light;
 
-import java.util.Random;
-
 import org.bukkit.Particle;
 import org.bukkit.Location;
 import org.bukkit.configuration.file.FileConfiguration;
@@ -16,7 +14,7 @@ import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.LightAbility;
 import com.projectsevenhavens.spirit.ability.api.SpiritAbility;
 
-public class LightBeamCharge extends LightAbility {
+public class LightBeamCharge extends LightAbility implements SpiritBeam.Held {
 	
 	private static String path = "Abilities.Spirits.LightSpirit.LightBeam.";
 	FileConfiguration config = SpiritModule.getConfig();
@@ -28,7 +26,17 @@ public class LightBeamCharge extends LightAbility {
 	
 	public boolean charged;
 	
-	Random rand = new Random();
+	private boolean closing;
+
+	@Override
+	public SpiritBeam.CastOrigin beamOrigin() { return origin; }
+
+	@Override
+	public void remove() {
+		if (closing || isRemoved()) return;
+		closing = true;
+		super.remove();
+	}
 
 	public LightBeamCharge(Player player) {
 		super(player);

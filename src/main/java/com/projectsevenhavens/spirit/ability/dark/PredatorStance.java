@@ -15,6 +15,7 @@ public final class PredatorStance extends WildsSpiritStance {
     private final long interval;
     private final int hunger;
     private long lastFed = Long.MIN_VALUE;
+    private boolean feeding;
 
     public PredatorStance(Player player) {
         super(player);
@@ -26,12 +27,19 @@ public final class PredatorStance extends WildsSpiritStance {
 
     public void feed(LivingEntity victim) {
         long now = CoreAbility.getCurrentTick();
-        if (!stillActive() || hunger == 0 || player.getFoodLevel() >= 20
+        if (feeding || !stillActive() || !DarkInputs.opponent(this, victim) || hunger == 0 || player.getFoodLevel() >= 20
                 || lastFed != Long.MIN_VALUE && now - lastFed < interval
                 || !FireAbility.canAffectTarget(this, victim)) return;
         var food = new FoodLevelChangeEvent(player, Math.min(20, player.getFoodLevel() + hunger));
-        player.getServer().getPluginManager().callEvent(food);
-        if (food.isCancelled()) return;
+        int before = player.getFoodLevel();
+        feeding = true;
+        try {
+            player.getServer().getPluginManager().callEvent(food);
+        } finally {
+            feeding = false;
+        }
+        if (food.isCancelled() || !stillActive() || player.getFoodLevel() != before
+                || food.getFoodLevel() <= before || !DarkInputs.opponent(this, victim)) return;
         player.setFoodLevel(Math.clamp(food.getFoodLevel(), 0, 20));
         lastFed = now;
         Location point = victim.getLocation().add(0, .5, 0);

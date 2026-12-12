@@ -1,5 +1,7 @@
 package com.projectsevenhavens.earthbending;
 
+import com.projectsevenhavens.board.BendingBoardManager;
+
 import java.util.List;
 
 import org.bukkit.Color;
@@ -40,7 +42,7 @@ import com.projectsevenhavens.util.TempBlock;
 
 public class EarthGrab extends EarthAbility {
 
-	private final int castSlot;
+	final int castSlot;
 	private LivingEntity target;
 	@Attribute(Attribute.COOLDOWN)
 	private long cooldown;
@@ -58,6 +60,8 @@ public class EarthGrab extends EarthAbility {
 	private boolean initiated = false;
 	private boolean committed;
 	private MovementHandler mHandler;
+	private TempBlock trapFloor;
+	private boolean closing;
 	private ArmorStand trap;
 	private Location origin;
 	private Vector direction;
@@ -243,8 +247,7 @@ public class EarthGrab extends EarthAbility {
 				if (GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation()) || entity.hasMetadata("BendingImmunity")
 						|| entity instanceof Player && (!player.getWorld().getPVP()
 							|| com.projectsevenhavens.command.Commands.invincible.contains(entity.getName()))) continue;
-				final var team = player.getScoreboard().getEntryTeam(player.getName());
-				if (team != null && team.hasEntry(entity instanceof Player ? entity.getName() : entity.getUniqueId().toString())) continue;
+				if (BendingBoardManager.isTeammate(player, entity)) continue;
 				this.target = (LivingEntity) entity;
 				if (!getConfig().getBoolean("Abilities.Earth.EarthGrab.UseMovementTrap", false)) {
 					target.addPotionEffect(new org.bukkit.potion.PotionEffect(org.bukkit.potion.PotionEffectType.SLOWNESS,
@@ -261,18 +264,37 @@ public class EarthGrab extends EarthAbility {
 	}
 
 	public void trap() {
+		if (target == null || !target.isValid() || target.getWorld() != player.getWorld()
+				|| GeneralMethods.isRegionProtectedFromBuild(this, target.getLocation())
+				|| initiated && (trapFloor == null || !trapFloor.isExposed())) {
+			remove();
+			return;
+		}
 		if (!this.initiated) {
-			final Material m = this.target.getLocation().getBlock().getRelative(BlockFace.DOWN).getType();
+			Block support = loadedBlock(target.getLocation().subtract(0, 1, 0));
+			if (support == null || !isEarthbendable(support) || TempBlock.isTempBlock(support)
+					|| support.getState() instanceof org.bukkit.block.TileState
+					|| GeneralMethods.isRegionProtectedFromBuild(this, support.getLocation())) {
+				remove();
+				return;
+			}
+			final Material m = support.getType();
+			// Keep the support locked during the optional movement trap without resetting its block data.
+			trapFloor = new TempBlock(support, support.getBlockData(), this);
+			if (isRemoved() || !trapFloor.isExposed()) {
+				EarthLayers.retire(trapFloor);
+				remove();
+				return;
+			}
 			final TempArmorStand tas = new TempArmorStand(this.target.getLocation());
 			this.trap = tas.getArmorStand();
+			if (isRemoved()) { this.trap.remove(); return; }
 			this.trap.setVisible(false);
 			this.trap.setInvulnerable(false);
 			this.trap.setSmall(true);
 			this.trap.setHelmet(new ItemStack(m));
 			this.trap.setHealth(this.trapHP);
 			this.trap.setMetadata("earthgrab:trap", new FixedMetadataValue(ProjectSevenHavens.plugin, this));
-
-			new TempBlock(this.target.getLocation().clone().subtract(0, 1, 0).getBlock(), this.target.getLocation().clone().subtract(0, 1, 0).getBlock().getType());
 
 			this.mHandler = new MovementHandler(this.target, this);
 			this.mHandler.stop(Element.EARTH.getColor() + "* Trapped *");
@@ -460,11 +482,14 @@ public class EarthGrab extends EarthAbility {
 
 	@Override
 	public void remove() {
+		if (closing || isRemoved()) return;
+		closing = true;
 		super.remove();
-		if (this.mode == GrabMode.TRAP && this.initiated) {
-			this.mHandler.reset();
-			this.trap.remove();
-			if (TempArmor.getTempArmorList(this.target).contains(this.armor)) {
+		if (trapFloor != null) EarthLayers.retire(trapFloor);
+		if (this.mode == GrabMode.TRAP) {
+			if (mHandler != null) mHandler.reset();
+			if (trap != null) trap.remove();
+			if (armor != null && TempArmor.getTempArmorList(this.target).contains(this.armor)) {
 				this.armor.revert();
 			}
 		}

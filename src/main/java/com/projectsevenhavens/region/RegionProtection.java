@@ -49,6 +49,12 @@ public class RegionProtection {
      * Cached region protection
      */
     private static final Map<String, Map<Block, BlockCacheElement>> BLOCK_CACHE = new ConcurrentHashMap<>();
+    private static long cacheMillis;
+    private static final Map<RegionProtectionHook, Long> NEXT_WARNING = new ConcurrentHashMap<>();
+
+    public static void invalidate(Player player) {
+        BLOCK_CACHE.remove(player.getName());
+    }
 
     /**
      * Register a new type of region protection to respect with bending.
@@ -57,6 +63,7 @@ public class RegionProtection {
      */
     public static void registerRegionProtection(@NotNull JavaPlugin plugin, @NotNull RegionProtectionHook hook) {
         PROTECTIONS.put(plugin, hook);
+        BLOCK_CACHE.clear();
     }
 
     /**
@@ -65,7 +72,11 @@ public class RegionProtection {
      * @param plugin The plugin
      */
     public static void unloadPlugin(JavaPlugin plugin) {
-        PROTECTIONS.remove(plugin);
+        var removed = PROTECTIONS.remove(plugin);
+        if (removed != null) {
+            NEXT_WARNING.remove(removed);
+            BLOCK_CACHE.clear();
+        }
     }
 
     /**
@@ -90,18 +101,17 @@ public class RegionProtection {
         if (com.projectsevenhavens.earthbending.metal.Extraction.isSourceFenced(block.getLocation())) {
             return true;
         }
-        final Map<Block, BlockCacheElement> blockMap = BLOCK_CACHE.computeIfAbsent(playerName, name -> new ConcurrentHashMap<>());
-
-        // Both abilities must be equal to each other to use the cache
-        if (blockMap.containsKey(block)) {
-            final BlockCacheElement elem = blockMap.get(block);
-            if ((ability == null && elem.getAbility() == null) || (elem.getAbility() != null && elem.getAbility().equals(ability))) {
-                return elem.isAllowed();
-            }
-        }
-
+        if (PROTECTIONS.isEmpty()) return false;
+        if (cacheMillis == 0) return isRegionProtectedCached(player, location, ability);
+        final var blockMap = BLOCK_CACHE.computeIfAbsent(playerName, name -> new ConcurrentHashMap<>());
+        final var entry = blockMap.get(block);
+        long now = System.currentTimeMillis();
+        // Both the caster's cell and the destination were checked. Never reuse a previous session's result.
+        if (entry != null && entry.getPlayer() == player && entry.getAbility() == ability
+                && entry.getOrigin().equals(player.getLocation().getBlock())
+                && now >= entry.getTime() && now - entry.getTime() < cacheMillis) return entry.isAllowed();
         final boolean value = isRegionProtectedCached(player, location, ability);
-        blockMap.put(block, new BlockCacheElement(player, block, ability, value, System.currentTimeMillis()));
+        blockMap.put(block, new BlockCacheElement(player, block, ability, value, now));
         return value;
     }
     
@@ -163,8 +173,14 @@ public class RegionProtection {
                 if (protection.isRegionProtected(player, location, ability)) {
                     return true;
                 }
-            } catch (Exception e) {
-                e.printStackTrace();
+            } catch (Exception | LinkageError failure) {
+                long now = System.currentTimeMillis();
+                if (now >= NEXT_WARNING.getOrDefault(protection, 0L)) {
+                    NEXT_WARNING.put(protection, now + 60000);
+                    ProjectSevenHavens.log.log(java.util.logging.Level.WARNING,
+                            "Region check failed for " + protection.getClass().getSimpleName() + ". Blocking this action.", failure);
+                }
+                return true;
             }
         }
         return false;
@@ -175,23 +191,16 @@ public class RegionProtection {
      * @param period The time, in milliseconds, to clean the cache
      */
     public static void startCleanCacheTask(double period) {
+        BLOCK_CACHE.clear();
+        cacheMillis = Double.isFinite(period) ? Math.max(0, (long) period) : 0;
+        if (cacheMillis == 0) return;
         Bukkit.getScheduler().runTaskTimer(ProjectSevenHavens.plugin, () -> {
-            final long currentTime = System.currentTimeMillis();
-            for (final String playerName : BLOCK_CACHE.keySet()) {
-                final Map<Block, BlockCacheElement> map = BLOCK_CACHE.get(playerName);
-                for (final Block key : map.keySet()) {
-                    final BlockCacheElement value = map.get(key);
-
-                    if (currentTime - value.getTime() > period) {
-                        map.remove(key);
-                    }
-                }
-                if (map.size() == 0) {
-                    BLOCK_CACHE.remove(playerName);
-                }
-
-            }
-        }, 0, (long) (period / 50));
+            long now = System.currentTimeMillis();
+            BLOCK_CACHE.forEach((name, map) -> {
+                map.values().removeIf(entry -> now < entry.getTime() || now - entry.getTime() >= cacheMillis);
+                if (map.isEmpty()) BLOCK_CACHE.remove(name, map);
+            });
+        }, 1L, Math.clamp(cacheMillis / 50, 1, 1200));
     }
 
     private static boolean enabled(String plugin) {

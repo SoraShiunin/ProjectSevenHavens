@@ -71,8 +71,9 @@ public class HeatControl extends FireAbility {
 
 	// HeatControl Solidify variables.
 	private int solidifyRadius;
-	private long solidifyDelay;
-	private long solidifyLastBlockTime;
+	private long lastSolidifyTick = -1;
+	private int cooledCells;
+	private final World castWorld;
 	private long solidifyRevertTime;
 	@Attribute("Solidify" + Attribute.RADIUS) @DayNightFactor
 	private double solidifyMaxRadius;
@@ -86,6 +87,9 @@ public class HeatControl extends FireAbility {
 
 	public HeatControl(final Player player, final HeatControlType heatControlType) {
 		super(player);
+		castWorld = player == null ? null : player.getWorld();
+		if (bPlayer == null || !bPlayer.canBend(this) || hasAbility(player, HeatControl.class)
+				|| getAbilities(HeatControl.class).size() >= 256) return;
 
 		this.heatControlType = heatControlType;
 		this.setFields();
@@ -119,7 +123,6 @@ public class HeatControl extends FireAbility {
 				return;
 			}
 
-			this.solidifyLastBlockTime = System.currentTimeMillis();
 			this.start(false);
 		}
 
@@ -137,8 +140,7 @@ public class HeatControl extends FireAbility {
 			this.meltRadius = getConfig().getDouble("Abilities.Fire.HeatControl.Melt.Radius");
 		} else if (this.heatControlType == HeatControlType.SOLIDIFY) {
 			this.solidifyRadius = 1;
-			this.solidifyDelay = 50;
-			this.solidifyLastBlockTime = 0;
+			this.lastSolidifyTick = -1;
 			this.solidifyMaxRadius = Math.clamp(getConfig().getDouble("Abilities.Fire.HeatControl.Solidify.MaxRadius"), 1, 8);
 			this.solidifyRange = getConfig().getDouble("Abilities.Fire.HeatControl.Solidify.Range");
 			this.solidifyRevert = getConfig().getBoolean("Abilities.Fire.HeatControl.Solidify.Revert");
@@ -150,7 +152,7 @@ public class HeatControl extends FireAbility {
 	@Override
 	public void progress() {
 
-		if (!this.bPlayer.canBend(this)) {
+		if (player.getWorld() != castWorld || !this.bPlayer.canBend(this)) {
 			this.remove();
 			return;
 		}
@@ -188,7 +190,7 @@ public class HeatControl extends FireAbility {
 
 		} else if (this.heatControlType == HeatControlType.SOLIDIFY) {
 
-			if (this.solidifyRadius >= this.solidifyMaxRadius) {
+			if (this.solidifyRadius >= this.solidifyMaxRadius || cooledCells >= 128) {
 				this.remove();
 				return;
 			}
@@ -202,10 +204,19 @@ public class HeatControl extends FireAbility {
 				this.solidifying = true;
 			}
 
-			final Location targetLocation = GeneralMethods.getTargetedLocation(this.player, Math.clamp(this.solidifyRange, 0, 32));
+			final Location targetLocation = aimedThawCenter(player, Math.clamp(this.solidifyRange, 1, 32));
+			if (targetLocation == null) return;
 
 			this.resetLocation(targetLocation.getBlock().getLocation());
-			final List<Location> area = GeneralMethods.getCircle(this.solidifyLocation, this.solidifyRadius, 3, false, true, 0);
+			final List<Location> area = new ArrayList<>();
+			int r = this.solidifyRadius;
+			for (int x = -r; x <= r; x++) {
+				for (int z = -r; z <= r; z++) {
+					for (int y = -r; y <= r; y++) {
+						if (x*x + y*y + z*z < r*r) area.add(solidifyLocation.clone().add(x, y, z));
+					}
+				}
+			}
 			this.solidify(area);
 		}
 
@@ -260,7 +271,7 @@ public class HeatControl extends FireAbility {
 
 	private void meltAimed() {
 		if (!Double.isFinite(meltRange) || !Double.isFinite(meltRadius)) return;
-		final Location center = aimedThawCenter(Math.clamp(meltRange, 0, 32));
+		final Location center = aimedThawCenter(player, Math.clamp(meltRange, 0, 32));
 		if (center == null) return;
 		final World world = center.getWorld();
 		final double radius = Math.clamp(meltRadius, 0, 6);
@@ -286,7 +297,8 @@ public class HeatControl extends FireAbility {
 		}
 	}
 
-	private Location aimedThawCenter(final double range) {
+	private static Location aimedThawCenter(final Player player, final double range) {
+		if (!Double.isFinite(range)) return null;
 		final Location eye = player.getEyeLocation();
 		final World world = eye.getWorld();
 		if (!canReadThaw(world, eye.getBlockX(), eye.getBlockY(), eye.getBlockZ())) return null;
@@ -484,7 +496,7 @@ public class HeatControl extends FireAbility {
 		if (TempBlock.isTempBlock(block)) {
 			final TempBlock tb = TempBlock.get(block);
 			if (PhaseChange.getFrozenBlocksMap().containsKey(tb)) {
-				new PhaseChange(player, PhaseChange.PhaseChangeType.MELT).melt(tb.getBlock());
+				PhaseChange.thaw(tb);
 			}
 		}
 
@@ -502,11 +514,10 @@ public class HeatControl extends FireAbility {
 				new BukkitRunnable() {
 					@Override
 					public void run() {
-						final TempBlock melted = MELTED_BLOCKS.get(block);
-						if (melted != null) {
-							melted.revertBlock();
-						}
+						// A later thaw or an outside edit must never be undone by this old timer.
+						if (MELTED_BLOCKS.get(block) != tb) return;
 						MELTED_BLOCKS.remove(block);
+						if (!tb.isReverted() && !tb.forgetIfExternallyChanged()) tb.revertBlock();
 					}
 				}.runTaskLater(ProjectSevenHavens.plugin, Math.max(1L, getConfig().getLong("Abilities.Fire.HeatControl.Melt.RevertTime", 300000L) / 50));
 			}
@@ -514,19 +525,19 @@ public class HeatControl extends FireAbility {
 	}
 
 	public void solidify(final List<Location> area) {
-		if (System.currentTimeMillis() < this.solidifyLastBlockTime + this.solidifyDelay) {
-			return;
-		}
+		if (lastSolidifyTick == getRunningTicks() || cooledCells >= 128 || isRemoved()
+				|| player.getWorld() != castWorld) return;
+		lastSolidifyTick = getRunningTicks();
 
 		final List<Block> lava = new ArrayList<Block>();
 		for (final Location l : area) {
-			if (isLava(l.getBlock()) && !RegionProtection.isRegionProtected(this, l)
+			if (l.getWorld() == castWorld && canReadThaw(castWorld, l.getBlockX(), l.getBlockY(), l.getBlockZ())
+					&& isLava(l.getBlock()) && !RegionProtection.isRegionProtected(this, l)
                     && (!TempBlock.isTempBlock(l.getBlock()) || LavaFlow.isLavaFlowBlock(l.getBlock()))) {
 				lava.add(l.getBlock());
 			}
 		}
 
-		this.solidifyLastBlockTime = System.currentTimeMillis();
 		if (lava.size() == 0) {
 			this.solidifyRadius++;
 			return;
@@ -535,7 +546,13 @@ public class HeatControl extends FireAbility {
 		final Block b = lava.get(this.randy.nextInt(lava.size()));
 		final var originalLava = b.getBlockData().clone();
 
+		final TempBlock previous = TempBlock.get(b);
+		if (previous != null && !previous.isExposed()) return;
 		if (!payCell()) { remove(); return; }
+		if (isRemoved() || !player.isOnline() || player.isDead() || player.getWorld() != castWorld
+				|| !canReadThaw(castWorld, b.getX(), b.getY(), b.getZ()) || TempBlock.get(b) != previous
+				|| !originalLava.equals(b.getBlockData()) || RegionProtection.isRegionProtected(this, b.getLocation())) return;
+		cooledCells++;
 		final Material tempRevertMaterial = Material.MAGMA_BLOCK;
 
 		final TempBlock tempBlock;
@@ -550,7 +567,7 @@ public class HeatControl extends FireAbility {
 			new BukkitRunnable() {
 				@Override
 				public void run() {
-					if (tempBlock != null) {
+					if (tempBlock.isExposed() && b.getType() == Material.MAGMA_BLOCK && LavaFlow.isLavaFlowBlock(b)) {
 						tempBlock.getBlock().getWorld().spawnParticle(Particle.SMOKE, tempBlock.getBlock().getLocation().clone().add(0.5, 1, 0.5), 3, 0.1, 0.1, 0.1, 0.01, null, true);
 						if (HeatControl.this.randy.nextInt(3) == 0) {
 							tempBlock.getBlock().getWorld().playSound(tempBlock.getBlock().getLocation(), Sound.BLOCK_FIRE_EXTINGUISH, 0.5F, 1);
@@ -568,7 +585,11 @@ public class HeatControl extends FireAbility {
 			@Override
 			public void run() {
 				if (tempBlock != null) {
-					if (TempBlock.get(b) != tempBlock || b.getType() != Material.MAGMA_BLOCK) return;
+					if (tempBlock.isReverted() || tempBlock.forgetIfExternallyChanged()) return;
+					if (!tempBlock.isExposed() || b.getType() != Material.MAGMA_BLOCK) {
+						tempBlock.revertBlock();
+						return;
+					}
 					if (RegionProtection.isRegionProtected(HeatControl.this, b.getLocation())) {
 						tempBlock.revertBlock();
 						return;
@@ -641,10 +662,8 @@ public class HeatControl extends FireAbility {
 
 	public static Block getLavaBlock(final Player player, final double range) {
 		if (range <= 0) return null;
-		Location eye = player.getEyeLocation();
-		var hit = eye.getWorld().rayTraceBlocks(eye, eye.getDirection(), Math.min(range, 32),
-				org.bukkit.FluidCollisionMode.ALWAYS, true);
-		Block block = hit == null ? null : hit.getHitBlock();
+		Location aim = aimedThawCenter(player, Math.clamp(range, 1, 32));
+		Block block = aim == null ? null : aim.getBlock();
 		return block != null && isLava(block) && !GeneralMethods.isRegionProtectedFromBuild(player, block.getLocation()) ? block : null;
 	}
 	public static Collection<TempBlock> getMeltedBlocks() {

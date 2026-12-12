@@ -74,6 +74,11 @@ public class WaterBubble extends WaterAbility {
 		this.start(false);
 	}
 
+	static void bindingChanged(Player player, int slot) {
+		WaterBubble bubble = getAbility(player, WaterBubble.class);
+		if (bubble != null && bubble.preparedSlot == slot) bubble.remove();
+	}
+
 	public void setFields() {
 		this.clickDuration = ConfigManager.defaultConfig.get().getLong("Abilities.Water.WaterBubble.ClickDuration");
 		this.maxRadius = Math.clamp(ConfigManager.defaultConfig.get().getDouble("Abilities.Water.WaterBubble.Radius"), .1, 8);

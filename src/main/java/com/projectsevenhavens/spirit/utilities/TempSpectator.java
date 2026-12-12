@@ -15,7 +15,6 @@ import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.command.Commands;
 import com.projectsevenhavens.configuration.ConfigManager;
 import com.projectsevenhavens.region.RegionProtection;
-import com.projectsevenhavens.util.Cooldown;
 
 public class TempSpectator {
 
@@ -37,7 +36,7 @@ public class TempSpectator {
     }
 
     public void spectator() {
-        if (this.player.getGameMode() == GameMode.SPECTATOR) return;
+        if (this.player.getGameMode() == GameMode.SPECTATOR || gamemode != null) return;
 
         this.gamemode = player.getGameMode();
         this.canFly = player.getAllowFlight();
@@ -45,14 +44,17 @@ public class TempSpectator {
         this.flySpeed = player.getFlySpeed();
 
         this.player.setGameMode(GameMode.SPECTATOR);
+        if (!isSpectator()) gamemode = null;
     }
 
     public void revert() {
-        if (!isSpectator()) return;
+        if (gamemode == null || !isSpectator()) return;
         this.player.setSpectatorTarget(null);
         this.player.setGameMode(this.gamemode);
+        if (player.getGameMode() != gamemode) return;
+        gamemode = null;
+        this.player.setAllowFlight(this.canFly || this.wasFlying);
         this.player.setFlying(this.wasFlying);
-        this.player.setAllowFlight(this.canFly);
         this.player.setFlySpeed(this.flySpeed);
 
         this.player.showPlayer(ProjectSevenHavens.plugin, this.player); //Fixes a vanilla bug where the player is invisible after switching from
@@ -67,7 +69,7 @@ public class TempSpectator {
         List<String> disabledWorlds = ConfigManager.ownerSettings().getStringList("Properties.DisabledWorlds");
         Location playerLoc = this.player.getLocation();
 
-        if (!this.player.isOnline() || this.player.isDead())
+        if (bPlayer == null || !this.player.isOnline() || this.player.isDead())
             return false;
         if (!ignoreBinds && !bPlayer.canBind(ability))
             return false;
@@ -83,7 +85,7 @@ public class TempSpectator {
             return false;
 
         if (!ignoreCooldowns && bPlayer.getCooldowns().containsKey(ability.getName())) {
-            if (((Cooldown)bPlayer.getCooldowns().get(ability.getName())).getCooldown() + ConfigManager.ownerSettings().getLong("Properties.GlobalCooldown") >= System.currentTimeMillis()) {
+            if (System.currentTimeMillis() - bPlayer.getCooldowns().get(ability.getName()).getCooldown() <= ConfigManager.ownerSettings().getLong("Properties.GlobalCooldown")) {
                 return false;
             }
 
@@ -125,9 +127,9 @@ public class TempSpectator {
 
     public static void destroy(Player player) {
         TempSpectator spectator = MAP.get(player.getUniqueId());
-        if (spectator != null && spectator.isSpectator()) {
+        if (spectator != null && spectator.player == player && spectator.isSpectator()) {
             spectator.revert();
         }
-        MAP.remove(player.getUniqueId());
+        if (spectator != null && spectator.player == player) MAP.remove(player.getUniqueId(), spectator);
     }
 }

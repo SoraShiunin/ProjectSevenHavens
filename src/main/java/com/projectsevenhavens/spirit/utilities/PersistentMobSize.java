@@ -33,7 +33,8 @@ public final class PersistentMobSize {
     }
 
     public static Change prepare(Mob mob, boolean shrink, double step) {
-        if (!eligible(mob) || !Double.isFinite(step) || step <= 0 || step > 1.5) return null;
+        if (!eligible(mob) || !Double.isFinite(step) || step <= 0) return null;
+        step = Math.min(step, 1.5);
         var scale = mob.getAttribute(Attribute.SCALE);
         if (scale == null) return null;
         var prior = findOwned(scale);
@@ -41,7 +42,8 @@ public final class PersistentMobSize {
         double factor = prior == null ? 1 : 1 + prior.getAmount();
         if (!Double.isFinite(factor) || factor < .5 || factor > 2
                 || prior != null && prior.getOperation() != AttributeModifier.Operation.MULTIPLY_SCALAR_1
-                || prior == null && saved != null || prior != null && (saved == null || Math.abs(saved - factor) > EPS)) return null;
+                || prior == null && saved != null || prior != null && (saved == null || !Double.isFinite(saved)
+                || Math.abs(saved - factor) > EPS)) return null;
         double next = Math.clamp(Math.round((factor + (shrink ? -step : step)) * 1_000_000) / 1_000_000d, .5, 2);
         return Math.abs(next - factor) <= EPS ? null : new Change(mob.getUniqueId(), prior, saved, next);
     }

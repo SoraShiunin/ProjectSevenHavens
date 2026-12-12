@@ -1,8 +1,8 @@
 package com.projectsevenhavens.spirit.ability.spirit;
 
-import java.util.Collection;
-import java.util.Iterator;
-
+import com.projectsevenhavens.airbending.AirMovementRoute;
+import com.projectsevenhavens.airbending.AirShield;
+import org.bukkit.GameMode;
 import org.bukkit.FluidCollisionMode;
 import org.bukkit.Location;
 import org.bukkit.Particle;
@@ -46,51 +46,56 @@ public class SpiritBlast extends SpiritAbility {
 
     private boolean redirected;
     private Location location;
-    private Location target;
     private Vector direction;
-    private long firstStartTime; //The time the first blast starts
-    private boolean first; //If this blast is the initial one
-    private int blasts = 1; //How many blasts are active right now
+    private static final class Volley {
+        final long opened = getCurrentTick();
+        int count;
+        boolean recovered;
+    }
+    private Volley volley;
     private int rotation;
     public SpiritElement spiritElement = SpiritElement.NEUTRAL;
 
     public SpiritBlast(Player player) {
         super(player);
 
-        if (!bPlayer.canBend(this)) { //If the cooldown is already active
-            return;
-        }
-
-        Collection<SpiritBlast> blastColl = CoreAbility.getAbilities(player, SpiritBlast.class);
-        Iterator<SpiritBlast> it = blastColl.iterator();
-        if (it.hasNext()) {
-            SpiritBlast blast = it.next();
-
-            if (blast.blasts >= blast.maxBlasts) {
+        if (bPlayer == null || !bPlayer.canBend(this)) return;
+        setFields();
+        if (maxBlasts < 1 || !validFlight() || !AirMovementRoute.permitted(this, location, new Vector())) return;
+        for (SpiritBlast blast : CoreAbility.getAbilities(player, SpiritBlast.class)) {
+            if (blast.isRemoved() || blast.location.getWorld() != player.getWorld() || blast.volley == null
+                    || blast.volley.recovered) continue;
+            if (blast.volley.count >= blast.maxBlasts || blast.expired()) {
+                blast.recover();
                 return;
             }
-
-            blastColl.forEach(abil -> { //Make each blast know one more has been added
-                abil.blasts++;
-            });
-
-            this.maxBlasts = blasts;
-            this.firstStartTime = blast.firstStartTime;
-            this.blasts = blast.blasts;
+            volley = blast.volley;
+            break;
         }
-        setFields();
+        if (volley == null) volley = new Volley();
         setTarget();
         start();
-
-
-        if (this.blasts >= this.maxBlasts) {
-            bPlayer.addCooldown(this);
+        if (!isStarted() || isRemoved()) return;
+        if (volley.recovered || volley.count >= maxBlasts || player.getWorld() != location.getWorld()) {
+            remove();
+            return;
         }
+        if (++volley.count >= maxBlasts) recover();
+    }
 
-        if (this.firstStartTime == 0) {
-            this.firstStartTime = System.currentTimeMillis();
-            this.first = true;
-        }
+    private boolean validFlight() {
+        return Double.isFinite(speed) && speed > 0 && Double.isFinite(range) && range > 0
+                && Double.isFinite(radius) && radius >= 0;
+    }
+
+    private boolean expired() {
+        return (getCurrentTick() - volley.opened) * 50L >= duration;
+    }
+
+    private void recover() {
+        if (volley.recovered) return;
+        volley.recovered = true;
+        bPlayer.addCooldown(this);
     }
 
     private void setFields() {
@@ -106,21 +111,37 @@ public class SpiritBlast extends SpiritAbility {
 
         this.location = player.getEyeLocation();
         this.spiritElement = Methods.getSpiritType(player);
+        if (this.spiritElement == null) this.spiritElement = SpiritElement.NEUTRAL;
     }
 
     private void setTarget() {
-        RayTraceResult result = player.getWorld().rayTrace(player.getEyeLocation(), player.getEyeLocation().getDirection(), 50D, FluidCollisionMode.NEVER, false, 1D,
-                entity -> entity instanceof LivingEntity && !entity.equals(player) && !(entity instanceof ArmorStand));
-
-        if (result == null) {
-            this.target = player.getEyeLocation().add(player.getEyeLocation().getDirection().multiply(range));
-        } else if (result.getHitBlock() != null) {
-            this.target = result.getHitBlock().getLocation();
-        } else if (result.getHitEntity() != null) {
-            this.target = result.getHitEntity().getLocation();
+        Location cursor = player.getEyeLocation();
+        Vector look = cursor.getDirection();
+        Location target = cursor.clone().add(look.clone().multiply(range));
+        for (double d = 0; d < Math.min(50, range); d += 1) {
+            double length = Math.min(1, Math.min(50, range) - d);
+            Vector motion = look.clone().multiply(length);
+            if (!AirMovementRoute.permitted(this, cursor, motion)) {
+                target = cursor;
+                break;
+            }
+            RayTraceResult hit = cursor.getWorld().rayTrace(cursor, look, length, FluidCollisionMode.NEVER, false, 1,
+                    e -> e instanceof LivingEntity living && opponent(living));
+            if (hit != null) {
+                target = hit.getHitPosition().toLocation(cursor.getWorld());
+                break;
+            }
+            cursor.add(motion);
         }
+        Vector delta = target.toVector().subtract(location.toVector());
+        direction = delta.lengthSquared() < .000001 ? look : delta.normalize();
+    }
 
-        this.direction = this.target.toVector().subtract(this.location.toVector()).normalize();
+    private boolean opponent(LivingEntity victim) {
+        return !(victim instanceof ArmorStand) && !victim.isInvulnerable() && !victim.hasMetadata("BendingImmunity")
+                && (!(victim instanceof Player other) || other.isOnline() && player.canSee(other)
+                        && other.getGameMode() != GameMode.CREATIVE && other.getGameMode() != GameMode.SPECTATOR)
+                && Methods.canTargetOpponent(player, victim, this);
     }
 
     @Override
@@ -130,14 +151,12 @@ public class SpiritBlast extends SpiritAbility {
 
     @Override
     public void progress() {
-        if (!bPlayer.canBendIgnoreCooldowns(this)) {
+        if (!player.isOnline() || player.isDead() || player.getWorld() != location.getWorld() || !validFlight()
+                || !bPlayer.canBendIgnoreCooldowns(this)) {
             remove();
             return;
         }
-
-        if (first && System.currentTimeMillis() - firstStartTime >= duration) {
-            bPlayer.addCooldown(this);
-        }
+        if (expired()) recover();
 
         //If the beam should redirect
         if (player.isSneaking() && ((canRedirect && !redirected) || canRedirectAllTheTime)) {
@@ -150,64 +169,48 @@ public class SpiritBlast extends SpiritAbility {
     }
 
     private void advanceLocation() {
-        if (location.distanceSquared(player.getLocation()) > range * range) {
-            remove();
-            return;
-        }
-
-        RayTraceResult rayTraceResult = this.player.getWorld().rayTrace(this.location, this.direction, speed, FluidCollisionMode.NEVER, true, radius,
-                entity -> entity instanceof LivingEntity && entity != this.player && !(entity instanceof ArmorStand));
-
-        double locationDistance = 0D;
-        if (rayTraceResult != null) {
-            if (rayTraceResult.getHitEntity() != null) {
-                hit((LivingEntity) rayTraceResult.getHitEntity());
-                locationDistance = Math.sqrt(rayTraceResult.getHitEntity().getLocation().distanceSquared(this.location));
-            } else if (rayTraceResult.getHitBlock() != null) {
-                this.target = null;
-                remove();
-                locationDistance = Math.sqrt(rayTraceResult.getHitBlock().getLocation().distanceSquared(this.location));
-                //TODO Configure sound
-                player.getWorld().playSound(target, Sound.ENTITY_ELDER_GUARDIAN_HURT, 1F, 1.5F);
+        var world = location.getWorld();
+        double distance = Math.min(64, speed);
+        int steps = Math.max(1, (int) Math.ceil(distance / .2));
+        double length = distance / steps;
+        Vector motion = direction.clone().multiply(length);
+        for (int step = 0; step < steps; step++) {
+            Location next = location.clone().add(motion);
+            if (!AirMovementRoute.permitted(this, location, motion)
+                    || next.distanceSquared(player.getLocation()) > range * range
+                    || AirShield.blocksAttack(this, location, next)) { remove(); return; }
+            var hit = world.rayTrace(location, direction, length, FluidCollisionMode.NEVER, true, Math.min(radius, 8),
+                    e -> e instanceof LivingEntity living && opponent(living));
+            if (hit != null) {
+                location = hit.getHitPosition().toLocation(world);
+                if (hit.getHitEntity() instanceof LivingEntity entity && opponent(entity)) {
+                    Vector center = entity.getBoundingBox().getCenter();
+                    if (AirMovementRoute.clear(this, location, center.subtract(location.toVector()), .04))
+                        DamageHandler.damageEntity(entity, player, damage, this);
+                } else if (hit.getHitBlock() != null) {
+                    world.playSound(location, Sound.ENTITY_ELDER_GUARDIAN_HURT, 1F, 1.5F);
+                }
+                if (!isRemoved()) remove();
+                return;
             }
-        }
-
-        double d = 0;
-        Location displayLoc = this.location.clone();
-        Vector tempVec = direction.clone().multiply(0.2);
-
-        do {
+            location = next;
             for (int i = 0; i < 3; i++) {
-                double x = Math.cos(i * 120 + rotation) * radius;
-                double z = Math.sin(i * 120 + rotation) * radius;
-                Vector vec = new Vector(x, 0, z);
-                vec = direction.crossProduct(vec);
-                player.getWorld().spawnParticle(Particle.DUST, displayLoc.clone().add(vec), 1, 0, 0, 0, 0.1, new Particle.DustOptions(spiritElement.getDustColor(), 2));
+                double angle = Math.toRadians(i * 120 + rotation);
+                Vector offset = direction.clone().crossProduct(new Vector(Math.cos(angle), 0, Math.sin(angle))).multiply(Math.min(radius, 8));
+                if (!AirMovementRoute.permitted(this, location, offset)) continue;
+                world.spawnParticle(Particle.DUST, location.clone().add(offset), 1, 0, 0, 0, .1,
+                        new Particle.DustOptions(spiritElement.getDustColor(), 2));
             }
-
-            displayLoc.add(tempVec);
-            d += 0.2;
-            rotation += 20;
-        } while (d < speed && d <= locationDistance);
-
-        this.location.add(direction.clone().multiply(speed));
-        //TODO Sound
-    }
-
-    private void hit(LivingEntity entity) {
-        DamageHandler.damageEntity(entity, player, damage, this);
-        //TODO Sound
-        remove();
+            rotation = (rotation + 20) % 360;
+        }
     }
 
     @Override
     public void remove() {
+        if (isRemoved()) return;
         super.remove();
-
-        //This is the final blast
-        if (CoreAbility.getAbilities(player, SpiritBlast.class).size() == 0) {
-            bPlayer.addCooldown(this);
-        }
+        if (isStarted() && volley != null && volley.count > 0 && !volley.recovered
+                && getAbilities(player, SpiritBlast.class).stream().noneMatch(blast -> blast.volley == volley)) recover();
     }
 
     @Override
