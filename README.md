@@ -16,6 +16,24 @@ ProjectSevenHavens is an independent Minecraft Java server plugin that adds elem
 
 Version 1.1 adds **109 moves, combos and passives**, 13 elemental interactions and eight starter hotbars. [Read the patch notes](PATCH_NOTES.md) for controls, balance changes and upgrade advice.
 
+## In-game previews
+
+### Abilities scoreboard
+
+The gold arrow marks your selected slot. Here, Torrent is selected in slot 3 and the region is open for bending.
+
+<p align="center">
+  <a href="docs/screenshots/abilities-scoreboard.png"><img src="docs/screenshots/abilities-scoreboard.png" alt="The Abilities scoreboard shows nine color-coded slots, with Torrent selected in slot 3 and the region marked Open."></a>
+</p>
+
+### WhistleCall preview
+
+Hover over WhistleCall in the Air menu to see how it works. Hold Sneak to call your cats, wolves and nearby farm animals. Pets that were sitting sit again when they arrive.
+
+[![WhistleCall in Air’s Utility tab with a tooltip explaining the Sneak control and the need for a clear path.](docs/screenshots/whistlecall-preview.png)](docs/screenshots/whistlecall-preview.png)
+
+[See the element picker, command help and Air passives](#menu-gallery)
+
 ## Installation
 
 Use **Spigot 26.3** with **Java 25**. Players can use a vanilla client. The plugin works without a resource pack or extra plugins.
@@ -73,6 +91,26 @@ Sprint on bendable ground and left-click once to ride EarthSurf. Once you’re m
 Corrupt can turn a Light Spirit into a Dark Spirit. Purify does the reverse. Your hotbar switches with you. **Death or logout restores your previous Spirit and bindings.** Type `/b spirit keep` while switched to make your new Spirit and current hotbar permanent.
 
 Want to pick the slots yourself? Arrange them while you have the matching Spirit, then use `/b preset save darkspiritcorrupt` or `/b preset save lightspiritpurify`. Otherwise the server supplies the moves.
+
+## Menu gallery
+
+### Choose your element
+
+Open `/elements` and hover over Fire to see its Lightning, Combustion and Blue Fire branches before you choose.
+
+[![The element picker shows Fire’s three available branches and the option to review the choice.](docs/screenshots/choose-your-element.png)](docs/screenshots/choose-your-element.png)
+
+### Command help
+
+Open `/b help` and hover over a command to see its shortcut. Here, **Benders** shows `/b who` and its shorter form, `/b w`.
+
+[![The color-coded bending help menu with the Benders command and its shortcut visible.](docs/screenshots/bending-help.png)](docs/screenshots/bending-help.png)
+
+### Air passives
+
+The Passives tab shows which abilities are on. In this example, GracefulDescent is off while AirAgility, AirSaturation and QuietStep are on.
+
+[![Air’s Passives tab lists four abilities with green On and red Off indicators.](docs/screenshots/air-passives.png)](docs/screenshots/air-passives.png)
 
 ## Ability gallery
 
