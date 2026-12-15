@@ -10,8 +10,11 @@ import java.util.logging.Level;
 import org.bukkit.Bukkit;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.block.BlockState;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
+import org.bukkit.entity.BlockDisplay;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -24,6 +27,7 @@ import org.bukkit.util.Vector;
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.Element;
 import com.projectsevenhavens.ability.CoreAbility;
+import com.projectsevenhavens.ability.passive.WallRun;
 import com.projectsevenhavens.ability.util.MultiAbilityManager;
 import com.projectsevenhavens.ability.util.Stamina;
 import com.projectsevenhavens.airbending.AirBlast;
@@ -46,14 +50,14 @@ import com.projectsevenhavens.firebending.combo.JetBlast;
 import com.projectsevenhavens.firebending.combo.JetBlaze;
 import com.projectsevenhavens.util.Cooldown;
 
-/** Disposable server only. No block edits. The client must acknowledge the two positions and report ground state. */
+/** Disposable server only. The client reports ground state. One temporary wall cell is restored on cleanup. */
 public final class MobilityCheck extends JavaPlugin implements Listener {
     private static final Map<Integer,String> SLOTS = Map.of(1, "AirBlast", 2, "AirSuction", 3, "WarriorStance",
             4, "AcrobatStance", 5, "HighJump", 6, "FireJet", 7, "FireShots", 8, "Flight", 9, "AirSpout");
     private static final List<Class<? extends CoreAbility>> TYPES = List.of(AirBlast.class, AirSuction.class,
             AirSpout.class, AirBurst.class,
             WarriorStance.class, AcrobatStance.class, HighJump.class, FireJet.class, JetBlast.class, JetBlaze.class,
-            FireShots.class, FlightMultiAbility.class);
+            FireShots.class, FlightMultiAbility.class, WallRun.class);
     private final List<Element> granted = new ArrayList<>();
     private final Map<String,Cooldown> previous = new HashMap<>();
     private final List<String> skips = new ArrayList<>();
@@ -62,6 +66,7 @@ public final class MobilityCheck extends JavaPlugin implements Listener {
     private PermissionAttachment permissions;
     private HashMap<Integer,String> saved;
     private Location home, floor;
+    private BlockState beforeWall;
     private int originalSlot, jumps, vetoes;
     private float flySpeed;
     private boolean allowFlight, flying, moved, running, used, vetoJet, vetoStance, vetoFlight;
@@ -139,6 +144,7 @@ public final class MobilityCheck extends JavaPlugin implements Listener {
         remember("HighJump.AirJump");
         remember("JetBlast");
         remember("JetBlaze");
+        remember("WallRun");
         permissions = player.addAttachment(this);
         for (String key : List.of("command.add", "command.remove", "command.bind", "command.board", "command.add.air",
                 "command.add.chi", "command.add.fire", "command.add.flight", "air.flight", "ability.JetBlast", "ability.JetBlaze",
@@ -186,7 +192,8 @@ public final class MobilityCheck extends JavaPlugin implements Listener {
                     e -> e != player && e instanceof org.bukkit.entity.LivingEntity).isEmpty()) continue;
             boolean air = true;
             for (int i = 0; i < 8; i++) air &= world.getBlockAt(x, y + i, z).getType().isAir();
-            if (air) return at;
+            if (air && world.isChunkLoaded((x + 1) >> 4, z >> 4)
+                    && world.getBlockAt(x + 1, y + 1, z).getType().isAir()) return at;
         }
         return null;
     }
@@ -468,7 +475,45 @@ public final class MobilityCheck extends JavaPlugin implements Listener {
         check(boardLabel(8).contains("Flight") && boardLabel(1).contains("AirBlast"), "Ending left Flight controls");
         cost(before, "Flight", "Activation");
         mark("FLIGHT_PASS");
-        finish();
+        phase = "WallRun climb";
+        var wall = floor.clone().add(1, 1, 0).getBlock();
+        check(wall.getType().isAir(), "expected clear wall cell");
+        beforeWall = wall.getState();
+        wall.setBlockData(Bukkit.createBlockData("minecraft:oak_log[axis=x]"), false);
+        wallRun(true);
+    }
+
+    private void wallRun(boolean climb) {
+        player.setSprinting(true);
+        WallRun.punch(player);
+        var run = active(WallRun.class);
+        await(() -> run.getRunningTicks() >= 2 || run.isRemoved(), () -> {
+            check(!run.isRemoved(), "WallRun ended before first push");
+            var chips = player.getWorld().getEntitiesByClass(BlockDisplay.class).stream()
+                    .filter(d -> d.getScoreboardTags().contains("psh_wallrun")).toList();
+            var wall = beforeWall.getBlock();
+            check(chips.size() == 3 && chips.stream().allMatch(d -> !d.isPersistent() && !d.hasGravity()
+                    && d.getBlock().equals(wall.getBlockData()) && d.getTransformation().getScale().x() <= .2f
+                    && d.getLocation().getX() < wall.getX() && d.getLocation().getX() > wall.getX() - .25
+                    && d.getLocation().getBlockZ() == wall.getZ() && d.getLocation().getBlockY() == wall.getY()),
+                    "expected three small matching wall chips on the exposed face");
+            if (climb) {
+                WallRun.punch(player);
+                check(run.isRemoved() && chips.stream().noneMatch(BlockDisplay::isValid), "chips survived cancellation");
+                phase = "WallRun sideways";
+                Location side = floor.clone().add(0, 1.25, 0);
+                side.setPitch(0);
+                move("WALL", side);
+                await(() -> near(side) && !player.isOnGround(), () -> wallRun(false), 20, null);
+            } else {
+                await(run::isRemoved, () -> {
+                    check(chips.stream().noneMatch(BlockDisplay::isValid) && wall.getType() == Material.OAK_LOG,
+                            "WallRun left displays or changed terrain on expiry");
+                    mark("WALL_CHIPS_PASS");
+                    finish();
+                }, 8, null);
+            }
+        }, 8, null);
     }
 
     private String boardLabel(int slot) {
@@ -541,6 +586,11 @@ public final class MobilityCheck extends JavaPlugin implements Listener {
     }
 
     private void cleanup() {
+        if (beforeWall != null) {
+            beforeWall.update(true, false);
+            beforeWall = null;
+            if (player.isOnline()) player.setSprinting(false);
+        }
         if (saved == null) return;
         try {
             if (!player.isOnline() || BendingPlayer.getBendingPlayer(player) != bp) return;
@@ -556,6 +606,7 @@ public final class MobilityCheck extends JavaPlugin implements Listener {
             bp.removeCooldown("HighJump.AirJump");
             bp.removeCooldown("JetBlast");
             bp.removeCooldown("JetBlaze");
+            bp.removeCooldown("WallRun");
             previous.forEach((key, cooldown) -> {
                 if (cooldown.getCooldown() > System.currentTimeMillis()) bp.getCooldowns().put(key, cooldown);
             });

@@ -1,5 +1,7 @@
 package com.projectsevenhavens.util;
 
+import com.projectsevenhavens.interaction.ElementalPart;
+
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -39,6 +41,11 @@ import com.projectsevenhavens.ProjectSevenHavens;
 
 public class TempBlock {
 
+	/** Milliseconds to keep a terrain change after its effect ends. Moving cells use their own lifetime. */
+	public static long terrainRecoveryTime() {
+		return Math.clamp(CoreAbility.getConfig().getLong("Properties.Terrain.RecoveryTime", 120000L), 50L, 600000L);
+	}
+
 	private static final Map<Block, LinkedList<TempBlock>> instances_ = new HashMap<>();
 	private record ChunkKey(UUID world, int x, int z) {
 		static ChunkKey of(Block block) {
@@ -72,6 +79,9 @@ public class TempBlock {
 	private Runnable revertTask = null;
 	private Optional<CoreAbility> ability = Optional.empty(); // If we want this TempBlock to have an assigned ability created from it
 	private boolean isBendableSource = false;
+	private final boolean flowingMelt;
+	private ElementalPart surface = ElementalPart.NONE;
+	private java.util.function.Consumer<TempBlock> releaseSurface;
 	private boolean suffocate = true;
 
 	public TempBlock(final Block block, final Material newtype) {
@@ -102,7 +112,23 @@ public class TempBlock {
 		this(block, newData, revertTime, Optional.empty());
 	}
 
+	/** Natural ice thawed with AllowFlow can still feed a stream until the source refreezes. */
+	public static TempBlock flowingMelt(Block ice) {
+		return new TempBlock(ice, Material.WATER.createBlockData(), terrainRecoveryTime(), Optional.empty(), true)
+				.setBendableSource(true);
+	}
+
+	public boolean allowsOutflow() {
+		return flowingMelt && newData.getMaterial() == Material.WATER && isExposed();
+	}
+
 	private TempBlock(final Block block, BlockData newData, final long revertTime, final Optional<CoreAbility> ability) {
+		this(block, newData, revertTime, ability, false);
+	}
+
+	private TempBlock(final Block block, BlockData newData, final long revertTime, final Optional<CoreAbility> ability,
+			final boolean flowingMelt) {
+		this.flowingMelt = flowingMelt;
 		this.block = block;
 		this.ability = ability;
 		this.attachedTempBlocks = new HashSet<>(0);
@@ -155,7 +181,7 @@ public class TempBlock {
 		put(block, this);
 		try {
 			if (!this.newData.equals(block.getBlockData()))
-				block.setBlockData(this.newData, applyPhysics(newData.getMaterial()));
+				block.setBlockData(this.newData, flowingMelt || applyPhysics(newData.getMaterial()));
 		} catch (RuntimeException failed) {
 			// A rejected install may have left either the previous state or the new one.
 			if (get(block) == this && previous != null && canReadCurrentBlock() && previous.matches(block.getBlockData())
@@ -188,6 +214,25 @@ public class TempBlock {
 	/** Returns whether this topmost layer is still visibly installed without loading a chunk. */
 	public boolean isExposed() {
 		return !this.reverted && !this.pendingRestore && TempBlock.get(this.block) == this && this.canReadCurrentBlock() && !externallyReplaced();
+	}
+
+	/** Only the creating cast publishes a surface. Covered and superseded layers cannot react. */
+	public TempBlock surface(ElementalPart part, java.util.function.Consumer<TempBlock> release) {
+		this.surface = part;
+		this.releaseSurface = release;
+		return this;
+	}
+
+	public ElementalPart surface() {
+		return surface != ElementalPart.NONE && isExposed() ? surface : ElementalPart.NONE;
+	}
+
+	/** Release the published material. Its creating cast may keep the handle in a new phase. */
+	public boolean releaseSurface(ElementalPart expected) {
+		if (expected == ElementalPart.NONE || surface() != expected) return false;
+		if (releaseSurface != null) releaseSurface.accept(this);
+		else revertBlock();
+		return surface() != expected;
 	}
 
 	/** Event ownership includes a closed layer awaiting a safe restore. Never load a chunk to decide. */
@@ -676,7 +721,7 @@ public class TempBlock {
 		// Only block data was borrowed. In particular, do not rewind an existing campfire's contents.
 		BlockData original = state.getBlockData();
 		if (!block.getBlockData().equals(original))
-			block.setBlockData(original, applyPhysics(state.getType()) && !(original instanceof Bisected));
+			block.setBlockData(original, flowingMelt || applyPhysics(state.getType()) && !(original instanceof Bisected));
 		if (this.state.getType() == Material.SNOW && !(ability.orElse(null) instanceof EarthAbility)
 				&& canReadCurrentBlock() && block.getType() == Material.SNOW) {
 			updateSnowableBlock(block.getRelative(BlockFace.DOWN), true);

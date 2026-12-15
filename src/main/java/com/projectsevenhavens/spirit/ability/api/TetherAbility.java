@@ -1,5 +1,8 @@
 package com.projectsevenhavens.spirit.ability.api;
 
+import com.projectsevenhavens.spirit.utilities.SpiritPalette;
+import com.projectsevenhavens.spirit.utilities.SpiritShards;
+
 import java.util.*;
 import org.bukkit.*;
 import org.bukkit.entity.*;
@@ -11,12 +14,10 @@ import com.projectsevenhavens.spirit.utilities.Methods;
 import org.bukkit.util.BoundingBox;
 import com.projectsevenhavens.ability.util.MultiAbilityManager;
 import com.projectsevenhavens.ability.util.Stamina;
-import org.bukkit.util.Transformation;
+import com.projectsevenhavens.util.TetherPath;
 import org.bukkit.util.Vector;
 import com.projectsevenhavens.spirit.SpiritElement;
 import com.projectsevenhavens.spirit.ability.spirit.combo.TrueConnections;
-import org.joml.Vector3f;
-import org.joml.Quaternionf;
 import com.projectsevenhavens.spirit.SpiritModule;
 
 /** Darkermoon's Spirit add-on tether family, integrated with native ProjectSevenHavens safety and configuration. */
@@ -68,8 +69,7 @@ public abstract class TetherAbility extends SpiritAbility {
         final List<BlockDisplay> segments = new ArrayList<>();
         final Set<PotionEffectType> granted = new HashSet<>();
         final Set<PotionEffectType> instantApplied = new HashSet<>();
-        final Vector lag = new Vector(), swing = new Vector();
-        Vector previousBody, side = new Vector(1, 0, 0);
+        final TetherPath path = new TetherPath();
         long born = -1;
         boolean awakened;
         Link(LivingEntity target) { this.target = target; }
@@ -102,6 +102,7 @@ public abstract class TetherAbility extends SpiritAbility {
     private final World castWorld;
     private final int preparationSlot;
     private boolean charged;
+    private SpiritShards chargeShards;
     private long retargetUntil, formedAt;
     private int retargets;
     private long chargeMillis;
@@ -149,6 +150,8 @@ public abstract class TetherAbility extends SpiritAbility {
             return;
         }
         PREPARING.computeIfAbsent(player.getUniqueId(), ignored -> new HashSet<>()).add(this);
+        if (getElement() == SpiritElement.LIGHT) chargeShards = new SpiritShards(6, SpiritPalette.LIGHT);
+        else if (getElement() == SpiritElement.DARK) chargeShards = new SpiritShards(6, SpiritPalette.DARK);
     }
     private List<LivingEntity> select(String path) {
         double radius = isAreaTether() ? SpiritModule.getConfig().getDouble(path + "SelectionRange", 12) : range;
@@ -210,6 +213,7 @@ public abstract class TetherAbility extends SpiritAbility {
         UUID id = player.getUniqueId();
         var pending = PREPARING.get(id);
         if (pending != null && pending.remove(this) && pending.isEmpty()) PREPARING.remove(id);
+        if (chargeShards != null) chargeShards.close();
     }
 
     public static void preparationSlotChanged(Player owner, int selectedSlot) {
@@ -476,6 +480,7 @@ public abstract class TetherAbility extends SpiritAbility {
             formedAt = getCurrentTick();
             for (Link link : links) index(link);
             endPreparation();
+            if (cleaned) return;
             retargetUntil = getCurrentTick() + 10;
             bPlayer.addCooldown(this);
         }
@@ -526,6 +531,23 @@ public abstract class TetherAbility extends SpiritAbility {
             spawnChargeParticle(center.clone().add(horizontal, vertical, 0), dust);
             spawnChargeParticle(center.clone().add(0, vertical, horizontal), dust);
         }
+        if (chargeShards == null) return;
+        // The two endpoint hoops spin toward one another without drawing a connected cord early.
+        boolean owner = entity == player;
+        SpiritPalette palette = getElement() == SpiritElement.LIGHT ? SpiritPalette.LIGHT : SpiritPalette.DARK;
+        for (int i = 0; i < 3 && !cleaned && !charged; i++) {
+            double angle = i * Math.TAU / 3 + (owner ? 1 : -1) * elapsed / 300.0;
+            double side = radius * Math.cos(angle);
+            Location at = center.clone().add(owner ? side : 0, radius * Math.sin(angle), owner ? 0 : side);
+            int index = (owner ? 0 : 3) + i;
+            if (at.getWorld() != castWorld || !loadedContact(at) || !castWorld.getWorldBorder().isInside(at)
+                    || GeneralMethods.isRegionProtectedFromBuild(this, at)) {
+                chargeShards.hide(index);
+                continue;
+            }
+            chargeShards.place(index, at, i == 0 ? palette.body : palette.core, .09F,
+                    (float) (.14 + .09 * progress), .09F, owner ? 0 : -Math.PI / 2, angle);
+        }
     }
     private void spawnChargeParticle(Location point, Particle.DustOptions dust) {
         if (!cleaned && point.getWorld() == castWorld && loadedContact(point)
@@ -562,15 +584,6 @@ public abstract class TetherAbility extends SpiritAbility {
             }
         }
     }
-    private Material[] palette(boolean light, boolean awakened) {
-        if (sharesHealth()) return new Material[] {Material.PRISMARINE, Material.CYAN_STAINED_GLASS, Material.LIGHT_BLUE_CONCRETE};
-        if (!light) return isAreaTether() ? new Material[] {Material.OBSIDIAN, Material.CRYING_OBSIDIAN}
-                : new Material[] {Material.CRYING_OBSIDIAN, Material.OBSIDIAN};
-        if (awakened) return new Material[] {Material.ORANGE_CONCRETE, Material.BLUE_CONCRETE,
-                Material.GREEN_CONCRETE, Material.WHITE_CONCRETE};
-        return isAreaTether() ? new Material[] {Material.SEA_LANTERN, Material.CALCITE, Material.WHITE_STAINED_GLASS}
-                : new Material[] {Material.WHITE_CONCRETE, Material.QUARTZ_BLOCK, Material.WHITE_STAINED_GLASS};
-    }
     private void updateVisual(Link link) {
         LivingEntity target = link.target;
         List<BlockDisplay> segments = link.segments;
@@ -583,11 +596,9 @@ public abstract class TetherAbility extends SpiritAbility {
         if (link.born < 0 || link.awakened != awakened) {
             link.born = now;
             link.awakened = awakened;
-            link.previousBody = null;
-            link.lag.zero();
-            link.swing.zero();
+            link.path.reset();
         }
-        Material[] materials = palette(light, awakened);
+        SpiritPalette palette = sharesHealth() ? SpiritPalette.SPIRIT : light ? SpiritPalette.LIGHT : SpiritPalette.DARK;
         // Grow the visible strand independently of the established link and its five-tick effect cadence.
         Vector body = from.toVector(), delta = end.toVector().subtract(body);
         double budget = (now - link.born + 1) * .45;
@@ -595,19 +606,17 @@ public abstract class TetherAbility extends SpiritAbility {
         double length = delta.length();
         double spacing = Math.max(.6, length / 24);
         int count = Math.clamp((int) Math.ceil(length / spacing), 1, 24);
-        updateMotion(link, body, delta);
+        link.path.follow(body, delta);
         double separation = sharesHealth() ? 0 : light ? .14 : -.14;
         while (segments.size() > count) segments.remove(segments.size() - 1).remove();
         Location start = from;
         for (int i = 0; i < count; i++) {
             double fraction = i + 1 == count ? 1 : (i + 1) * spacing / length;
-            double envelope = Math.sin(Math.PI * fraction), phase = fraction * 5 - getRunningTicks() * .09;
-            Location next = from.clone().add(delta.clone().multiply(fraction))
-                    .add(link.side.clone().multiply((Math.sin(phase) * Math.min(.08, length * .025) + separation) * envelope))
-                    .add(0, (Math.cos(phase) * .03 - Math.min(.8, length * .085)) * envelope, 0)
-                    .add(link.lag.clone().multiply(envelope));
+            Location next = link.path.point(from, delta, length, fraction, getRunningTicks(), separation, 1);
             if (!loadedContact(start) || !loadedContact(next)) { remove(); return; }
-            Material material = materials[i % materials.length];
+            // Gold marks a joined LightTether. An ordinary light cord stays ivory.
+            Material material = light ? (i % 2 == 1 ? palette.core : awakened ? palette.accent : palette.body)
+                    : palette.segment(i);
             BlockDisplay display;
             if (segments.size() <= i) {
                 Location zero = start.clone(); zero.setYaw(0); zero.setPitch(0);
@@ -615,7 +624,7 @@ public abstract class TetherAbility extends SpiritAbility {
                     entity.setBlock(material.createBlockData());
                     entity.setPersistent(false); entity.setInvulnerable(true); entity.setGravity(false);
                     entity.setGlowing(true); entity.setGlowColorOverride(tetherColor());
-                    entity.setBrightness(new Display.Brightness(15,15));
+                    entity.setBrightness(palette.brightness);
                     entity.setShadowRadius(0); entity.setShadowStrength(0); entity.setViewRange(1.5f);
                     entity.setInterpolationDuration(2); entity.setTeleportDuration(2);
                     entity.addScoreboardTag("psh_spirit_tether");
@@ -631,39 +640,11 @@ public abstract class TetherAbility extends SpiritAbility {
             display.setInterpolationDelay(0);
             float base = isAreaTether() ? .19f : .15f;
             float width = base * (1 - .35f * i / count);
-            display.setTransformation(rod(next.toVector().subtract(start.toVector()), width));
+            display.setTransformation(TetherPath.rod(next.toVector().subtract(start.toVector()), width, 0));
             start = next;
         }
     }
 
-    private static void updateMotion(Link link, Vector body, Vector delta) {
-        if (link.previousBody != null) {
-            Vector step = body.clone().subtract(link.previousBody);
-            if (step.lengthSquared() > 25) {
-                link.lag.zero();
-                link.swing.zero();
-            } else {
-                link.swing.multiply(.72).subtract(link.lag.clone().multiply(.16)).subtract(step.multiply(.55));
-                link.lag.add(link.swing);
-                if (link.lag.lengthSquared() > 1.21) link.lag.normalize().multiply(1.1);
-            }
-        }
-        link.previousBody = body;
-        if (delta.lengthSquared() < 1e-8) return;
-        Vector axis = delta.clone().normalize();
-        link.side.subtract(axis.clone().multiply(axis.dot(link.side)));
-        if (link.side.lengthSquared() < .01)
-            link.side = axis.crossProduct(Math.abs(axis.getY()) > .9 ? new Vector(0,0,1) : new Vector(0,1,0));
-        link.side.normalize();
-    }
-    private static Transformation rod(Vector delta, float width) {
-        double length = delta.length();
-        if (length < 1e-6) return new Transformation(new Vector3f(), new Quaternionf(), new Vector3f(.001f), new Quaternionf());
-        var direction = new Vector3f((float) delta.getX(), (float) delta.getY(), (float) delta.getZ()).normalize();
-        var rotation = new Quaternionf().rotateTo(new Vector3f(0, 0, 1), direction);
-        return new Transformation(new Vector3f(-width / 2, -width / 2, 0).rotate(rotation),
-                rotation, new Vector3f(width, width, (float) length), new Quaternionf());
-    }
     private String configPath() {
         return "Abilities.Spirits." + ((SpiritElement) getElement()).getConfigName() + "." + getName() + ".";
     }

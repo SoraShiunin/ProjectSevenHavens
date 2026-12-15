@@ -1,5 +1,7 @@
 package com.projectsevenhavens.earthbending.combo;
 
+import com.projectsevenhavens.util.ProjectileContact;
+
 import com.projectsevenhavens.board.BendingBoardManager;
 
 import com.projectsevenhavens.ability.ComboAbility;
@@ -98,6 +100,7 @@ public class EarthDomeOthers extends EarthAbility implements ComboAbility {
 		}
 
 		this.range++;
+		Location previous = loc.clone();
 		this.loc.add(this.direction);
 		final Block top = EarthDome.terrainSupport(this, this.loc);
 		if (top == null) {
@@ -111,7 +114,7 @@ public class EarthDomeOthers extends EarthAbility implements ComboAbility {
 		this.loc.getWorld().spawnParticle(Particle.BLOCK, this.loc, 7, 0.2, 0.1, 0.2, 0.001, top.getBlockData(), true);
 
 		int examined = 0;
-		for (final Entity entity : loc.getWorld().getNearbyEntities(loc, 2, 2, 2)) {
+		for (final Entity entity : ProjectileContact.between(previous, loc, .4)) {
 			if (++examined > 128) break;
 			if (!(entity instanceof LivingEntity living) || !living.isValid() || living.isDead() || living.isInvulnerable()
 					|| entity.hasMetadata("BendingImmunity") || entity.equals(this.player)

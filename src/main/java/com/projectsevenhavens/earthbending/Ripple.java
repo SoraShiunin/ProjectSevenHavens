@@ -45,6 +45,7 @@ public class Ripple extends EarthAbility {
 	private Map<UUID, Long> lastHit = new HashMap<>();
 	private final List<Crest> crests = new ArrayList<>();
 	private int step;
+	private int travelTicks;
 	private int maxStep;
 	@Attribute(Attribute.RANGE)
 	private double range;
@@ -194,7 +195,8 @@ public class Ripple extends EarthAbility {
 			remove();
 			return;
 		}
-		if (step < maxStep) {
+		// The terrain version advances three columns in four ticks. Existing crests still tick every frame.
+		if (step < maxStep && ++travelTicks % 4 != 0) {
 			location = locations.get(step++).clone();
 			Block floor = location.getBlock();
 			if (visited.add(floor) && usableSource(floor)) {

@@ -7,6 +7,7 @@ import java.util.Objects;
 import java.util.logging.Level;
 
 import org.bukkit.Bukkit;
+import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.block.Block;
@@ -17,6 +18,10 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
 
+import com.projectsevenhavens.BendingPlayer;
+import com.projectsevenhavens.ability.CoreAbility;
+import com.projectsevenhavens.avatar.EnergyLocks;
+import com.projectsevenhavens.avatar.EnergySeal;
 import com.projectsevenhavens.util.TempArmor;
 import com.projectsevenhavens.util.TempBlock;
 
@@ -48,21 +53,22 @@ public final class RecoveryCheck extends JavaPlugin {
                 + block.getY() + "_" + (block.getZ() & 15));
     }
 
-    private static void leaveTerrain(Block block, boolean replaced) {
+    private static void leaveTerrain(Block block, boolean replaced, Material displayed,
+            com.projectsevenhavens.interaction.ElementalPart part) {
         var data = block.getChunk().getPersistentDataContainer();
         var key = key(block);
         require(block.getType().isAir() && !data.has(key), "expected unused disposable cell");
         block.setType(Material.POLISHED_ANDESITE, false);
-        var layer = new TempBlock(block, Material.TINTED_GLASS);
+        var layer = new TempBlock(block, displayed).surface(part, null);
         String proof;
         try {
             proof = data.get(key, PersistentDataType.STRING);
-            require(layer.isExposed() && proof != null, "active terrain record missing");
+            require(layer.isExposed() && layer.surface() == part && proof != null, "active terrain record missing");
         } finally {
             layer.revertBlock();
         }
         require(!data.has(key) && block.getType() == Material.POLISHED_ANDESITE, "live terrain cleanup");
-        block.setType(replaced ? Material.GOLD_BLOCK : Material.TINTED_GLASS, false);
+        block.setType(replaced ? Material.GOLD_BLOCK : displayed, false);
         data.set(key, PersistentDataType.STRING, proof);
     }
 
@@ -103,6 +109,60 @@ public final class RecoveryCheck extends JavaPlugin {
         require(replaced.getType() == Material.GOLD_BLOCK && !data.has(key(replaced)), "foreign terrain was overwritten");
     }
 
+    private void seedEnergy(Player one, Player two, int x, int z) {
+        var world = one.getWorld();
+        var origin = new Location(world, x + .5, world.getHighestBlockYAt(x, z) + 1, z + .5);
+        require(one.teleport(origin) && two.teleport(origin.clone().add(0, 0, 2)), "Energy fixture positions");
+        var grant = one.addAttachment(this);
+        grant.setPermission("bending.avatar", true);
+        grant.setPermission("bending.avatar.energybending", true);
+        grant.setPermission("bending.ability.EnergySeal", true);
+        one.setSneaking(true);
+        BendingPlayer.getBendingPlayer(one).applySavedBinds(java.util.Map.of(one.getInventory().getHeldItemSlot() + 1, "EnergySeal"));
+        // Keep slow restarts inside the test seal. Change only this cast's in-memory settings.
+        var config = CoreAbility.getConfig();
+        String path = "Abilities.Avatar.EnergySeal.";
+        Object charge = config.get(path + "Charge"), duration = config.get(path + "Duration");
+        try {
+            config.set(path + "Charge", 3);
+            config.set(path + "Duration", 12000);
+            var cast = new EnergySeal(one);
+            require(cast.isStarted() && !cast.isRemoved() && !EnergyLocks.isLocked(two.getUniqueId()), "Energy windup");
+        } finally {
+            config.set(path + "Charge", charge);
+            config.set(path + "Duration", duration);
+        }
+        Bukkit.getScheduler().runTaskLater(this, () -> {
+            try {
+                require(EnergyLocks.isLocked(two.getUniqueId()) && !EnergyLocks.isSevered(two.getUniqueId())
+                        && !BendingPlayer.getBendingPlayer(two).canBendInWorld(), "Energy seal missing before restart");
+                one.setSneaking(false);
+                grant.remove();
+                leaveArmor(one, false);
+                leaveArmor(two, true);
+                Files.writeString(MARKER, world.getUID().toString(), StandardOpenOption.CREATE_NEW);
+                getLogger().info("RECOVERY_CHECK SEED_PASS");
+            } catch (Throwable failure) {
+                getLogger().log(Level.SEVERE, "RECOVERY_CHECK FAILED", failure);
+            }
+        }, 7L);
+    }
+
+    private void inspectEnergy(Player one, Player two) {
+        var target = BendingPlayer.getBendingPlayer(two);
+        require(EnergyLocks.isLocked(two.getUniqueId()) && !EnergyLocks.isSevered(two.getUniqueId())
+                && !target.canBendInWorld() && !target.isPermaRemoved(), "Energy seal lost or changed on restart");
+        var grant = one.addAttachment(this, "bending.command.energy", true);
+        try {
+            require(!one.isOp() && Bukkit.dispatchCommand(one, "b energy restore AuditTwo")
+                    && EnergyLocks.isLocked(two.getUniqueId()), "non-operator cleared Energy lock");
+        } finally {
+            grant.remove();
+        }
+        require(Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "b energy restore AuditTwo")
+                && !EnergyLocks.isLocked(two.getUniqueId()) && target.canBendInWorld(), "console Energy restoration");
+    }
+
     @Override public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
         if (started || sender != Bukkit.getConsoleSender() || args.length != 1 || !args[0].equals("start")) return false;
         started = true;
@@ -117,12 +177,12 @@ public final class RecoveryCheck extends JavaPlugin {
             var a = world.getBlockAt(x, 120, z);
             var b = world.getBlockAt(x + 1, 120, z);
             if (!Files.exists(MARKER)) {
-                leaveTerrain(a, false);
-                leaveTerrain(b, true);
-                leaveArmor(one, false);
-                leaveArmor(two, true);
-                Files.writeString(MARKER, world.getUID().toString(), StandardOpenOption.CREATE_NEW);
-                getLogger().info("RECOVERY_CHECK SEED_PASS");
+                leaveTerrain(a, false, Material.TINTED_GLASS, com.projectsevenhavens.interaction.ElementalPart.NONE);
+                leaveTerrain(b, true, Material.TINTED_GLASS, com.projectsevenhavens.interaction.ElementalPart.NONE);
+                leaveTerrain(a.getRelative(2,0,0), false, Material.ICE, com.projectsevenhavens.interaction.ElementalPart.ICE);
+                leaveTerrain(a.getRelative(3,0,0), true, Material.STONE,
+                        com.projectsevenhavens.interaction.ElementalPart.earth(Material.STONE, com.projectsevenhavens.interaction.ElementalPart.State.SETTLED));
+                seedEnergy(one, two, x + 5, z + 5);
             } else {
                 require(Files.readString(MARKER).equals(world.getUID().toString()), "world identity changed");
                 // Accommodate a chunk that loaded only when the clients joined.
@@ -130,6 +190,12 @@ public final class RecoveryCheck extends JavaPlugin {
                 Bukkit.getScheduler().runTaskLater(this, () -> {
                     try {
                         inspect(one, two, a, b);
+                        inspectEnergy(one, two);
+                        Block ice=a.getRelative(2,0,0), earth=a.getRelative(3,0,0);
+                        require(ice.getType()==Material.POLISHED_ANDESITE && !TempBlock.hasRecoveryRecord(ice),
+                                "temporary ice survives restart");
+                        require(earth.getType()==Material.GOLD_BLOCK && !TempBlock.hasRecoveryRecord(earth),
+                                "intervening earth change overwritten");
                         getLogger().info("RECOVERY_CHECK RESTART_PASS");
                     } catch (Throwable failure) {
                         getLogger().log(Level.SEVERE, "RECOVERY_CHECK FAILED", failure);

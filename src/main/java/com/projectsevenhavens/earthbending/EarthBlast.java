@@ -1,5 +1,7 @@
 package com.projectsevenhavens.earthbending;
 
+import com.projectsevenhavens.util.ProjectileContact;
+
 import java.util.ArrayList;
 
 import org.bukkit.Location;
@@ -13,6 +15,7 @@ import org.bukkit.util.Vector;
 
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.waterbending.WaterPace;
 import com.projectsevenhavens.ability.AirAbility;
 import com.projectsevenhavens.ability.EarthAbility;
 import com.projectsevenhavens.ability.util.Collision;
@@ -20,10 +23,16 @@ import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.board.BendingBoardManager;
 import com.projectsevenhavens.command.Commands;
 import com.projectsevenhavens.ability.util.Stamina;
+import com.projectsevenhavens.airbending.AirShield;
 import com.projectsevenhavens.earthbending.passive.DensityShift;
+import com.projectsevenhavens.interaction.ElementalPart;
+import com.projectsevenhavens.interaction.ExplosionDebris;
+import com.projectsevenhavens.interaction.SourceExit;
 import com.projectsevenhavens.util.BlockSource;
+import com.projectsevenhavens.util.DynamicSources;
 import com.projectsevenhavens.util.ClickType;
 import com.projectsevenhavens.util.DamageHandler;
+import com.projectsevenhavens.util.SourceFocus;
 import com.projectsevenhavens.util.TempBlock;
 
 public class EarthBlast extends EarthAbility {
@@ -54,7 +63,15 @@ public class EarthBlast extends EarthAbility {
 	private Location destination;
 	private Location firstDestination;
 	private Block sourceBlock;
-	private boolean hovering, ready, queued;
+	// Direct flight leases one real block. Only the optional pull-to-hand style uses a display.
+	private static final double BLOCK_RADIUS = .5;
+	private static final double DISPLAY_RADIUS = .275;
+	private final ArrayList<TempBlock> flight = new ArrayList<>(1);
+	private org.bukkit.block.data.BlockData stone;
+	private long lastFrame;
+	private WaterPace.Cadence waterCadence;
+	private boolean managed, direct, ready, queued;
+	private DynamicSources.FollowUp automaticMark;
 	private double travelled;
 	private org.bukkit.entity.BlockDisplay display;
 	private org.bukkit.block.data.BlockData appearance;
@@ -67,6 +84,10 @@ public class EarthBlast extends EarthAbility {
 	private org.bukkit.block.data.BlockData legacyCell;
 
 	public EarthBlast(final Player player) {
+		this(player, false);
+	}
+
+	private EarthBlast(Player player, boolean repeat) {
 		super(player);
 		this.castSlot = bPlayer == null ? 0 : bPlayer.getCurrentSlot() + 1;
 
@@ -79,22 +100,41 @@ public class EarthBlast extends EarthAbility {
 		this.canHitSelf = getConfig().getBoolean("Abilities.Earth.EarthBlast.CanHitSelf");
 		this.range = getConfig().getDouble("Abilities.Earth.EarthBlast.Range");
 		this.damage = getConfig().getDouble("Abilities.Earth.EarthBlast.Damage");
-		this.speed = getConfig().getDouble("Abilities.Earth.EarthBlast.Speed");
 		this.pushFactor = getConfig().getDouble("Abilities.Earth.EarthBlast.Push");
 		this.selectRange = getConfig().getDouble("Abilities.Earth.EarthBlast.SelectRange");
 		this.time = System.currentTimeMillis();
-		this.interval = (long) (1000.0 / this.speed);
 
-		hovering = getConfig().getBoolean("Abilities.Earth.EarthBlast.HoveringSource", true);
+		managed = getConfig().getBoolean("Abilities.Earth.EarthBlast.HoveringSource", true);
+		direct = managed && getConfig().getBoolean("Abilities.Earth.EarthBlast.DirectLaunch", true);
+		if (direct && getConfig().getBoolean("Abilities.Earth.EarthBlast.MatchWaterSpeed", false)) waterCadence = new WaterPace.Cadence();
+		this.speed = waterCadence != null
+				? getConfig().getDouble("Abilities.Water.WaterManipulation.Speed", 20)
+				: getConfig().getDouble("Abilities.Earth.EarthBlast.Speed", 5);
+		if (direct && (!Double.isFinite(speed) || speed <= 0)) return;
+		this.interval = (long) (1000.0 / this.speed);
+		if (repeat && !direct) return;
 		if (this.bPlayer == null || getAbilities(EarthBlast.class).size() + SELECTING.size() >= 256
 				|| !SELECTING.add(player.getUniqueId())) return;
 		try {
-			if (!(hovering ? bPlayer.canBend(this) : bPlayer.canBendIgnoreCooldowns(this))
-					|| getAbilities(player, EarthBlast.class).stream().anyMatch(shot -> !shot.isRemoved() && !shot.isProgressing)
-					|| deflectIncoming()) return;
-			if (prepare()) {
-				start(!hovering);
-				if (hovering && isStarted() && !isRemoved()) extractSource();
+			if (repeat || managed && !direct) {
+				if (!bPlayer.canBend(this)) return;
+			} else if (!bPlayer.canBendIgnoreCooldowns(this)) return;
+			for (var shot : java.util.List.copyOf(getAbilities(player, EarthBlast.class))) {
+				if (shot.isRemoved() || shot.isProgressing) continue;
+				if (repeat || !shot.direct || shot.redirecting) return;
+				shot.remove();
+			}
+			if (!repeat && deflectIncoming()) {
+				DynamicSources.forget(player);
+				return;
+			}
+			if (repeat ? prepare(followUp()) : markSource()) {
+				start(!managed);
+				if (managed && isStarted() && !isRemoved()) {
+					if (!direct) extractSource();
+					else if (repeat) fireMark();
+					else SourceFocus.earth(player, sourceBlock, sourceType);
+				}
 				this.time = System.currentTimeMillis();
 			}
 		} finally {
@@ -114,7 +154,7 @@ public class EarthBlast extends EarthAbility {
 	}
 
 	private boolean canTake(EarthBlast shot, Location eye, double limit) {
-		if (!shot.isProgressing || shot.isRemoved() || shot.player.equals(player)
+		if (!shot.isProgressing || shot.direct && (shot.isSettingUp || !shot.holdsHead()) || shot.isRemoved() || shot.player.equals(player)
 				|| shot.location == null || shot.location.getWorld() != eye.getWorld() || shot.sourceType == null
 				|| isLava(shot.sourceType) || isMetal(shot.sourceType) && !bPlayer.canMetalbend()
 				|| isSand(shot.sourceType) && !bPlayer.canSandbend()) return false;
@@ -130,7 +170,9 @@ public class EarthBlast extends EarthAbility {
 		}
 		var obstruction = eye.getWorld().rayTraceBlocks(eye, delta.normalize(), Math.sqrt(distance),
 				org.bukkit.FluidCollisionMode.NEVER, true);
-		return !shot.isRemoved() && (obstruction == null || !shot.hovering && shot.ownsLegacyCell()
+		return !shot.isRemoved() && (obstruction == null
+				|| shot.direct && shot.holdsHead() && shot.head().getBlock().equals(obstruction.getHitBlock())
+				|| !shot.managed && shot.ownsLegacyCell()
 				&& shot.sourceBlock.equals(obstruction.getHitBlock()));
 	}
 
@@ -146,7 +188,7 @@ public class EarthBlast extends EarthAbility {
 			nearestDistance = eye.distanceSquared(shot.location);
 		}
 		if (nearest == null) return false;
-		if (!nearest.hovering) {
+		if (!nearest.managed) {
 			if (Stamina.spend(this, false)) {
 				nearest.setPlayer(player);
 				nearest.redirect(player, nearest.getTargetLocation());
@@ -155,9 +197,11 @@ public class EarthBlast extends EarthAbility {
 			return true;
 		}
 		// A redirected shot has the recipient's own cast and range. The original owner
-		// retires the borrowed source. Only the visual follows the new projectile.
+		// retires the borrowed source. Transfer the moving cell without rewriting it.
 		final Player sender = nearest.player;
-		hovering = true;
+		managed = true;
+		direct = nearest.direct;
+		stone = nearest.stone;
 		sourceType = nearest.sourceType;
 		sourceBlock = nearest.sourceBlock;
 		appearance = nearest.appearance;
@@ -165,7 +209,8 @@ public class EarthBlast extends EarthAbility {
 		if (isMetal(sourceType)) damage *= getConfig().getDouble("Abilities.Earth.EarthBlast.MetalDamageMultiplier", 1.25);
 		isProgressing = true;
 		isSettingUp = false;
-		destination = getTargetLocation();
+		destination = direct ? directTarget(nearest.head()) : getTargetLocation();
+		if (destination == null) return true;
 		// Neither projectile can be taken from a nested cast during start or protection callbacks.
 		redirecting = nearest.redirecting = true;
 		try {
@@ -176,8 +221,15 @@ public class EarthBlast extends EarthAbility {
 				if (isStarted() && !isRemoved()) remove();
 				return true;
 			}
-			display = nearest.display;
-			nearest.display = null;
+			if (direct) {
+				if (!nearest.holdsHead() || isRemoved()) { remove(); return true; }
+				flight.add(nearest.flight.removeLast().setAbility(this));
+				lastFrame = nearest.lastFrame;
+				waterCadence = nearest.waterCadence;
+			} else {
+				display = nearest.display;
+				nearest.display = null;
+			}
 			nearest.remove();
 		} finally {
 			redirecting = nearest.redirecting = false;
@@ -214,7 +266,8 @@ public class EarthBlast extends EarthAbility {
 	}
 
 	private Location getTargetLocation() {
-		if (hovering) return location.clone().add(GeneralMethods.getBendingEye(player).getDirection().multiply(Math.clamp(range, .1, 128)));
+		if (direct) return directTarget(null);
+		if (managed) return location.clone().add(GeneralMethods.getBendingEye(player).getDirection().multiply(Math.clamp(range, .1, 128)));
 		final Entity target = GeneralMethods.getTargetedEntity(this.player, this.range, new ArrayList<Entity>());
 		Location location;
 		final Material[] trans = new Material[getTransparentMaterials().length + this.getEarthbendableBlocks().size()];
@@ -241,14 +294,33 @@ public class EarthBlast extends EarthAbility {
 		return location;
 	}
 
+	private boolean markSource() {
+		if (direct && DynamicSources.armed(player, getName())) {
+			Block hit = BlockSource.aimed(player, selectRange);
+			// Looking along our own flight is still an open-air gesture.
+			if (hit == null || ownHead(TempBlock.get(hit))) {
+				automaticMark = new DynamicSources.FollowUp();
+				return prepare(followUp());
+			}
+			DynamicSources.forget(player);
+			return prepare(BlockSource.earthGround(player, hit, selectRange));
+		}
+		DynamicSources.forget(player);
+		return prepare();
+	}
+
 	public boolean prepare() {
-		// A paid hover must come from this gesture, never a previously cached block behind an obstruction.
-		final Block block = hovering ? EarthAim.target(player, selectRange)
-				: BlockSource.getEarthSourceBlock(this.player, this.selectRange, ClickType.SHIFT_DOWN);
-		if (block == null || !this.isEarthbendable(block) || block.isLiquid() && (!hovering || !isLavabendable(block))) {
+		// An explicit mark must come from this gesture, not a punch ray left by another move.
+		return prepare(managed ? EarthAim.target(player, selectRange)
+				: BlockSource.getEarthSourceBlock(this.player, this.selectRange, ClickType.SHIFT_DOWN));
+	}
+
+	private boolean prepare(Block block) {
+		if (block == null || !this.isEarthbendable(block) || direct && isWater(block.getBlockData())
+				|| block.isLiquid() && (!managed || !isLavabendable(block))) {
 			return false;
 		} else if (TempBlock.isTempBlock(block) && !DensityShift.isPassiveSand(block)
-				&& !EarthAbility.isBendableEarthTempBlock(block)) {
+				&& !(managed ? EarthPatch.canSelect(player, getName(), block) : EarthAbility.isBendableEarthTempBlock(block))) {
 			return false;
 		}
 
@@ -271,7 +343,7 @@ public class EarthBlast extends EarthAbility {
 		}
 
 
-		if (!hovering && block.getLocation().distanceSquared(this.player.getLocation()) > this.selectRange * this.selectRange) {
+		if (!managed && block.getLocation().distanceSquared(this.player.getLocation()) > this.selectRange * this.selectRange) {
 			return false;
 		}
 
@@ -280,7 +352,7 @@ public class EarthBlast extends EarthAbility {
 		if (selectedCover == null) return false;
 		this.sourceBlock = block;
 		appearance = block.getBlockData();
-		if (hovering) {
+		if (managed) {
 			selectedLayer = TempBlock.get(block);
 			sourceType = block.getType();
 			location = block.getLocation().add(.5, .5, .5);
@@ -292,6 +364,65 @@ public class EarthBlast extends EarthAbility {
 			legacyCell = block.getBlockData();
 		}
 		return true;
+	}
+
+	private boolean markIntact() {
+		return !isRemoved() && sourceBlock != null && loadedHoverCell(sourceBlock.getLocation())
+				&& player.getWorld() == sourceBlock.getWorld() && castSlot == bPlayer.getCurrentSlot() + 1
+				&& getName().equalsIgnoreCase(bPlayer.getBoundAbilityName())
+				&& location.distanceSquared(player.getEyeLocation()) <= selectRange * selectRange
+				&& selectedLayer == TempBlock.get(sourceBlock) && appearance.equals(sourceBlock.getBlockData())
+				&& selectedCover.matches(this) && isEarthbendable(sourceBlock)
+				&& !GeneralMethods.isRegionProtectedFromBuild(this, sourceBlock.getLocation()) && !isRemoved();
+	}
+
+	private Location lift(Block block, EarthLayers.SnowCover cover, Location aim) {
+		Block snow = cover.before() == null ? null : cover.cell();
+		Location exit = SourceExit.lift(this, block, snow, aim, BLOCK_RADIUS, BLOCK_RADIUS);
+		if (exit == null) return null;
+		// Check the actual cells before payment, including soft cover, claims and passable builds.
+		Location center = block.getLocation().add(.5,.5,.5);
+		Block first = center.add(exit.toVector().subtract(center.toVector()).normalize()).getBlock();
+		if (!first.equals(snow) && !canOccupy(first)) return null;
+		Block last = exit.getBlock();
+		if (!first.equals(last) && !canOccupy(last)) return null;
+		return last.getLocation().add(.5,.5,.5);
+	}
+
+	private Block followUp() {
+		Location aim = getTargetLocation();
+		return DynamicSources.next(this, selectRange, block -> {
+			if (!EarthPatch.canSelect(player, getName(), block)) return false;
+			var cover = EarthLayers.snowOver(this, block);
+			return cover != null && lift(block, cover, aim) != null;
+		});
+	}
+
+	private void fireMark() {
+		if (isProgressing || redirecting || !isStarted()) return;
+		if (automaticMark != null) {
+			if (!automaticMark.valid(this)) { remove(); return; }
+			if (!automaticMark.press(this)) return;
+		} else if (bPlayer.isOnCooldown(this)) return;
+		redirecting = true;
+		try {
+			if (!markIntact() || !bPlayer.canBend(this) || !Double.isFinite(range) || range <= 0) { remove(); return; }
+			destination = getTargetLocation();
+			firstDestination = lift(sourceBlock, selectedCover, destination);
+			if (firstDestination == null || !markIntact() || destination.distanceSquared(firstDestination) < .001
+					|| !DynamicSources.visibleEarth(GeneralMethods.getBendingEye(player), sourceBlock, selectRange)) {
+				remove();
+				return;
+			}
+			extractSource();
+			if (isRemoved() || borrowed == null || !borrowed.isExposed() || !coverHeld()) { remove(); return; }
+			isProgressing = true;
+			isSettingUp = true;
+			DynamicSources.remember(this, sourceBlock, sourceType);
+			launchSound();
+		} finally {
+			redirecting = false;
+		}
 	}
 
 	private void extractSource() {
@@ -311,9 +442,9 @@ public class EarthBlast extends EarthAbility {
 			appearance = sourceBlock.getBlockData();
 			if (isMetalbendable(sourceType)) damage *= getConfig().getDouble("Abilities.Earth.EarthBlast.MetalDamageMultiplier", 1.25);
 		}
-		if (TempBlock.get(sourceBlock) != selectedLayer || selectedLayer != null && !isBendableEarthTempBlock(selectedLayer)
+		if (TempBlock.get(sourceBlock) != selectedLayer || selectedLayer != null && !EarthPatch.canSelect(player, getName(), sourceBlock)
 				|| !selectedCover.matches(this) || !appearance.equals(sourceBlock.getBlockData()) || isRemoved()
-				|| !Stamina.spend(this, false) || isRemoved() || !selectedCover.borrow(this, snowLayers)
+				|| !selectedCover.borrow(this, snowLayers)
 				|| !loadedHoverCell(sourceBlock.getLocation()) || GeneralMethods.isRegionProtectedFromBuild(this, sourceBlock.getLocation())
 				|| TempBlock.get(sourceBlock) != selectedLayer || !appearance.equals(sourceBlock.getBlockData()) || isRemoved()) {
 			EarthLayers.rollback(snowLayers);
@@ -327,16 +458,21 @@ public class EarthBlast extends EarthAbility {
 			if (!isRemoved()) remove();
 			return;
 		}
-		if (getConfig().getBoolean("Abilities.Earth.EarthBlast.BlockDisplays", true)) {
-			display = location.getWorld().spawn(location.clone().subtract(.275,.275,.275), org.bukkit.entity.BlockDisplay.class);
+		if (!bPlayer.canBend(this) || !borrowed.isExposed() || !coverHeld() || isRemoved()
+				|| !Stamina.spend(this, false) || isRemoved()) { remove(); return; }
+		if (direct) {
+			stone = stoneData();
+		} else if (getConfig().getBoolean("Abilities.Earth.EarthBlast.BlockDisplays", true)) {
+			display = location.getWorld().spawn(location.clone().subtract(DISPLAY_RADIUS, DISPLAY_RADIUS, DISPLAY_RADIUS), org.bukkit.entity.BlockDisplay.class);
 			if (isRemoved() || !display.isValid()) { display.remove(); remove(); return; }
 			display.setPersistent(false);
 			display.setBillboard(org.bukkit.entity.Display.Billboard.FIXED);
 			display.setBlock(sourceType == Material.LAVA ? Material.MAGMA_BLOCK.createBlockData() : appearance);
 			var transform = display.getTransformation();
-			transform.getScale().set(.55f,.55f,.55f);
+			transform.getScale().set((float) (2 * DISPLAY_RADIUS));
 			display.setTransformation(transform);
 		}
+		SourceFocus.earth(player, sourceBlock, sourceType);
 		com.projectsevenhavens.util.ChatUtil.castStarted(this);
 		bPlayer.addCooldown(this);
 	}
@@ -347,13 +483,127 @@ public class EarthBlast extends EarthAbility {
 		location.getWorld().playSound(location, sound, .55F, 1F);
 	}
 
-	private void hoverProgress() {
+	/** The moving cell is distinct from the hole kept at the original source. */
+	private TempBlock head() {
+		return flight.isEmpty() ? null : flight.getLast();
+	}
+
+	private boolean holdsHead() {
+		TempBlock cell = head();
+		return cell != null && cell.getAbility().orElse(null) == this && cell.isExposed()
+				&& cell.getBlock().equals(location.getBlock());
+	}
+
+	private boolean ownHead(TempBlock layer) {
+		return layer != null && layer.getAbility().orElse(null) instanceof EarthBlast shot
+				&& shot.player == player && !shot.isRemoved() && shot.head() == layer;
+	}
+
+	private Location directTarget(TempBlock intercepted) {
+		return BlockSource.projectileAim(player, Math.clamp(range, .1, 128), .65,
+				target -> target != player && mayHit(target), layer -> layer == intercepted || ownHead(layer));
+	}
+
+	// A full cube in flight, even when the selected block was a slab or stair.
+	// Keep the true source data for restoration and the original element for impacts.
+	private org.bukkit.block.data.BlockData stoneData() {
+		if (sourceType == Material.LAVA) return Material.MAGMA_BLOCK.createBlockData();
+		if (appearance instanceof org.bukkit.block.data.type.Slab original) {
+			var full = (org.bukkit.block.data.type.Slab) original.clone();
+			full.setWaterlogged(false);
+			full.setType(org.bukkit.block.data.type.Slab.Type.DOUBLE);
+			return full;
+		}
+		if (sourceType.isOccluding()) return appearance;
+		if (isMetal(sourceType)) return Material.IRON_BLOCK.createBlockData();
+		if (isSand(sourceType)) return Material.SANDSTONE.createBlockData();
+		return Material.STONE.createBlockData();
+	}
+
+	private boolean canOccupy(Block cell) {
+		if (!EarthColumnGuard.canReadDryCell(this, cell)) return false;
+		TempBlock prior = TempBlock.get(cell);
+		if (prior != null) {
+			return (prior == borrowed || snowLayers.contains(prior)) && prior.isExposed() && cell.getType().isAir();
+		}
+		return EarthColumnGuard.unclaimed(cell) && (cell.getType().isAir()
+				|| BlockSource.groundCover(cell.getType()) && cell.isPassable());
+	}
+
+	private boolean advanceStone(Block next) {
+		if (head() != null) {
+			if (!holdsHead()) return false;
+			if (head().getBlock().equals(next)) return true;
+			EarthLayers.rollback(flight);
+		}
+		if (!canOccupy(next) || !EarthLayers.place(this, next, stone, flight)) return false;
+		head().setBendableSource(false).setCanSuffocate(false).surface(elementAt(next.getLocation()), null);
+		return true;
+	}
+
+	private boolean hitManaged(Location end, Vector direction) {
+		var contacts = direct ? ProjectileContact.inBlock(end.getBlock(), collisionRadius)
+				: ProjectileContact.between(location, end, ProjectileContact.radius(collisionRadius, DISPLAY_RADIUS));
+		for (Entity entity : contacts) {
+			if (isRemoved()) return true;
+			if (!(entity instanceof LivingEntity victim) || !mayHit(victim) || isRemoved()) continue;
+			final Player attacker = player;
+			final Location struckAt = victim.getLocation();
+			double before = victim.getHealth() + victim.getAbsorptionAmount();
+			final boolean confirmed = DamageHandler.damageEntityConfirmed(victim, damage, this);
+			if (victim.getHealth() + victim.getAbsorptionAmount() < before) {
+				if (confirmed) applyHitImpulse(attacker, victim, struckAt, direction);
+				if (confirmed && sourceType == Material.LAVA && !isRemoved() && mayHit(victim) && !isRemoved())
+					victim.setFireTicks(Math.max(victim.getFireTicks(), Math.clamp(getConfig().getInt("Abilities.Earth.EarthBlast.LavaBurnTicks", 40), 0, 200)));
+			}
+			end.getWorld().spawnParticle(org.bukkit.Particle.BLOCK, direct ? end.getBlock().getLocation().add(.5, .5, .5) : end, 12, .25,.25,.25, 0, appearance);
+			remove();
+			return true;
+		}
+		return isRemoved();
+	}
+
+	private void managedProgress() {
 		if (location == null || !player.getWorld().equals(location.getWorld())
 				|| !loadedHoverCell(location) || !bPlayer.canBendIgnoreBindsCooldowns(this)
 				|| !isProgressing && (castSlot != bPlayer.getCurrentSlot() + 1
 				|| !getName().equalsIgnoreCase(bPlayer.getBoundAbilityName()))) { remove(); return; }
-		Location hand = GeneralMethods.pointAhead(player, 1);
-		Vector delta = (isProgressing ? destination : hand).toVector().subtract(location.toVector());
+		if (direct && !isProgressing) {
+			if (!markIntact() || automaticMark != null && !automaticMark.valid(this)) { remove(); return; }
+			if (automaticMark != null && automaticMark.due(this)) { fireMark(); return; }
+			if (getRunningTicks() % 5 == 0) SourceFocus.earth(player, sourceBlock, sourceType);
+			return;
+		}
+		if (direct) {
+			// Lift on the first update after payment. Only an existing head waits for its next step.
+			if (head() != null) {
+				if (!holdsHead() || GeneralMethods.isRegionProtectedFromBuild(this, location)
+						|| com.projectsevenhavens.airbending.AirShield.blocksAttack(this, location) || isRemoved()) { remove(); return; }
+				// A body can enter the displayed cell between movement frames.
+				Location aim = isSettingUp && firstDestination != null && location.distanceSquared(firstDestination) >= .0001
+						? firstDestination : destination;
+				if (aim == null || aim.getWorld() != location.getWorld()) { remove(); return; }
+				Vector heading = aim.toVector().subtract(location.toVector());
+				if (heading.lengthSquared() > 0) heading.normalize();
+				if (hitManaged(location, heading)) return;
+				if (waterCadence == null ? !BlockSource.projectileFrame(getCurrentTick(), lastFrame, interval)
+						: !waterCadence.due(getCurrentTick(), interval, WaterPace.ATTACK)) return;
+			} else if (waterCadence != null) {
+				// The immediate lift counts as the first movement of a matched cast.
+				waterCadence.due(getCurrentTick(), 50, WaterPace.ATTACK);
+			}
+			lastFrame = getCurrentTick();
+			// WaterManipulation holds its top cell for one frame before travelling outward.
+			if (isSettingUp && location.distanceSquared(firstDestination) < .0001) {
+				isSettingUp = false;
+				return;
+			}
+		}
+		boolean lifting = direct && isSettingUp;
+		Location hand = isProgressing ? null : GeneralMethods.pointAhead(player, 1);
+		Location goal = lifting ? firstDestination : isProgressing ? destination : hand;
+		if (goal == null || goal.getWorld() != location.getWorld()) { remove(); return; }
+		Vector delta = goal.toVector().subtract(location.toVector());
 		if (!isProgressing && (borrowed == null || !borrowed.isExposed() || !coverHeld() || !loadedHoverCell(sourceBlock.getLocation())
 				|| GeneralMethods.isRegionProtectedFromBuild(this, sourceBlock.getLocation()) || isRemoved())) {
 			remove();
@@ -368,7 +618,8 @@ public class EarthBlast extends EarthAbility {
 		}
 		ready = false;
 		if (delta.lengthSquared() < .0001 || isProgressing && travelled >= range || !isProgressing && hand.distance(location) > selectRange + 2) { remove(); return; }
-		double step = Math.min(delta.length(), isProgressing ? Math.min(range - travelled, Math.clamp(speed / 20, .05, 8)) : .55);
+		double stride = direct ? 1 : Math.clamp(speed / 20, .05, 8);
+		double step = Math.min(delta.length(), isProgressing ? Math.min(range - travelled, stride) : .55);
 		if (!Double.isFinite(step) || step <= 0) { remove(); return; }
 		// Clear the lip of a recessed floor source before moving diagonally toward the hand.
 		// Use the same swept collision and protection checks for this first vertical step.
@@ -382,51 +633,87 @@ public class EarthBlast extends EarthAbility {
 		final int samples = Math.max(1, (int) Math.ceil(step / .2));
 		Location previous = location;
 		double clearance = step;
-		double radius = Double.isFinite(collisionRadius) ? Math.clamp(collisionRadius, 0, 8) : 1;
+		// Preserve the configured terrain clearance of the optional hovering style.
+		double width = direct ? BLOCK_RADIUS : Double.isFinite(collisionRadius) ? Math.clamp(collisionRadius, 0, 8) : 1;
+		TempBlock moving = head();
+		// Record only a real obstruction in the existing sweep. Unloaded space also fails projectileClear.
+		var ignoreHead = new java.util.function.Predicate<Block>() {
+			private Block obstacle;
+
+			@Override public boolean test(Block block) {
+				if (moving != null && moving.getBlock().equals(block)) return true;
+				obstacle = block;
+				return false;
+			}
+		};
 		for (int i = 1; i <= samples; i++) {
 			Location sample = location.clone().add(direction.clone().multiply(step * i / samples));
 			if (!loadedHoverCell(sample) || GeneralMethods.isRegionProtectedFromBuild(this, sample)
 					|| isProgressing && com.projectsevenhavens.airbending.AirShield.blocksAttack(this, previous, sample)) { remove(); return; }
-			// A gathered stone still fits out of its source cell. A launched boulder
-			// must clear the same volume against terrain as it uses to hit targets.
-			if (isProgressing && radius > 0 && !GeneralMethods.projectileClear(location.getWorld(), sample.toVector(), radius)) {
+			if (isProgressing && width > 0 && !GeneralMethods.projectileClear(location.getWorld(), sample.toVector(), width, ignoreHead)) {
 				clearance = step * (i - 1) / samples;
 				break;
 			}
+			if (isProgressing && reactAt(sample, elementAt(sample), direction)) { remove(); return; }
 			previous = sample;
 		}
 		var world = location.getWorld();
-		if (clearance <= 0) { remove(); return; }
-		var collision = world.rayTraceBlocks(location, direction, clearance, org.bukkit.FluidCollisionMode.NEVER, true);
+		if (clearance <= 0) { stopAtWall(ignoreHead.obstacle, previous); return; }
+		if (moving != null && !BlockSource.clearAim(location, direction, clearance, layer -> layer == moving)) {
+			remove();
+			return;
+		}
+		var collision = moving != null ? null : world.rayTraceBlocks(location, direction, clearance, org.bukkit.FluidCollisionMode.NEVER, true);
 		double reach = collision == null ? clearance : Math.min(clearance, collision.getHitPosition().distance(location.toVector()));
-		if (isProgressing && reach > 0) {
-			var contact = world.rayTraceEntities(location, direction, reach, radius,
-					entity -> entity instanceof LivingEntity living && mayHit(living));
-			if (isRemoved()) return;
-			if (contact != null && contact.getHitEntity() instanceof LivingEntity victim && mayHit(victim) && !isRemoved()) {
-				final Player attacker = player;
-				final Location struckAt = victim.getLocation();
-				double before = victim.getHealth() + victim.getAbsorptionAmount();
-				final boolean confirmed = DamageHandler.damageEntityConfirmed(victim, damage, this);
-				if (victim.getHealth() + victim.getAbsorptionAmount() < before) {
-					if (confirmed) applyHitImpulse(attacker, victim, struckAt, direction);
-					if (confirmed && sourceType == Material.LAVA && !isRemoved() && mayHit(victim) && !isRemoved())
-						victim.setFireTicks(Math.max(victim.getFireTicks(), Math.clamp(getConfig().getInt("Abilities.Earth.EarthBlast.LavaBurnTicks", 40), 0, 200)));
-				}
-				world.spawnParticle(org.bukkit.Particle.BLOCK, contact.getHitPosition().toLocation(world), 12, .25,.25,.25, 0, appearance);
-				remove();
-				return;
+		if (!direct && isProgressing && reach > 0) {
+			Location end = reach == step ? next : location.clone().add(direction.clone().multiply(reach));
+			if (hitManaged(end, direction)) return;
+		}
+		if (collision != null || clearance < step) {
+			if (collision != null) stopAtWall(collision.getHitBlock(), collision.getHitPosition().toLocation(world));
+			else stopAtWall(ignoreHead.obstacle, previous);
+			return;
+		}
+		if (direct) {
+			Block cell = next.getBlock();
+			if (moving == null || !moving.getBlock().equals(cell)) {
+				// A passable crop, liquid or foreign layer can still deny a real stone.
+				if (!canOccupy(cell) || moving != null && !holdsHead()) { remove(); return; }
+				if (hitManaged(next, direction)) return;
 			}
+			if (!advanceStone(cell)) { remove(); return; }
 		}
-		if (collision != null || clearance < step) { remove(); return; }
 		location = next;
-		if (isProgressing) travelled += step;
+		if (isProgressing && !lifting) travelled += step;
 		if (display != null) {
-			if (!display.isValid() || !display.teleport(location.clone().subtract(.275,.275,.275)) || isRemoved()) { remove(); return; }
+			if (!display.isValid() || !display.teleport(location.clone().subtract(DISPLAY_RADIUS, DISPLAY_RADIUS, DISPLAY_RADIUS)) || isRemoved()) { remove(); return; }
 		}
-		else world.spawnParticle(org.bukkit.Particle.BLOCK, location, 5,.15,.15,.15,0,appearance);
+		else if (!direct) world.spawnParticle(org.bukkit.Particle.BLOCK, location, 5,.15,.15,.15,0,appearance);
 		if (isProgressing && sourceType == Material.LAVA) world.spawnParticle(org.bukkit.Particle.FLAME, location, 3,.07,.07,.07,0);
 		if (isProgressing && travelled >= range) remove();
+	}
+
+	Material debrisMaterial() {
+		if (stone != null) return stone.getMaterial();
+		if (sourceType == Material.LAVA) return Material.MAGMA_BLOCK;
+		return sourceType != null && sourceType.isBlock() && !sourceType.isAir() ? sourceType : Material.STONE;
+	}
+
+	private void stopAtWall(Block obstacle, Location at) {
+		boolean burst = isProgressing && !isSettingUp && obstacle != null && EarthColumnGuard.canReadDryCell(this, obstacle)
+				&& obstacle.getType().isSolid() && !obstacle.isPassable() && solidImpact(obstacle)
+				&& !AirShield.blocksAttack(this, location, obstacle.getLocation().add(.5, .5, .5)) && !isRemoved();
+		Material material = debrisMaterial();
+		remove();
+		if (burst) ExplosionDebris.burst(this, at, material);
+	}
+
+	private boolean solidImpact(Block obstacle) {
+		TempBlock layer = TempBlock.get(obstacle);
+		if (layer == null) return EarthColumnGuard.unclaimed(obstacle);
+		return EarthLayers.settledSource(obstacle) || layer.getAbility().orElse(null) instanceof EarthBlast other
+				&& other.player != player && other.isProgressing && !other.isSettingUp && !other.isRemoved()
+				&& other.head() == layer && other.holdsHead();
 	}
 
 	private void applyHitImpulse(final Player attacker, final LivingEntity victim, final Location struckAt, final Vector direction) {
@@ -465,7 +752,7 @@ public class EarthBlast extends EarthAbility {
 
 	@Override
 	public void progress() {
-		if (hovering) { hoverProgress(); return; }
+		if (managed) { managedProgress(); return; }
 		if (!ownsLegacyCell() || sourceBlock.getWorld() != player.getWorld()
 				|| !bPlayer.canBendIgnoreBindsCooldowns(this) || GeneralMethods.isRegionProtectedFromBuild(this, sourceBlock.getLocation())) {
 			this.remove();
@@ -501,6 +788,7 @@ public class EarthBlast extends EarthAbility {
 				return;
 			} else {
 				if (!this.isProgressing) {
+					SourceFocus.earth(player, sourceBlock, sourceType);
 					return;
 				}
 
@@ -512,13 +800,14 @@ public class EarthBlast extends EarthAbility {
 				if (!loadedHoverCell(next)) { remove(); return; }
 				Block block = next.getBlock();
 				if (!block.equals(sourceBlock) && !canEnterLegacyCell(block)) {
-					if (!isSettingUp || isRemoved()) { remove(); return; }
+					if (!isSettingUp || isRemoved()) { stopAtWall(block, location); return; }
 					// A blocked lift can try the direct route from the same starting point.
 					next = legacyStep(destination);
 					if (!loadedHoverCell(next)) { remove(); return; }
 					block = next.getBlock();
 					if (!block.equals(sourceBlock) && !canEnterLegacyCell(block)) { remove(); return; }
 				}
+				if (reactAt(next, elementAt(next), next.toVector().subtract(location.toVector()))) { remove(); return; }
 				location = next;
 				// A diagonal step can stay in the current voxel. Keep the fractional
 				// movement without taking a second step or editing our own stone.
@@ -531,7 +820,7 @@ public class EarthBlast extends EarthAbility {
 				}
 				GeneralMethods.breakBlock(block);
 
-				for (final Entity entity : GeneralMethods.getEntitiesAroundPoint(this.location, this.collisionRadius)) {
+				for (final Entity entity : ProjectileContact.inBlock(block, this.collisionRadius)) {
 					if (GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation())) {
 						continue;
 					}
@@ -628,9 +917,9 @@ public class EarthBlast extends EarthAbility {
 	}
 
 	private void redirect(final Player player, final Location targetlocation) {
-		if (this.isProgressing && targetlocation.getWorld() == this.location.getWorld()) {
+		if (this.isProgressing && targetlocation != null && targetlocation.getWorld() == this.location.getWorld()) {
 			if (this.location.distanceSquared(player.getLocation()) <= this.range * this.range) {
-				this.isSettingUp = false;
+				if (!direct) this.isSettingUp = false;
 				this.destination = targetlocation;
 			}
 		}
@@ -640,10 +929,15 @@ public class EarthBlast extends EarthAbility {
 	public void remove() {
 		if (isRemoved()) return;
 		super.remove();
-		if (hovering) {
+		if (managed) {
 			if (display != null) display.remove();
-			if (borrowed != null) { EarthLayers.retire(borrowed); borrowed = null; }
-			EarthLayers.rollback(snowLayers);
+			EarthLayers.rollback(flight);
+			if (borrowed != null) {
+				snowLayers.add(borrowed);
+				borrowed = null;
+			}
+			if (isProgressing) EarthLayers.recoverSources(snowLayers);
+			else EarthLayers.rollback(snowLayers);
 			return;
 		}
 		if (!ownsLegacyCell()) return;
@@ -652,7 +946,8 @@ public class EarthBlast extends EarthAbility {
 	}
 
 	public void throwEarth() {
-		if (hovering) {
+		if (direct) { fireMark(); return; }
+		if (managed) {
 			if (!ready) { queued = true; return; }
 			if (!bPlayer.canBendIgnoreCooldowns(this) || castSlot != bPlayer.getCurrentSlot() + 1
 					|| isRemoved() || isProgressing || borrowed == null || !borrowed.isExposed() || !coverHeld()
@@ -775,7 +1070,13 @@ public class EarthBlast extends EarthAbility {
 	/** Deflection keeps the material but leaves the original terrain with the sender. */
 	private boolean ownsSource(Block block) {
 		return !isRemoved() && block != null && block.equals(sourceBlock)
-				&& (hovering ? borrowed != null && borrowed.isExposed() : ownsLegacyCell());
+				&& (managed ? borrowed != null && borrowed.isExposed() : ownsLegacyCell());
+	}
+
+	@Override public ElementalPart elementAt(Location point) {
+		return ElementalPart.earth(sourceType == null ? Material.STONE : sourceType,
+				isProgressing ? ElementalPart.State.LAUNCHED
+						: ElementalPart.State.HELD);
 	}
 
 	public static EarthBlast getBlastFromSource(final Block block) {
@@ -817,14 +1118,18 @@ public class EarthBlast extends EarthAbility {
 		}
 
 		for (final EarthBlast blast : getAbilities(player, EarthBlast.class)) {
-			if (!blast.isProgressing && (blast.hovering ? bPlayer.canBendIgnoreCooldowns(blast) : bPlayer.canBend(blast))) {
+			if (!blast.isProgressing && (blast.managed ? bPlayer.canBendIgnoreCooldowns(blast) : bPlayer.canBend(blast))) {
 				blast.throwEarth();
 				ignore.add(blast);
 				earthBlast = blast;
 			}
 		}
 
-		if (earthBlast != null && !earthBlast.hovering) {
+		if (earthBlast == null && !bPlayer.isOnCooldown("EarthBlast") && DynamicSources.armed(player, "EarthBlast")) {
+			EarthBlast next = new EarthBlast(player, true);
+			if (next.isProgressing && !next.isRemoved()) ignore.add(next);
+		}
+		if (earthBlast != null && !earthBlast.managed) {
 			bPlayer.addCooldown(earthBlast);
 		}
 
@@ -855,6 +1160,8 @@ public class EarthBlast extends EarthAbility {
 	public boolean isHarmlessAbility() {
 		return false;
 	}
+
+	@Override public boolean consumesSustainedStamina() { return !direct || isProgressing; }
 
 	@Override
 	public boolean isCollidable() {

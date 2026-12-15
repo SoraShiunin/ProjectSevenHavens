@@ -87,10 +87,10 @@ public class RaiseEarthWall extends EarthAbility {
 		orth = orth.normalize();
 		orth = getDegreeRoundedVector(orth, 0.25);
 
-		final Block sblock = BlockSource.getEarthSourceBlock(this.player, this.selectRange, ClickType.SHIFT_DOWN);
+		final Block sblock = BlockSource.getEarthSourceBlock(this.player, this.selectRange, ClickType.SHIFT_DOWN, false);
 
 		if (sblock == null) {
-			Block selected = EarthAim.target(player, selectRange);
+			Block selected = EarthColumnGuard.target(this, selectRange, height, true);
 			if (selected == null) { remove(); return; }
 			this.location = selected.getLocation();
 		} else {

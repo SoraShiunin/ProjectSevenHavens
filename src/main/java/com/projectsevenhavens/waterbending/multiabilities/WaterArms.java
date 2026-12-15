@@ -1,5 +1,7 @@
 package com.projectsevenhavens.waterbending.multiabilities;
 
+import com.projectsevenhavens.util.UiColors;
+
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.Element;
 import com.projectsevenhavens.GeneralMethods;
@@ -10,11 +12,13 @@ import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.attribute.markers.DayNightFactor;
 import com.projectsevenhavens.configuration.ConfigManager;
 import com.projectsevenhavens.firebending.lightning.Lightning;
+import com.projectsevenhavens.interaction.ElementalPart;
 import com.projectsevenhavens.util.DamageHandler;
 import com.projectsevenhavens.util.LightManager;
 import com.projectsevenhavens.waterbending.multiabilities.WaterArmsWhip.Whip;
-import com.projectsevenhavens.waterbending.plant.PlantRegrowth;
+import com.projectsevenhavens.waterbending.util.WaterIntake;
 import com.projectsevenhavens.waterbending.util.WaterSourceVolume;
+import com.projectsevenhavens.util.DynamicSources;
 import org.bukkit.*;
 import org.bukkit.block.Block;
 import org.bukkit.block.data.BlockData;
@@ -42,7 +46,6 @@ public class WaterArms extends WaterAbility {
 	private boolean gathering;
 	private boolean committed;
 	private Object overlay;
-    private Location gatheringWater;
     private boolean formed;
     private final java.util.EnumMap<Arm, ArmAnchor> anchors = new java.util.EnumMap<>(Arm.class);
 
@@ -123,6 +126,8 @@ public class WaterArms extends WaterAbility {
 			} else {
 				final int modeSlot = player.getInventory().getHeldItemSlot();
 				if (oldArms.exhausted() && modeSlot != 7) return;
+				// Retire our solid tips before tracing a shot or switching straight to a whip.
+				oldArms.frame.thawTips();
 				switch (modeSlot) {
 					case 0:
 						if (player.hasPermission("bending.ability.WaterArms.Pull")) {
@@ -175,20 +180,20 @@ public class WaterArms extends WaterAbility {
 		try {
 			if (!bPlayer.canBend(this) || MultiAbilityManager.hasMultiAbilityBound(player)) return;
 			borrowedRecovered = WaterSourceVolume.hasRecovered(this);
-			selectedSource = borrowedRecovered ? null : com.projectsevenhavens.util.BlockSource.recentWater(player, sourceGrabRange, canUsePlantSource);
+			selectedSource = borrowedRecovered ? null : WaterSourceVolume.followUp(this,
+					com.projectsevenhavens.util.BlockSource.recentWater(player, sourceGrabRange, canUsePlantSource),
+					sourceGrabRange, WaterSourceVolume.LARGE_DRAW_UNITS, cell -> canUsePlantSource || !isPlantSource(cell.getType()));
 			if (selectedSource == null) {
 				if (!WaterSourceVolume.selectPortable(this)) {
 					if (canUsePlantSource) WaterSourceVolume.missingSource(this, sourceGrabRange);
 					else WaterSourceVolume.shortDraw(this, null);
 					return;
 				}
-				gatheringWater = player.getEyeLocation();
 			} else {
 				selectedSourceData = WaterSourceVolume.Selection.capture(selectedSource);
 				if (GeneralMethods.isRegionProtectedFromBuild(this, selectedSource.getLocation())
 						|| !WaterSourceVolume.canSelect(this, selectedSource, WaterSourceVolume.LARGE_DRAW_UNITS)
 						|| !selectedSourceData.matches(selectedSource)) return;
-				gatheringWater = selectedSource.getLocation().add(.5, 1.1, .5);
 			}
 			start(false);
 		} finally {
@@ -233,30 +238,29 @@ public class WaterArms extends WaterAbility {
 	// PlantRegrowth has staged the dried cells before invoking this callback. It
 	// verifies their state and rolls back the entire draw if payment is refused.
 	private boolean pay(boolean finite) {
-		if (committed || !ownsGathering(!finite) || !bPlayer.canBendIgnoreBinds(this)
+		if (committed || !ownsGathering(true) || !bPlayer.canBendIgnoreBinds(this)
 				|| !bPlayer.hasElement(Element.WATER) || !bPlayer.isToggled()
 				|| GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) return false;
 		if (selectedSource != null && (!loaded(selectedSource.getLocation())
 				|| GeneralMethods.isRegionProtectedFromBuild(this, selectedSource.getLocation())
 				|| !finite && !selectedSourceData.matches(selectedSource))) return false;
-		return ownsGathering(!finite) && Stamina.spend(this, false) && ownsGathering(!finite);
+		return ownsGathering(true) && Stamina.spend(this, false) && ownsGathering(true);
 	}
 
 	@Override public boolean consumesSustainedStamina() { return committed && !(leftArmConsumed && rightArmConsumed); }
 
-	private boolean draw(boolean finite) {
-		if (committed || !ownsGathering(!finite)) return false;
+	private boolean draw() {
+		if (committed || !ownsGathering(true) || !supplyAvailable()) return false;
 		if (selectedSource == null) {
 			fullSource = false;
-			committed = !finite && WaterSourceVolume.usePortable(this, () -> pay(false));
+			committed = WaterSourceVolume.usePortable(this, () -> pay(false));
 			borrowedBottle = committed && !borrowedRecovered;
 		} else {
-			if (!selectedSourceData.matches(selectedSource) || WaterSourceVolume.isFinite(this, selectedSource) != finite) return false;
+			boolean finite = WaterSourceVolume.isFinite(this, selectedSource);
 			fullSource = !(isPlantSource(selectedSource.getType()) || isSnow(selectedSource));
 			committed = WaterSourceVolume.draw(this, selectedSource, WaterSourceVolume.LARGE_DRAW_UNITS, () -> pay(finite));
-			if (committed) world.spawnParticle(Particle.LARGE_SMOKE, selectedSource.getLocation().add(.5, .5, .5), 4, 0, 0, 0, 0);
 		}
-		return committed && ownsGathering(!finite);
+		return committed && ownsGathering(true);
 	}
 
 	private boolean ownsOverlay() {
@@ -271,6 +275,8 @@ public class WaterArms extends WaterAbility {
 		overlay = null;
 		if (installed != null && installed == MultiAbilityManager.getSessionToken(player)) {
 			MultiAbilityManager.unbindMultiAbility(player);
+			if (formed && committed && selectedSourceData != null && !MultiAbilityManager.hasMultiAbilityBound(player))
+				DynamicSources.restoredDraw(this, boundSlot, selectedSourceData.source(), selectedSourceData.data().getMaterial());
 		}
 	}
 
@@ -298,7 +304,8 @@ public class WaterArms extends WaterAbility {
 			} finally {
 				gathering = false;
 			}
-			return;
+			// Render the first arm frame now, before a finite draw's drying pause.
+			if (!formed || isRemoved()) return;
 		}
 		if (!this.world.equals(this.player.getWorld()) || bPlayer != BendingPlayer.getBendingPlayer(player)
 				|| !this.bPlayer.canBendIgnoreBindsCooldowns(this) || !this.bPlayer.hasElement(Element.WATER)) {
@@ -336,46 +343,49 @@ public class WaterArms extends WaterAbility {
 		frame.flush(this, this);
 
 		if (isRemoved()) return;
+		// Resolve each whip against its own visible elbow-to-tip cells, after failed placements are known.
+		for (var whip : List.copyOf(getAbilities(player, WaterArmsWhip.class))) {
+			if (whip.getWaterArms() == this) whip.contactArm(frame, whip.getArm() == Arm.LEFT ? left : right);
+			if (isRemoved()) return;
+		}
 		if (this.lightningEnabled) {
 			this.checkIfZapped();
 		}
 	}
 
 	private void progressGathering() {
-		if (!ownsGathering(false) || !bPlayer.canBendIgnoreCooldowns(this) || !bPlayer.hasElement(Element.WATER)
-				|| !bPlayer.isToggled() || !loaded(gatheringWater) || GeneralMethods.isRegionProtectedFromBuild(this, gatheringWater)
-				|| !committed && (getRunningTicks() > 200 || !supplyAvailable())) {
-			remove();
-			return;
-		}
-		// Finite water and activation stamina leave together on the first pull.
-		// Drying pauses travel and upkeep. The paid portion then travels on its own.
-		if (!committed && selectedSource != null && WaterSourceVolume.isFinite(this, selectedSource) && !draw(true)) {
-			remove();
-			return;
-		}
-		if (PlantRegrowth.drying(this)) return;
 		Location goal = player.getLocation().add(0, 1.2, 0);
-		var step = goal.toVector().subtract(gatheringWater.toVector());
-		if (step.lengthSquared() > .55 * .55) step.normalize().multiply(.55);
-		if (!clearPull(step) || !ownsGathering(false)) {
+		if (!ownsGathering(false) || !bPlayer.canBend(this) || !bPlayer.hasElement(Element.WATER)
+				|| !bPlayer.isToggled() || !loaded(goal) || GeneralMethods.isRegionProtectedFromBuild(this, goal)
+				|| getRunningTicks() > 200 || !supplyAvailable()) {
 			remove();
 			return;
 		}
-		gatheringWater.add(step);
-		world.spawnParticle(Particle.SPLASH, gatheringWater, 3, .15, .15, .15, 0);
-		if (gatheringWater.distanceSquared(goal) > .25) return;
+		// Bottles and recovered portions are already in hand.
+		if (selectedSource != null) {
+			// Start just above the source so a long, shallow pull clears the bank of a pool.
+			Location start = selectedSource.getLocation().add(.5, 1.1, .5);
+			var status = WaterIntake.step(this, selectedSource, start, goal, true);
+			if (status == WaterIntake.Status.MOVING) return;
+			if (status == WaterIntake.Status.BLOCKED) {
+				remove();
+				return;
+			}
+		}
+		if (!ownsGathering(false)) {
+			remove();
+			return;
+		}
 
-		// A veto still prevents every mode. Only reusable and portable supplies
-		// wait for the overlay before committing their activation.
+		// A veto at arrival must leave even a finite patch and the player's stamina untouched.
 		try {
 			MultiAbilityManager.bindMultiAbility(player, "WaterArms");
 			overlay = MultiAbilityManager.getSessionToken(player);
 			if (!ownsGathering(true) || !bPlayer.canBendIgnoreBindsCooldowns(this)
 					|| !bPlayer.hasElement(Element.WATER) || !bPlayer.isToggled()
 					|| GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())
-					|| !ownsGathering(true) || player.getLocation().add(0, 1.2, 0).distanceSquared(gatheringWater) > .25
-					|| !committed && (!supplyAvailable() || !draw(false)) || !ownsGathering(true)) {
+					|| !ownsGathering(true) || player.getLocation().add(0, 1.2, 0).distanceSquared(goal) > .25
+					|| !draw()) {
 				remove();
 				return;
 			}
@@ -390,32 +400,12 @@ public class WaterArms extends WaterAbility {
 	private boolean supplyAvailable() {
 		if (selectedSource == null) return WaterSourceVolume.available(this);
 		return loaded(selectedSource.getLocation()) && !GeneralMethods.isRegionProtectedFromBuild(this, selectedSource.getLocation())
-				&& selectedSourceData.matches(selectedSource) && isSource(player, selectedSource);
+				&& selectedSourceData.matches(selectedSource) && isSource(player, selectedSource)
+				&& player.getEyeLocation().distanceSquared(selectedSource.getLocation().add(.5, .5, .5)) <= (double) sourceGrabRange * sourceGrabRange;
 	}
 
-	/** Cross only the selected reusable ice or this draw's unchanged dry cells. */
-	private boolean clearPull(org.bukkit.util.Vector step) {
-		int samples = Math.max(1, (int) Math.ceil(step.length() / .1));
-		for (int i = 0; i <= samples; i++) {
-			Location at = gatheringWater.clone().add(step.clone().multiply(i / (double) samples));
-			if (!loaded(at) || GeneralMethods.isRegionProtectedFromBuild(this, at) || isRemoved()) return false;
-			var bounds = org.bukkit.util.BoundingBox.of(at.toVector(), .04, .04, .04);
-			if (bounds.getMinY() < world.getMinHeight() || bounds.getMaxY() >= world.getMaxHeight()) return false;
-			for (int x = Location.locToBlock(bounds.getMinX()); x <= Location.locToBlock(bounds.getMaxX()); x++) {
-				for (int z = Location.locToBlock(bounds.getMinZ()); z <= Location.locToBlock(bounds.getMaxZ()); z++) {
-					if (!world.isChunkLoaded(x >> 4, z >> 4)) return false;
-					int minY = Math.max(world.getMinHeight(), Location.locToBlock(bounds.getMinY()) - 1);
-					for (int y = minY; y <= Location.locToBlock(bounds.getMaxY()); y++) {
-						Block block = world.getBlockAt(x, y, z);
-						if (block.getCollisionShape().overlaps(bounds.clone().shift(-x, -y, -z))
-								&& !(selectedSourceData != null && selectedSourceData.matchesIce(block))
-								&& !PlantRegrowth.extracted(this, block)) return false;
-					}
-				}
-			}
-		}
-		return true;
-	}
+	@Override public boolean isCollidable() { return hasFormedFreezeArms(); }
+
     boolean exhausted() {
 		return maxUses <= 0 || maxPunches <= 0 || maxIceBlasts <= 0 || leftArmConsumed && rightArmConsumed;
 	}
@@ -509,6 +499,15 @@ public class WaterArms extends WaterAbility {
 		return display(Arm.LEFT);
 	}
 
+	boolean ownsIceTip(Block block) {
+		return frame.contains(block) && block.getType() == Material.ICE;
+	}
+
+	private boolean iceMode() {
+		return (selectedSlot == freezeSlot && player.hasPermission("bending.ability.WaterArms.Freeze")
+				|| selectedSlot == 5 && player.hasPermission("bending.ability.WaterArms.Spear")) && bPlayer.canIcebend();
+	}
+
 	private boolean display(Arm hand) {
 		List<Block> blocks = hand == Arm.LEFT ? left : right;
 		blocks.clear();
@@ -526,7 +525,8 @@ public class WaterArms extends WaterAbility {
 		}
 		if (!loaded(tip) || !loaded(elbow)) return false;
 		frame.add(this, root.getBlock(), GeneralMethods.getWaterData(3));
-		frame.line(this, this, elbow, tip, Material.WATER);
+		frame.line(this, this, elbow, tip, Material.WATER, blocks);
+		if (iceMode() && free(hand)) frame.freezeTip(tip.getBlock());
 		return !GeneralMethods.isRegionProtectedFromBuild(this, tip)
 				&& ArmAnchor.clear(this, root, elbow) && ArmAnchor.clear(this, elbow, tip);
 	}
@@ -618,7 +618,7 @@ public class WaterArms extends WaterAbility {
 	public void displayBoundMsg(final int slot) {
 		final String name = this.bPlayer.getAbilities().get(slot);
 		if (name != null) {
-			this.player.sendMessage(this.getElement().getColor() + this.sneakMsg + " " + name);
+			this.player.sendMessage(this.getElement().getColor() + this.sneakMsg + " " + UiColors.LINK + name);
 		}
 	}
 
@@ -920,4 +920,8 @@ public class WaterArms extends WaterAbility {
 
 		LightManager.createLight(location).brightness(brightness).timeUntilFadeout(keepAlive).emit();
 	}
+
+    @Override public ElementalPart elementAt(org.bukkit.Location point) {
+        return hasFormedFreezeArms() ? ElementalPart.WATER : ElementalPart.NONE;
+    }
 }

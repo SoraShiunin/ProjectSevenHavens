@@ -1,7 +1,9 @@
 package com.projectsevenhavens.ability.util;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 
+import com.projectsevenhavens.ability.AddonAbility;
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.airbending.AirBlast;
 import com.projectsevenhavens.airbending.AirBurst;
@@ -19,6 +21,7 @@ import com.projectsevenhavens.earthbending.Catapult;
 import com.projectsevenhavens.earthbending.Collapse;
 import com.projectsevenhavens.earthbending.EarthArmor;
 import com.projectsevenhavens.earthbending.EarthBlast;
+import com.projectsevenhavens.earthbending.Push;
 import com.projectsevenhavens.earthbending.EarthSmash;
 import com.projectsevenhavens.earthbending.EarthTunnel;
 import com.projectsevenhavens.earthbending.RaiseEarth;
@@ -100,6 +103,9 @@ public class CollisionInitializer {
 		CoreAbility.getAbility(Collapse.class);
 		CoreAbility.getAbility(EarthArmor.class);
 		final CoreAbility earthBlast = CoreAbility.getAbility(EarthBlast.class);
+		final CoreAbility push = CoreAbility.getAbility(Push.class);
+		final CoreAbility waterRing = CoreAbility.getAbility(com.projectsevenhavens.waterbending.WaterRing.class);
+		final CoreAbility backdraft = CoreAbility.getAbility(com.projectsevenhavens.firebending.Backdraft.class);
 		final CoreAbility earthSmash = CoreAbility.getAbility(EarthSmash.class);
 		CoreAbility.getAbility(EarthTunnel.class);
 		CoreAbility.getAbility(LavaFlow.class);
@@ -117,7 +123,7 @@ public class CollisionInitializer {
 		final CoreAbility fireWheel = CoreAbility.getAbility(FireWheel.class);
 		final CoreAbility fireShield = CoreAbility.getAbility(FireShield.class);
 		final CoreAbility fireManipulation = CoreAbility.getAbility(FireManipulation.class);
-		CoreAbility.getAbility(Lightning.class);
+		final CoreAbility lightning = CoreAbility.getAbility(Lightning.class);
 		CoreAbility.getAbility(WallOfFire.class);
 
 		CoreAbility.getAbility(Bloodbending.class);
@@ -127,23 +133,44 @@ public class CollisionInitializer {
 		CoreAbility.getAbility(IceWave.class);
 		final CoreAbility iceSpikeBlast = CoreAbility.getAbility(IceSpikeBlast.class);
 		CoreAbility.getAbility(OctopusForm.class);
-		CoreAbility.getAbility(SurgeWall.class);
-		CoreAbility.getAbility(SurgeWave.class);
-		CoreAbility.getAbility(Torrent.class);
+		final CoreAbility surgeWall = CoreAbility.getAbility(SurgeWall.class);
+		final CoreAbility surgeWave = CoreAbility.getAbility(SurgeWave.class);
+		final CoreAbility torrent = CoreAbility.getAbility(Torrent.class);
 		CoreAbility.getAbility(TorrentWave.class);
 		CoreAbility.getAbility(WaterBubble.class);
 		final CoreAbility waterManipulation = CoreAbility.getAbility(WaterManipulation.class);
 		CoreAbility.getAbility(WaterSpout.class);
 		CoreAbility.getAbility(WaterSpoutWave.class);
 
-		final CoreAbility[] smallAbils = { airSwipe, earthBlast, waterManipulation, iceBlast, iceSpikeBlast, fireBlast };
-		final CoreAbility[] largeAbils = { earthSmash, airShield, fireBlastCharged, fireKick, fireSpin, fireWheel, airSweep, iceBullet };
-		final CoreAbility[] comboAbils = { fireKick, fireSpin, fireWheel, airSweep, iceBullet };
-		final CoreAbility[] removeSpoutAbils = { airSwipe, earthBlast, waterManipulation, iceBlast, iceSpikeBlast, fireBlast, fireBlastCharged, earthSmash, fireKick, fireSpin, fireWheel, airSweep, iceBullet };
+		final CoreAbility airSpin = builtIn("AirSpin");
+		final CoreAbility fireComet = builtIn("FireComet");
+		final CoreAbility flameRush = builtIn("FlameRush");
+		final CoreAbility metalStrips = builtIn("MetalStrips");
+		final CoreAbility sandSurge = builtIn("SandSurge");
+		final CoreAbility[] smallShots = {
+				builtIn("AirBlade"), builtIn("SonicBlast"), builtIn("GaleGust"),
+				builtIn("EarthKick"), builtIn("EarthShard"), builtIn("EarthLine"),
+				builtIn("MetalGloves"), builtIn("Shrapnel"), builtIn("LavaDisc"), builtIn("LavaThrow"),
+				builtIn("Stream"), builtIn("Whip"), builtIn("IceClaws"), builtIn("IceWall"),
+				builtIn("PlantWhip"), builtIn("Sprout"), builtIn("ChargeBolt"),
+				builtIn("Bola"), builtIn("DaggerThrow"), builtIn("ElementSphere")
+		};
+		final CoreAbility[] smallAbils = { airSwipe, earthBlast, push, waterRing, backdraft, waterManipulation, iceBlast, iceSpikeBlast, fireBlast };
+		final CoreAbility[] largeAbils = { earthSmash, airShield, fireBlastCharged, fireKick, fireSpin, fireWheel, airSweep, iceBullet, airSpin, fireComet, flameRush };
+		final CoreAbility[] comboAbils = { fireKick, fireSpin, fireWheel, airSweep, iceBullet, airSpin, flameRush };
+		final CoreAbility[] removeSpoutAbils = { airSwipe, earthBlast, push, waterRing, backdraft, waterManipulation, iceBlast, iceSpikeBlast, fireBlast,
+				fireBlastCharged, earthSmash, fireKick, fireSpin, fireWheel, airSweep, iceBullet, airSpin, fireComet, flameRush, metalStrips };
 		final CoreAbility[] ignoreAbils = { airBlast, airSuction, blazeArc, combustion };
 
 		for (final CoreAbility smallAbil : smallAbils) {
 			this.addSmallAbility(smallAbil);
+		}
+		for (final CoreAbility shot : smallShots) {
+			this.addSmallAbility(shot);
+			// A bola only binds its victim. A dagger needs an accepted hit to break a spout.
+			if (shot != null && !shot.getName().equals("Bola") && !shot.getName().equals("DaggerThrow")) {
+				this.addRemoveSpoutAbility(shot);
+			}
 		}
 		for (final CoreAbility largeAbil : largeAbils) {
 			this.addLargeAbility(largeAbil);
@@ -163,19 +190,18 @@ public class CollisionInitializer {
 
 		this.collisionManager.addDefaultCollision(new Collision(airSwipe, airSwipe, false, false));
 
-		for (CoreAbility projectile : new CoreAbility[]{airBlast, airSuction, airSwipe, airSweep,
-                blazeArc, combustion, fireBlastCharged, CoreAbility.getAbility(Lightning.class),
-                CoreAbility.getAbility(com.projectsevenhavens.waterbending.ice.IceSpikeBlast.class)}) {
-            this.collisionManager.addDefaultCollision(new Collision(airShield, projectile, false, true));
-        }
-        this.collisionManager.addDefaultCollision(new Collision(airShield, airStream, false, true));
+		// MetalStrips resolves its own contact with an EarthSmash layer, so keep it out of the small group.
+		for (final CoreAbility projectile : new CoreAbility[] { airBlast, airSuction, airSwipe, airSweep,
+				blazeArc, combustion, fireBlastCharged, lightning, iceSpikeBlast, airStream, fireComet, metalStrips }) {
+			this.collisionManager.addDefaultCollision(new Collision(airShield, projectile, false, true));
+		}
 		// FrostBreath clips against the shield on each tick and can be aimed around it while the cast stays active.
 		this.collisionManager.addDefaultCollision(new Collision(airShield, CoreAbility.getAbility(FrostBreath.class), false, false));
 
 		this.collisionManager.addDefaultCollision(new Collision(airSweep, airSweep, false, false));
 
-		for (final CoreAbility attack : new CoreAbility[] { blazeArc, combustion, fireBlast, fireBlastCharged,
-				fireKick, fireSpin, fireWheel, fireManipulation, CoreAbility.getAbility(WallOfFire.class) }) {
+		for (final CoreAbility attack : new CoreAbility[] { blazeArc, combustion, backdraft, fireBlast, fireBlastCharged,
+				fireKick, fireSpin, fireWheel, fireManipulation, CoreAbility.getAbility(WallOfFire.class), fireComet, flameRush }) {
 			this.collisionManager.addDefaultCollision(new Collision(fireShield, attack, false, true));
 		}
 
@@ -183,21 +209,40 @@ public class CollisionInitializer {
 		this.collisionManager.addDefaultCollision(new Collision(fireManipulation, airSuction, false, true));
 		this.collisionManager.addDefaultCollision(new Collision(fireManipulation, fireBlast, false, true));
 		this.collisionManager.addDefaultCollision(new Collision(fireManipulation, fireBlastCharged, false, true));
+		this.collisionManager.addDefaultCollision(new Collision(fireManipulation, fireComet, false, true));
+		this.collisionManager.addDefaultCollision(new Collision(fireManipulation, flameRush, false, true));
 		this.collisionManager.addDefaultCollision(new Collision(fireManipulation, waterManipulation, false, true));
 		this.collisionManager.addDefaultCollision(new Collision(fireManipulation, earthBlast, false, true));
+		this.collisionManager.addDefaultCollision(new Collision(fireManipulation, push, false, true));
 		this.collisionManager.addDefaultCollision(new Collision(fireManipulation, airSweep, false, true));
 
-		// The shipped projectile families share one tier. Keep shields, spouts, other
-		// combo rules and addon collisions independent of this narrow set of pairs.
-		CoreAbility[] shots = { airBlast, airSuction, earthBlast, waterManipulation, iceBlast, iceSpikeBlast,
-				CoreAbility.getAbility(Torrent.class), CoreAbility.getAbility(SurgeWave.class),
+		// Sand stops light attacks. A heavy attack continues through and only disperses nearby sand.
+		for (final CoreAbility attack : new CoreAbility[] { earthBlast, fireBlast, airBlast, airSwipe, waterManipulation }) {
+			this.collisionManager.addDefaultCollision(new Collision(sandSurge, attack, false, true));
+		}
+		for (final CoreAbility attack : new CoreAbility[] { earthSmash, lightning, torrent, surgeWave, surgeWall }) {
+			this.collisionManager.addDefaultCollision(new Collision(sandSurge, attack, false, false));
+		}
+
+		// Only travelling heads share this tier. Defenses, spouts and addon rules keep their own outcomes.
+		final var shots = new ArrayList<>(Arrays.asList(airBlast, airSuction, earthBlast, push, waterRing, backdraft,
+				waterManipulation, iceBlast, iceSpikeBlast, torrent, surgeWave,
 				fireBlast, fireBlastCharged, fireKick, combustion, CoreAbility.getAbility(FireShots.class),
-				CoreAbility.getAbility(DarkBlast.class), CoreAbility.getAbility(LightBlast.class) };
-		for (int first = 0; first < shots.length; first++) {
-			for (int second = first; second < shots.length; second++) {
-				this.collisionManager.addDefaultCollision(Collision.projectiles(shots[first], shots[second]));
+				CoreAbility.getAbility(DarkBlast.class), CoreAbility.getAbility(LightBlast.class),
+				airSpin, fireComet, flameRush, metalStrips));
+		shots.addAll(Arrays.asList(smallShots));
+		shots.removeIf(java.util.Objects::isNull);
+		for (int first = 0; first < shots.size(); first++) {
+			for (int second = first; second < shots.size(); second++) {
+				this.collisionManager.addDefaultCollision(Collision.projectiles(shots.get(first), shots.get(second)));
 			}
 		}
+	}
+
+	// A disabled built-in may be absent from the name registry or shadowed by an addon.
+	private static CoreAbility builtIn(final String name) {
+		final CoreAbility ability = CoreAbility.getAbility(name);
+		return ability instanceof AddonAbility ? null : ability;
 	}
 
 	/**

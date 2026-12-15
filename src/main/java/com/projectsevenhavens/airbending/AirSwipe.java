@@ -20,11 +20,15 @@ import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.AirAbility;
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.FireAbility;
+import com.projectsevenhavens.ability.util.ChargeParticles;
 import com.projectsevenhavens.ability.util.Collision;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.command.Commands;
 import com.projectsevenhavens.earthbending.lava.LavaFlow;
+import com.projectsevenhavens.interaction.ContactFields;
+import com.projectsevenhavens.interaction.ElementalPart;
 import com.projectsevenhavens.util.DamageHandler;
+import com.projectsevenhavens.util.ProjectileContact;
 import com.projectsevenhavens.util.TempBlock;
 
 public class AirSwipe extends AirAbility {
@@ -161,9 +165,12 @@ public class AirSwipe extends AirAbility {
         scanned.clear();
         for (final var entry : this.streams.entrySet()) {
             final Vector direction = entry.getKey();
-            Location location = entry.getValue().clone();
-            double step = Math.min(Math.max(0, this.range - location.distance(this.origin)), Math.clamp(this.speed, .05, 8));
-            if (step <= 0) {
+            Location from = entry.getValue();
+			Location location = from.clone();
+            double step = Math.min(this.range - location.distance(this.origin), Math.clamp(this.speed, .05, 8));
+            // A rounded endpoint can remain a fraction of a block short forever.
+            // Keep the last real segment for contact, then retire it before emitting again.
+            if (!(step > 1e-7) || !GeneralMethods.isFinite(direction) || direction.lengthSquared() < 1e-10) {
                 this.streams.remove(direction);
                 continue;
             }
@@ -175,6 +182,7 @@ public class AirSwipe extends AirAbility {
 				location.add(increment);
 				if (!AirMovementRoute.loaded(location) || AirShield.blocksAttack(this, previous, location)
 						|| !AirMovementRoute.clearGust(this, previous, increment, .01)
+						|| ContactFields.intercept(this, location, elementAt(location), direction)
 						|| !checkLocation(location.getBlock(), direction) || isRemoved()) {
                     allowed = false;
                     break;
@@ -184,13 +192,19 @@ public class AirSwipe extends AirAbility {
                 this.streams.remove(direction);
                 continue;
             }
-            this.streams.put(direction, location);
+            if (!this.streams.replace(direction, from, location)) continue;
             playAirbendingParticles(location, this.particles, .2F, .2F, 0);
             if (this.random.nextInt(4) == 0) playAirbendingSound(location);
-            affectPeople(location, direction);
+            affectPeople(from, location, direction);
 			if (isRemoved()) return;
         }
         if (this.streams.isEmpty()) this.remove();
+    }
+
+    @Override
+    public void remove() {
+        super.remove();
+        if (this.streams != null) this.streams.clear();
     }
 
     public boolean checkLocation(Block block, Vector direction) {
@@ -199,8 +213,7 @@ public class AirSwipe extends AirAbility {
 			if (touched.size() >= 128 || !touched.add(block)) return false;
 			if (LavaFlow.isLavaFlowBlock(block)) LavaFlow.removeBlock(block);
 			else if (block.getBlockData() instanceof Levelled level && AirMechanisms.mayBreak(this, block)) {
-                new TempBlock(block, level.getLevel() == 0 ? Material.OBSIDIAN : Material.COBBLESTONE)
-                        .setRevertTime(4000);
+                AirMechanisms.harden(this, block);
             }
             return false;
         }
@@ -226,8 +239,8 @@ public class AirSwipe extends AirAbility {
         return true;
     }
 
-    private void affectPeople(Location location, Vector direction) {
-        final List<Entity> targets = location.getWorld().getNearbyEntities(location, radius, radius, radius).stream()
+    private void affectPeople(Location from, Location location, Vector direction) {
+        final List<Entity> targets = ProjectileContact.between(from, location, ProjectileContact.radius(radius, .4)).stream()
                 .filter(entity -> entity != this.player && !entity.isDead() && (entity instanceof LivingEntity
                         || entity instanceof org.bukkit.entity.Item || entity instanceof org.bukkit.entity.FallingBlock))
                 .filter(entity -> !(entity instanceof LivingEntity living) || AirWallImpact.allowed(this, living))
@@ -303,8 +316,11 @@ public class AirSwipe extends AirAbility {
 		} else {
 			if (!this.player.isSneaking() || !this.chargeWorld.equals(this.player.getWorld())) {
 				this.remove();
-			} else if (this.getRunningTicks() >= this.chargeTicks()) {
-				playAirbendingParticles(this.player.getEyeLocation(), this.particles);
+			} else {
+				long age = getRunningTicks();
+				long duration = chargeTicks();
+				ChargeParticles.gather(GeneralMethods.pointAhead(player, 1).subtract(0, .35, 0),
+						age, duration, age >= duration, particles, at -> playAirbendingParticles(at, 1, .02, .02, .02));
 			}
 		}
 	}
@@ -481,4 +497,8 @@ public class AirSwipe extends AirAbility {
 		this.arcIncrement = arcIncrement;
 	}
 
+
+    @Override public ElementalPart elementAt(org.bukkit.Location point) {
+        return isCollidable() ? ElementalPart.AIR_SHOT : ElementalPart.NONE;
+    }
 }

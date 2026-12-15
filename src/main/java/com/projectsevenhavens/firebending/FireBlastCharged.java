@@ -1,5 +1,7 @@
 package com.projectsevenhavens.firebending;
 
+import com.projectsevenhavens.util.ProjectileContact;
+
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
@@ -23,8 +25,12 @@ import com.projectsevenhavens.ability.AirAbility;
 import com.projectsevenhavens.ability.BlueFireAbility;
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.FireAbility;
+import com.projectsevenhavens.ability.util.ChargeParticles;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.avatar.AvatarState;
+import com.projectsevenhavens.interaction.ElementalPart;
+import com.projectsevenhavens.interaction.TerrainReactions;
+import com.projectsevenhavens.util.BlockSource;
 import com.projectsevenhavens.util.DamageHandler;
 
 public class FireBlastCharged extends FireAbility {
@@ -66,6 +72,7 @@ public class FireBlastCharged extends FireAbility {
 	private Location origin;
 	private Location location;
 	private Vector direction;
+	private FireBlast.Steering steering;
     private final java.util.Map<Block, com.projectsevenhavens.util.TempBlock> drying = new java.util.LinkedHashMap<>();
 
 	public FireBlastCharged(final Player player) {
@@ -261,11 +268,13 @@ public class FireBlastCharged extends FireAbility {
 				}
 				EXPLOSIONS.put(this.explosion, this);
 			} else {
-				final var entities = preparedWorld.getNearbyEntities(location, damageRadius, damageRadius, damageRadius);
+				final var entities = preparedWorld.getNearbyEntities(location, damageRadius, damageRadius, damageRadius, LivingEntity.class::isInstance);
 				int seen = 0;
 				for (final Entity entity : entities) {
 					if (isRemoved() || player.getWorld() != preparedWorld || ++seen > 512) break;
-					if (entity instanceof LivingEntity living && (living.equals(player) || canAffectTarget(this, living))) {
+					if (entity instanceof LivingEntity living
+							&& ProjectileContact.overlapsSphere(location, damageRadius, living.getBoundingBox())
+							&& (living.equals(player) || canAffectTarget(this, living))) {
 						final double slope = -(this.maxDamage * .5) / (this.damageRadius - this.innerRadius);
 						double damage = 0;
 						if (entity.getWorld().equals(this.location.getWorld())) {
@@ -279,8 +288,7 @@ public class FireBlastCharged extends FireAbility {
 						DamageHandler.damageEntity(living, damage, this);
 						if (isRemoved() || player.getWorld() != preparedWorld) return;
 						if (living.getWorld() != preparedWorld || !living.equals(player) && !canAffectTarget(this, living)
-								|| !org.bukkit.util.BoundingBox.of(location, damageRadius, damageRadius, damageRadius)
-										.overlaps(living.getBoundingBox())) continue;
+								|| !ProjectileContact.overlapsSphere(location, damageRadius, living.getBoundingBox())) continue;
 						if (living.getHealth() + living.getAbsorptionAmount() < before) {
 							AirAbility.breakBreathbendingHold(living);
 							if (touching.contains(living) && fireTicks > 0) {
@@ -292,6 +300,7 @@ public class FireBlastCharged extends FireAbility {
 				}
 				this.location.getWorld().playSound(this.location, Sound.ENTITY_GENERIC_EXPLODE, 5, 1);
 				this.location.getWorld().spawnParticle(Particle.EXPLOSION_EMITTER, this.location, 1, 0, 0, 0, 0, null, true);
+				com.projectsevenhavens.interaction.ExplosionDebris.burst(this, this.location, org.bukkit.Material.OCHRE_FROGLIGHT);
 			}
 		}
 
@@ -381,6 +390,7 @@ public class FireBlastCharged extends FireAbility {
 		this.location = eye;
 		this.origin = eye.clone();
 		this.direction = eye.getDirection().normalize();
+		steering = new FireBlast.Steering();
 		this.bPlayer.addCooldown(this);
 	}
 
@@ -402,6 +412,9 @@ public class FireBlastCharged extends FireAbility {
 			} else if (hasReachedCharge()) {
 				this.charged = true;
 			}
+			ChargeParticles.gather(GeneralMethods.pointAhead(player, 1).subtract(0, .35, 0), getRunningTicks(),
+					Math.max(1L, chargeTime / 50 + 1), charged, 5,
+					at -> playFirebendingParticles(at, 1, .01, .01, .01));
 		} else if (player.getWorld() != this.preparedWorld || !bPlayer.canBendIgnoreBindsCooldowns(this)) {
 			remove();
 			return;
@@ -418,35 +431,35 @@ public class FireBlastCharged extends FireAbility {
 
 			this.time = System.currentTimeMillis();
 
-			if (!this.launched && !this.charged) {
-				return;
-			} else if (!this.launched) {
-				Location eye = GeneralMethods.pointAhead(this.player, 1);
-				playFirebendingParticles(eye, 3, .001, .001, .001);
-				emitFirebendingLight(eye);
+			if (!this.launched) {
+				if (charged) emitFirebendingLight(GeneralMethods.pointAhead(player, 1));
 				return;
 			}
 
+			if (steering != null && getName().equalsIgnoreCase(bPlayer.getBoundAbilityName()))
+				direction = steering.step(player, direction);
 			double speed = Math.clamp(chargedSpeed, .1, 6);
 			int steps = (int) Math.ceil(speed / .2);
 			Vector step = direction.clone().multiply(speed / steps);
 			for (int i = 0; i < steps; i++) {
 				Location next = location.clone().add(step);
 				if (!FireBlast.hasLoadedPath(location, next) || next.distanceSquared(origin) > range * range || GeneralMethods.isRegionProtectedFromBuild(this, next)
-						|| com.projectsevenhavens.airbending.AirShield.blocksAttack(this, next) || FireShield.isWithinShield(next, player) || next.getBlock().isLiquid()) {
+						|| com.projectsevenhavens.airbending.AirShield.blocksAttack(this, next) || FireShield.isWithinShield(next, player) || BlockSource.liquidStopsFire(next.getBlock())) {
 					remove();
 					return;
 				}
-				var ray = location.getWorld().rayTraceBlocks(location, direction, step.length(), org.bukkit.FluidCollisionMode.ALWAYS, true);
-				if (ray != null && ray.getHitBlock() != null) {
-					if (ray.getHitBlock().isLiquid()) remove();
+				var obstacle = BlockSource.fireObstacle(location, direction, step.length());
+				if (obstacle != null) {
+					if (obstacle.isLiquid() || TerrainReactions.thaw(this, obstacle)) remove();
 					else explode();
 					return;
 				}
+				if (reactAt(next, direction)) { remove(); return; }
 				location = next;
 				java.util.Set<LivingEntity> touching = new java.util.HashSet<>();
 				for (Entity entity : location.getWorld().getNearbyEntities(location, collisionRadius, collisionRadius, collisionRadius)) {
-					if (entity instanceof LivingEntity living && canAffectTarget(this, living)) touching.add(living);
+					if (entity instanceof LivingEntity living && ProjectileContact.overlapsSphere(location, collisionRadius, living.getBoundingBox())
+							&& canAffectTarget(this, living)) touching.add(living);
 				}
 				if (!touching.isEmpty()) {
 					explode(touching);
@@ -636,6 +649,7 @@ public class FireBlastCharged extends FireAbility {
 	}
 
 	public void setDirection(final Vector direction) {
+		steering = null;
 		this.direction = direction;
 	}
 
@@ -647,4 +661,8 @@ public class FireBlastCharged extends FireAbility {
 		this.location = location;
 	}
 
+
+    @Override public ElementalPart elementAt(org.bukkit.Location point) {
+        return isLaunched() ? ElementalPart.FIRE_SHOT : ElementalPart.NONE;
+    }
 }

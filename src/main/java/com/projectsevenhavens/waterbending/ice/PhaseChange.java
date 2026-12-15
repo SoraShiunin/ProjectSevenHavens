@@ -1,5 +1,7 @@
 package com.projectsevenhavens.waterbending.ice;
 
+import com.projectsevenhavens.waterbending.WaterPace;
+
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -23,11 +25,10 @@ import com.projectsevenhavens.waterbending.util.WaterSourceVolume;
 import com.projectsevenhavens.ability.IceAbility;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.util.TempBlock;
-import com.projectsevenhavens.waterbending.SurgeWall;
-import com.projectsevenhavens.waterbending.SurgeWave;
-import com.projectsevenhavens.waterbending.Torrent;
-import com.projectsevenhavens.waterbending.WaterSpoutWave;
-import com.projectsevenhavens.waterbending.multiabilities.WaterArmsSpear;
+import com.projectsevenhavens.interaction.ContactFields;
+import com.projectsevenhavens.interaction.ElementalPart;
+import com.projectsevenhavens.interaction.Reaction;
+import com.projectsevenhavens.interaction.TerrainReactions;
 
 public class PhaseChange extends IceAbility {
 
@@ -80,6 +81,7 @@ public class PhaseChange extends IceAbility {
 	private double meltMaxRadius = 7;
 	@Attribute("Melt" + Attribute.SPEED) @DayNightFactor
 	private double meltSpeed = 8;
+	private final WaterPace.Cadence cadence = new WaterPace.Cadence();
 	private double meltTicks = 0;
 	private boolean meltChanged;
 	private boolean allowMeltFlow;
@@ -185,6 +187,7 @@ public class PhaseChange extends IceAbility {
 			if (!player.isSneaking() || !bPlayer.canBend(this)) {
 				finishMelt();
 			} else {
+				if (ContactFields.aim(this, sourceRange, ElementalPart.THAW, this::commitEdit)) meltChanged = true;
 				if (meltRadius > meltMaxRadius) meltRadius = 1;
 				final Block aimed = aimedBlock();
 				if (loadedMeltCell(aimed) && (isIce(aimed) || isSnow(aimed))) resetMeltLocation(aimed.getLocation());
@@ -211,8 +214,20 @@ public class PhaseChange extends IceAbility {
 			if (type != PhaseChangeType.CUSTOM && (!bPlayer.canBend(this) || !live())) return;
 			if (isCooling(type)) return;
 			if (type == PhaseChangeType.FREEZE) {
+				if (!Reaction.COLD_FREEZES_WATER.enabled()) return;
+				if (ContactFields.aim(this, sourceRange, ElementalPart.FROST, this::commitEdit)) {
+					bPlayer.addCooldown("PhaseChangeFreeze", freezeCooldown);
+					playIcebendingSound(player.getLocation());
+					return;
+				}
 				Block aimed = aimedBlock();
-				if (aimed != null) freezeArea(aimed.getLocation());
+				TempBlock held = aimed == null ? null : TempBlock.get(aimed);
+				if (held != null && held.surface() == ElementalPart.HELD_WATER) {
+					// A denied phase change must not fall through to an area freeze behind the wall.
+					if (!editable(aimed) || !TerrainReactions.freezeHeld(this, aimed, this::commitEdit)) return;
+					bPlayer.addCooldown("PhaseChangeFreeze", freezeCooldown);
+					playIcebendingSound(aimed.getLocation());
+				} else if (aimed != null) freezeArea(aimed.getLocation());
 			} else if (!active_types.contains(type)) {
 				active_types.add(type);
 				if (type == PhaseChangeType.MELT) {
@@ -347,7 +362,8 @@ public class PhaseChange extends IceAbility {
 	}
 
 	private void freezeStep() {
-		for (int inspected = 0; inspected < 128 && !freezing.isEmpty() && live(); inspected++) {
+		int budget = cadence.budget(128, WaterPace.UTILITY);
+		for (int inspected = 0; inspected < budget && !freezing.isEmpty() && live(); inspected++) {
 			var expected = freezing.removeFirst();
 			if (!expected.matches(expected.source()) || !freezeCell(expected.source())) continue;
 			if (freezeCommitted) continue;
@@ -380,12 +396,14 @@ public class PhaseChange extends IceAbility {
 	}
 
 	private boolean freezeCell(Block b) {
+		if (!Reaction.COLD_FREEZES_WATER.enabled()) return false;
 		if (blocks.size() >= MAX_CELLS || !editable(b) || TempBlock.isTempBlock(b)
 				|| b.getType() != Material.WATER && b.getType() != Material.BUBBLE_COLUMN
 				|| !b.getWorld().getNearbyEntities(b.getLocation().add(.5, .5, .5), .5, .5, .5,
 						entity -> entity instanceof org.bukkit.entity.LivingEntity && !entity.isDead()).isEmpty()
 				|| !commitEdit()) return false;
-		TempBlock layer = new TempBlock(b, Material.ICE.createBlockData(), this).setCanSuffocate(false);
+		TempBlock layer = new TempBlock(b, Material.ICE.createBlockData(), this).setCanSuffocate(false)
+		    .surface(ElementalPart.ICE, PhaseChange::thaw);
 		if (!live() || !layer.isExposed()) {
 			WaterSourceVolume.releaseLayer(layer);
 			return false;
@@ -437,7 +455,7 @@ public class PhaseChange extends IceAbility {
 			java.util.Collections.shuffle(cells);
 			meltShell.addAll(cells);
 		}
-		meltTicks = Math.min(8, meltTicks + Math.clamp(meltSpeed, .01, 128) / 20);
+		meltTicks = Math.min(8, meltTicks + WaterPace.UTILITY.scale(Math.clamp(meltSpeed, .01, 128)) / 20);
 		for (int inspected = 0; live() && inspected < 32 && meltTicks >= 1 && !meltShell.isEmpty(); inspected++) {
 			Block cell = meltShell.removeFirst();
 			if (!this.loadedMeltCell(cell) || (!isIce(cell) && !isSnow(cell))) continue;
@@ -457,34 +475,16 @@ public class PhaseChange extends IceAbility {
 	}
 
 	public void melt(final Block b) {
+		if (!Reaction.HEAT_THAWS_ICE.enabled()) return;
 		if (!editable(b) || !isIce(b) && !isSnow(b) || b.getType() == Material.POWDER_SNOW_CAULDRON
-				|| b.getState() instanceof org.bukkit.block.TileState || SurgeWall.getWallBlocks().containsKey(b)
-				|| SurgeWave.isBlockWave(b)) return;
+				|| b.getState() instanceof org.bukkit.block.TileState) return;
 		TempBlock existing = TempBlock.get(b);
 		if (existing != null && !existing.isExposed()) return;
-		if (existing != null && PLAYER_BY_BLOCK.containsKey(existing)) {
-			Player owner = PLAYER_BY_BLOCK.get(existing);
-			PhaseChange current = owner == null ? null : getAbility(owner, PhaseChange.class);
-			if (current != null && current.blocks.contains(existing) && commitEdit()) thaw(existing);
+		if (existing != null && existing != ownedMelt.get(b)) {
+			if (existing.surface().matter() == ElementalPart.Matter.ICE && TerrainReactions.canChange(player, existing)
+					&& commitEdit() && editable(b) && TerrainReactions.canChange(player, existing)) TerrainReactions.releaseIce(existing);
 			return;
 		}
-		if (!SurgeWave.canThaw(b)) {
-			if (existing != null && existing.getAbility().orElse(null) instanceof SurgeWave && commitEdit()) SurgeWave.thaw(b);
-			return;
-		}
-		if (!Torrent.canThaw(b)) {
-			if (commitEdit()) Torrent.thaw(b);
-			return;
-		}
-		if (WaterArmsSpear.canThaw(b)) {
-			if (existing != null && existing.getAbility().orElse(null) instanceof WaterArmsSpear && commitEdit()) WaterArmsSpear.thaw(b);
-			return;
-		}
-		if (WaterSpoutWave.canThaw(b)) {
-			if (existing != null && WaterSpoutWave.getFrozenBlocks().get(b) == existing && commitEdit()) WaterSpoutWave.thaw(b);
-			return;
-		}
-		if (existing != null && existing != ownedMelt.get(b)) return;
 		boolean layers = b.getBlockData() instanceof Snow;
 		org.bukkit.block.data.BlockData next;
 		if (layers) {
@@ -497,11 +497,13 @@ public class PhaseChange extends IceAbility {
 
 		if (!layers && allowMeltFlow) {
 			if (existing != null || !commitEdit()) return;
-			b.setBlockData(next);
+			// A released thaw has its own recovery clock. It should not keep draining stamina.
+			if (next.getMaterial() == Material.WATER) TempBlock.flowingMelt(b);
+			else new TempBlock(b, next, TempBlock.terrainRecoveryTime());
 		} else {
 			if ((ownedMelt.size() >= MAX_CELLS && existing == null) || !commitEdit()) return;
 			// Install the next snow layer first so retiring the previous one cannot expose the original terrain.
-			TempBlock change = new TempBlock(b, next, layers ? 120000L : 0L, this);
+			TempBlock change = new TempBlock(b, next, TempBlock.terrainRecoveryTime(), this);
 			if (!live() || !change.isExposed()) {
 				WaterSourceVolume.releaseLayer(change);
 				return;

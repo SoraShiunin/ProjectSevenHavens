@@ -14,6 +14,7 @@ import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.util.Vector;
 
 import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.interaction.ElementalPart;
 import com.projectsevenhavens.ProjectSevenHavens;
 import com.projectsevenhavens.ability.ComboAbility;
 import com.projectsevenhavens.ability.FireAbility;
@@ -214,4 +215,8 @@ public class FireKick extends FireAbility implements ComboAbility {
 	public void setTasks(final ArrayList<BukkitRunnable> tasks) {
 		this.tasks = tasks;
 	}
+
+    @Override public ElementalPart elementAt(org.bukkit.Location point) {
+        return ElementalPart.FIRE_SHOT;
+    }
 }

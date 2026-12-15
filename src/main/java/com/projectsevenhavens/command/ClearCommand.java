@@ -1,11 +1,12 @@
 package com.projectsevenhavens.command;
 
+import com.projectsevenhavens.util.UiColors;
+
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
 import com.projectsevenhavens.util.ChatUtil;
-import org.bukkit.ChatColor;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 
@@ -39,35 +40,35 @@ public class ClearCommand extends BendingCommand {
 		if (!this.hasPermission(sender) || !this.correctLength(sender, args.size(), 0, 1) || !this.isPlayer(sender)) {
 			return;
 		} else if (Preset.editingMode((Player) sender)) {
-			ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.cantEditBinds);
+			ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.cantEditBinds);
 			return;
 		}
 
 		BendingPlayer bPlayer = BendingPlayer.getBendingPlayer((Player) sender);
         if (bPlayer == null) {
-            ChatUtil.sendBrandingMessage(sender, ChatColor.RED + ConfigManager.languageConfig.get()
+            ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + ConfigManager.languageConfig.get()
                     .getString("Commands.Bind.LoadingInfo", "Bending data is still loading."));
             return;
         }
 		if (args.size() == 0) {
 			ChatUtil.sendBrandingMessage(sender, bPlayer.clearBindings()
-					? ChatColor.YELLOW + this.cleared : ChatColor.RED + "Could not clear the whole loadout.");
+					? UiColors.POSITIVE + this.cleared : UiColors.NEGATIVE + "Could not clear the whole loadout.");
 		} else if (args.size() == 1) {
 			try {
 				final int slot = Integer.parseInt(args.get(0));
 				if (slot < 1 || slot > 9) {
-					ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.wrongNumber);
+					ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.wrongNumber);
 					return;
 				}
 
 				if (bPlayer.getAbilities().get(slot) != null) {
 					if (!bPlayer.clearBinding(slot)) return;
-					ChatUtil.sendBrandingMessage(sender, ChatColor.YELLOW + this.clearedSlot.replace("{slot}", String.valueOf(slot)));
+					ChatUtil.sendBrandingMessage(sender, UiColors.POSITIVE + this.clearedSlot.replace("{slot}", UiColors.TITLE + String.valueOf(slot) + UiColors.POSITIVE));
 				} else {
-					ChatUtil.sendBrandingMessage(sender, ChatColor.YELLOW + this.alreadyEmpty);
+					ChatUtil.sendBrandingMessage(sender, UiColors.WARNING + this.alreadyEmpty);
 				}
 			} catch (final NumberFormatException e) {
-				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.wrongNumber);
+				ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.wrongNumber);
 			}
 		}
 	}

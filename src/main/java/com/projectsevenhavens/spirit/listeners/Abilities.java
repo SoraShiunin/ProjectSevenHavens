@@ -3,14 +3,12 @@ package com.projectsevenhavens.spirit.listeners;
 import org.bukkit.Location;
 import org.bukkit.Sound;
 import org.bukkit.entity.Entity;
-import org.bukkit.entity.EntityType;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.Action;
-import org.bukkit.event.entity.EntityChangeBlockEvent;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.EntityDamageEvent.DamageCause;
@@ -68,7 +66,6 @@ import com.projectsevenhavens.spirit.ability.light.LightBlast;
 import com.projectsevenhavens.spirit.ability.light.LightDash;
 import com.projectsevenhavens.spirit.ability.light.LightShot;
 import com.projectsevenhavens.spirit.ability.light.LightSoar;
-import com.projectsevenhavens.spirit.ability.light.LuminousCorruption;
 import com.projectsevenhavens.spirit.ability.light.Orb;
 import com.projectsevenhavens.spirit.ability.light.Safeguard;
 import com.projectsevenhavens.spirit.ability.light.Shelter;
@@ -123,7 +120,6 @@ public class Abilities implements Listener {
                 || BendingListener.spiritInputReserved(player, profile.getBoundAbilityName())) return;
         var bound = profile.getBoundAbility();
         if (bound instanceof SpiritStruck && profile.canBend(bound)) new SpiritStruck(player, target);
-        else if (bound instanceof LuminousCorruption && profile.canBend(bound)) new LuminousCorruption(player, target);
     }
 
 	@EventHandler(ignoreCancelled = true)
@@ -152,14 +148,6 @@ public class Abilities implements Listener {
         new Afterglow(player, player.getLocation());
     }
 
-	@EventHandler
-	public void removeBlocks(EntityChangeBlockEvent event) {
-		if (event.getEntityType() == EntityType.FALLING_BLOCK) {
-			if(Skyrocket.fallingBlocks.remove(event.getEntity())){
-				event.setCancelled(true);
-			}
-		}
-	}
     /** Air, block and contact punches reach this handler once, after normal combo dispatch. */
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onClick(PlayerSwingEvent event) {

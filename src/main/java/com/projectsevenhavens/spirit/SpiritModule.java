@@ -14,6 +14,7 @@ import com.projectsevenhavens.spirit.ability.dark.Intoxicate;
 import com.projectsevenhavens.spirit.ability.dark.Shackle;
 import com.projectsevenhavens.spirit.ability.dark.Strike;
 import com.projectsevenhavens.spirit.ability.light.LightBlast;
+import com.projectsevenhavens.spirit.ability.light.LightShot;
 import com.projectsevenhavens.spirit.ability.light.Shelter;
 import com.projectsevenhavens.spirit.ability.spirit.Possess;
 import com.projectsevenhavens.spirit.ability.spirit.Swap;
@@ -45,6 +46,7 @@ public final class SpiritModule {
     }
 
     public static void reloadConfig() {
+        LightShot.clearFlashes();
         if (sizes != null) sizes.closeAll();
         com.projectsevenhavens.spirit.ability.primal.PrimalLink2.closeAll();
         com.projectsevenhavens.spirit.utilities.WishShield.clear();
@@ -94,6 +96,7 @@ public final class SpiritModule {
         manager.registerEvents(new com.projectsevenhavens.spirit.utilities.SpiritSummons(), plugin);
         Bukkit.getScheduler().runTaskTimer(plugin, com.projectsevenhavens.spirit.utilities.SpiritSummons::tick, 1L, 1L);
         Bukkit.getScheduler().runTaskTimer(plugin, com.projectsevenhavens.spirit.utilities.WishShield::tick, 1L, 1L);
+        Bukkit.getScheduler().runTaskTimer(plugin, LightShot::tickFlashes, 1L, 1L);
         Bukkit.getScheduler().runTaskTimer(plugin, com.projectsevenhavens.spirit.ability.spirit.combo.TrueConnections::pulse, 1L, 1L);
         if (sizes == null) sizes = new com.projectsevenhavens.spirit.utilities.SpiritSizeLeases(plugin);
         // Reload unregisters all listeners and cancels all repeating tasks. Keep any outstanding restores.
@@ -118,6 +121,7 @@ public final class SpiritModule {
     public static com.projectsevenhavens.spirit.utilities.SpiritSizeLeases getSizeLeases() { return sizes; }
 
     public static void shutdown() {
+        LightShot.clearFlashes();
         if (sizes != null) {
             sizes.closeAll();
             sizes = null;

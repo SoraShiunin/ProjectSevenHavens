@@ -37,10 +37,10 @@ public class SpiritBendingListener implements Listener {
 		}
 		String name = "Nonbender";
 		ChatColor color = ChatColor.WHITE;
+		Element selected = null;
 		if (!profile.isPermaRemoved()) {
 			var elements = new ArrayList<>(profile.getElements());
 			elements.remove(SpiritElement.NEUTRAL);
-			Element selected = null;
 			if (Methods.isAvatar(profile)) selected = Element.AVATAR;
 			else if (elements.size() == 2 && profile.hasElement(SpiritElement.DARK)
 					&& profile.hasElement(SpiritElement.LIGHT)) selected = SpiritElement.NEUTRAL;
@@ -61,6 +61,8 @@ public class SpiritBendingListener implements Listener {
 				Matcher.quoteReplacement(match.group().equals("%") ? "%%" : match.group()));
 		format = format.replace("<message>", "%2$s").replace("<name>", color + "%1$s" + ChatColor.RESET);
 		String prefix = language.getString("Chat.Prefixes." + name, "").replace("%", "%%");
+		// A display name already carries its own icon. Also cover prefix-only chat formats.
+		if (selected != null && !format.contains("%1$s")) prefix = selected.withIcon(prefix);
 		format = ELEMENT.matcher(format).replaceAll(Matcher.quoteReplacement(color + prefix + ChatColor.RESET));
 		format = COLOR.matcher(format).replaceAll(Matcher.quoteReplacement(color.toString()));
 		FORMATS.put(player, format);

@@ -1,5 +1,7 @@
 package com.projectsevenhavens.chiblocking;
 
+import com.projectsevenhavens.util.UiColors;
+
 import org.bukkit.Location;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
@@ -89,7 +91,7 @@ public class RapidPunch extends ChiAbility {
 				castWorld.spawnParticle(Particle.CRIT, impact, 5, .055, .065, .055, .075);
 				castWorld.playSound(impact, Sound.ENTITY_PLAYER_ATTACK_WEAK, SoundCategory.PLAYERS,
 						.58f, 1.12f + ((numPunches - 1) % 4) * .14f);
-				ChatUtil.sendActionBar(getElement().getColor() + getName() + " · " + numPunches + "/" + total + " hits", player);
+				ChatUtil.sendActionBar(UiColors.hint(getElement().getColor(), getName(), UiColors.POSITIVE, numPunches + "/" + total + " hits"), player);
 			}
 			if (!ownsContact()) {
 				if (!isRemoved()) remove();

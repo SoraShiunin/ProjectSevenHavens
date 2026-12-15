@@ -1,5 +1,7 @@
 package com.projectsevenhavens.firebending.combo;
 
+import com.projectsevenhavens.util.ProjectileContact;
+
 import java.util.ArrayList;
 
 import com.projectsevenhavens.ability.util.ComboUtil;
@@ -21,10 +23,13 @@ import com.projectsevenhavens.ability.FireAbility;
 import com.projectsevenhavens.ability.util.ComboManager.AbilityInformation;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.firebending.util.FireDamageTimer;
+import com.projectsevenhavens.interaction.ElementalPart;
+import com.projectsevenhavens.interaction.TerrainReactions;
 import com.projectsevenhavens.util.DamageHandler;
 
 public class FireWheel extends FireAbility implements ComboAbility {
 
+	private static final double FLAME_EDGE = .125;
 	private double launchAngle;
 	private double traveled;
 	private int age;
@@ -122,6 +127,9 @@ public class FireWheel extends FireAbility implements ComboAbility {
 			if (floor == null) { remove(); return; }
 			next.setY(floor.getY() + 1 + radius);
 			if (!allowedWheelPoint(next) || !clear(next, .15)) { remove(); return; }
+			if (reactAlong(location, next.toVector().subtract(location.toVector()))) { remove(); return; }
+			if (isIce(floor)) TerrainReactions.thaw(this, floor);
+			if (isRemoved()) return;
 			traveled += location.distance(next);
 			location = next;
 		}
@@ -132,14 +140,15 @@ public class FireWheel extends FireAbility implements ComboAbility {
 				ember(angle + tail * .12, radius * (1 - tail * .08), tail * .035, .04);
 		}
 		if (age % 8 == 0) location.getWorld().playSound(location, Sound.BLOCK_FIRE_AMBIENT, .5F, 1.15F);
-		double reach = radius + .7;
+		double reach = radius + FLAME_EDGE;
 		for (Entity entity : location.getWorld().getNearbyEntities(location, reach, reach, reach)) {
 			if (isRemoved() || !allowedWheelPoint(location)) return;
 			if (!(entity instanceof LivingEntity living) || hit.contains(living.getUniqueId())
 					|| !loadedWheelPoint(living.getLocation()) || !canAffectTarget(this, living)) continue;
 			Location center = living.getLocation().add(0, living.getHeight() / 2, 0);
-			if (center.distanceSquared(location) >= reach * reach || GeneralMethods.isRegionProtectedFromBuild(this, center) || !clear(center, .10)
+			if (!touchesWheel(living) || GeneralMethods.isRegionProtectedFromBuild(this, center) || !clear(center, .10)
                     || com.projectsevenhavens.airbending.AirShield.blocksAttack(this, center) || com.projectsevenhavens.firebending.FireShield.isWithinShield(center, player)) continue;
+			if (reactAt(center, direction)) { remove(); return; }
 			double health = living.getHealth() + living.getAbsorptionAmount();
 			DamageHandler.damageEntity(living, damage, this);
 			if (living.getHealth() + living.getAbsorptionAmount() >= health) continue;
@@ -158,6 +167,18 @@ public class FireWheel extends FireAbility implements ComboAbility {
 		boolean recover = isStarted();
 		super.remove();
 		if (recover) bPlayer.addCooldown(this);
+	}
+
+	// The wheel is a vertical disc in the plane of travel. At the nearest body height,
+	// only the chord between the front and back rim can touch the target.
+	private boolean touchesWheel(LivingEntity target) {
+		var body = target.getBoundingBox();
+		double y = Math.clamp(location.getY(), body.getMinY(), body.getMaxY());
+		double offset = y - location.getY();
+		if (Math.abs(offset) > radius) return false;
+		Vector half = direction.clone().multiply(Math.sqrt(Math.max(0, radius * radius - offset * offset)));
+		Location middle = location.clone().add(0, offset, 0);
+		return ProjectileContact.touches(middle.clone().subtract(half), middle.add(half), FLAME_EDGE, body);
 	}
 
 	private Block support(final Location feet, final int drop) {
@@ -238,4 +259,8 @@ public class FireWheel extends FireAbility implements ComboAbility {
 	public ArrayList<LivingEntity> getAffectedEntities() {
 		return this.affectedEntities;
 	}
+
+    @Override public ElementalPart elementAt(org.bukkit.Location point) {
+        return ElementalPart.FIRE_SHOT;
+    }
 }

@@ -1,5 +1,7 @@
 package com.projectsevenhavens.spirit.ability.spirit;
 
+import com.projectsevenhavens.spirit.utilities.SpiritPalette;
+
 
 import com.projectsevenhavens.spirit.ability.api.TetherAbility;
 import org.bukkit.Color;
@@ -34,7 +36,7 @@ extends TetherAbility {
 
     @Override
     protected Color tetherColor() {
-        return Color.fromRGB((int)75, (int)175, (int)255);
+        return SpiritPalette.SPIRIT.color;
     }
 
     @Override

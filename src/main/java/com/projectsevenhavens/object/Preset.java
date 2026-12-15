@@ -1,5 +1,7 @@
 package com.projectsevenhavens.object;
 
+import com.projectsevenhavens.util.UiColors;
+
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -28,7 +30,7 @@ import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.board.BendingBoardManager;
 import com.projectsevenhavens.configuration.ConfigManager;
 import com.projectsevenhavens.storage.DBConnection;
-import net.md_5.bungee.api.ChatColor;
+import com.projectsevenhavens.storage.PlayerProfile;
 import com.projectsevenhavens.command.PresetCommand;
 import com.projectsevenhavens.util.ChatUtil;
 
@@ -99,7 +101,7 @@ public class Preset {
 					while (rs.next()) {
 						HashMap<Integer, String> moves = new HashMap<>();
 						for (int slot = 1; slot <= 9; slot++) {
-							String move = rs.getString("slot" + slot);
+							String move = PlayerProfile.savedAbilityName(rs.getString("slot" + slot));
 							if (move != null && !move.isBlank() && !"null".equalsIgnoreCase(move)) moves.put(slot, move);
 						}
 						saved.put(rs.getString("name"), moves);
@@ -279,7 +281,7 @@ public class Preset {
 
 	public static boolean swapOffhand(Player player, BendingPlayer bender) {
 		if (!org.bukkit.Bukkit.isPrimaryThread() || !current(player, bender) || player.isDead()
-				|| !bender.isToggled() || bender.getElements().isEmpty()
+				|| bender.spiritSwitch().active() || !bender.isToggled() || bender.getElements().isEmpty()
 				|| !player.hasPermission("bending.command.preset.bind") || !ready(player)
 				|| !swapping.add(player.getUniqueId())) return false;
 		try {
@@ -298,7 +300,7 @@ public class Preset {
 		Map<Integer, String> stored = cached == null ? Map.of() : new HashMap<>(cached.abilities);
 		// Permission hooks can edit bindings. Run them before opening a SQL transaction.
 		var incoming = validated(bender, stored);
-		if (incoming == null || !current(player, bender) || player.isDead() || !bender.isToggled()
+		if (incoming == null || !current(player, bender) || bender.spiritSwitch().active() || player.isDead() || !bender.isToggled()
 				|| bender.getElements().isEmpty() || BendingPlayer.isWorldDisabled(player.getWorld())
 				|| overlayBinds != MultiAbilityManager.playerAbilities.get(player) || !outgoing.equals(bender.savedBinds())
 				|| cached != getPreset(player, OFFHAND_SWAP) || cached != null && !stored.equals(cached.abilities)
@@ -370,7 +372,7 @@ public class Preset {
 
 	private static boolean matches(ResultSet row, Map<Integer, String> expected) throws SQLException {
 		for (int slot = 1; slot <= 9; slot++) {
-			String move = row.getString("slot" + slot);
+			String move = PlayerProfile.savedAbilityName(row.getString("slot" + slot));
 			if (move == null || move.isBlank() || "null".equalsIgnoreCase(move)) {
 				if (expected.containsKey(slot)) return false;
 			} else if (!move.equalsIgnoreCase(expected.get(slot))) return false;
@@ -381,12 +383,15 @@ public class Preset {
     public static void loadExternalPresets() {
         config = ConfigManager.presetConfig.get();
 		final HashMap<String, ArrayList<String>> presets = new HashMap<String, ArrayList<String>>();
-		for (final String name : config.getKeys(false)) {
-			if (!presets.containsKey(name)) {
-				if (!config.getStringList(name).isEmpty() && config.getStringList(name).size() <= 9) {
-					presets.put(name.toLowerCase(java.util.Locale.ROOT), new ArrayList<>(config.getStringList(name)));
-				}
-			}
+		for (String name : config.getKeys(false)) {
+			String key = name.toLowerCase(java.util.Locale.ROOT);
+			var slots = config.getStringList(name);
+			if (slots.isEmpty() || slots.size() > 9) continue;
+			if (ConfigManager.STARTER_PRESETS.containsKey(key)
+					&& slots.stream().allMatch(move -> move.isBlank() || "null".equalsIgnoreCase(move))) continue;
+			var moves = new ArrayList<>(slots);
+			moves.replaceAll(PlayerProfile::savedAbilityName);
+			presets.put(key, moves);
 		}
 		externalPresets = presets;
 	}
@@ -537,7 +542,7 @@ public class Preset {
 			}
 			String presetName = parts[0];
 			if (Preset.presetExists(player, presetName)) {
-				ChatUtil.sendBrandingMessage(player, ChatColor.RED + ConfigManager.languageConfig.get().getString("Commands.Preset.ImportExists"));
+				ChatUtil.sendBrandingMessage(player, UiColors.NEGATIVE + ConfigManager.languageConfig.get().getString("Commands.Preset.ImportExists"));
 				return null;
 			}
 			if (!PresetCommand.validName(presetName)) {
@@ -555,9 +560,9 @@ public class Preset {
 					try {
 						int slot = Integer.parseInt(bindData[0]);
 						if (slot >= 1 && slot <= 9) {
-							final CoreAbility coreAbil = CoreAbility.getAbility(bindData[1]);
+							final CoreAbility coreAbil = CoreAbility.getAbility(PlayerProfile.savedAbilityName(bindData[1]));
 							if (!selectable(player, coreAbil)) {
-								ChatUtil.sendBrandingMessage(player, org.bukkit.ChatColor.RED + ConfigManager.languageConfig.get().getString("Commands.Preset.ImportAbilityNotFound").replace("{ability}", bindData[1]));
+								ChatUtil.sendBrandingMessage(player, UiColors.NEGATIVE + ConfigManager.languageConfig.get().getString("Commands.Preset.ImportAbilityNotFound").replace("{ability}", bindData[1]));
 								continue;
 							}
 							abilities.put(slot, coreAbil.getName());

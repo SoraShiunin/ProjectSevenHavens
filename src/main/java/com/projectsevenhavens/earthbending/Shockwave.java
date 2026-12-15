@@ -23,12 +23,15 @@ import org.bukkit.entity.BlockDisplay;
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.util.DamageHandler;
 import com.projectsevenhavens.ability.util.Stamina;
+import com.projectsevenhavens.ability.util.CastTiming;
+import com.projectsevenhavens.ability.util.ChargeParticles;
 import org.bukkit.Particle;
 import org.bukkit.entity.Player;
 import org.bukkit.util.Vector;
 
 import com.projectsevenhavens.ability.EarthAbility;
 import com.projectsevenhavens.attribute.Attribute;
+import com.projectsevenhavens.interaction.ExplosionDebris;
 
 public class Shockwave extends EarthAbility {
 
@@ -49,6 +52,7 @@ public class Shockwave extends EarthAbility {
 	private final List<Crest> crests = new ArrayList<>();
 	private final Set<UUID> hit = new HashSet<>();
 	private boolean released;
+	private static final double WAVE_STEP = .375;
 	private int waveTick;
 	@Attribute(Attribute.CHARGE_DURATION)
 	private long chargeTime;
@@ -137,9 +141,10 @@ public class Shockwave extends EarthAbility {
 				this.remove();
 				return;
 			}
-		} else if (this.charged && this.getRunningTicks() % 5 == 0) {
-			final Location location = GeneralMethods.pointAhead(this.player, 1);
-			location.getWorld().spawnParticle(Particle.SMOKE, location, 1, 0, 0, 0, 0, null, true);
+		} else {
+			ChargeParticles.gather(player.getLocation().add(0, .3, 0), getRunningTicks(),
+					CastTiming.ticksFromMillis(chargeTime), charged, 6,
+					at -> at.getWorld().spawnParticle(Particle.SMOKE, at, 1, 0, 0, 0, 0, null, true));
 		}
 	}
 
@@ -261,6 +266,7 @@ public class Shockwave extends EarthAbility {
 		double facing = Math.toRadians(GeneralMethods.getBendingPosition(player).getYaw() + 90);
 		Location origin = source.getLocation().add(.5, 1, .5);
 		origin.setY(surfaceY(source));
+		var material = source.getType();
 		Set<Block> visited = new HashSet<>();
 		var lastHit = new java.util.HashMap<UUID, Long>();
 		for (int i = 0; i < count; i++) {
@@ -269,6 +275,9 @@ public class Shockwave extends EarthAbility {
 			if (moveBlocks) new Ripple(player, heading, false, visited, lastHit);
 			else rays.add(new Ray(origin.clone(), heading));
 		}
+		if (isStarted() && !isRemoved() && material.isSolid()
+				&& !com.projectsevenhavens.airbending.AirShield.blocksAttack(this, origin))
+			ExplosionDebris.burst(this, origin, material);
 		if (moveBlocks) remove();
 	}
 
@@ -292,9 +301,10 @@ public class Shockwave extends EarthAbility {
 	}
 
 	private boolean advanceRay(Ray ray) {
-		if (isRemoved() || waveTick * .5 > Math.min(32, range)) return false;
+		double remaining = Math.min(32, range) - (waveTick - 1) * WAVE_STEP;
+		if (isRemoved() || !(remaining > 0)) return false;
 		Location at = ray.position();
-		Location next = at.clone().add(ray.heading().clone().multiply(.5));
+		Location next = at.clone().add(ray.heading().clone().multiply(Math.min(WAVE_STEP, remaining)));
 		Block ground = earthSupport(next);
 		if (ground == null) return false;
 		next.setY(surfaceY(ground));

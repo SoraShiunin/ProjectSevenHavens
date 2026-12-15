@@ -1,12 +1,13 @@
 package com.projectsevenhavens.spirit.ability.light;
 
+import com.projectsevenhavens.spirit.utilities.SpiritPalette;
+
 import org.bukkit.Particle;
 import org.bukkit.Location;
 import org.bukkit.Sound;
 import org.bukkit.World;
 import org.bukkit.attribute.Attribute;
 import org.bukkit.configuration.file.FileConfiguration;
-import org.bukkit.Material;
 import org.bukkit.util.Transformation;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
@@ -207,7 +208,7 @@ public final class Wish2 extends LightAbility {
             }
             point.setYaw(0);
             point.setPitch(0);
-            var fragment = fragments.place(i, point, Material.PEARLESCENT_FROGLIGHT);
+            var fragment = fragments.place(i, point, SpiritPalette.LIGHT.core);
             if (fragment == null) continue;
             float width = released ? .065F : .12F;
             float height = released ? 6 : .12F;

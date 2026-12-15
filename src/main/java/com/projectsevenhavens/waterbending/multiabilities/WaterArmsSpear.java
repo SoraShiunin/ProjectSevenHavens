@@ -22,6 +22,7 @@ import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.WaterAbility;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.command.Commands;
+import com.projectsevenhavens.interaction.ElementalPart;
 import com.projectsevenhavens.util.DamageHandler;
 import com.projectsevenhavens.util.TempBlock;
 import com.projectsevenhavens.waterbending.multiabilities.WaterArms.Arm;
@@ -241,7 +242,8 @@ public class WaterArmsSpear extends WaterAbility {
 				|| !waterArms.hasFormedFreezeArms() || GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())) return;
 		long lifetime = hold == null ? Math.clamp(spearDuration, 1L, Long.MAX_VALUE - System.currentTimeMillis() - 1000L)
 				: Math.max(1L, expires - getCurrentTick()) * 50;
-		TempBlock layer = new TempBlock(block, Material.ICE.createBlockData(), this).setCanSuffocate(false);
+		TempBlock layer = new TempBlock(block, Material.ICE.createBlockData(), this).setCanSuffocate(false)
+		    .surface(ElementalPart.ICE, null);
 		if (!layer.isExposed() || isRemoved()) {
 			layer.revertBlock();
 			return;
@@ -520,4 +522,8 @@ public class WaterArmsSpear extends WaterAbility {
 		return ICE_BLOCKS;
 	}
 
+
+    @Override public ElementalPart elementAt(org.bukkit.Location point) {
+        return canFreeze && bPlayer != null && bPlayer.canIcebend() ? ElementalPart.ICE_SHOT : ElementalPart.WATER_SHOT;
+    }
 }

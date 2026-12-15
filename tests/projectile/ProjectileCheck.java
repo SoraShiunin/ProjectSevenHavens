@@ -8,7 +8,9 @@ import java.util.Map;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 import java.util.logging.Level;
+import org.bukkit.Axis;
 import org.bukkit.Bukkit;
+import org.bukkit.ExplosionResult;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -16,18 +18,24 @@ import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.data.BlockData;
+import org.bukkit.block.data.Orientable;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
+import org.bukkit.entity.BlockDisplay;
+import org.bukkit.entity.Cow;
 import org.bukkit.entity.Player;
+import org.bukkit.entity.TNTPrimed;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.Action;
+import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerToggleSneakEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.permissions.PermissionAttachment;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.util.Vector;
 import com.projectsevenhavens.BendingPlayer;
@@ -42,6 +50,8 @@ import com.projectsevenhavens.ability.util.Stamina;
 import com.projectsevenhavens.airbending.AirBlast;
 import com.projectsevenhavens.airbending.AirShield;
 import com.projectsevenhavens.airbending.AirSwipe;
+import com.projectsevenhavens.airbending.combo.AirSweep;
+import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.attribute.AttributeModification;
 import com.projectsevenhavens.configuration.ConfigManager;
@@ -49,12 +59,15 @@ import com.projectsevenhavens.event.AbilityCollisionEvent;
 import com.projectsevenhavens.event.AbilityDamageEntityEvent;
 import com.projectsevenhavens.event.AbilityStartEvent;
 import com.projectsevenhavens.firebending.FireBlast;
+import com.projectsevenhavens.firebending.FireBlastCharged;
 import com.projectsevenhavens.firebending.FireBreath;
 import com.projectsevenhavens.firebending.FireBurst;
 import com.projectsevenhavens.firebending.FireShield;
 import com.projectsevenhavens.firebending.FireShots;
 import com.projectsevenhavens.firebending.combo.FireKick;
 import com.projectsevenhavens.firebending.combo.FireSpin;
+import com.projectsevenhavens.firebending.combo.FireWheel;
+import com.projectsevenhavens.util.ProjectileContact;
 import com.projectsevenhavens.firebending.lightning.Lightning;
 import com.projectsevenhavens.region.RegionProtection;
 
@@ -68,7 +81,7 @@ public final class ProjectileCheck extends JavaPlugin implements Listener {
     private static final List<Class<? extends CoreAbility>> TYPES =
             List.of(AirSwipe.class, AirShield.class, FireBlast.class, AirBlast.class,
                     Lightning.class, FireKick.class, FireSpin.class, FireBreath.class, FireShots.class,
-                    FireBurst.class, FireShield.class);
+                    FireBurst.class, FireShield.class, FireWheel.class, FireBlastCharged.class, AirSweep.class);
     private Player one, two;
     private World world;
     private BukkitTask task;
@@ -79,6 +92,17 @@ public final class ProjectileCheck extends JavaPlugin implements Listener {
     private AirShield shield;
     private FireShield comboDisc;
     private FireBlast shot;
+    private FireWheel wheel;
+    private AirSweep sweep;
+    private List<BukkitRunnable> sweepTasks = List.of();
+    private Location hand;
+    private int sweepHits, swipeHits;
+    private boolean sawFirstStep, sawEnd;
+    private Cow bystander;
+    private BlockDisplay nativeFragment;
+    private FireBlastCharged nativeOwner;
+    private double bystanderHealth;
+    private int bystanderHits;
     private Lightning charge;
     private double baseDamage, targetHealth;
     private CoreAbility left, right, survivor;
@@ -249,6 +273,7 @@ public final class ProjectileCheck extends JavaPlugin implements Listener {
         if (task != null) { task.cancel(); task = null; }
         protect = vetoStart = vetoDamage = false;
         List<Runnable> cleanup = new ArrayList<>();
+        if (bystander != null) cleanup.add(bystander::remove);
         if (registered) cleanup.add(() -> {
             RegionProtection.unloadPlugin(this);
             RegionProtection.invalidate(one);
@@ -280,6 +305,9 @@ public final class ProjectileCheck extends JavaPlugin implements Listener {
     }
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void damage(AbilityDamageEntityEvent e) {
+        if (sweep != null && e.getAbility() == sweep && e.getEntity() == two) sweepHits++;
+        if (swipe != null && e.getAbility() == swipe && e.getEntity() == two) swipeHits++;
+        if (bystander != null && e.getEntity() == bystander && e.getAbility() == shot) bystanderHits++;
         if (task != null && e.getEntity() == two && e.getAbility() == shot && shot != null) {
             hits++;
             if (vetoDamage) e.setCancelled(true);
@@ -362,6 +390,157 @@ public final class ProjectileCheck extends JavaPlugin implements Listener {
         denials = 0;
         RegionProtection.invalidate(one);
     }
+
+    private List<BlockDisplay> debris() {
+        return world.getEntitiesByClass(BlockDisplay.class).stream()
+                .filter(d -> d.isValid() && d.getScoreboardTags().contains("psh.debris")).toList();
+    }
+
+    private void fragment(BlockDisplay part, boolean chip) {
+        var scale = part.getTransformation().getScale();
+        var light = part.getBrightness();
+        require(chip ? light != null && light.getBlockLight() == 13 && light.getSkyLight() == 15 : light == null,
+                "expected the original chip light or ambient terrain shading, got " + light);
+        float min = chip ? .069f : .719f, max = chip ? .161f : .941f;
+        require(!part.isPersistent() && !part.hasGravity()
+                && scale.x >= min && scale.x <= max && Math.abs(scale.x - scale.y) < .001
+                && Math.abs(scale.x - scale.z) < .001, "unexpected debris size or ownership " + scale);
+    }
+
+    private void explosionEvent(FireBlastCharged owner, Location center, List<Block> cells, boolean cancelled) {
+        // An unspawned source exercises the normal listener without detonating anything in the fixture.
+        var body = world.createEntity(center, TNTPrimed.class);
+        var event = new EntityExplodeEvent(body, center, new ArrayList<>(cells), 0, ExplosionResult.DESTROY);
+        event.setCancelled(cancelled);
+        var owners = FireBlastCharged.getExplosions();
+        if (owner != null) require(owners.putIfAbsent(body, owner) == null, "unexpected explosion owner");
+        try {
+            Bukkit.getPluginManager().callEvent(event);
+            require(event.isCancelled() == cancelled && event.blockList().equals(cells), "event or block list changed");
+        } finally {
+            if (owner != null) owners.remove(body, owner);
+        }
+    }
+
+    private void nativeBlastDebris() {
+        Block cleared = world.getBlockAt(4, y, 4), retained = world.getBlockAt(5, y, 4);
+        Location origin = cleared.getLocation().add(.5, .5, .5);
+        Location center = cleared.getLocation().add(.5, 1.5, .5);
+        var original = (Orientable) Material.STRIPPED_BIRCH_LOG.createBlockData();
+        original.setAxis(Axis.X);
+        stages.add(new Stage("charged splash chips expire", 16, () -> debris().isEmpty()));
+        once("cancelled and unrelated explosions then one owned event", () -> {
+            require(cleared.getType() == Material.STONE && retained.getType() == Material.STONE, "fixture floor");
+            cleared.setBlockData(original, false);
+            var blast = new FireBlastCharged(one);
+            require(blast.isStarted() && !blast.isRemoved(), "missing charge for native event");
+            blast.setLocation(center);
+            blast.setCanDamageBlocks(true);
+            blast.remove(); // The real cast ends before its native explosion event arrives.
+            nativeOwner = blast;
+            var cells = List.of(cleared, retained);
+            explosionEvent(null, center, cells, false);
+            explosionEvent(blast, center, cells, true);
+            explosionEvent(blast, center, cells, false);
+            require(debris().isEmpty() && cleared.getBlockData().equals(original)
+                    && retained.getType() == Material.STONE, "listener emitted or edited before terrain resolution");
+            cleared.setType(Material.AIR, false); // Only this event-listed block was actually removed.
+        });
+        stages.add(new Stage("only the emptied cell supplies its original oriented chunk", 3, () -> {
+            var parts = debris();
+            if (parts.isEmpty()) return false;
+            require(parts.size() == 1, "duplicate, unrelated or unchanged debris " + parts.size());
+            var part = parts.getFirst();
+            fragment(part, false);
+            require(part.getBlock().equals(original) && part.getLocation().distanceSquared(origin) < .001,
+                    "wrong native debris material, axis or source");
+            nativeFragment = part;
+            return true;
+        }));
+        stages.add(new Stage("oriented chunk rises out of the crater and flies sideways", 6, () -> {
+            require(nativeFragment.isValid() && nativeFragment.getBlock().equals(original), "lost the original chunk");
+            if (elapsed < 5) return false;
+            require(nativeFragment.getTrackedBy().containsAll(List.of(one, two)), "debris outside client tracking");
+            Location at = nativeFragment.getLocation();
+            Vector delta = at.toVector().subtract(origin.toVector());
+            require(delta.getY() >= 1.4 && Math.hypot(delta.getX(), delta.getZ()) >= 1,
+                    "insufficient native chunk displacement after six ticks " + delta);
+            getLogger().info("PROJECTILE_CHECK DEBRIS id=" + nativeFragment.getEntityId()
+                    + " origin=" + origin.toVector() + " tick6=" + at.toVector());
+            return true;
+        }));
+        stages.add(new Stage("native chunk expires without placing terrain", 17, () -> {
+            if (!debris().isEmpty()) return false;
+            require(!nativeFragment.isValid() && floor.keySet().stream()
+                    .allMatch(b -> b.equals(cleared) || b.getType() == Material.STONE), "fragment or floor damage remained");
+            require(cleared.getType().isAir() && retained.getType() == Material.STONE, "debris changed the floor");
+            cleared.setType(Material.STONE, false);
+            return true;
+        }));
+    }
+
+    private void craterDebris() {
+        Location center = new Location(world, 8.5, y + 1.5, 8.5);
+        List<Block> rim = new ArrayList<>();
+        for (int dx = -2; dx <= 2; dx++) for (int dz = -2; dz <= 2; dz++) {
+            if (Math.max(Math.abs(dx), Math.abs(dz)) == 2) rim.add(world.getBlockAt(8 + dx, y, 8 + dz));
+        }
+        Map<BlockDisplay, Location> starts = new HashMap<>();
+        Map<BlockDisplay, Double> heights = new HashMap<>();
+        once("sample an entire impact rim", () -> {
+            require(debris().isEmpty() && rim.stream().allMatch(b -> b.getType() == Material.STONE), "unclear rim");
+            explosionEvent(nativeOwner, center, rim, false);
+            rim.forEach(b -> b.setType(Material.AIR, false));
+        });
+        stages.add(new Stage("each removed block yields one ambient-lit chunk", 3, () -> {
+            var parts = debris();
+            if (parts.isEmpty()) return false;
+            List<Block> unmatched = new ArrayList<>(rim);
+            for (var part : parts) {
+                fragment(part, false);
+                require(part.getBlock().getMaterial() == Material.STONE && unmatched.remove(part.getLocation().getBlock()),
+                        "duplicate or misplaced chunk");
+                starts.put(part, part.getLocation());
+            }
+            require(unmatched.isEmpty(), "missing rim chunks " + unmatched.size());
+            return true;
+        }));
+        stages.add(new Stage("rim pieces launch outward and tumble independently", 6, () -> {
+            if (elapsed < 5) return false;
+            for (var part : starts.keySet()) {
+                Location start = starts.get(part);
+                Vector away = start.toVector().subtract(center.toVector()).setY(0).normalize();
+                Vector travel = part.getLocation().toVector().subtract(start.toVector());
+                heights.put(part, travel.getY());
+                Vector sideways = travel.clone().setY(0);
+                require(part.isValid() && part.getBrightness() == null && travel.getY() > 1.4
+                        && Math.abs(part.getTransformation().getLeftRotation().w()) < .9
+                        && sideways.length() > 1 && sideways.normalize().dot(away) > .9,
+                        "rim fragment stayed put, glowed or went inward " + travel);
+            }
+            var range = heights.values().stream().mapToDouble(Double::doubleValue).summaryStatistics();
+            require(range.getMax() - range.getMin() > .1, "uniform sheet of debris " + range);
+            getLogger().info("PROJECTILE_CHECK RIM count=" + starts.size() + " minRise=" + range.getMin()
+                    + " maxRise=" + range.getMax());
+            return true;
+        }));
+        stages.add(new Stage("gravity brings the chunks down", 3, () -> {
+            if (elapsed < 2) return false;
+            for (var part : starts.keySet()) {
+                require(part.isValid() && part.getLocation().getY() - starts.get(part).getY() < heights.get(part),
+                        "chunk vanished early or never descended");
+            }
+            return true;
+        }));
+        stages.add(new Stage("rim disappears without placing blocks", 5, () -> {
+            if (!debris().isEmpty()) return false;
+            require(rim.stream().allMatch(b -> b.getType().isAir()), "chunk changed the floor");
+            rim.forEach(b -> b.setType(Material.STONE, false));
+            nativeOwner = null;
+            return true;
+        }));
+    }
+
     private void prepareSwipe() {
         double before = Stamina.remaining(one);
         sneak(one, true);
@@ -527,6 +706,23 @@ public final class ProjectileCheck extends JavaPlugin implements Listener {
             require(vetoes == 1 && !CoreAbility.hasAbility(one, FireBlast.class)
                     && !profile(one).isOnCooldown("FireBlast") && before == Stamina.remaining(one), "veto leaked or charged");
         });
+        once("guide a FireBlast", () -> {
+            fire();
+            shot.setSpeed(5);
+            require(one.teleport(one.getLocation().setDirection(new Vector(.6, 0, .8))), "turn after launch");
+        });
+        stages.add(new Stage("FireBlast small, bounded view correction", 20, () -> {
+            require(!shot.isRemoved(), "lost guided shot");
+            double turn = Math.toDegrees(Math.atan2(shot.getDirection().getX(),shot.getDirection().getZ()));
+            require(turn >= -.001 && turn <= 8.001 && turn <= shot.getTicks() * .75 + .001
+                    && Math.abs(shot.getDirection().length()-1)<1e-6, "excessive correction "+turn);
+            if (shot.getTicks()<14) return false;
+            require(turn > 7.9 && shot.getLocation().getX()>8.6, "no course correction "+turn);
+            getLogger().info("FireBlast correction degrees="+turn);
+            shot.remove();
+            place(one);
+            return true;
+        }));
         once("FireBlast payment and cooldown", () -> { fire(); barrier(true); });
         stages.add(new Stage("FireBlast protected crossing", 32, () -> {
             if (!shot.isRemoved()) return false;
@@ -564,9 +760,30 @@ public final class ProjectileCheck extends JavaPlugin implements Listener {
             noHit(1);
             return true;
         }));
-        once("FireBlast unshielded launch", this::fire);
+        once("FireBlast unshielded launch", () -> {
+            fire();
+            // Spawn after aiming. The adult cow's near side is .625 blocks off the +Z line,
+            // inside the old .8 search box but outside the visible flame.
+            bystander = world.spawn(new Location(world, 9.575, y + 1, 7.5), Cow.class, cow -> {
+                cow.setAdult();
+                cow.setAI(false);
+                cow.setSilent(true);
+                cow.setPersistent(false);
+            });
+            bystanderHealth = bystander.getHealth();
+            double gap = bystander.getBoundingBox().getMinX() - shot.getLocation().getX();
+            require(bystander.isValid() && !bystander.isInvulnerable() && gap > .6 && gap < .65
+                    && Math.abs(shot.getDirection().getX()) < 1e-5
+                    && shot.getLocation().getY() - bystander.getBoundingBox().getMaxY() < .35,
+                    "invalid FireBlast skim geometry, gap " + gap);
+        });
         stages.add(new Stage("FireBlast unshielded impact", 32, () -> {
             if (!shot.isRemoved()) return false;
+            require(bystander.isValid() && bystanderHits == 0 && bystander.getHealth() == bystanderHealth
+                    && bystander.getFireTicks() <= 0, "FireBlast clipped a bystander, events " + bystanderHits
+                            + ", health " + bystander.getHealth() + ", fire " + bystander.getFireTicks());
+            bystander.remove();
+            bystander = null;
             require(hits == 1 && two.getHealth() < targetHealth && (shot.getFireTicks() <= 0 || two.getFireTicks() > 0),
                     "expected one damaging impact and configured ignition, got " + hits + ", health "
                             + two.getHealth() + ", fire " + two.getFireTicks());
@@ -665,5 +882,146 @@ public final class ProjectileCheck extends JavaPlugin implements Listener {
             spin.remove();
             return true;
         }));
+        once("round burst excludes the corners of its search box", () -> {
+            Location center = new Location(world, 7.5, y+2, 7.5);
+            var side = org.bukkit.util.BoundingBox.of(center.clone().add(1.2,0,0), .3,.9,.3);
+            var corner = side.clone().shift(0,0,1.2);
+            require(ProjectileContact.overlapsSphere(center,1,side)
+                    && !ProjectileContact.overlapsSphere(center,1,corner), "burst body geometry");
+        });
+        stages.add(new Stage("clear prior impact effects", 17, () -> debris().isEmpty()));
+        once("charged FireBlast splashes inside the radius only", () -> {
+            place(one);
+            place(two);
+            two.setHealth(20);
+            two.setNoDamageTicks(0);
+            two.setFireTicks(0);
+            one.getInventory().setHeldItemSlot(1);
+            profile(one).removeCooldown("FireBlast");
+            var blast = new FireBlastCharged(one);
+            require(blast.isStarted() && !blast.isRemoved(), "charge not admitted");
+            Location center = new Location(world, 8.5, y+2.25, 10.5);
+            blast.setLocation(center);
+            blast.setCanDamageBlocks(false);
+            blast.setDamageRadius(3);
+            blast.setInnerRadius(1.5);
+            blast.setCollisionRadius(.25);
+            bystander = stationaryCow(center.clone().add(2.7,-1.25,2.7));
+            bystanderHealth = bystander.getHealth();
+            require(bystander.getBoundingBox().overlaps(org.bukkit.util.BoundingBox.of(center,3,3,3))
+                    && !ProjectileContact.overlapsSphere(center,3,bystander.getBoundingBox()), "invalid corner");
+            blast.explode();
+            require(blast.isRemoved() && two.getHealth()<20, "splash missed nearby player");
+            require(bystander.isValid() && bystander.getHealth()==bystanderHealth, "splash reached corner");
+            var chips = debris();
+            require(chips.size() == 14 && chips.stream().allMatch(d -> d.getLocation().distanceSquared(center) < .001)
+                    && world.getBlockAt(8, y, 10).getType() == Material.STONE, "non-breaking splash chips " + chips.size());
+            for (var chip : chips) fragment(chip, true);
+            bystander.remove();
+            bystander = null;
+        });
+        nativeBlastDebris();
+        craterDebris();
+        once("roll FireWheel alongside a bystander", () -> {
+            place(one);
+            place(two);
+            two.setHealth(20);
+            two.setFireTicks(0);
+            two.setNoDamageTicks(0);
+            profile(one).removeCooldown("FireWheel");
+            wheel = new FireWheel(one);
+            require(wheel.isStarted() && !wheel.isRemoved(), "wheel failed to launch");
+            bystander = stationaryCow(new Location(world, 9.65, y+1, 7.5));
+            bystanderHealth = bystander.getHealth();
+        });
+        stages.add(new Stage("FireWheel hits in its upright plane only", 50, () -> {
+            require(bystander.isValid() && bystander.getHealth()==bystanderHealth && bystander.getFireTicks()<=0
+                    && !wheel.getAffectedEntities().contains(bystander), "wheel reached sideways");
+            if (!wheel.getAffectedEntities().contains(two)) return false;
+            require(two.getHealth()<20, "wheel missed head-on");
+            wheel.remove();
+            bystander.remove();
+            bystander=null;
+            two.setFireTicks(0);
+            return true;
+        }));
+        once("launch AirSweep down the lane", () -> {
+            place(one);
+            place(two);
+            two.setHealth(20);
+            two.setNoDamageTicks(0);
+            two.setFireTicks(0);
+            profile(one).removeCooldown("AirSweep");
+            hand = GeneralMethods.getMainHandLocation(one);
+            bystander = stationaryCow(hand.clone().add(0,-1.2,11.5));
+            bystanderHealth = bystander.getHealth();
+            sweep = new AirSweep(one);
+            require(sweep.isStarted() && !sweep.isRemoved() && sweep.getRange()==10 && sweep.getSpeed()==6,
+                    "stock AirSweep needed");
+            sweep.setKnockback(0); // Keep the intended target in the final segment for all 30 streams.
+        });
+        stages.add(new Stage("AirSweep travels six then four blocks", 45, () -> {
+            // The cast prunes cancelled streams. Keep the actual tasks to check after removal.
+            if (sweepTasks.isEmpty() && !sweep.getTasks().isEmpty()) {
+                sweepTasks = List.copyOf(sweep.getTasks());
+                require(sweepTasks.size() == 30, "incomplete sweep fan");
+                // Simulate cancellation outside the stream's own remove() path.
+                Bukkit.getScheduler().cancelTask(sweepTasks.get(27).getTaskId());
+            }
+            for (Location head : sweep.getLocations()) {
+                double d = head.distance(hand);
+                require(d <= 10.00001, "exceeded sweep range " + d);
+                if (Math.abs(d-6)<.00001) sawFirstStep = true;
+                if (Math.abs(d-10)<.00001) sawEnd = true;
+            }
+            require(bystander.isValid() && bystander.getHealth()==bystanderHealth
+                    && !sweep.getAffectedEntities().contains(bystander), "reached past sweep endpoint");
+            if (!sweep.isRemoved()) return false;
+            require(sawFirstStep && sawEnd && sweepHits==1 && two.getHealth()<20,
+                    "six=" + sawFirstStep + " ten=" + sawEnd + " hits=" + sweepHits);
+            require(sweepTasks.size() == 30 && sweepTasks.stream().allMatch(BukkitRunnable::isCancelled)
+                    && sweep.getLocations().isEmpty() && !CoreAbility.hasAbility(one, AirSweep.class),
+                    "sweep cleanup failed, tracked streams=" + sweepTasks.size());
+            bystander.remove();
+            bystander = null;
+            return true;
+        }));
+        once("AirSwipe fan with a stalled side ray", () -> {
+            place(one);
+            place(two);
+            // Only the last half-block of the forward swipe can reach this target.
+            require(two.teleport(one.getLocation().add(0, 0, 3.45)), "place swipe target");
+            two.setHealth(20);
+            two.setNoDamageTicks(0);
+            one.getInventory().setHeldItemSlot(0);
+            profile(one).removeCooldown("AirSwipe");
+            swipeHits = 0;
+            swipe = new AirSwipe(one);
+            require(swipe.isStarted() && swipe.isCollidable() && swipe.getElements().size() > 1, "missing swipe fan");
+            swipe.setPushFactor(0);
+            swipe.setSpeed(1.25);
+            swipe.setRange(Math.nextUp(3.0));
+            // Remaining distance is positive but too small to change X at 11.5.
+            swipe.getElements().put(new Vector(1, 0, 0), swipe.getOrigin().clone().add(3, 0, 0));
+        });
+        stages.add(new Stage("AirSwipe hits at the endpoint and retires every ray", 6, () -> {
+            if (!swipe.isRemoved()) {
+                require(elapsed < 4, "stalled swipe heads " + swipe.getLocations());
+                return false;
+            }
+            require(swipeHits == 1 && two.getHealth() < 20, "final segment hits=" + swipeHits);
+            require(swipe.getLocations().isEmpty() && !swipe.isCollidable()
+                    && !CoreAbility.hasAbility(one, AirSwipe.class), "lingering swipe");
+            return true;
+        }));
+    }
+
+    private Cow stationaryCow(Location at) {
+        return world.spawn(at, Cow.class, cow -> {
+            cow.setAdult();
+            cow.setAI(false);
+            cow.setSilent(true);
+            cow.setPersistent(false);
+        });
     }
 }

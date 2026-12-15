@@ -24,7 +24,10 @@ import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.FireAbility;
 import com.projectsevenhavens.ability.util.Collision;
 import com.projectsevenhavens.airbending.AirMovementRoute;
+import com.projectsevenhavens.firebending.passive.FieryCalm;
+import com.projectsevenhavens.interaction.ElementalPart;
 import com.projectsevenhavens.util.DamageHandler;
+import com.projectsevenhavens.util.ProjectileContact;
 
 public class FireManipulation extends FireAbility {
 
@@ -100,7 +103,7 @@ public class FireManipulation extends FireAbility {
 			this.shieldDamage = getConfig().getDouble("Abilities.Fire.FireManipulation.Shield.Damage");
 			this.shieldParticles = getConfig().getInt("Abilities.Fire.FireManipulation.Shield.Particles");
 			this.maxDuration = getConfig().getLong("Abilities.Fire.FireManipulation.Shield.MaxDuration");
-			this.formTicks = Math.clamp(getConfig().getInt("Abilities.Fire.FireManipulation.Shield.FormTicks", 30), 1, 1200);
+			this.formTicks = FieryCalm.chargeTicks(this, getConfig().getInt("Abilities.Fire.FireManipulation.Shield.FormTicks", 30), 1, 1200);
 			this.minimumDamageTicks = Math.clamp(getConfig().getInt("Abilities.Fire.FireManipulation.Shield.MinimumDamageTicks", 20), 20, 1200);
 		}
 	}
@@ -187,8 +190,9 @@ public class FireManipulation extends FireAbility {
 			points.put(aim, now);
 		}
 		for (Location point : points.keySet()) {
+			if (reactAt(point)) { remove(); return; }
 			render(point, 12, .25);
-			affect(point, 1.2, shieldDamage);
+			affect(point, point, .5, 1.2, shieldDamage);
 			if (isRemoved()) return;
 		}
 	}
@@ -265,6 +269,7 @@ public class FireManipulation extends FireAbility {
 		double speed = Math.clamp(streamSpeed, .05, 4);
 		int steps = Math.max(1, (int) Math.ceil(speed / .25));
 		Vector step = direction.clone().multiply(speed / steps);
+		Location from = shotPoint;
 		for (int i = 0; i < steps; i++) {
 			Location next = shotPoint.clone().add(step);
 			if (next.distanceSquared(origin) > streamRange * streamRange || !clear(shotPoint, next, .1)
@@ -272,10 +277,11 @@ public class FireManipulation extends FireAbility {
 				remove();
 				return;
 			}
+			if (reactAt(next, direction)) { remove(); return; }
 			shotPoint = next;
 		}
 		render(shotPoint, Math.clamp(streamParticles, 1, 100), .5);
-		affect(shotPoint, 2, streamDamage);
+		affect(from, shotPoint, 1, 2, streamDamage);
 	}
 
 	private void render(Location point, int count, double spread) {
@@ -284,15 +290,16 @@ public class FireManipulation extends FireAbility {
 		if (getRunningTicks() % 8 == 0) playFirebendingSound(point);
 	}
 
-	private void affect(Location point, double radius, double damage) {
+	private void affect(Location from, Location point, double halfExtent, double dryingRadius, double damage) {
 		if (getRunningTicks() >= minimumDamageTicks && hits.size() < 256) {
 			int checked = 0;
-			for (Entity entity : point.getWorld().getNearbyEntities(point, radius, radius, radius)) {
+			for (Entity entity : ProjectileContact.between(from, point, halfExtent)) {
 				if (++checked > 64 || hits.size() >= 256) break;
 				if (!(entity instanceof LivingEntity living) || !canAffectTarget(this, living)
 						|| getRunningTicks() - hits.getOrDefault(living.getUniqueId(), -10L) < 10) continue;
 				Location center = living.getLocation().add(0, living.getHeight() / 2, 0);
 				if (!clear(point, center, .05) || com.projectsevenhavens.airbending.AirShield.blocksAttack(this, center) || FireShield.isWithinShield(center, player)) continue;
+				if (reactAt(center)) { remove(); return; }
 				double healthBefore = living.getHealth() + living.getAbsorptionAmount();
 				DamageHandler.damageEntity(living, damage, this);
 				if (!ownsCast()) {
@@ -302,7 +309,7 @@ public class FireManipulation extends FireAbility {
 				if (living.getHealth() + living.getAbsorptionAmount() < healthBefore) hits.put(living.getUniqueId(), getRunningTicks());
 			}
 		}
-		dryNearby(point, radius);
+		dryNearby(point, dryingRadius);
 	}
 
 	private void dryNearby(Location point, double radius) {
@@ -381,4 +388,8 @@ public class FireManipulation extends FireAbility {
 	public double getCollisionRadius() {
 		return 0.4;
 	}
+
+    @Override public ElementalPart elementAt(org.bukkit.Location point) {
+        return firing ? ElementalPart.FIRE_SHOT : ElementalPart.FLAME;
+    }
 }

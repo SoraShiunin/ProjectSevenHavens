@@ -1,6 +1,7 @@
 package com.projectsevenhavens.spirit.ability.light;
 
 import com.projectsevenhavens.ability.util.MultiAbilityManager;
+import com.projectsevenhavens.ability.util.ChargeParticles;
 
 import java.util.Comparator;
 import java.util.Collections;
@@ -12,6 +13,9 @@ import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.util.Stamina;
 import com.projectsevenhavens.airbending.AirMovementRoute;
 import com.projectsevenhavens.spirit.utilities.Methods;
+import com.projectsevenhavens.spirit.utilities.SpiritFieldTargets;
+import com.projectsevenhavens.spirit.utilities.SpiritPalette;
+import com.projectsevenhavens.spirit.utilities.SpiritShards;
 import com.projectsevenhavens.spirit.ability.api.SpiritBuffs;
 import org.bukkit.entity.LivingEntity;
 import com.projectsevenhavens.event.AbilityDamageEntityEvent;
@@ -37,9 +41,15 @@ public final class LightBarrier extends LightAbility {
             PotionEffectType.DOLPHINS_GRACE, PotionEffectType.GLOWING, PotionEffectType.SPEED, PotionEffectType.RESISTANCE);
     // Keep the precise player instance for releasing shared grants even during logout.
     private final Set<Player> recipients = Collections.newSetFromMap(new IdentityHashMap<>());
+    private static final int PLATES = 8;
+    private final SpiritShards plates = new SpiritShards(PLATES);
     private boolean committed;
     private boolean closing;
     private long begun;
+    private int durationTicks;
+    private long expires;
+    // Reserve the entire group before an end or cooldown event can release a second charge.
+    private static final Set<Player> locking = Collections.newSetFromMap(new IdentityHashMap<>());
     private long cooldown;
     private World world;
     private final int castSlot;
@@ -58,13 +68,15 @@ public final class LightBarrier extends LightAbility {
     public LightBarrier(Player player) {
         super(player);
         castSlot = bPlayer == null ? 0 : bPlayer.getCurrentSlot() + 1;
-        if (bPlayer == null || !hasRoom() || hasAbility(player, LightBarrier.class) || Enlightenment.isPreparing(player) || !bPlayer.canBend(this)
+        if (bPlayer == null || locking.contains(player) || bPlayer.isOnCooldown(getName()) || !hasRoom() || hasAbility(player, LightBarrier.class) || Enlightenment.isPreparing(player) || !bPlayer.canBend(this)
                 || GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) return;
-        cooldown = SpiritModule.getConfig().getLong(PATH + "Cooldown", 21000);
+        durationTicks = Math.clamp(SpiritModule.getConfig().getInt(PATH + "DurationTicks", 280), 1, 2400);
+        cooldown = Math.max(durationTicks * 50L + 1000, SpiritModule.getConfig().getLong(PATH + "Cooldown", 21000));
         world = player.getWorld();
         if (!LightBarrier.reserve(player)) return;
         try {
             start(false);
+            if (isStarted() && !committed && bPlayer.isOnCooldown(getName())) remove();
         } finally {
             LightBarrier.unreserve(player);
         }
@@ -126,7 +138,7 @@ public final class LightBarrier extends LightAbility {
             return other.isOnline() && owner.canSee(other) && other.getGameMode() != GameMode.SPECTATOR
                     && other.getGameMode() != GameMode.CREATIVE && profile != null && profile.hasElement(SpiritElement.DARK);
         }
-        return com.projectsevenhavens.spirit.utilities.SpiritFieldTargets.monster(target);
+        return SpiritFieldTargets.monster(target);
     }
 
     static void field(LightAbility cast, Location center, double radius, double damage, double repel, boolean strike) {
@@ -141,9 +153,8 @@ public final class LightBarrier extends LightAbility {
             if (fixed) LightMotes.glow(point, cast.getRunningTicks(), 1, .02);
             else Methods.displaySpellInstantParticle(point, 1, 0, 0, 0, 0);
         }
-        double reach = radius + (fixed ? 0 : 1.85);
         Location from = center.clone().add(0, .2, 0);
-        var nearby = center.getWorld().getNearbyEntities(center, reach, reach, reach).stream()
+        var nearby = center.getWorld().getNearbyEntities(center, radius, radius, radius).stream()
                 .filter(LivingEntity.class::isInstance).map(LivingEntity.class::cast)
                 .filter(target -> hostile(cast, target))
                 .sorted(Comparator.comparingDouble(target -> target.getLocation().distanceSquared(center))).toList();
@@ -151,10 +162,14 @@ public final class LightBarrier extends LightAbility {
         for (LivingEntity target : nearby) {
             if (checked >= 64 || cast.isRemoved() || !allowed(cast, center)) return;
             if (!hostile(cast, target)) continue;
-            var at = target.getBoundingBox().getCenter();
+            var body = target.getBoundingBox();
+            var at = body.getCenter();
             double distance = at.distance(center.toVector());
-            if (distance > reach || !fixed && distance < radius - 1.85
-                    || !AirMovementRoute.clear(cast, from, at.clone().subtract(from.toVector()), .05)) continue;
+            // Keep Enlightenment's trailing band inside the advancing sphere.
+            if (fixed) {
+                if (distance > radius) continue;
+            } else if (distance < radius - 1.85 || !SpiritFieldTargets.overlapsSphere(center, radius, body)) continue;
+            if (!AirMovementRoute.clear(cast, from, at.clone().subtract(from.toVector()), .05)) continue;
             checked++;
             var delta = fixed ? at.subtract(center.toVector()).setY(0)
                     : target.getLocation().subtract(center).add(0, .5, 0).toVector();
@@ -188,29 +203,62 @@ public final class LightBarrier extends LightAbility {
     @Override public boolean consumesSustainedStamina() { return committed; }
     @Override public void progress() { advance(false); }
 
+    // The curling fragments stand upright and lock into a shield when ready.
+    private void drawCharge(Location center, long age, int charge) {
+        double progress = ChargeParticles.progress(age, charge);
+        double turn = Math.min(age, charge) * .07;
+        double radius = .61 + .22 * progress;
+        for (int i = 0; i < PLATES && !closing && !committed; i++) {
+            double angle = turn + i * Math.TAU / PLATES;
+            double lift = (.17 * Math.sin(angle * 2) - .55) * (1 - progress);
+            Location at = center.clone().add(radius * Math.cos(angle), lift, radius * Math.sin(angle));
+            if (!allowed(this, at)) {
+                plates.hide(i);
+                continue;
+            }
+            float height = (float) (.14 + (i % 2 == 0 ? .36 : .18) * progress);
+            plates.place(i, at, i % 2 == 0 ? SpiritPalette.LIGHT.core : SpiritPalette.LIGHT.accent,
+                    .055F, height, .16F, -angle, .8 * (1 - progress));
+        }
+    }
+
     private void advance(boolean releasing) {
         if (closing || player.getWorld() != world || !eligible(this, player) || !ownsBlessing()
                 || !bPlayer.canBendIgnoreBindsCooldowns(this)) { remove(); return; }
         var config = SpiritModule.getConfig();
         long age = getRunningTicks();
         if (!committed) {
-            if (age > 200) { remove(); return; }
+            if (age > 200 || locking.contains(player) || bPlayer.isOnCooldown(getName())) { remove(); return; }
             int charge = Math.clamp(config.getInt(PATH + "ChargeTicks", 40), 1, 200);
             if (!releasing && player.isSneaking()) {
-                if (age % 4 == 0 && allowed(this, player.getEyeLocation())) LightMotes.glow(player.getEyeLocation(), age, 3, .25);
+                Location center = player.getEyeLocation().subtract(0, .4, 0);
+                if (!allowed(this, center)) { plates.clear(); return; }
+                if (age == charge || age % 4 == 0) {
+                    double progress = ChargeParticles.progress(age, charge);
+                    LightMotes.glow(center, age,
+                            age == charge ? 6 : 1 + (int) (progress * 3), age >= charge ? .42 : .36 - .24 * progress);
+                }
+                drawCharge(center, age, charge);
                 return;
             }
-            if (age < charge || !Stamina.spend(this, false)) { remove(); return; }
+            if (age < charge || closing || !Stamina.spend(this, false) || closing) { remove(); return; }
             committed = true;
             begun = age;
+            plates.close();
+            if (closing) return;
+            expires = System.currentTimeMillis() + durationTicks * 50L;
+            double radius = setting("ShareRadius", 1.5, 0, 8);
+            lockNearby(Math.max(radius, setting("FieldRadius", 4, 0, 12)));
+            if (closing) return;
             recipients.add(player);
-            double radius = Math.clamp(config.getDouble(PATH + "ShareRadius", 1.5), 0, 8);
-            recipients.addAll(companions(this, radius));
+            var nearby = companions(this, radius);
+            if (closing) return;
+            recipients.addAll(nearby);
             world.playSound(player.getLocation(), Sound.BLOCK_BEACON_POWER_SELECT, .3F, 1F);
             Methods.spawnParticle(Particle.BLOCK, player.getEyeLocation(), 8, .25F, .25F, .25F, 0F,
                     org.bukkit.Material.GLOWSTONE.createBlockData());
         }
-        if (age - begun >= Math.clamp(config.getInt(PATH + "DurationTicks", 280), 1, 2400)) { remove(); return; }
+        if (age - begun >= durationTicks || System.currentTimeMillis() >= expires) { remove(); return; }
         for (Player target : List.copyOf(recipients)) {
             if (closing) return;
             if (!eligible(this, target)) drop(target);
@@ -231,6 +279,32 @@ public final class LightBarrier extends LightAbility {
         if (!releasing && !closing && age % 5 == 0 && config.getBoolean(PATH + "DarkField", true)) {
             field(this, player.getLocation().add(0, 1, 0), setting("FieldRadius", 4, 0, 12),
                     setting("Damage", 3, 0, 200), setting("Repel", .3, 0, 3), age % 20 == 0);
+        }
+    }
+
+    private void lockNearby(double radius) {
+        Location center = player.getLocation();
+        var group = new java.util.ArrayList<Player>();
+        group.add(player);
+        for (Player other : world.getPlayers()) {
+            if (other != player && !locking.contains(other) && other.getLocation().distanceSquared(center) <= radius * radius) {
+                group.add(other);
+            }
+        }
+        locking.addAll(group);
+        try {
+            long now = System.currentTimeMillis();
+            long until = now + Math.min(cooldown, Long.MAX_VALUE - now);
+            for (Player nearby : group) {
+                var other = getAbility(nearby, LightBarrier.class);
+                if (other != null && other != this && !other.committed) other.remove();
+                var profile = BendingPlayer.getBendingPlayer(nearby);
+                if (profile != null && profile.getPlayer() == nearby && profile.getCooldown(getName()) < until) {
+                    profile.addCooldown(getName(), until - System.currentTimeMillis());
+                }
+            }
+        } finally {
+            locking.removeAll(group);
         }
     }
 
@@ -255,8 +329,8 @@ public final class LightBarrier extends LightAbility {
         if (closing) return;
         closing = true;
         try {
+            plates.close();
             for (Player target : List.copyOf(recipients)) drop(target);
-            if (committed) bPlayer.addCooldown(this);
         } finally {
             super.remove();
         }
@@ -298,5 +372,5 @@ public final class LightBarrier extends LightAbility {
     @Override public boolean isIgniteAbility() { return false; }
     @Override public boolean isEnabled() { return SpiritModule.getConfig().getBoolean(PATH + "Enabled", true); }
     @Override public String getDescription() { return "Share protective and mobility effects with nearby Spirits and strengthen their Light Spirit damage. A defensive aura repels nearby monsters and hostile Dark Spirits."; }
-    @Override public String getInstructions() { return "Hold sneak to charge, then release near ally Spirits to share the barrier. It follows you until it expires."; }
+    @Override public String getInstructions() { return "Hold sneak to charge, then release near ally Spirits to share the barrier. The first release cancels nearby LightBarrier charges and starts everyone's cooldown. The barrier follows you."; }
 }

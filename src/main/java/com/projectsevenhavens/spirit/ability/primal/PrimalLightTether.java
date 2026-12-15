@@ -1,5 +1,7 @@
 package com.projectsevenhavens.spirit.ability.primal;
 
+import com.projectsevenhavens.spirit.utilities.SpiritPalette;
+
 import com.projectsevenhavens.Element;
 
 import com.projectsevenhavens.spirit.SpiritElement;
@@ -41,7 +43,7 @@ extends TetherAbility {
 
     @Override
     protected Color tetherColor() {
-        return Color.fromRGB((int)175, (int)255, (int)238);
+        return SpiritPalette.LIGHT.color;
     }
 
     @Override

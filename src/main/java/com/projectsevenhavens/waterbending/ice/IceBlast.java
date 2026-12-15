@@ -1,7 +1,14 @@
 package com.projectsevenhavens.waterbending.ice;
 
+import com.projectsevenhavens.util.ProjectileContact;
+
+import com.projectsevenhavens.waterbending.WaterPace;
+
 import com.projectsevenhavens.board.BendingBoardManager;
 import com.projectsevenhavens.airbending.AirShield;
+import com.projectsevenhavens.interaction.CastChecks;
+import com.projectsevenhavens.interaction.ElementalPart;
+import com.projectsevenhavens.interaction.ExplosionDebris;
 import com.projectsevenhavens.waterbending.util.WaterSourceVolume;
 
 import com.projectsevenhavens.attribute.markers.DayNightFactor;
@@ -33,6 +40,7 @@ import com.projectsevenhavens.util.TempPotionEffect;
 public class IceBlast extends IceAbility {
 
 	private static final int PREPARATION_TICKS = 200;
+	private static final double SHARD_RADIUS = .325;
 	private boolean prepared;
 	private int preparedSlot;
 	private WaterSourceVolume.Selection selection;
@@ -86,7 +94,10 @@ public class IceBlast extends IceAbility {
 		block(player);
 		// IceBlast stays with its caster even in flight. Another sneak cannot replace the selection or start a second shot.
 		if (hasAbility(player, IceBlast.class) || STARTING.contains(player.getUniqueId())) return;
-		final Block sourceBlock = BlockSource.getWaterSourceBlock(player, getConfig().getDouble("Abilities.Water.IceBlast.SelectRange", 16), ClickType.SHIFT_DOWN, false, true, false, this.allowSnow, false);
+		double reach = getConfig().getDouble("Abilities.Water.IceBlast.SelectRange", 16);
+		final Block sourceBlock = WaterSourceVolume.followUp(this, BlockSource.getWaterSourceBlock(player, reach,
+				ClickType.SHIFT_DOWN, false, true, false, this.allowSnow, false), reach, 2,
+				cell -> isIcebendable(cell) || allowSnow && isSnow(cell));
 
 		if (sourceBlock == null) {
 			WaterSourceVolume.shortDraw(this, null);
@@ -120,11 +131,11 @@ public class IceBlast extends IceAbility {
 
 	private void showIce() {
 		if (isRemoved() || !getConfig().getBoolean("Abilities.Water.IceBlast.BlockDisplays", true)) return;
-		final BlockDisplay preview = location.getWorld().spawn(location.clone().subtract(.325, .325, .325), BlockDisplay.class, entity -> {
+		final BlockDisplay preview = location.getWorld().spawn(location.clone().subtract(SHARD_RADIUS, SHARD_RADIUS, SHARD_RADIUS), BlockDisplay.class, entity -> {
 			entity.setPersistent(false);
 			entity.setBlock(Material.BLUE_ICE.createBlockData());
 			var transform = entity.getTransformation();
-			transform.getScale().set(.65F);
+			transform.getScale().set((float) (2 * SHARD_RADIUS));
 			entity.setTransformation(transform);
 		});
 		// An entity spawn listener can end this cast before spawn returns.
@@ -134,7 +145,7 @@ public class IceBlast extends IceAbility {
 
 	private void moveIce() {
 		final BlockDisplay shard = display;
-		if (shard != null && (!shard.isValid() || !shard.teleport(location.clone().subtract(.325, .325, .325)))) {
+		if (shard != null && (!shard.isValid() || !shard.teleport(location.clone().subtract(SHARD_RADIUS, SHARD_RADIUS, SHARD_RADIUS)))) {
 			display = null;
 			shard.remove();
 		}
@@ -366,17 +377,26 @@ public class IceBlast extends IceAbility {
 		if (this.progressing) {
 			Vector direction = destination.toVector().subtract(location.toVector());
 			if (direction.lengthSquared() < .001 || traveled >= range) { remove(); return; }
-			double step = Math.min(Math.clamp(getConfig().getDouble("Abilities.Water.IceBlast.Speed",1), .05, 4), Math.min(range - traveled, direction.length()));
+			double step = Math.min(WaterPace.ATTACK.scale(Math.clamp(getConfig().getDouble("Abilities.Water.IceBlast.Speed",1), .05, 4)), Math.min(range - traveled, direction.length()));
 			direction.normalize();
 			for (int i = 0, samples = (int)Math.ceil(step / .2); i < samples; i++) {
 				Location next = location.clone().add(direction.clone().multiply(step / samples));
 				if (!isLoaded(next) || !next.getWorld().getWorldBorder().isInside(next)
-						|| GeneralMethods.isRegionProtectedFromBuild(this, next) || AirShield.blocksAttack(this, location, next)
-						|| location.getWorld().rayTraceBlocks(location, direction, step / samples, org.bukkit.FluidCollisionMode.NEVER, true) != null) {
+						|| GeneralMethods.isRegionProtectedFromBuild(this, next) || AirShield.blocksAttack(this, location, next)) {
 					breakParticles(4); remove(); return;
 				}
+				var impact = location.getWorld().rayTraceBlocks(location, direction, step / samples, org.bukkit.FluidCollisionMode.NEVER, true);
+				if (impact != null) {
+					breakParticles(4);
+					Block face = impact.getHitBlock();
+					if (committed && face != null && face.getType().isSolid() && CastChecks.permitted(this, face.getLocation()))
+						ExplosionDebris.burst(this, location, Material.BLUE_ICE);
+					remove(); return;
+				}
+				if (reactAt(next, direction)) { remove(); return; }
+				Location previous = location;
 				location = next;
-				for (Entity entity : GeneralMethods.getEntitiesAroundPoint(location, collisionRadius)) {
+				for (Entity entity : ProjectileContact.between(previous, next, ProjectileContact.radius(collisionRadius, SHARD_RADIUS))) {
 					if (!(entity instanceof LivingEntity living) || !hostile(living)) continue;
 					Vector line = living.getEyeLocation().toVector().subtract(location.toVector());
 					if (line.lengthSquared() > .001 && location.getWorld().rayTraceBlocks(location, line.clone().normalize(), line.length(), org.bukkit.FluidCollisionMode.NEVER, true) != null) continue;
@@ -575,4 +595,8 @@ public class IceBlast extends IceAbility {
 		this.slowCooldown = slowCooldown;
 	}
 
+
+    @Override public ElementalPart elementAt(org.bukkit.Location point) {
+        return progressing && !lifting ? ElementalPart.ICE_SHOT : ElementalPart.NONE;
+    }
 }

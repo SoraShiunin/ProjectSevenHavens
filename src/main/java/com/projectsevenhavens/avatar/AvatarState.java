@@ -1,5 +1,7 @@
 package com.projectsevenhavens.avatar;
 
+import com.projectsevenhavens.util.UiColors;
+
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ThreadLocalRandom;
@@ -48,11 +50,11 @@ public class AvatarState extends AvatarAbility {
 		final AvatarState oldAbil = getAbility(player, AvatarState.class);
 		if (oldAbil != null) {
 			oldAbil.remove();
-			ChatUtil.sendActionBar("Avatar State off", player);
+			ChatUtil.sendActionBar(Element.AVATAR.getColor() + "Avatar State" + UiColors.MUTED + " off", player);
 			return;
 		} else if (this.bPlayer.isOnCooldown(this)) {
 			long remaining = this.bPlayer.getCooldown(getName()) - System.currentTimeMillis();
-			if (remaining > 0) ChatUtil.sendActionBar("Avatar State is recovering: " + ((remaining + 999) / 1000) + "s", player);
+			if (remaining > 0) ChatUtil.sendActionBar(Element.AVATAR.getColor() + "Avatar State" + UiColors.MUTED + " is recovering: " + UiColors.WARNING + ((remaining + 999) / 1000) + "s", player);
 			return;
 		}
 		if (!bPlayer.canBendIgnoreBindsCooldowns(this)) return;
@@ -87,7 +89,7 @@ public class AvatarState extends AvatarAbility {
 			this.remove();
 			return;
 		}
-		ChatUtil.sendActionBar("Avatar State active: enhanced bending", player);
+		ChatUtil.sendActionBar(Element.AVATAR.getColor() + "Avatar State" + UiColors.POSITIVE + " active" + UiColors.TEXT + ": enhanced bending", player);
 		if (playSound) playAvatarSound(player.getLocation().add(0, 1, 0));
 
 		if (showParticles) {

@@ -6,17 +6,16 @@ import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.attribute.markers.DayNightFactor;
 import org.bukkit.Location;
 import org.bukkit.Material;
-import org.bukkit.Particle;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.PlayerInventory;
 import org.bukkit.inventory.meta.PotionMeta;
 import org.bukkit.potion.PotionType;
-import org.bukkit.util.Vector;
 
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.WaterAbility;
+import com.projectsevenhavens.interaction.ElementalPart;
 import com.projectsevenhavens.util.TempBlock;
 
 public class WaterReturn extends WaterAbility {
@@ -26,6 +25,7 @@ public class WaterReturn extends WaterAbility {
 	@Attribute(Attribute.RANGE) @DayNightFactor
 	private double range;
 	private Location location;
+	private Block origin;
 	private TempBlock block;
 
 	public WaterReturn(final Player player, final Block block) {
@@ -34,7 +34,8 @@ public class WaterReturn extends WaterAbility {
 			return;
 		}
 
-		this.location = block.getLocation();
+		this.origin = block;
+		this.location = block.getLocation().add(.5, .5, .5);
 		if (!allowed(location) || block.getState() instanceof org.bukkit.block.TileState) return;
 		this.range = 30;
 		this.interval = 50;
@@ -43,6 +44,7 @@ public class WaterReturn extends WaterAbility {
 			if (isTransparent(player, block) && (!block.isLiquid() || isWater(block) && TempBlock.isTempBlock(block))
 					&& this.hasEmptyWaterBottle()) {
 				var selected = WaterSourceVolume.Selection.capture(block);
+				if (selected.layer() != null && selected.layer().surface() == ElementalPart.WATER_SCREEN) return;
 				this.start(false);
 				if (!isStarted() || isRemoved()) return;
 				if (!allowed(location) || !selected.matches(block) || !hasEmptyWaterBottle()
@@ -50,8 +52,9 @@ public class WaterReturn extends WaterAbility {
 					remove();
 					return;
 				}
+				if (!contactWater(block) || !allowed(location) || !selected.matches(block)) { remove(); return; }
 				this.block = new TempBlock(block, Material.WATER.createBlockData(), this);
-				if (!this.block.isExposed()) remove();
+				if (!WaterIntake.returnFrom(this, this.block)) remove();
 			}
 		}
 	}
@@ -67,58 +70,24 @@ public class WaterReturn extends WaterAbility {
 
 	@Override
 	public void progress() {
-		if (!allowed(location) || !this.bPlayer.canBendIgnoreBindsCooldowns(this)
-				|| block == null || !block.isExposed()) {
-			this.remove();
-			return;
-		} else if (!this.hasEmptyWaterBottle()) {
-			this.remove();
-			return;
-		} else if (System.currentTimeMillis() < this.time + this.interval) {
+		Location eye = player.getEyeLocation();
+		if (!allowed(location) || !bPlayer.canBendIgnoreBindsCooldowns(this)
+				|| !hasEmptyWaterBottle() || location.distanceSquared(eye) > range * range
+				|| WaterIntake.head(this) == null || block != null && !block.isExposed()) {
+			remove();
 			return;
 		}
-
-		if (this.location.distanceSquared(this.player.getEyeLocation()) <= 2.25) { fillBottle(); return; }
-		final Vector direction = GeneralMethods.getDirection(this.location, this.player.getEyeLocation()).normalize();
-		this.time = System.currentTimeMillis();
-		this.location = this.location.clone().add(direction);
-
-		if (!allowed(location)) {
-			this.remove();
-			return;
-		} else if (this.location.getBlock().equals(this.block.getLocation().getBlock())) {
+		if (location.distanceSquared(eye) <= 2.25) { fillBottle(); return; }
+		long now = System.currentTimeMillis();
+		if (interval > 50 && now < time + interval) return;
+		time = now;
+		if (WaterIntake.step(this, origin, eye, false) == WaterIntake.Status.BLOCKED) {
+			remove();
 			return;
 		}
-
-		if (this.location.distanceSquared(this.player.getEyeLocation()) > this.range * this.range) {
-			this.remove();
-			return;
-		} else if (this.location.distanceSquared(this.player.getEyeLocation()) <= 1.5 * 1.5) {
-			this.fillBottle();
-			return;
-		}
-
-		final Block newblock = this.location.getBlock();
-		if (isTransparent(this.player, newblock) && !newblock.isLiquid() && !TempBlock.isTempBlock(newblock)
-				&& !(newblock.getState() instanceof org.bukkit.block.TileState)) {
-			var selected = WaterSourceVolume.Selection.capture(newblock);
-			WaterSourceVolume.releaseLayer(this.block);
-			this.block = null;
-			if (isRemoved() || !allowed(location) || !selected.matches(newblock)) {
-				remove();
-				return;
-			}
-			this.block = new TempBlock(newblock, Material.WATER.createBlockData(), this);
-			if (!this.block.isExposed()) remove();
-		} else if (isTransparent(this.player, newblock)) {
-			if (isWater(newblock)) {
-				newblock.getWorld().spawnParticle(Particle.BUBBLE, newblock.getLocation().clone().add(.5, .5, .5), 5, Math.random(), Math.random(), Math.random(), 0, null, true);
-			}
-		} else {
-			this.remove();
-			return;
-		}
-
+		location = WaterIntake.head(this);
+		block = WaterIntake.headLayer(this);
+		if (location.distanceSquared(eye) <= 2.25) fillBottle();
 	}
 
 	@Override
@@ -147,7 +116,8 @@ public class WaterReturn extends WaterAbility {
         filling = true;
         try {
             WaterSourceVolume.recover(this, () -> !isRemoved() && allowed(location)
-					&& block != null && block.isExposed());
+					&& WaterIntake.head(this) != null && (block != null ? block.isExposed()
+					: location.getBlock().getType() == Material.WATER && !TempBlock.isTempBlock(location.getBlock())));
         } finally {
             remove();
         }
@@ -363,4 +333,8 @@ public class WaterReturn extends WaterAbility {
 		return true;
 	}
 
+
+    @Override public ElementalPart elementAt(org.bukkit.Location point) {
+        return ElementalPart.WATER;
+    }
 }

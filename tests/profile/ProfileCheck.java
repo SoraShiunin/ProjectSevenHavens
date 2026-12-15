@@ -1,9 +1,12 @@
 package checks;
 
+import com.projectsevenhavens.util.UiColors;
+
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.HashMap;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import java.util.logging.Level;
@@ -34,6 +37,7 @@ import net.md_5.bungee.api.chat.ClickEvent;
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.Element;
 import com.projectsevenhavens.ProjectSevenHavens;
+import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.util.MultiAbilityManager;
 import com.projectsevenhavens.ability.util.Stamina;
 import com.projectsevenhavens.board.BendingBoard;
@@ -47,6 +51,9 @@ import com.projectsevenhavens.event.PlayerChangeElementEvent;
 import com.projectsevenhavens.event.PlayerChangeElementEvent.Result;
 import com.projectsevenhavens.event.PlayerStanceChangeEvent;
 import com.projectsevenhavens.object.Preset;
+import com.projectsevenhavens.spirit.SpiritElement;
+import com.projectsevenhavens.storage.DBConnection;
+import com.projectsevenhavens.storage.PlayerProfile;
 import com.projectsevenhavens.util.ChatUtil;
 
 /** Single-use fixture for a disposable Spigot server with two connected loopback clients. */
@@ -106,8 +113,7 @@ public final class ProfileCheck extends JavaPlugin implements Listener {
                 verifySaved("reconnect");
                 require(ChatUtil.toggleFeedback(one), "session feedback reset on quit");
                 ChatUtil.clearFeedback(one);
-                phase = Phase.FINISHED;
-                mark("RECONNECT_PASS");
+                spiritAfterReconnect();
             }
         }, 300);
         return true;
@@ -190,6 +196,7 @@ public final class ProfileCheck extends JavaPlugin implements Listener {
 
     private void menus() {
         step = "element menu access";
+        elementLabels();
         var access = two.addAttachment(this);
         try {
             access.setPermission("bending.command.choose", false);
@@ -199,12 +206,21 @@ public final class ProfileCheck extends JavaPlugin implements Listener {
             require(closed(two), "denied /elements opened a menu");
             access.setPermission("bending.command.choose", true);
             access.setPermission("bending.command.choose.fire", false);
+            access.setPermission("bending.air.soundbending", false);
             require(Bukkit.dispatchCommand(two, "elements fire") && closed(two), "denied element opened confirmation");
+            require(Bukkit.dispatchCommand(two, "elements sound") && closed(two), "branch opened as a primary element");
             var choices = ProjectSevenHavens.plugin.getCommand("elements").tabComplete(two, "elements", new String[]{""});
             require(choices.contains("Earth") && !choices.contains("Fire") && !choices.contains("Primal")
-                    && !choices.contains("Avatar"), "unfiltered element suggestions " + choices);
+                    && java.util.Collections.disjoint(choices, List.of("Avatar", "Sound", "Daggers", "Energy")),
+                    "unfiltered element suggestions " + choices);
             require(Bukkit.dispatchCommand(two, "elements") && showing(two, 14, Material.GRASS_BLOCK)
                     && two.getOpenInventory().getTopInventory().getItem(16) == null, "permission-filtered menu");
+            var top = two.getOpenInventory().getTopInventory();
+            require(top.getItem(10).getItemMeta().getLore().stream().noneMatch(s -> s.contains(Element.SOUND.getDisplayName()))
+                    && top.getItem(28).getItemMeta().getLore().stream().anyMatch(s -> s.contains(Element.DAGGERS.getDisplayName())),
+                    "branch hints ignored player permissions");
+            var earth = two.getOpenInventory().getTopInventory().getItem(14);
+            require(earth.getItemMeta().getDisplayName().contains(Element.EARTH.getDisplayName()), "menu element label");
             click(two, 16);
             click(two, 14, ClickType.SHIFT_LEFT, false);
             click(two, 54);
@@ -231,6 +247,8 @@ public final class ProfileCheck extends JavaPlugin implements Listener {
         await(() -> showing(two, 38, Material.LIME_DYE), () -> {
             require(showing(two, 22, Material.GRASS_BLOCK) && otherOriginal.getElements().isEmpty(),
                     "selection committed without review or duplicate click replaced the choice");
+            require(two.getOpenInventory().getTopInventory().getItem(38).getItemMeta().getDisplayName()
+                    .contains(Element.EARTH.getDisplayName()), "review element label");
             click(two, 53);
             await(() -> closed(two), this::cancelMenu, 10);
         }, 10);
@@ -355,6 +373,9 @@ public final class ProfileCheck extends JavaPlugin implements Listener {
         require("EarthBlast".equals(otherOriginal.getAbilities().get(1)), "independent second player bind");
         mark("NONOP_PASS");
 
+        reviewedEdits();
+        commandRoles();
+        timerGuards();
         step = "permanent edits";
         veto(Result.CHOOSE, Element.CHI, "choose chi");
         require(original.getElements().isEmpty() && !original.isOnCooldown("ChooseElement"), "cancelled choice changed state");
@@ -364,6 +385,8 @@ public final class ProfileCheck extends JavaPlugin implements Listener {
         require(!original.hasElement(Element.AIR), "cancelled addition changed state");
         command(one, "add air");
         require(original.getElements().contains(Element.AIR), "allowed air addition");
+        branchAccess();
+        step = "permanent edits";
         command(one, "add fire");
         require(original.getElements().contains(Element.FIRE), "fire setup");
         command(one, "bind FireBlast 5");
@@ -375,6 +398,13 @@ public final class ProfileCheck extends JavaPlugin implements Listener {
         mark("ELEMENTS_PASS");
 
         step = "temporary grants";
+        command(one, "temp extend AuditOne Fire 1m");
+        command(one, "temp e AuditOne all 1m");
+        require(!original.hasTempElements() && original.getTempSubElements().isEmpty(), "extend created a grant");
+        original.getTempElements().put(Element.FIRE, System.currentTimeMillis() - 1);
+        command(one, "temp extend AuditOne Fire 1m");
+        require(!original.hasTempElement(Element.FIRE), "revived expired grant");
+        original.getTempElements().remove(Element.FIRE);
         veto(Result.TEMP_ADD, Element.WATER, "temp add AuditOne water 30m");
         require(!original.hasElement(Element.WATER), "cancelled temporary grant changed state");
         command(one, "temp add AuditOne water 30m");
@@ -383,6 +413,14 @@ public final class ProfileCheck extends JavaPlugin implements Listener {
                 && !original.getElements().contains(Element.WATER), "temporary water access only");
         command(one, "temp add AuditOne water 1m");
         require(original.getTempElementTime(Element.WATER) == waterUntil, "duplicate grant shortened water");
+        var linked = Map.copyOf(original.getTempSubElements());
+        command(one, "temp extend AuditOne Ice 1m");
+        command(one, "temporary extend AuditOne all 1m");
+        require(original.getTempElementTime(Element.WATER) == waterUntil + 60_000L
+                && original.getTempElements().size() == 1 && linked.equals(original.getTempSubElements()),
+                "bulk extension changed a linked child or added access");
+        command(one, "te reduce AuditOne Water 1m");
+        require(original.getTempElementTime(Element.WATER) == waterUntil, "timer reduction drift");
         command(one, "bind WaterManipulation 4");
         veto(Result.TEMP_REMOVE, Element.WATER, "temp remove AuditOne water");
         require(original.hasTempElement(Element.WATER) && "WaterManipulation".equals(original.getAbilities().get(4)),
@@ -420,6 +458,184 @@ public final class ProfileCheck extends JavaPlugin implements Listener {
         BendingBoardManager.changeActiveSlot(one, 4);
         require(one.getScoreboard().getTeam("slot4").getPrefix().contains(">"), "provisional held slot missing");
         await(() -> true, this::afterBoard, 1);
+    }
+
+    private void branchAccess() {
+        step = "Air and Chi branches";
+        require(original.hasElement(Element.SOUND) && original.hasElement(Element.DAGGERS)
+                && original.hasElement(Element.FLIGHT), "missing permitted child on parent grant");
+        // A pre-upgrade Air profile with Flight still receives Sound once. A later removal must stick.
+        command(one, "remove Sound");
+        require(!original.hasElement(Element.SOUND), "Sound removal failed");
+        one.getPersistentDataContainer().remove(new NamespacedKey("projectsevenhavens", "sound_and_daggers"));
+        original.fixSubelements();
+        require(original.hasElement(Element.SOUND) && original.hasElement(Element.FLIGHT), "legacy Air branch upgrade");
+        command(one, "remove Sound");
+        original.fixSubelements();
+        require(!original.hasElement(Element.SOUND), "upgrade ran again after removal");
+        command(one, "add Sound");
+
+        for (var entry : Map.of(Element.SOUND, "SonicBlast", Element.DAGGERS, "DaggerThrow").entrySet()) {
+            var branch = entry.getKey();
+            String move = entry.getValue(), parent = branch.getParentElement().getName();
+            var ability = CoreAbility.getAbility(move);
+            require(ability != null && ability.getElement() == branch && original.canBind(ability), "branch registration " + move);
+            command(one, "add " + branch.getName() + " " + TWO);
+            require(otherOriginal.getSubElements().contains(branch) && !otherOriginal.canBind(ability)
+                    && !reply(two, "list", branch.getName(), "learned").runs("/b help " + move),
+                    "orphan branch enabled " + move);
+            command(one, "add " + parent + " " + TWO);
+            command(two, "bind " + move + " 8");
+            require(move.equals(otherOriginal.savedBinds().get(8))
+                    && reply(two, "list", branch.getName(), "learned").runs("/b help " + move),
+                    "ordinary branch binding or learned view " + move);
+            command(one, "remove " + TWO + " " + parent);
+            require(!otherOriginal.hasSubElement(branch) && otherOriginal.savedBinds().equals(Map.of(1, "EarthBlast")),
+                    "removed parent retained branch or changed other slots " + move);
+        }
+        mark("SOUND_DAGGERS_PASS");
+    }
+
+    private void energyAccess() {
+        step = "Energy permission and Avatar parent";
+        var seal = CoreAbility.getAbility("EnergySeal");
+        var sever = CoreAbility.getAbility("EnergySever");
+        require(seal != null && sever != null && seal.getElement() == Element.ENERGY && sever.getElement() == Element.ENERGY
+                && Element.ENERGY.childOf(Element.AVATAR) && !original.getSubElements().contains(Element.ENERGY),
+                "Energy registration or unexpected permanent grant");
+        var denied = one.addAttachment(this);
+        try {
+            denied.setPermission("bending.avatar", false);
+            denied.setPermission("bending.avatar.energybending", true);
+            denied.setPermission("bending.ability.EnergySeal", true);
+            denied.setPermission("bending.ability.EnergySever", true);
+            require(!one.hasPermission("bending.avatar") && one.hasPermission("bending.ability.EnergySeal")
+                    && !original.hasElement(Element.ENERGY) && !original.canBind(seal) && !original.canBind(sever),
+                    "four elements granted Energy without Avatar access");
+            command(one, "temp add " + ONE + " Avatar 1m");
+            command(one, "temp add " + ONE + " Energy 1m");
+            command(one, "bind EnergySeal 6");
+            require(original.hasTempElement(Element.AVATAR) && !original.hasElement(Element.AVATAR)
+                    && original.hasTempSubElement(Element.ENERGY) && !original.hasElement(Element.ENERGY)
+                    && !original.savedBinds().containsKey(6) && !reply(one, "list", "Energy", "learned").runs("/b help EnergySeal"),
+                    "temporary grants bypassed Avatar permission");
+            command(one, "temp remove " + ONE + " Energy");
+            command(one, "temp remove " + ONE + " Avatar");
+        } finally {
+            denied.remove();
+        }
+        require(!original.hasTempSubElement(Element.ENERGY) && original.canBind(seal) && original.canBind(sever),
+                "authorized operator Energy access");
+        var avatar = two.addAttachment(this);
+        try {
+            avatar.setPermission("bending.avatar", true);
+            var learned = reply(two, "list", "Energy", "learned");
+            require(otherOriginal.canBind(seal) && learned.runs("/b help EnergySeal")
+                    && !otherOriginal.canBind(sever) && !learned.runs("/b help EnergySever"),
+                    "Avatar grant lost EnergySeal or leaked operator-only sever");
+        } finally {
+            avatar.remove();
+        }
+        require(!otherOriginal.hasElement(Element.ENERGY) && !otherOriginal.canBind(seal), "revoked Avatar retained Energy");
+        mark("ENERGY_ACCESS_PASS");
+    }
+
+    private void reviewedEdits() {
+        step = "bulk grants and typed replacement reviews";
+        var preview = reply(one, "add", "avatar", TWO);
+        require(preview.lines.stream().anyMatch(line -> line.contains(TWO) && line.contains("Air")
+                && line.contains("Water") && line.contains("Fire") && !line.contains("Earth"))
+                && preview.link(ClickEvent.Action.SUGGEST_COMMAND, "/b add avatar AuditTwo --confirm"),
+                "bulk preview lost recipient or proposed elements " + preview.lines);
+        require(otherOriginal.savedElements().equals(List.of(Element.EARTH)), "preview granted access");
+        command(one, "add all");
+        require(original.savedElements().isEmpty(), "all skipped review");
+        command(one, "add avatar --confirm");
+        require(original.savedElements().isEmpty(), "different grant reused review");
+        command(one, "add avatar --confirm");
+        require(original.savedElements().size() == 4 && original.savedElements().containsAll(
+                List.of(Element.AIR, Element.EARTH, Element.FIRE, Element.WATER)), "avatar confirmation");
+        energyAccess();
+        step = "bulk grants and typed replacement reviews";
+        command(one, "bind AirBlast 1");
+        command(one, "choose chi");
+        require(showing(one, 38, Material.LIME_DYE) && original.savedElements().size() == 4
+                && "AirBlast".equals(original.savedBinds().get(1)), "typed replacement skipped menu");
+        one.closeInventory();
+        command(one, "choose chi AuditOne");
+        require(!original.hasElement(Element.CHI), "admin replacement skipped review");
+        command(one, "bind FireBlast 2");
+        command(one, "choose chi AuditOne --confirm");
+        require("FireBlast".equals(original.savedBinds().get(2)), "stale review replaced a changed bar");
+        command(one, "choose chi AuditOne --confirm");
+        require(original.savedElements().equals(List.of(Element.CHI)) && original.savedBinds().isEmpty(),
+                "reviewed admin replacement");
+        command(one, "remove all");
+        require(original.savedElements().isEmpty() && original.getSubElements().isEmpty()
+                && otherOriginal.savedElements().equals(List.of(Element.EARTH)), "explicit self removal");
+        command(one, "add Air");
+        command(one, "remove AuditOne");
+        require(original.savedElements().isEmpty(), "named remove shortcut");
+        command(one, "add Air");
+        command(one, "permaremove");
+        require(original.isPermaRemoved() && original.savedElements().isEmpty(), "self suspension and removal");
+        command(one, "permaremove");
+        require(!original.isPermaRemoved() && original.savedElements().isEmpty(), "self suspension lift");
+        mark("EDIT_REVIEWS_PASS");
+    }
+
+    private void timerGuards() {
+        step = "named and bulk cooldown changes";
+        var root = ProjectSevenHavens.plugin.getCommand("projectsevenhavens");
+        var set = root.tabComplete(one, "b", new String[]{"cd", "set", ONE, ""});
+        require(!set.contains("*") && set.stream().noneMatch("all"::equalsIgnoreCase)
+                && root.tabComplete(one, "b", new String[]{"cd", "r", ONE, ""}).contains("all"),
+                "unsupported all-timer suggestions");
+        original.addCooldown("MetalClips Shoot", 60_000L);
+        original.addCooldown("AirBlast", 60_000L);
+        command(one, "cooldown reset");
+        command(one, "cd r AuditOne");
+        require(original.isOnCooldown("AirBlast") && original.isOnCooldown("MetalClips Shoot"),
+                "missing argument reset timers");
+        command(one, "cooldown reset AuditOne MetalClips Shoot");
+        require(original.isOnCooldown("AirBlast") && !original.isOnCooldown("MetalClips Shoot"), "named timer reset");
+        command(one, "cd reset AuditOne all");
+        require(!original.isOnCooldown("AirBlast"), "explicit all did not reset");
+        mark("COOLDOWN_GUARDS_PASS");
+    }
+
+    private void commandRoles() {
+        step = "operator status and role overrides";
+        var root = ProjectSevenHavens.plugin.getCommand("projectsevenhavens");
+        var permissions = two.addAttachment(this);
+        try {
+            permissions.setPermission("bending.command.toggle.all", true);
+            require(!two.isOp() && two.hasPermission("bending.command.toggle.all"), "role fixture");
+            command(two, "t ALL");
+            require(!com.projectsevenhavens.command.Commands.isToggledForAll
+                    && root.tabComplete(two, "b", new String[]{"toggle", ""}).stream().noneMatch("all"::equalsIgnoreCase),
+                    "non-op with explicit grant reached global switch");
+            command(one, "toggle all");
+            require(com.projectsevenhavens.command.Commands.isToggledForAll, "operator global switch");
+            command(two, "toggle all");
+            require(com.projectsevenhavens.command.Commands.isToggledForAll, "non-op reenabled server bending");
+            command(one, "t all");
+            require(!com.projectsevenhavens.command.Commands.isToggledForAll, "operator global restore");
+            permissions.setPermission("bending.command.temp.extend", true);
+            require(!root.tabComplete(two, "b", new String[]{""}).contains("temp"), "missing base permission");
+            permissions.setPermission("bending.command.temp", true);
+            require(root.tabComplete(two, "b", new String[]{"te", ""}).equals(List.of("extend")),
+                    "temporary command action leakage");
+            command(two, "temp extend AuditTwo Fire 1m");
+            command(two, "temp add AuditTwo Fire 1m");
+            require(!otherOriginal.hasElement(Element.FIRE), "extension permission allowed a new grant");
+            permissions.setPermission("bending.command.list", false);
+            require(root.tabComplete(two, "b", new String[]{"display", ""}).contains("binds")
+                    && reply(two, "display", "binds").runs("/b help EarthBlast"), "basic display binds");
+        } finally {
+            permissions.remove();
+        }
+        mark("COMMAND_ROLES_PASS");
     }
 
     private void afterBoard() {
@@ -528,6 +744,7 @@ public final class ProfileCheck extends JavaPlugin implements Listener {
             limit.setPermission("bending.command.preset.create.2", true);
             command(two, "preset load first");
             require(Map.of(1, "EarthBlast").equals(otherOriginal.savedBinds()), "restored limit did not unlock preset");
+            starterPresets();
         } finally {
             limit.remove();
         }
@@ -539,6 +756,18 @@ public final class ProfileCheck extends JavaPlugin implements Listener {
         require(share != null, "shared preset was not saved");
         String code = share.exportToString();
         require(code != null && !code.isBlank(), "empty exported preset");
+        command(two, "preset load " + code);
+        require(!Preset.presetExists(two, "shared") && Map.of(1, "EarthBlast").equals(otherOriginal.savedBinds()),
+                "load silently imported a share code");
+        require(reply(two, "preset", "list", ONE, "1").lines.stream().noneMatch(line -> line.contains(PRESET))
+                && reply(two, "p", "l", ONE).lines.stream().noneMatch(line -> line.contains(PRESET)),
+                "ordinary player saw another player's presets");
+        require(reply(one, "preset", "list", TWO, "1").lines.contains("first")
+                && reply(two, "preset", "list", "1").lines.contains("first"), "permitted preset list missing");
+        var root = ProjectSevenHavens.plugin.getCommand("projectsevenhavens");
+        require(!root.tabComplete(two, "b", new String[]{"preset", "list", ""}).contains(ONE)
+                && root.tabComplete(one, "b", new String[]{"preset", "list", ""}).contains(TWO), "preset target completion");
+        mark("PRESET_PRIVACY_PASS");
         command(two, "preset import " + code);
         var imported = Preset.getPreset(two, "shared");
         require(imported != null && BINDINGS.equals(imported.getAbilities()), "import lost bindings");
@@ -557,8 +786,57 @@ public final class ProfileCheck extends JavaPlugin implements Listener {
         command(one, "preset load " + PRESET);
         require(BINDINGS.equals(original.savedBinds()) && Map.of(1, "EarthBlast").equals(otherOriginal.savedBinds()),
                 "failed to restore after copy");
-        command(one, "preset list 2147483647");
+        require(reply(one, "preset", "list", "2147483647").lines.stream().anyMatch(line -> line.contains("page")),
+                "invalid preset page");
         mark("PRESET_SHARING_PASS");
+    }
+
+    private void starterPresets() {
+        step = "ordinary starter presets at full quota";
+        var root = ProjectSevenHavens.plugin.getCommand("projectsevenhavens");
+        var elements = List.copyOf(otherOriginal.getElements());
+        var subs = List.copyOf(otherOriginal.getSubElements());
+        var before = otherOriginal.savedBinds();
+        var personal = Preset.orderedNames(two);
+        var choices = Map.of("air", Element.AIR, "earth", Element.EARTH, "water", Element.WATER,
+                "fire", Element.FIRE, "chi", Element.CHI, "spirit", SpiritElement.NEUTRAL,
+                "light", SpiritElement.LIGHT, "dark", SpiritElement.DARK);
+        require(!two.hasPermission("bending.command.preset.bind.external"), "general external permission leaked");
+        try {
+            otherOriginal.getSubElements().clear();
+            choices.forEach((key, element) -> {
+                otherOriginal.getElements().clear();
+                otherOriginal.getElements().add(element);
+                String name = "default_" + key;
+                if (element == SpiritElement.DARK) {
+                    var prior = otherOriginal.savedBinds();
+                    command(two, "preset load darkspiritcorrupt");
+                    require(prior.equals(otherOriginal.savedBinds()), "private server preset loaded");
+                }
+                command(two, "preset load " + name);
+                var loaded = otherOriginal.savedBinds();
+                var expected = ConfigManager.STARTER_PRESETS.get(name);
+                require(expected.size() == 9 && loaded.size() == 9, name + " missing slots " + loaded);
+                for (int i = 1; i <= 9; i++)
+                    require(expected.get(i-1).equals(loaded.get(i)), name + " wrong slot " + i + " " + loaded);
+                if (element == Element.WATER) {
+                    require(reply(two, "preset", "list").link(ClickEvent.Action.SUGGEST_COMMAND,
+                            "/b preset load default_water"), "missing Water preset suggestion");
+                    var names = root.tabComplete(two, "b", new String[]{"preset", "load", ""});
+                    require(names.contains(name) && !names.contains("darkspiritcorrupt"), "starter completion " + names);
+                    command(two, "preset load default_fire");
+                    require(loaded.equals(otherOriginal.savedBinds()), "foreign starter changed Water bar");
+                }
+            });
+            require(personal.equals(Preset.orderedNames(two)), "starters changed personal quota");
+        } finally {
+            otherOriginal.getElements().clear();
+            otherOriginal.getElements().addAll(elements);
+            otherOriginal.getSubElements().addAll(subs);
+            otherOriginal.setAbilities(before);
+            BendingBoardManager.updateAllSlots(two);
+        }
+        mark("STARTER_PRESETS_PASS 8x9");
     }
 
     // Capture server output without intercepting network packets. Both command senders
@@ -566,6 +844,19 @@ public final class ProfileCheck extends JavaPlugin implements Listener {
     static final class Reply extends Player.Spigot {
         final List<String> lines = new ArrayList<>();
         final List<ClickEvent> clicks = new ArrayList<>();
+        final Map<String, String> colors = new java.util.HashMap<>();
+
+        boolean separated(String heading, String content) {
+            for (int i = 0; i + 2 < lines.size(); i++) {
+                if (lines.get(i).contains(heading) && lines.get(i+1).isBlank()
+                        && !lines.get(i+2).isBlank() && lines.get(i+2).contains(content)) return true;
+            }
+            return false;
+        }
+
+        boolean colored(String text, net.md_5.bungee.api.ChatColor expected) {
+            return expected.getName().equalsIgnoreCase(colors.get(text));
+        }
 
         @Override public void sendMessage(BaseComponent message) {
             lines.add(org.bukkit.ChatColor.stripColor(message.toPlainText()));
@@ -577,6 +868,9 @@ public final class ProfileCheck extends JavaPlugin implements Listener {
         }
 
         private void collect(BaseComponent part) {
+            if (part instanceof net.md_5.bungee.api.chat.TextComponent text && !text.getText().isBlank()) {
+                colors.put(text.getText().trim(), part.getColor().getName());
+            }
             if (part.getClickEvent() != null) clicks.add(part.getClickEvent());
             if (part.getExtra() != null) part.getExtra().forEach(this::collect);
         }
@@ -626,7 +920,162 @@ public final class ProfileCheck extends JavaPlugin implements Listener {
                 "Grab help no longer describes the throw input");
     }
 
+    // Run commands that are not exercised by the loadout, menu and reconnect scenarios.
+    private void otherCommands() {
+        step = "public command replies";
+        var root = ProjectSevenHavens.plugin.getCommand("projectsevenhavens");
+        for (String label : root.getAliases()) {
+            require(Bukkit.getPluginCommand(label) == root, "root alias " + label);
+            require(Bukkit.dispatchCommand(two, label + " version"), "version via " + label);
+        }
+        require(reply(two, "version").lines.stream().anyMatch(l -> l.contains("ProjectSevenHavens Version: ")),
+                "local version unavailable");
+        require(!reply(two, "credits").lines.isEmpty(), "empty credits");
+        require(reply(two, "who").runs("/b who " + ONE), "who list lost player link");
+        require(!reply(two, "stats", "get", "Earth", "TotalDamage").lines.isEmpty(), "empty statistics");
+        command(two, "passive");
+        command(two, "firecolor jade");
+        var data = two.getPersistentDataContainer();
+        var flame = new NamespacedKey("projectsevenhavens", "fire_color");
+        require("jade".equals(data.get(flame, PersistentDataType.STRING)), "fire color");
+        command(two, "firecolor reset");
+        require(!data.has(flame), "fire color reset");
+        var paint = new NamespacedKey("projectsevenhavens", "paint_color");
+        command(two, "paintcolor #abcdef");
+        require(Integer.valueOf(0xabcdef).equals(data.get(paint, PersistentDataType.INTEGER)), "paint command");
+        require(Bukkit.getPluginCommand("paintcolor") == null, "standalone paint command still registered");
+        var colorAccess = two.addAttachment(this);
+        try {
+            for (String denied : List.of("bending.command.paintcolor", "bending.ability.paint")) {
+                colorAccess.setPermission(denied, false);
+                command(two, "paintcolor #112233");
+                require(Integer.valueOf(0xabcdef).equals(data.get(paint, PersistentDataType.INTEGER))
+                        && !root.tabComplete(two, "b", new String[]{""}).contains("paintcolor")
+                        && root.tabComplete(two, "b", new String[]{"paintcolor", ""}).isEmpty()
+                        && reply(two, "help", "paintcolor").lines.stream().noneMatch(l -> l.contains("/b paintcolor")),
+                        "paint permission mismatch " + denied);
+                colorAccess.unsetPermission(denied);
+            }
+        } finally {
+            colorAccess.remove();
+        }
+        command(two, "paintcolor 112233");
+        require(Integer.valueOf(0x112233).equals(data.get(paint, PersistentDataType.INTEGER)), "paint hex without #");
+        data.remove(paint);
+        step = "operator command replies";
+        require(reply(one, "extraction", "list").lines.contains("No extraction receipts."), "new receipt list");
+        require(reply(one, "help", "extraction").lines.stream().anyMatch(l -> l.contains("review token")),
+                "missing extraction workflow");
+        command(two, "debug");
+        var report = new java.io.File(ProjectSevenHavens.plugin.getDataFolder(), "debug.txt");
+        require(!report.exists(), "ordinary account created support report");
+        command(one, "debug");
+        try {
+            String content = java.nio.file.Files.readString(report.toPath());
+            require(content.contains("Collection Sizes") && content.contains("CoreAbility Debugger"), "partial debug report");
+        } catch (java.io.IOException error) {
+            throw new AssertionError("debug report missing", error);
+        }
+        mark("DEBUG_REPORT_PASS");
+        var invincible = com.projectsevenhavens.command.Commands.invincible;
+        command(two, "invincible");
+        require(!invincible.contains(TWO), "ordinary invincibility");
+        command(one, "invincible");
+        require(invincible.contains(ONE), "invincibility switch");
+        command(one, "invincible");
+        require(!invincible.contains(ONE), "invincibility reset");
+        require(reply(two, "stats", "get", "all", "TotalDamage", "AuditO").lines.stream()
+                .anyMatch(l -> l.contains("not found")), "stats accepted a partial online name");
+        require(reply(two, "stats", "get", "all", "TotalDamage", ONE).lines.stream()
+                .anyMatch(l -> l.contains(ONE)), "stats lost exact lookup");
+        for (String page : List.of("bad", "0", "-1", "999999999999"))
+            require(reply(two, "stats", "lb", "all", "TotalDamage", page).lines.stream()
+                    .anyMatch(l -> l.contains("page number")), "stats silently accepted page " + page);
+        require(root.tabComplete(two, "b", new String[]{"stats", "get", "all", ""}).containsAll(
+                List.of("PlayerKills", "PlayerDamage", "TotalKills", "TotalDamage")), "stats suggestions");
+        command(one, "toggle passives");
+        var saved = reply(one, "passive", "ChiAgility", "on");
+        require(saved.lines.stream().anyMatch(l -> l.contains("Saved preference on") && l.contains("/b toggle passives")),
+                "missing passive recovery hint " + saved.lines);
+        command(one, "toggle passives");
+        mark("COMMAND_ACTIONS_PASS");
+    }
+
+    private void commandDirectory() {
+        var root = ProjectSevenHavens.plugin.getCommand("projectsevenhavens");
+        var commands = com.projectsevenhavens.command.BendingCommand.instances;
+        var aliases = new java.util.TreeSet<String>();
+        for (var entry : commands.entrySet()) {
+            var command = entry.getValue();
+            require(List.of(command.getAliases()).contains(entry.getKey()), "unreachable /b " + entry.getKey());
+            for (String alias : command.getAliases()) require(aliases.add(alias), "duplicate /b " + alias);
+        }
+        require(java.util.Collections.disjoint(aliases, List.of("check", "chk", "tempadd", "addtemp")) && aliases.contains("version"),
+                "retired command or missing local version");
+        for (Player viewer : List.of(one, two)) {
+            var visible = new java.util.TreeSet<String>();
+            var otherTopics = new java.util.TreeSet<String>();
+            var suggestions = root.tabComplete(viewer, "b", new String[]{""});
+            var pages = new ArrayList<Reply>();
+            for (int page = 1; page <= (commands.size() + 7) / 8; page++) {
+                var response = reply(viewer, "help", Integer.toString(page));
+                pages.add(response);
+                if (!response.runs("/b help " + (page + 1))) break;
+            }
+            int topics = 0;
+            for (var command : commands.values()) {
+                String name = command.getName();
+                boolean allowed = command.visibleTo(viewer);
+                require(suggestions.contains(name) == allowed && pages.stream()
+                        .filter(page -> page.runs("/b help " + name)).count() == (allowed ? 1 : 0),
+                        "permission or page mismatch for /b " + name);
+                if (!allowed) continue;
+                visible.add(name);
+                for (String alias : command.getAliases()) {
+                    topics++;
+                    var help = reply(viewer, "help", alias);
+                    if (help.lines.stream().noneMatch(line -> line.contains(command.getProperUse()))) otherTopics.add(alias);
+                }
+            }
+            require(otherTopics.isEmpty(), "shortcuts missing command help " + otherTopics);
+            for (var entry : Map.of("a", Element.AIR, "w", Element.WATER, "c", Element.CHI).entrySet()) {
+                var response = reply(viewer, "help", entry.getKey());
+                require(response.lines.stream().anyMatch(l -> l.contains(entry.getValue().getDisplayName())),
+                        "shortcut lost element topic " + entry.getKey());
+                if (entry.getKey().equals("a") && !viewer.isOp()) require(response.lines.stream()
+                        .noneMatch(l -> l.contains("/b add ")), "short help exposed restricted command");
+            }
+            mark("DIRECTORY op=" + viewer.isOp() + " names=" + visible + " topics=" + topics + " alternate=" + otherTopics);
+        }
+    }
+
+    private void elementLabels() {
+        var elements = new ArrayList<Element>(List.of(Element.getAllElements()));
+        elements.addAll(List.of(Element.getAllSubElements()));
+        elements.add(Element.GLOBAL);
+        var icons = new java.util.HashSet<String>();
+        var colors = new java.util.HashSet<String>();
+        for (Element el : elements) {
+            String icon = el.getIcon();
+            String primary = el.getColor().getName();
+            el.getSubColor();
+            require(primary.equals(el.getColor().getName()) && colors.add(primary), "element color lost or duplicated " + el.getName());
+            var rgb = el.getColor().getColor();
+            require(rgb != null && (2126L * rgb.getRed() + 7152L * rgb.getGreen() + 722L * rgb.getBlue()) >= 1200000,
+                    "dark element label " + el.getName());
+            require(!icon.isBlank() && icons.add(icon) && el.getDisplayName().startsWith(icon + " ")
+                    && el.getDisplayName().substring(icon.length() + 1).replace(" ", "").equals(el.getName()),
+                    "element display " + el.getName());
+            if (el != Element.GLOBAL) require(Element.getElement(el.getName()) == el, "raw lookup " + el.getName());
+        }
+        require(Element.AIR.getPrefix().contains(Element.AIR.getIcon()) && Element.AIR.withIcon("").isEmpty(),
+                "chat prefixes must respect hidden labels");
+        mark("ELEMENT_LABELS_PASS " + icons.size());
+    }
+
     private void commandHelp() {
+        commandDirectory();
+        otherCommands();
         step = "help shortcuts, mode controls and browser";
         var root = ProjectSevenHavens.plugin.getCommand("projectsevenhavens");
         var aliases = root.tabComplete(one, "b", new String[]{""});
@@ -655,12 +1104,54 @@ public final class ProfileCheck extends JavaPlugin implements Listener {
         } finally {
             denied.remove();
         }
+        var menu = reply(one, "help");
+        require(menu.colored("ProjectSevenHavens · Bending", UiColors.TITLE)
+                && menu.colored("Ability help", UiColors.LINK) && menu.colored("Bind an ability", UiColors.POSITIVE)
+                && menu.colored("Cast feedback", UiColors.SETTING) && menu.colored("Clear slot or all", UiColors.NEGATIVE),
+                "command action colors " + menu.colors);
+        var firstPage = reply(one, "help", "interactions");
+        require(menu.separated("ProjectSevenHavens · Bending", "Ability help")
+                && firstPage.separated("Element interactions", ""), "missing menu section gap");
+        var secondPage = reply(one, "h", "interactions", "2");
+        var lastPage = reply(one, "help", "interactions", "3");
+        require(reply(one, "help").runs("/b help interactions") && firstPage.runs("/b help interactions 2")
+                && secondPage.runs("/b help interactions 1") && secondPage.runs("/b help interactions 3")
+                && lastPage.runs("/b help interactions 2") && !lastPage.runs("/b help interactions 4")
+                && root.tabComplete(one, "b", new String[]{"help", "int"}).contains("interactions"),
+                "interactions navigation");
+        var outcomes = java.util.stream.Stream.of(firstPage,secondPage,lastPage).flatMap(page -> page.lines.stream())
+                .filter(line -> line.contains(" · ") && !line.startsWith("Element interactions")).distinct().toList();
+        require(outcomes.size()==com.projectsevenhavens.interaction.Reaction.values().length
+                && outcomes.stream().anyMatch(line -> line.startsWith("Steam · "))
+                && outcomes.stream().anyMatch(line -> line.startsWith("Momentum · ")), "interaction list "+outcomes);
+        var settings = ConfigManager.ownerSettings();
+        for (String example : List.of("FireWave", "PlantWhip", "TideParcel", "Electrify", "WaterControl", "Evaporate")) {
+            require(outcomes.stream().anyMatch(line -> line.contains(example)), "missing interaction example " + example);
+        }
+        String path = com.projectsevenhavens.interaction.Reaction.WATER_EXTINGUISHES_FIRE.path();
+        Object prior = settings.contains(path, true) ? settings.get(path) : null;
+        try {
+            settings.set(path, false);
+            var disabled = reply(one, "help", "interactions");
+            require(disabled.lines.stream().anyMatch(line -> line.startsWith("[Off] Steam · "))
+                    && disabled.lines.stream().anyMatch(line -> line.startsWith("Lava · ")), "live interaction flags");
+        } finally {
+            settings.set(path, prior);
+        }
         var air = reply(one, "help", "AirBlast");
+        require(air.lines.contains(Element.AIR.withIcon("AirBlast")) && air.lines.stream()
+                .anyMatch(line -> line.contains(Element.AIR.getDisplayName())), "help title or element label");
         require(air.runs("/b bind AirBlast") && air.runs("/b bind AirBlast 1") && air.runs("/b bind AirBlast 9"),
                 "selected or numbered quick binds missing");
         var extraction = reply(two, "h", "Extraction");
         require(extraction.runs("/b display") && extraction.lines.stream().noneMatch(s -> s.contains("/b extraction ")),
                 "ordinary ability help confused with privileged receipt commands");
+        for (Player viewer : List.of(one, two)) {
+            var energy = reply(viewer, "h", "Energy");
+            require(energy.runs("/b display Energy catalog")
+                    && energy.lines.stream().anyMatch(line -> line.contains("/b energy restore")) == viewer.isOp(),
+                    "Energy branch help or restore command visibility " + energy.lines);
+        }
         var dome = reply(one, "h", "EarthDome");
         require(dome.lines.stream().anyMatch(s -> s.startsWith("Recipe: "))
                 && dome.lines.stream().anyMatch(s -> s.startsWith("Projected recipe: "))
@@ -679,15 +1170,39 @@ public final class ProfileCheck extends JavaPlugin implements Listener {
         var data = one.getPersistentDataContainer();
         String old = data.get(key, PersistentDataType.STRING);
         try {
+            var plant = reply(one, "display", "Plant", "Utility", "1", "catalog");
+            require(plant.colored("[Catalog]", UiColors.TITLE) && plant.colored("Learned", UiColors.LINK)
+                    && plant.colored("[Utility 2]", UiColors.TITLE) && plant.colored("Combat", UiColors.LINK)
+                    && plant.colored("Combos", UiColors.MUTED) && plant.runs("/b help Reshape")
+                    && plant.colored(Element.PLANT.withIcon("PlantControl"), Element.PLANT.getColor())
+                    && plant.runs("/b help PlantControl") && plant.runs("/b list Plant Utility 1 learned")
+                    && plant.runs("/b display binds"), "Plant view colors or actions " + plant.colors);
+            mark("TEXT_COLORS_PASS " + plant.lines.stream().filter(s -> s.startsWith("Combat ")).findFirst().orElseThrow());
+            var vines = reply(one, "display", "Plant", "Combat", "1", "catalog");
+            require(vines.colored("[Combat 2]", UiColors.TITLE) && vines.runs("/b help PlantWhip")
+                    && vines.runs("/b help Sprout"), "plant combat catalog " + vines.lines);
+            var movement = reply(one, "display", "Water", "Movement", "1", "catalog");
+            require(plant.separated("[Utility ", "PlantControl") && movement.separated("[Movement ", "CurrentSkiff")
+                    && movement.runs("/b help CurrentSkiff") && movement.runs("/b help IceBridge"), "missing gap or link " + movement.lines);
+            mark("MENU_SPACING_PASS help interactions PlantControl IceBridge CurrentSkiff");
             command(one, "d wc catalog");
             require("Water Combos 1 catalog".equals(data.get(key, PersistentDataType.STRING)), "compound display alias");
             var saved = reply(one, "display");
+            require(saved.lines.stream().anyMatch(line -> line.contains(Element.WATER.getDisplayName())),
+                    "saved list lost element label");
             require(saved.runs("/b list Water Combos 1 learned") && saved.runs("/b list Water Combat 1 catalog"),
                     "saved filter or tab links lost");
             var global = reply(one, "d", "global", "passive", "learned");
             require(global.runs("/b help WallRun") && global.runs("/b display binds"), "global passive or bind navigation missing");
             require(reply(one, "d", "binds").runs("/b help AirBlast"), "bound ability missing its help link");
-            reply(one, "list", "all", "Combat", "2", "catalog");
+            var all = reply(one, "list", "all", "Combat", "2", "catalog");
+            require(all.runs("/b list Air catalog") && all.runs("/b list Global catalog")
+                    && all.runs("/b list LightSpirit catalog") && all.runs("/b list active catalog")
+                    && all.lines.stream().anyMatch(line -> line.contains(Element.AIR.getDisplayName())
+                            && !line.contains("Light Spirit"))
+                    && all.lines.stream().anyMatch(line -> line.contains("Light Spirit") && line.contains("Dark Spirit")),
+                    "full catalog element groups or links");
+            mark("ALL_TABS_PASS " + all.lines.stream().filter(s -> s.startsWith("[Combat ")).findFirst().orElseThrow());
             require("all Combat 2 catalog".equals(data.get(key, PersistentDataType.STRING)), "catalog page not saved");
             reply(one, "h", "AirBlast");
             require(reply(one, "d").runs("/b list all Combat 1 catalog"), "return lost page or previous link");
@@ -898,7 +1413,7 @@ public final class ProfileCheck extends JavaPlugin implements Listener {
         require(one.getScoreboard() == own && boardReady(one), "did not resume after vanilla sidebar closed");
         // No tick passes between these operations. Even a short child timer must reach its bound slot.
         var slot = one.getScoreboard().getTeam("slot3");
-        require(slot != null && slot.getSuffix().contains("AirBlast"), "missing slot 3");
+        require(slot != null && slot.getPrefix().contains(Element.AIR.getIcon()) && slot.getSuffix().contains("AirBlast"), "missing slot 3 or icon");
         original.addCooldown("AirBlast:source", 500L);
         require(slot.getSuffix().contains("Source"), "short source timer was not drawn immediately");
         require(slot.getSuffix().contains(org.bukkit.ChatColor.STRIKETHROUGH.toString()), "source recovery strike missing");
@@ -946,10 +1461,101 @@ public final class ProfileCheck extends JavaPlugin implements Listener {
         require(Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "b reload"), "reload dispatch");
         await(() -> ready(one) && ready(two) && boardReady(one) && profile(one) != original && profile(two) != otherOriginal, () -> {
             verifySaved("reload");
-            ChatUtil.clearFeedback(one);
-            command(one, "status feedback");
-            phase = Phase.WAITING;
-            mark("START_PASS");
+            var recipient = profile(two);
+            recipient.addElement(com.projectsevenhavens.spirit.SpiritElement.LIGHT);
+            recipient.saveElements();
+            require(recipient.spiritSwitch().apply(false) && recipient.savedBinds().size() == 9
+                    && recipient.hasElement(com.projectsevenhavens.spirit.SpiritElement.DARK), "temporary Dark Spirit before disconnect " + recipient.savedBinds());
+            command(two, "bind DarkAgility 8");
+            require("DarkAgility".equals(recipient.savedBinds().get(8)), "temporary slot edit");
+            recipient.setAbilities(new HashMap<>(Map.of(4, "DarkBeam")));
+            require(recipient.savedBinds().equals(Map.of(4, "DarkBeam")) && !Preset.swapOffhand(two, recipient),
+                    "temporary full bar or offhand isolation");
+            command(two, "preset save darkspiritcorrupt");
+            require(Map.of(4, "DarkBeam").equals(Preset.getPresetContents(two, "darkspiritcorrupt")),
+                    "could not save the personal version beside the server preset");
+            require(Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "b reload"), "settings reload during conversion");
+            await(() -> ready(one) && ready(two) && boardReady(one) && profile(two) != recipient, () -> {
+                require(profile(two).spiritSwitch().active() && profile(two).savedBinds().equals(Map.of(4, "DarkBeam")),
+                        "settings reload lost the temporary conversion or edited bar");
+                mark("SPIRIT_TEMP_RELOAD_PASS");
+                ChatUtil.clearFeedback(one);
+                command(one, "status feedback");
+                phase = Phase.WAITING;
+                mark("START_PASS");
+            }, 300);
+        }, 300);
+    }
+
+    private void legacyLightSlots() {
+        step = "retired Light Spirit slots";
+        // Read a pre-upgrade hotbar without committing changes to the other reconnect checks.
+        DBConnection.sql.flush();
+        try (var db = DBConnection.sql.openTransactionConnection()) {
+            db.setAutoCommit(false);
+            try (var update = db.prepareStatement("UPDATE psh_players SET slot7 = 'LuminousCorruption' WHERE uuid = ?")) {
+                update.setString(1, idTwo.toString());
+                require(update.executeUpdate() == 1, "missing synthetic Light Spirit profile");
+                var saved = PlayerProfile.read(db, idTwo, null, false);
+                require(Map.of(1, "EarthBlast", 7, "Lumen").equals(saved.slots()), "old Light hotbar " + saved.slots());
+            } finally {
+                db.rollback();
+            }
+        } catch (java.sql.SQLException failure) {
+            throw new AssertionError("legacy Light hotbar read", failure);
+        }
+
+        var old = new Preset(idOne, "oldlight", new HashMap<>(Map.of(2, "LightBarrier", 7, "LuminousCorruption")));
+        String code = old.exportToString();
+        old.save(one);
+        Preset.reloadPreset(one);
+        var expected = Map.of(2, "LightBarrier", 7, "Lumen");
+        require(Preset.ready(one) && expected.equals(Preset.getPresetContents(one, "oldlight")), "old personal Light preset");
+        var imported = Preset.importFromString(two, code);
+        require(imported != null && expected.equals(imported.getAbilities()), "old shared Light preset");
+        Preset.reloadPreset(two); // Drop the unsaved import before checking personal Spirit swaps.
+        require(Preset.ready(two) && !Preset.presetExists(two, "oldlight"), "unsaved import persisted");
+        mark("LUMEN_SLOTS_PASS");
+    }
+
+    private void spiritAfterReconnect() {
+        legacyLightSlots();
+        step = "Spirit logout and permanent choice";
+        var old = profile(two);
+        var light = com.projectsevenhavens.spirit.SpiritElement.LIGHT;
+        var dark = com.projectsevenhavens.spirit.SpiritElement.DARK;
+        mark("SPIRIT_LOGOUT_RESTORE_PASS");
+        require(old.spiritSwitch().apply(false) && Map.of(4, "DarkBeam").equals(old.savedBinds()),
+                "personal Corrupt preset did not survive logout " + old.savedBinds());
+        mark("SPIRIT_PERSONAL_CORRUPT_PASS");
+        command(one, "spirit keep");
+        command(two, "spirit keep other");
+        require(old.spiritSwitch().active(), "non-recipient or invalid keep made conversion permanent");
+        var chosen = new HashMap<>(Map.of(3, "Strike", 9, "DarkAgility"));
+        old.setAbilities(chosen);
+        command(two, "spirit keep");
+        require(!old.spiritSwitch().active() && old.hasElement(dark) && !old.hasElement(light), "keep was not saved");
+        require(Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "b reload"), "reload after keep");
+        await(() -> ready(two) && profile(two) != old, () -> {
+            var active = profile(two);
+            require(active.hasElement(dark) && !active.hasElement(light) && active.hasElement(Element.EARTH)
+                    && chosen.equals(active.savedBinds()), "kept Spirit and slots after reload " + active.savedBinds());
+            mark("SPIRIT_KEEP_RELOAD_PASS");
+            require(active.spiritSwitch().apply(true) && active.hasElement(light) && !active.hasElement(dark)
+                    && !active.savedBinds().isEmpty(), "temporary Light Spirit before death");
+            var lightSlots = new HashMap<>(Map.of(2, "LightBarrier", 6, "LightAgility"));
+            active.setAbilities(lightSlots);
+            command(two, "preset save lightspiritpurify");
+            active.spiritSwitch().restore();
+            require(active.spiritSwitch().apply(true) && lightSlots.equals(active.savedBinds()),
+                    "personal Purify preset " + active.savedBinds());
+            mark("SPIRIT_PERSONAL_PURIFY_PASS");
+            two.setHealth(0);
+            require(two.isDead() && !active.spiritSwitch().active() && active.hasElement(dark)
+                    && !active.hasElement(light) && chosen.equals(active.savedBinds()), "death did not restore Spirit and exact bar");
+            mark("SPIRIT_DEATH_RESTORE_PASS");
+            phase = Phase.FINISHED;
+            mark("RECONNECT_PASS");
         }, 300);
     }
 
@@ -961,6 +1567,9 @@ public final class ProfileCheck extends JavaPlugin implements Listener {
         require(!Preset.presetExists(one, "mist-kit"), stage + " deleted hyphenated preset returned");
         require(a.getElements().size() == 2 && a.getElements().contains(Element.AIR)
                 && a.getElements().contains(Element.CHI) && !a.hasElement(Element.FIRE), stage + " permanent access");
+        require(a.getSubElements().containsAll(List.of(Element.SOUND, Element.DAGGERS))
+                && !a.getSubElements().contains(Element.ENERGY) && a.hasElement(Element.ENERGY)
+                && !b.hasElement(Element.ENERGY), stage + " saved branches and live Avatar access");
         require(a.hasTempElement(Element.WATER) && a.getTempElementTime(Element.WATER) == waterUntil,
                 stage + " exact temporary deadline");
         require(a.getAbilities().equals(BINDINGS) && !MultiAbilityManager.hasMultiAbilityBound(one),
@@ -972,7 +1581,10 @@ public final class ProfileCheck extends JavaPlugin implements Listener {
         require(imported != null && BINDINGS.equals(imported.getAbilities()), stage + " imported preset");
         var offhand = Preset.getPreset(one, Preset.OFFHAND_SWAP);
         require(offhand != null && Map.of(6, "AirBlast").equals(offhand.getAbilities()), stage + " offhand preset");
-        require(b.getElements().size() == 1 && b.hasElement(Element.EARTH)
+        boolean reconnect = stage.equals("reconnect");
+        require(b.getElements().size() == (reconnect ? 2 : 1) && b.hasElement(Element.EARTH)
+                && b.hasElement(com.projectsevenhavens.spirit.SpiritElement.LIGHT) == reconnect
+                && !b.hasElement(com.projectsevenhavens.spirit.SpiritElement.DARK) && !b.spiritSwitch().active()
                 && Map.of(1, "EarthBlast").equals(b.getAbilities()) && !Preset.presetExists(two, PRESET),
                 stage + " second player independent");
         require(!BendingBoardManager.isDisabled(one) && BendingBoardManager.getBoard(one).orElseThrow().isVisible(),

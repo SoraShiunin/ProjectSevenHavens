@@ -1,30 +1,57 @@
 package com.projectsevenhavens.firebending.combustion;
 
-import com.projectsevenhavens.airbending.AirShield;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.List;
 
-import com.projectsevenhavens.attribute.markers.DayNightFactor;
 import org.bukkit.Location;
+import org.bukkit.Material;
 import org.bukkit.Particle;
 import org.bukkit.block.Block;
+import org.bukkit.block.data.BlockData;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.util.Vector;
 
 import com.projectsevenhavens.GeneralMethods;
-import com.projectsevenhavens.ProjectSevenHavens;
 import com.projectsevenhavens.ability.AirAbility;
 import com.projectsevenhavens.ability.CombustionAbility;
-import com.projectsevenhavens.ability.ElementalAbility;
 import com.projectsevenhavens.ability.util.CastTiming;
 import com.projectsevenhavens.ability.util.Collision;
+import com.projectsevenhavens.airbending.AirShield;
 import com.projectsevenhavens.attribute.Attribute;
-import com.projectsevenhavens.util.DamageHandler;
+import com.projectsevenhavens.attribute.markers.DayNightFactor;
+import com.projectsevenhavens.firebending.passive.FieryCalm;
+import com.projectsevenhavens.interaction.BeamRope;
+import com.projectsevenhavens.interaction.ElementalPart;
+import com.projectsevenhavens.interaction.ExplosionDebris;
 import com.projectsevenhavens.region.RegionProtection;
+import com.projectsevenhavens.util.DamageHandler;
+import com.projectsevenhavens.util.ProjectileContact;
+import com.projectsevenhavens.util.TempBlock;
+import com.projectsevenhavens.util.UiColors;
 
 public class Combustion extends CombustionAbility {
 
 	private static final int MAX_TICKS = 10000;
+	private static final int MAX_SEGMENTS = 24;
+	private static final double TRAIL_LENGTH = 14;
+	private static final double BEAM_RADIUS = .12;
+	private record Knot(Location at, double distance) {}
+	private record Stride(Location from, Location to, Vector heading, double length, double end) {
+		// Hermite interpolation with a shared tangent at each flown turn. Keep the
+		// centerline inside the swept tip even on a server with very sharp turns.
+		Location sample(double t, Vector incoming, Vector outgoing) {
+			if (t == 0) return from;
+			Vector bend = incoming.clone().subtract(heading).multiply(1 - t)
+					.add(heading.clone().subtract(outgoing).multiply(t)).multiply(.5 * length * t * (1 - t));
+			if (bend.lengthSquared() > BEAM_RADIUS * BEAM_RADIUS / 4) bend.normalize().multiply(BEAM_RADIUS / 2);
+			return from.clone().add(heading.clone().multiply(t * length)).add(bend);
+		}
+	}
+	private final ArrayDeque<Stride> trail = new ArrayDeque<>();
+	private BeamRope rope;
 
 	private boolean breakBlocks;
 	private int ticks;
@@ -146,14 +173,14 @@ public class Combustion extends CombustionAbility {
 
 		this.ticks = 0;
 		this.preparedSlot = player.getInventory().getHeldItemSlot();
-		this.minimumCharge = Math.clamp(getConfig().getInt(CONFIG + "MinimumCharge", 10), 1, 1200);
-		this.maximumCharge = Math.clamp(getConfig().getInt(CONFIG + "MaximumCharge", 50), minimumCharge, 1200);
+		this.minimumCharge = FieryCalm.chargeTicks(this, getConfig().getInt(CONFIG + "MinimumCharge", 10), 1, 1200);
+		this.maximumCharge = FieryCalm.chargeTicks(this, getConfig().getInt(CONFIG + "MaximumCharge", 50), minimumCharge, 1200);
 		this.breakBlocks = getConfig().getBoolean("Abilities.Fire.Combustion.BreakBlocks");
 		this.explosivePower = (float) getConfig().getDouble("Abilities.Fire.Combustion.ExplosivePower");
 		this.cooldown = getConfig().getLong("Abilities.Fire.Combustion.Cooldown");
 		this.damage = getConfig().getDouble("Abilities.Fire.Combustion.Damage");
 		this.radius = getConfig().getDouble("Abilities.Fire.Combustion.Radius");
-		this.speed = getConfig().getDouble("Abilities.Fire.Combustion.Speed");
+		this.speed = getConfig().getDouble(CONFIG + "Speed", 31.36);
 		this.range = getConfig().getDouble("Abilities.Fire.Combustion.Range");
 		this.origin = GeneralMethods.getBendingEye(player);
 		this.direction = GeneralMethods.getBendingEye(player).getDirection().normalize();
@@ -211,10 +238,16 @@ public class Combustion extends CombustionAbility {
 		location = eye.add(direction.clone().multiply(.35)).add(foreheadUp.normalize().multiply(sneaking ? .3 : .4));
 		if (!loaded(location) || RegionProtection.isRegionProtected(this, location)) { remove(); return; }
 		final int age = chargeAge();
+		if (showCharge && !unstable && age >= minimumCharge && (age - minimumCharge) % 5 == 0) {
+			double spread = .025 + .055 * age / maximumCharge;
+			playFirebendingParticles(location, age == minimumCharge ? 3 : 1, spread, spread, spread);
+		}
 		if (showCharge && age % 5 == 0) {
-			location.getWorld().spawnParticle(Particle.SMOKE, location, 1, .02, .02, .02, 0);
-			player.spigot().sendMessage(net.md_5.bungee.api.ChatMessageType.ACTION_BAR,
-					new net.md_5.bungee.api.chat.TextComponent("Combustion: " + Math.min(100, age * 100 / maximumCharge) + "%" + (unstable ? " - unstable" : "")));
+			double spread = .02 + .06 * age / maximumCharge;
+			location.getWorld().spawnParticle(Particle.SMOKE, location, unstable ? 3 : 1, spread, spread, spread, 0);
+			com.projectsevenhavens.util.ChatUtil.sendActionBar(getElement().getColor() + "Combustion: "
+                    + UiColors.TITLE + Math.min(100, age * 100 / maximumCharge) + "%"
+                    + (unstable ? UiColors.NEGATIVE + " - unstable" : ""), player);
 		}
 		final var decision = CastTiming.charge(age, minimumCharge, maximumCharge, sneaking, false, unstable);
 		if (decision == CastTiming.ChargeDecision.WAIT || !isPreparing()) return;
@@ -240,6 +273,8 @@ public class Combustion extends CombustionAbility {
 				* Math.clamp(getConfig().getDouble(CONFIG + "MaximumTurn", .05), 0, Math.PI / 2);
 		launched = true;
 		launchedAt = getCurrentTick();
+		rope = new BeamRope(this, MAX_SEGMENTS);
+		dust(location, org.bukkit.Color.WHITE, .65F, 2);
 		location.getWorld().playSound(location, org.bukkit.Sound.ENTITY_ZOMBIE_INFECT, .4F, 1.5F);
 	}
 
@@ -263,7 +298,10 @@ public class Combustion extends CombustionAbility {
 				bPlayer.addCooldown(getName(), duration);
 			}
 		} finally {
-			super.remove();
+			try {
+				trail.clear();
+				if (rope != null) rope.close();
+			} finally { super.remove(); }
 		}
 	}
 
@@ -288,6 +326,9 @@ public class Combustion extends CombustionAbility {
 	private void prime() {
 		if (detonateAt >= 0 || isRemoved()) return;
 		detonateAt = getCurrentTick() + 5;
+		trail.clear();
+		if (rope != null) rope.clear();
+		if (isRemoved()) return;
 		location.getWorld().spawnParticle(Particle.FLASH, location, 1, org.bukkit.Color.WHITE);
 
         smallExplosion();
@@ -298,12 +339,67 @@ public class Combustion extends CombustionAbility {
         location.getWorld().playSound(location, org.bukkit.Sound.ENTITY_FIREWORK_ROCKET_BLAST, 1, 1.2F);
 	}
 
-	private void renderBeam(Vector right, Vector up) {
-		double width = Math.max(0, .2 - .2 * origin.distance(location) / Math.max(.01, range));
-		Vector offset = right.clone().multiply(width * Math.cos(particleAngle)).add(up.clone().multiply(width * Math.sin(particleAngle)));
-		dust(location, org.bukkit.Color.WHITE, .65F, 3);
+	/** Sample back from the exact tip so only the tail can drop out of the display budget. */
+	private List<Knot> beamPath() {
+		var steps = List.copyOf(trail);
+		var path = new ArrayList<Knot>(MAX_SEGMENTS + 1);
+		path.add(new Knot(steps.getLast().to, traveled));
+		for (int i = steps.size() - 1; i >= 0; i--) {
+			Stride step = steps.get(i);
+			Vector incoming = i > 0 ? steps.get(i - 1).heading : step.heading;
+			Vector outgoing = i + 1 < steps.size() ? steps.get(i + 1).heading : step.heading;
+			int pieces = (int) Math.ceil(step.length / .7);
+			for (int n = pieces - 1; n >= 0; n--) {
+				double t = n / (double) pieces;
+				double distance = step.end - step.length * (1 - t);
+				if (path.size() > MAX_SEGMENTS || traveled - distance > TRAIL_LENGTH) return path.reversed();
+				path.add(new Knot(step.sample(t, incoming, outgoing), distance));
+			}
+		}
+		return path.reversed();
+	}
+
+	/** Preserve every turn of the swept head. The older end narrows over the last two blocks. */
+	private void renderBeam(Location from, Vector right, Vector up) {
+		if (!isCollidable()) return;
+		// Bound the work even if an external hook relocates the head mid-frame.
+		double length = from.getWorld() == location.getWorld() ? from.distance(location) : Double.NaN;
+		if (!Double.isFinite(length) || length < .000001 || length > TRAIL_LENGTH) {
+			trail.clear();
+			rope.clear();
+			return;
+		}
+		if (!trail.isEmpty() && (trail.getLast().to.getWorld() != from.getWorld()
+				|| trail.getLast().to.distanceSquared(from) > .000001)) trail.clear();
+		// Remember only collision-checked motion. Aim changes never rewrite the shot or its hits.
+		Vector heading = location.toVector().subtract(from.toVector()).multiply(1 / length);
+		trail.addLast(new Stride(from.clone(), location.clone(), heading, length, traveled));
+		while (trail.size() > MAX_SEGMENTS || traveled - trail.getFirst().end > TRAIL_LENGTH) trail.removeFirst();
+
+		rope.begin();
+		try {
+			var path = beamPath();
+			for (int n = 1; n < path.size() && isCollidable(); n++) {
+				Knot a = path.get(n - 1), b = path.get(n);
+				double taper = Math.min(1, (b.distance - path.getFirst().distance) / 2);
+				if (!rope.segment(a.at, b.at, Material.SEA_LANTERN, Material.LIGHT_GRAY_CONCRETE, Material.GOLD_BLOCK,
+						BEAM_RADIUS * (.3 + .7 * taper))) {
+					// A newly protected or unavailable span must not leave a detached tail.
+					trail.clear();
+					rope.clear();
+					break;
+				}
+			}
+		} finally { rope.end(); }
+		if (!isCollidable()) return;
+		// A bright crown marks the wider damaging tip. The trailing rope is visual only.
+		Vector offset = right.clone().multiply(.2 * Math.cos(particleAngle)).add(up.clone().multiply(.2 * Math.sin(particleAngle)));
+		dust(location, org.bukkit.Color.WHITE, .65F, 2);
 		dust(location.clone().add(offset), org.bukkit.Color.GRAY, .5F, 1);
-		dust(location.clone().subtract(offset), org.bukkit.Color.GRAY, .5F, 1);
+		dust(location.clone().subtract(offset), org.bukkit.Color.ORANGE, .5F, 1);
+	}
+
+	private void advanceRing(Vector right, Vector up) {
 		particleAngle += Math.PI / 20;
 		if (particleAngle >= 4 * Math.PI) {
 			particleAngle -= 4 * Math.PI;
@@ -324,7 +420,7 @@ public class Combustion extends CombustionAbility {
     }
 
     private boolean clearBeamStep(Location next) {
-        return GeneralMethods.projectileClear(next.getWorld(), next.toVector(), .12);
+        return GeneralMethods.projectileClear(next.getWorld(), next.toVector(), BEAM_RADIUS);
     }
 
 	private void dust(Location at, org.bukkit.Color color, float size, int count) {
@@ -346,7 +442,7 @@ public class Combustion extends CombustionAbility {
 			location.getWorld().playSound(location, org.bukkit.Sound.BLOCK_FIRE_EXTINGUISH, 1, .7F);
 		}
         int checked = 0;
-		for (Entity entity : location.getWorld().getNearbyEntities(location, outer + 1, outer + 1, outer + 1)) {
+		for (Entity entity : location.getWorld().getNearbyEntities(location, outer + 1, outer + 1, outer + 1, LivingEntity.class::isInstance)) {
             if (++checked > 128) break;
 			if (isRemoved() || player.getWorld() != location.getWorld()) return;
             if (!(entity instanceof LivingEntity target) || !canAffectTarget(this, target)) continue;
@@ -385,23 +481,26 @@ public class Combustion extends CombustionAbility {
 		if (isRemoved() || player.getWorld() != location.getWorld()) return;
 		if (unstable) DamageHandler.chargeMisfire(player, getConfig().getDouble(CONFIG + "MisfireDamage", 8.5), this);
 		if (isRemoved() || player.getWorld() != location.getWorld()) return;
+		var debris = getConfig().getBoolean(CONFIG + "Debris", true)
+				? new ExplosionDebris(this, location, Material.OCHRE_FROGLIGHT) : null;
 		if (breakBlocks && explosivePower > 0) {
-			long restore = 50L * Math.clamp(getConfig().getInt(CONFIG + "RevertTicks", 400), 1, 1200);
+			long restore = 50L * Math.clamp(getConfig().getInt(CONFIG + "RevertTicks", 2400), 1, 12000);
 			int changed = 0;
 			for (Block block : GeneralMethods.getBlocksAroundPoint(impact, Math.min(6, reach))) {
 				if (changed >= 512 || isRemoved()) break;
 				if (!loaded(block.getLocation()) || isWater(block.getBlockData())) continue;
 				if (!block.getType().isSolid() || block.isPassable() || block.isLiquid() || block.getState() instanceof org.bukkit.block.TileState
 						|| block.getState() instanceof org.bukkit.inventory.InventoryHolder || IMMUTABLE.contains(block.getType().name())
-						|| com.projectsevenhavens.util.TempBlock.isTempBlock(block) || RegionProtection.isRegionProtected(this, block.getLocation())) continue;
-				if (getConfig().getBoolean(CONFIG + "Debris", true)
-						&& ((block.getX() - impact.getBlockX() + block.getY() - impact.getBlockY()
-						+ block.getZ() - impact.getBlockZ()) & 1) == 0)
-					location.getWorld().spawnParticle(Particle.BLOCK, block.getLocation().add(.5,.5,.5), 2, .25,.25,.25, 0, block.getBlockData());
-				new com.projectsevenhavens.util.TempBlock(block, org.bukkit.Material.AIR.createBlockData(), restore, this);
+						|| TempBlock.isTempBlock(block) || RegionProtection.isRegionProtected(this, block.getLocation())) continue;
+				BlockData old = block.getBlockData();
+				TempBlock hole = new TempBlock(block, Material.AIR.createBlockData(), restore, this);
+				if (!hole.isExposed()) continue;
+				if (debris != null) debris.changed(block, old);
 				changed++;
 			}
 		}
+		if (debris != null && !isRemoved() && player.getWorld() == location.getWorld()
+				&& loaded(location) && !RegionProtection.isRegionProtected(this, location)) debris.emit();
 		remove();
 	}
 	@Override
@@ -437,26 +536,29 @@ public class Combustion extends CombustionAbility {
 		if (!classic && flightTicks >= delay) speedFactor = curveStep(speedFactor);
 		Vector right = Math.abs(direction.getY()) < .99 ? direction.clone().crossProduct(new Vector(0, 1, 0)).normalize() : new Vector(1,0,0);
 		Vector up = right.clone().crossProduct(direction).normalize();
+		Location frameStart = location;
 		for (double advanced = 0; advanced < speedFactor; advanced += .1) {
 			double step = Math.min(.1, speedFactor - advanced);
 			Location next = location.clone().add(direction.clone().multiply(step));
 			if (!loaded(next) || RegionProtection.isRegionProtected(this, next) || AirShield.blocksAttack(this, next) || com.projectsevenhavens.firebending.FireShield.isWithinShield(next, player)) { remove(); return; }
 			if (!clearBeamStep(next)) { prime(); return; }
+			if (reactAt(next, direction)) { remove(); return; }
+			Location previous = location;
 			location = next;
 			traveled += step;
-			renderBeam(right, up);
-			for (Entity target : location.getWorld().getNearbyEntities(location, .8, .8, .8)) {
-				if (target instanceof LivingEntity living && canAffectTarget(this, living)
-                        && living.getBoundingBox().getCenter().distanceSquared(location.toVector()) < Math.pow(.7 + living.getWidth() / 2, 2)) {
+			advanceRing(right, up);
+			for (Entity target : ProjectileContact.between(previous, location, .25)) {
+				if (target instanceof LivingEntity living && canAffectTarget(this, living)) {
                     prime();
                     return;
                 }
 			}
 			if (traveled >= Math.min(128, range)) { prime(); return; }
 		}
+		if (curveProgress >= 1) { prime(); return; }
+		renderBeam(frameStart, right, up);
 		int steeringEnd = delay + getConfig().getInt(CONFIG + "SteeringDuration", 18);
-        if (flightTicks == delay + 1 || flightTicks == steeringEnd + 1) smallExplosion();
-        if (curveProgress >= 1) prime();
+		if (isCollidable() && (flightTicks == delay + 1 || flightTicks == steeringEnd + 1)) smallExplosion();
 	}
 
 	@Override
@@ -589,4 +691,8 @@ public class Combustion extends CombustionAbility {
 		this.location = location;
 	}
 
+
+    @Override public ElementalPart elementAt(org.bukkit.Location point) {
+        return launched ? ElementalPart.COMBUSTION : ElementalPart.NONE;
+    }
 }

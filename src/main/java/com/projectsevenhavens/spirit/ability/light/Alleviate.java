@@ -4,9 +4,12 @@ import java.util.ArrayList;
 import java.util.UUID;
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.util.Stamina;
+import com.projectsevenhavens.ability.util.ChargeParticles;
 import com.projectsevenhavens.ability.util.MultiAbilityManager;
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.LightAbility;
+import com.projectsevenhavens.spirit.utilities.SpiritPalette;
+import com.projectsevenhavens.spirit.utilities.SpiritShards;
 import org.bukkit.Bukkit;
 import org.bukkit.Color;
 import org.bukkit.World;
@@ -24,6 +27,8 @@ import org.bukkit.util.Vector;
 public final class Alleviate extends LightAbility {
     private static final String PATH = "Abilities.Spirits.LightSpirit.Alleviate.";
     private static final double RESERVED_HEALTH = 2;
+    private static final int PETALS = 6;
+    private final SpiritShards petals = new SpiritShards(PETALS);
     private static final PotionEffectType[] OTHER_BLESSING = {PotionEffectType.REGENERATION,
         PotionEffectType.NIGHT_VISION, PotionEffectType.ABSORPTION, PotionEffectType.FIRE_RESISTANCE,
         PotionEffectType.GLOWING, PotionEffectType.HEALTH_BOOST};
@@ -164,6 +169,29 @@ public final class Alleviate extends LightAbility {
         return getName().equalsIgnoreCase(binds.get(castSlot));
     }
 
+    // Close around the recipient during selection, then bloom in slow waves while healing.
+    private void drawHealing(LivingEntity recipient, long tick) {
+        var body = recipient.getBoundingBox();
+        Location center = body.getCenter().toLocation(recipient.getWorld());
+        double halfHeight = Math.min(.95, body.getHeight() * .5);
+        double halfWidth = Math.max(body.getWidthX(), body.getWidthZ()) * .5;
+        double progress = ChargeParticles.progress(tick, charge);
+        double turn = .13 * Math.min(tick, charge) + .05 * tick;
+        for (int i = 0; i < PETALS && !closing; i++) {
+            double angle = turn + i * Math.TAU / PETALS;
+            double bloom = begun < 0 ? 0 : .5 - .5 * Math.cos((tick - begun) * .19 + i * Math.PI);
+            double radius = halfWidth + .21 + .33 * (1 - progress) + .11 * bloom;
+            double lift = halfHeight * (-.68 + .35 * progress + .78 * bloom);
+            Location at = center.clone().add(radius * Math.cos(angle), lift, radius * Math.sin(angle));
+            if (!LightBarrier.allowed(this, at)) {
+                petals.hide(i);
+                continue;
+            }
+            petals.place(i, at, i % 2 == 0 ? SpiritPalette.LIGHT.core : SpiritPalette.LIGHT.accent,
+                    .075F, (float) (.14 + .12 * bloom), .11F, -angle, -.72 + .52 * bloom);
+        }
+    }
+
     @Override public void progress() {
         boolean self = selected == null;
         LivingEntity recipient = self ? player : Bukkit.getEntity(selected) instanceof LivingEntity living ? living : null;
@@ -173,7 +201,13 @@ public final class Alleviate extends LightAbility {
         Location point = self ? player.getLocation() : recipient.getBoundingBox().getCenter().toLocation(recipient.getWorld());
         if (begun < 0) {
             if (tick > Math.max(200, charge)) { remove(); return; }
-            if (tick < charge) { point.getWorld().spawnParticle(Particle.END_ROD, point, 2, .3, .3, .3, 0); return; }
+            if (tick < charge) {
+                double progress = ChargeParticles.progress(tick, charge);
+                double spread = .35 - .28 * progress;
+                point.getWorld().spawnParticle(Particle.END_ROD, point, 1 + (int) (progress * 3), spread, .2, spread, 0);
+                drawHealing(recipient, tick);
+                return;
+            }
             if (!self && player.getHealth() < RESERVED_HEALTH + healthCost || !Stamina.spend(this, false)
                     || !self && !debitHealth()) { remove(); return; }
             begun = tick;
@@ -210,6 +244,7 @@ public final class Alleviate extends LightAbility {
                 }
             }
         }
+        if (!closing) drawHealing(recipient, tick);
     }
 
     @Override public boolean consumesSustainedStamina() { return begun >= 0; }
@@ -218,6 +253,7 @@ public final class Alleviate extends LightAbility {
         if (closing) return;
         closing = true;
         try {
+            petals.close();
             if (begun >= 0) bPlayer.addCooldown(this);
         } finally {
             super.remove();

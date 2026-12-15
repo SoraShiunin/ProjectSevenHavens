@@ -17,6 +17,7 @@ import org.bukkit.entity.Player;
 import org.bukkit.scheduler.BukkitRunnable;
 
 import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.interaction.ElementalPart;
 import com.projectsevenhavens.ProjectSevenHavens;
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.EarthAbility;
@@ -331,6 +332,7 @@ public class LavaFlow extends LavaAbility {
 					naturalCells++;
 				} else {
 					TempBlock change = new TempBlock(cell, index == 0 ? GeneralMethods.getLavaData(0) : Material.AIR.createBlockData(), this);
+				if (index == 0) change.surface(ElementalPart.LAVA, null);
 					changes.add(change);
 					if (isRemoved() || removing || !change.isExposed()) return;
 				}
@@ -376,6 +378,8 @@ public class LavaFlow extends LavaAbility {
 		}
 		if (isLavaFlowBlock(testBlock)) return;
 		final TempBlock cooled = new TempBlock(testBlock, this.revertMaterial.createBlockData(), this);
+		cooled.surface(ElementalPart.earth(revertMaterial,
+				ElementalPart.State.SETTLED), null);
 		if (isRemoved() || removing || !cooled.isExposed()) {
 			cooled.revertBlock();
 			return;

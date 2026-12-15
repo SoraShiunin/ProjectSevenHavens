@@ -1,9 +1,12 @@
 package com.projectsevenhavens.waterbending.multiabilities;
 
+import com.projectsevenhavens.util.UiColors;
+
 import com.projectsevenhavens.airbending.AirShield;
 
 import com.projectsevenhavens.Element;
 import com.projectsevenhavens.attribute.markers.DayNightFactor;
+import com.projectsevenhavens.interaction.ElementalPart;
 import com.projectsevenhavens.util.ActionBar;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -87,7 +90,7 @@ public class WaterArmsFreeze extends IceAbility {
 		this.waterArms.setActiveArm(this.arm);
 		this.waterArms.setMaxIceBlasts(this.waterArms.getMaxIceBlasts() - 1);
 		if (this.usageCooldownEnabled) this.bPlayer.addCooldown(this.arm == Arm.LEFT ? "WaterArms_LEFT" : "WaterArms_RIGHT", this.usageCooldown);
-		if (this.ownsArms()) ActionBar.sendActionBar(Element.WATER.getSubColor() + "Ice Blasts Left: " + this.waterArms.getMaxIceBlasts(), this.player);
+		if (this.ownsArms()) ActionBar.sendActionBar(Element.ICE.getColor() + "Ice Blasts Left: " + UiColors.TITLE + this.waterArms.getMaxIceBlasts(), this.player);
 	}
 
 	private boolean chooseOrigin(final Arm side) {
@@ -288,4 +291,8 @@ public class WaterArmsFreeze extends IceAbility {
 		this.location = location;
 	}
 
+
+    @Override public ElementalPart elementAt(org.bukkit.Location point) {
+        return ElementalPart.ICE_SHOT;
+    }
 }

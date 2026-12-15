@@ -1,5 +1,9 @@
 package com.projectsevenhavens.waterbending.ice;
 
+import com.projectsevenhavens.util.ProjectileContact;
+
+import com.projectsevenhavens.waterbending.WaterPace;
+
 import com.projectsevenhavens.board.BendingBoardManager;
 
 import com.projectsevenhavens.airbending.AirShield;
@@ -7,6 +11,7 @@ import com.projectsevenhavens.airbending.AirShield;
 import java.util.Random;
 
 import com.projectsevenhavens.attribute.markers.DayNightFactor;
+import com.projectsevenhavens.interaction.ElementalPart;
 import com.projectsevenhavens.region.RegionProtection;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -42,6 +47,7 @@ public class IceSpikeBlast extends IceAbility {
 	@Attribute("Slow" + Attribute.DURATION) @DayNightFactor
 	private int slowDuration;
 	private long time;
+	private final WaterPace.Cadence cadence = new WaterPace.Cadence();
 	private long interval;
 	@Attribute(Attribute.COOLDOWN) @DayNightFactor(invert = true)
 	private long cooldown;
@@ -108,7 +114,8 @@ public class IceSpikeBlast extends IceAbility {
             return;
         }
 
-		this.sourceBlock = BlockSource.recentWater(player, this.range, this.bPlayer.canPlantbend());
+		this.sourceBlock = WaterSourceVolume.followUp(this,
+				BlockSource.recentWater(player, this.range, this.bPlayer.canPlantbend()), this.range, 3);
 		if (this.sourceBlock == null) {
 			this.sourceBlock = getIceSourceBlock(player, this.range);
 		}
@@ -211,7 +218,7 @@ public class IceSpikeBlast extends IceAbility {
 		}
 
 		long now = getCurrentTick() * 50L;
-		if (now < this.time + this.interval) return;
+		if (progressing ? !cadence.due(getCurrentTick(), interval, WaterPace.ATTACK) : now < this.time + this.interval) return;
 		this.time = now;
 
 		if (this.progressing) {
@@ -253,12 +260,13 @@ public class IceSpikeBlast extends IceAbility {
                 returnWater();
                 return;
             }
+            if (!block.equals(sourceBlock) && reactAt(next, next.toVector().subtract(location.toVector()))) { remove(); return; }
             this.location = next;
             if (block.equals(sourceBlock)) {
                 if (returning) current.setRevertTime(150);
                 return;
             }
-			for (final Entity entity : GeneralMethods.getEntitiesAroundPoint(this.location, this.collisionRadius + 0.5)) {
+			for (final Entity entity : ProjectileContact.inBlock(block, collisionRadius)) {
 				if (isRemoved()) return;
 				if (entity instanceof LivingEntity living && hostile(this.player, living) && this.affect(living)) {
 					this.progressing = false;
@@ -289,7 +297,7 @@ public class IceSpikeBlast extends IceAbility {
 			this.source.setRevertTime(150);
 		} else if (this.prepared) {
 			if (this.sourceBlock != null) {
-				playFocusWaterEffect(this.sourceBlock);
+				playFocusWaterEffect(player, selected);
 			}
 		}
 	}
@@ -659,4 +667,8 @@ public class IceSpikeBlast extends IceAbility {
 		this.location = location;
 	}
 
+
+    @Override public ElementalPart elementAt(org.bukkit.Location point) {
+        return progressing ? ElementalPart.ICE_SHOT : ElementalPart.NONE;
+    }
 }

@@ -5,6 +5,8 @@ import com.projectsevenhavens.board.BendingBoardManager;
 import com.projectsevenhavens.Element;
 import com.projectsevenhavens.Element.SubElement;
 import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.interaction.ElementalPart;
+import com.projectsevenhavens.interaction.TerrainReactions;
 import com.projectsevenhavens.ProjectSevenHavens;
 import com.projectsevenhavens.ability.util.Collision;
 import com.projectsevenhavens.configuration.ConfigManager;
@@ -58,13 +60,6 @@ public abstract class FireAbility extends ElementalAbility {
 		return Element.FIRE;
 	}
 
-	@Override
-	public void handleCollision(final Collision collision) {
-		super.handleCollision(collision);
-		if (collision.isRemovingFirst()) {
-			collision.getLocationFirst().getWorld().spawnParticle(Particle.BLOCK, collision.getLocationFirst(), 10, 1, 1, 1, 0.1, getFireType().createBlockData(), true);
-		}
-	}
 	/**
 	 * 
 	 * @return Material based on whether the player is a Blue Firebender, SOUL_FIRE if true, FIRE if false.
@@ -100,6 +95,7 @@ public abstract class FireAbility extends ElementalAbility {
 		TempBlock flame = new TempBlock(cell, createFireState(cell, getFireType() == Material.SOUL_FIRE),
 				Math.max(1L, time), this);
 		if (!flame.isExposed()) return;
+		flame.surface(ElementalPart.FLAME, null);
 		SOURCE_FLAMES.put(cell, flame);
 		SOURCE_PLAYERS.put(cell, player);
 		// Expiring one flame must not clear a newer caster's attribution at this cell.
@@ -205,21 +201,19 @@ public abstract class FireAbility extends ElementalAbility {
 			if (contact != null && !block.equals(contact.getHitBlock())) return;
 		}
 		Material replacement = type == Material.WET_SPONGE ? Material.SPONGE : Material.AIR;
-		drying.put(block, new TempBlock(block, replacement.createBlockData(), 60000, this));
+		drying.put(block, new TempBlock(block, replacement.createBlockData(),
+				TempBlock.terrainRecoveryTime(), this));
 	}
 
 	protected void revertProjectileDrying(java.util.Map<Block, TempBlock> drying) {
-		var layers = List.copyOf(drying.values());
+		// The snow and sponge leases outlast the projectile.
 		drying.clear();
-		for (TempBlock layer : layers) {
-			if (!layer.isReverted()) layer.revertBlock();
-		}
 	}
 	public static void dryContactedBlock(Block block, Location source, CoreAbility ability) {
 		Material type = block.getType();
-		if (type != Material.WET_SPONGE && type != Material.SNOW && type != Material.SNOW_BLOCK
+		if (!isIce(type) && type != Material.WET_SPONGE && type != Material.SNOW && type != Material.SNOW_BLOCK
 				&& type != Material.POWDER_SNOW) return;
-		if (com.projectsevenhavens.util.TempBlock.isTempBlock(block)
+		if (!isIce(type) && com.projectsevenhavens.util.TempBlock.isTempBlock(block)
 				|| GeneralMethods.isRegionProtectedFromBuild(ability, block.getLocation())) return;
 		Location center = block.getLocation().add(.5, .5, .5);
 		Vector delta = center.toVector().subtract(source.toVector());
@@ -228,8 +222,12 @@ public abstract class FireAbility extends ElementalAbility {
 					org.bukkit.FluidCollisionMode.NEVER, true);
 			if (contact != null && !block.equals(contact.getHitBlock())) return;
 		}
+		if (isIce(type)) {
+		    TerrainReactions.touch(ability, center);
+		    return;
+		}
 		if (type == Material.POWDER_SNOW) {
-			block.setType(Material.AIR);
+			new TempBlock(block, Material.AIR.createBlockData(), TempBlock.terrainRecoveryTime(), ability);
 			block.getWorld().spawnParticle(Particle.BLOCK, center, 2, .15, .15, .15, 0,
 					Material.SNOW_BLOCK.createBlockData());
 			block.getWorld().playSound(center, Sound.BLOCK_SNOW_BREAK, .35F, 1);
@@ -239,18 +237,18 @@ public abstract class FireAbility extends ElementalAbility {
 		block.getWorld().spawnParticle(Particle.SMOKE, center, 2, .15, .15, .15, 0);
 	}
 	public static void dryWetBlocks(final Block block, final CoreAbility ability, boolean playSound) {
-		if (GeneralMethods.isRegionProtectedFromBuild(ability, block.getLocation())) {
+		if (TempBlock.isTempBlock(block) || GeneralMethods.isRegionProtectedFromBuild(ability, block.getLocation())) {
 			return;
 		}
 		if (block.getType() == Material.WET_SPONGE) {
-			block.setType(Material.SPONGE);
+			new TempBlock(block, Material.SPONGE.createBlockData(), TempBlock.terrainRecoveryTime(), ability);
 
 			if (playSound) {
 				block.getWorld().playSound(block.getLocation(), Sound.BLOCK_FIRE_EXTINGUISH, 0.5F, 1);
 			}
 		} else if (isSnow(block)) {
 			block.getWorld().spawnParticle(Particle.BLOCK, block.getLocation().add(0.5, 0.5, 0.5), 2, 0.5, 0.5, 0.5, 0.1, Material.SNOW_BLOCK.createBlockData());
-			block.setType(Material.AIR);
+			new TempBlock(block, Material.AIR.createBlockData(), TempBlock.terrainRecoveryTime(), ability);
 
 			if (playSound) {
 				block.getWorld().playSound(block.getLocation(), Sound.BLOCK_SNOW_BREAK, 1, 1);

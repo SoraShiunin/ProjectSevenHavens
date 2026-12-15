@@ -1,8 +1,12 @@
 package com.projectsevenhavens.spirit.ability.light;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.airbending.AirShield;
 import com.projectsevenhavens.airbending.AirMovementRoute;
+import com.projectsevenhavens.interaction.ExplosionDebris;
 
 import org.bukkit.Color;
 import org.bukkit.Location;
@@ -20,10 +24,16 @@ import com.projectsevenhavens.attribute.Attribute;
 
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.LightAbility;
+import com.projectsevenhavens.spirit.utilities.SpiritPalette;
+import com.projectsevenhavens.spirit.utilities.SpiritShards;
+import com.projectsevenhavens.util.ProjectileContact;
+import com.projectsevenhavens.util.ProjectileVisual;
 
 public class LightShot extends LightAbility {
+    private static final List<Flash> flashes = new ArrayList<>();
     private Location location, origin;
     private Vector direction;
+    private ProjectileVisual crystal;
     @Attribute(Attribute.DURATION)
     private int potionduration;
     @Attribute(Attribute.RADIUS)
@@ -53,7 +63,11 @@ public class LightShot extends LightAbility {
         radius = Double.isFinite(radius) ? Math.clamp(radius, 0, 2) : 1;
         player.setHealth(player.getHealth() - selfDamage);
         bPlayer.addCooldown(this);
-        if (!isRemoved() && allowed(location)) player.getWorld().playSound(location, Sound.ENTITY_EVOKER_CAST_SPELL, .5f, 2);
+        if (allowed(location) && !isRemoved()) {
+            player.getWorld().playSound(location, Sound.ENTITY_EVOKER_CAST_SPELL, .5f, 2);
+            crystal = ProjectileVisual.create(ProjectileVisual.Shape.LIGHT,
+                    SpiritModule.getConfig().getBoolean("Abilities.Spirits.LightSpirit.LightShot.BlockDisplays", true));
+        }
     }
     @Override
     public String getAbilityType() {
@@ -83,6 +97,8 @@ public class LightShot extends LightAbility {
         double remaining = (Double.isFinite(range) ? Math.clamp(range, .1, 64) : 28) - origin.distance(location);
         double step = Math.min(.8, remaining);
         if (step <= 0) { burst(); return; }
+        // The rotating vanes reach about 0.4 blocks. The healing burst has its own radius.
+        double contactRadius = ProjectileContact.radius(radius, .4);
         Location from = location.clone();
         var world = location.getWorld();
         int samples = Math.max(1, (int) Math.ceil(step / .2));
@@ -99,7 +115,7 @@ public class LightShot extends LightAbility {
                 burst();
                 return;
             }
-            var hit = world.rayTraceEntities(location, direction, motion.length(), radius,
+            var hit = world.rayTraceEntities(location, direction, motion.length(), contactRadius,
                     e -> e instanceof LivingEntity living && !living.equals(player) && LightRecipients.eligible(player, living));
             location = hit == null ? next : hit.getHitPosition().toLocation(world);
             if (hit != null) {
@@ -110,6 +126,7 @@ public class LightShot extends LightAbility {
         }
         trail(from);
         if (remaining <= .8) burst();
+        else if (crystal != null && !isRemoved()) crystal.move(location, direction);
     }
 
     private boolean allowed(Location at) {
@@ -166,6 +183,10 @@ public class LightShot extends LightAbility {
             for (Entity entity : world.getNearbyEntities(location, reach, reach, reach)) {
                 if (entity instanceof LivingEntity living && !living.equals(player)) bless(living, reach);
             }
+            if (crystal != null && reach > 0 && !isRemoved() && flashes.size() < 16) {
+                flashes.add(new Flash(reach));
+                ExplosionDebris.burst(this, location, SpiritPalette.LIGHT.core);
+            }
             for (int i = 0; i < 40; i++) {
                 double y = 1 - 2 * (i + .5) / 40, horizontal = Math.sqrt(1 - y * y), angle = i * 2.3999632297;
                 Location point = location.clone().add(reach * horizontal * Math.cos(angle), reach * y, reach * horizontal * Math.sin(angle));
@@ -174,6 +195,66 @@ public class LightShot extends LightAbility {
             }
         }
         if (!isRemoved()) remove();
+    }
+
+    // The shot and its collision model end immediately. Only the light travels on.
+    private final class Flash {
+        private static final int COUNT = 12, FRAMES = 8;
+        private final SpiritShards rays = new SpiritShards(COUNT);
+        private final Location impact = location.clone();
+        private final double reach;
+        private final boolean[] blocked = new boolean[COUNT];
+        private int frame;
+        private double previous;
+
+        Flash(double reach) { this.reach = reach; }
+
+        boolean advance() {
+            if (frame >= FRAMES || !player.isOnline() || player.isDead() || player.getWorld() != impact.getWorld()
+                    || !AirMovementRoute.permitted(LightShot.this, impact, new Vector())) return false;
+            double left = 1 - ++frame / (double) FRAMES;
+            double distance = reach * (1 - left * left);
+            float width = (float) (.04 + .12 * left);
+            float length = (float) Math.min(distance, .1 + .68 * left);
+            for (int i = 0; i < COUNT; i++) {
+                if (blocked[i]) continue;
+                double y = 1 - 2 * (i + .5) / COUNT, horizontal = Math.sqrt(1 - y * y), angle = i * 2.3999632297;
+                Vector axis = new Vector(horizontal * Math.cos(angle), y, horizontal * Math.sin(angle));
+                Location from = impact.clone().add(axis.clone().multiply(previous));
+                if (!AirMovementRoute.clear(LightShot.this, from, axis.clone().multiply(distance - previous), width / 2)) {
+                    blocked[i] = true;
+                    rays.hide(i);
+                    continue;
+                }
+                Location at = impact.clone().add(axis.multiply(distance - length / 2));
+                rays.place(i, at, SpiritPalette.LIGHT.segment(i), length, width, width, -angle, Math.asin(y));
+            }
+            previous = distance;
+            return true;
+        }
+    }
+
+    public static void tickFlashes() {
+        for (var flash : List.copyOf(flashes)) {
+            if (!flash.advance()) {
+                flashes.remove(flash);
+                flash.rays.close();
+            }
+        }
+    }
+
+    public static void clearFlashes() {
+        for (var flash : flashes) flash.rays.close();
+        flashes.clear();
+    }
+
+    @Override
+    public void remove() {
+        if (crystal != null) {
+            crystal.close();
+            crystal = null;
+        }
+        super.remove();
     }
 
     @Override

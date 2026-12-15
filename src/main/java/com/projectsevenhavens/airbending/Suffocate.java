@@ -16,6 +16,7 @@ import org.bukkit.scheduler.BukkitRunnable;
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ProjectSevenHavens;
 import com.projectsevenhavens.ability.AirAbility;
+import com.projectsevenhavens.ability.util.ChargeParticles;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.util.DamageHandler;
 
@@ -212,6 +213,8 @@ public class Suffocate extends AirAbility {
 		}
 
 		if (getRunningTicks() < (this.chargeTime + 49L) / 50L) {
+			ChargeParticles.gather(player.getLocation().add(0, .95, 0), getRunningTicks(),
+					(chargeTime + 49L) / 50L, false, particleCount, at -> playAirbendingParticles(at, 1, 0, 0, 0));
 			return;
 		} else if (!this.started) {
 			if (!com.projectsevenhavens.ability.util.Stamina.spend(this, false) || !holdsChannel()) { remove(); return; }

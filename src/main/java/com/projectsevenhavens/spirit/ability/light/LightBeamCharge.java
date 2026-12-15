@@ -8,8 +8,11 @@ import org.bukkit.entity.Player;
 
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.util.CastTiming;
+import com.projectsevenhavens.ability.util.ChargeParticles;
 import com.projectsevenhavens.spirit.ability.api.SpiritBeam;
 import com.projectsevenhavens.spirit.utilities.Methods;
+import com.projectsevenhavens.spirit.utilities.SpiritPalette;
+import com.projectsevenhavens.spirit.utilities.SpiritShards;
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.LightAbility;
 import com.projectsevenhavens.spirit.ability.api.SpiritAbility;
@@ -21,6 +24,7 @@ public class LightBeamCharge extends LightAbility implements SpiritBeam.Held {
 	
 	private final long chargeTicks;
 	private final SpiritBeam.CastOrigin origin;
+	private final SpiritShards shards = new SpiritShards(6, SpiritPalette.LIGHT);
 	private boolean launching;
 	private long cooldown;
 	
@@ -35,6 +39,7 @@ public class LightBeamCharge extends LightAbility implements SpiritBeam.Held {
 	public void remove() {
 		if (closing || isRemoved()) return;
 		closing = true;
+		shards.close();
 		super.remove();
 	}
 
@@ -108,7 +113,9 @@ public class LightBeamCharge extends LightAbility implements SpiritBeam.Held {
 			Methods.displaySpellInstantParticle(player.getLocation(), 5, 0F, 0.2F, 0F, 0.05F);
 		}
 		charged = ready;
-		Methods.spawnParticle(Particle.END_ROD, player.getEyeLocation(), 5, .3, .3, .3, 0);
+		ChargeParticles.gather(player.getLocation().add(0, .95, 0), getRunningTicks(), chargeTicks,
+				ready, 5, at -> Methods.spawnParticle(Particle.END_ROD, at, 1));
+		shards.beamCharge(this, chargeTicks);
 	}
 
 	@Override

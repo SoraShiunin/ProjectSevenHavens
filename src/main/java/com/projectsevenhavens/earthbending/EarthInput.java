@@ -17,6 +17,7 @@ public final class EarthInput {
 	}
 
 	public static boolean reserves(Player player, String selected) {
+		if (!"EarthSurf".equalsIgnoreCase(selected) && CoreAbility.hasAbility(player, EarthSurf.class)) return true;
 		if (reservesRelease(player, selected)) return true;
 		Shockwave wave = CoreAbility.getAbility(player, Shockwave.class);
 		if (wave != null && wave.charging() && !"Shockwave".equalsIgnoreCase(selected)) return true;
@@ -46,6 +47,8 @@ public final class EarthInput {
 	}
 
 	public static void release(Player player) {
+		EarthSurf surf = CoreAbility.getAbility(player, EarthSurf.class);
+		if (surf != null) surf.remove();
 		EarthGrab grab = CoreAbility.getAbility(player, EarthGrab.class);
 		if (grab != null && grab.getMode() == EarthGrab.GrabMode.DRAG) grab.remove();
 		EarthTunnel tunnel = CoreAbility.getAbility(player, EarthTunnel.class);
@@ -66,6 +69,10 @@ public final class EarthInput {
 	}
 
 	public static void originalBindingChanged(Player player, int slot, String old, String replacement) {
+		EarthSurf surf = CoreAbility.getAbility(player, EarthSurf.class);
+		if (surf != null && surf.slot == slot && !"EarthSurf".equalsIgnoreCase(replacement)) surf.remove();
+		Pull pull = CoreAbility.getAbility(player, Pull.class);
+		if (pull != null && pull.slot == slot && !"Pull".equalsIgnoreCase(replacement)) pull.remove();
 		Shockwave wave = CoreAbility.getAbility(player, Shockwave.class);
 		if (wave != null && wave.charging() && wave.castSlot == slot && !"Shockwave".equalsIgnoreCase(replacement)) wave.remove();
 		Catapult pending = Catapult.pending(player);
@@ -89,6 +96,8 @@ public final class EarthInput {
 	}
 
 	public static void slotChanged(Player player, int selected) {
+		EarthSurf surf = CoreAbility.getAbility(player, EarthSurf.class);
+		if (surf != null && surf.slot != selected + 1) surf.remove();
 		for (EarthBlast blast : CoreAbility.getAbilities(player, EarthBlast.class))
 			if (!blast.isProgressing() && blast.castSlot != selected + 1) blast.remove();
 		for (EarthSmash smash : CoreAbility.getAbilities(player, EarthSmash.class))

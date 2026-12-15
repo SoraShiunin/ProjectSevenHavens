@@ -1,5 +1,10 @@
 package com.projectsevenhavens.spirit.ability.api;
 
+import com.projectsevenhavens.spirit.utilities.SpiritPalette;
+import com.projectsevenhavens.interaction.BeamBend;
+import com.projectsevenhavens.interaction.BeamRope;
+import com.projectsevenhavens.interaction.ExplosionDebris;
+
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.util.MultiAbilityManager;
 import com.projectsevenhavens.airbending.AirMovementRoute;
@@ -11,9 +16,11 @@ import com.projectsevenhavens.spirit.ability.light.LightBeamCharge;
 import com.projectsevenhavens.spirit.ability.light.Shelter;
 import com.projectsevenhavens.spirit.utilities.Methods;
 import com.projectsevenhavens.util.DamageHandler;
+import com.projectsevenhavens.util.ProjectileContact;
 import com.projectsevenhavens.waterbending.SurgeWall;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -27,17 +34,15 @@ import org.bukkit.Particle;
 import org.bukkit.World;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.LivingEntity;
-import org.bukkit.entity.BlockDisplay;
-import org.bukkit.util.Transformation;
+import org.bukkit.util.BoundingBox;
 import org.bukkit.util.Vector;
-import org.joml.Quaternionf;
-import org.joml.Vector3f;
 import com.projectsevenhavens.GeneralMethods;
 
 public final class SpiritBeam {
     private static final int MAX_OWNERS = 256;
     private static final int MAX_RECENT_HITS = 128;
     private static final int REHIT_TICKS = 10;
+    private static final double CLASH_DISTANCE = .55;
     private static final List<Class<? extends SpiritAbility>> STAGES =
             List.of(LightBeamCharge.class, DarkBeamCharge.class, LightBeam.class, DarkBeam.class);
     private static final Map<UUID, SpiritAbility> starting = new HashMap<>();
@@ -45,12 +50,34 @@ public final class SpiritBeam {
     private final SpiritAbility ability;
     private final CastOrigin castOrigin;
     private final boolean dark;
-    private final List<BlockDisplay> layers = new ArrayList<>();
+    private final SpiritPalette palette;
+    private final BeamRope rope;
+    private final BeamBend bend = new BeamBend();
+    private List<Span> path = List.of();
+    private BoundingBox bounds, clashBounds;
+    private boolean struckWall;
+    private int nextChips;
+    private Location previousImpact;
     private final Map<UUID, Integer> hits = new HashMap<>();
     private Location start, end;
     private Vector aim;
     private double damage, width, reach;
     private int age;
+
+    private record Span(Location from, Location to, Vector axis, double length, BoundingBox bounds) {
+        Span(Location from, Location to, Vector axis, double length) {
+            this(from, to, axis, length, BoundingBox.of(from, to));
+        }
+
+        Location point(double distance) {
+            return from.clone().add(axis.clone().multiply(distance));
+        }
+
+        Location closest(Location target) {
+            double along = target.toVector().subtract(from.toVector()).dot(axis);
+            return point(Math.clamp(along, 0, length));
+        }
+    }
 
     public interface Held {
         CastOrigin beamOrigin();
@@ -166,6 +193,8 @@ public final class SpiritBeam {
         this.ability = ability;
         this.dark = dark;
         this.castOrigin = castOrigin;
+        this.palette = dark ? SpiritPalette.DARK : SpiritPalette.LIGHT;
+        this.rope = new BeamRope(ability, 64, palette.brightness);
     }
 
     public boolean retainsOrigin() {
@@ -189,26 +218,58 @@ public final class SpiritBeam {
 
     /** Wait for moving barriers to progress before sampling this tick's beam. */
     private void trace() {
+        struckWall = false;
         Location eye = GeneralMethods.getBendingEye(ability.getPlayer());
         aim = eye.getDirection();
+        bend.sample(aim);
         start = eye.clone().add(aim.clone().multiply(.45));
         end = start.clone();
         if (!AirMovementRoute.permitted(ability, eye, new Vector())) {
             ability.remove();
             return;
         }
+        int quarters = (int) (reach * 4);
+        int count = (quarters + 3) / 4;
+        List<Span> spans = new ArrayList<>(Math.max(1, count));
         if (!visible(eye, start, .08)) {
+            struckWall = hitTerrain(eye, start);
             start = eye;
             end = eye.clone();
-            return;
+        } else if (!blocked(eye, start, true)) {
+            // Sample against the full range before clipping. A wall cuts off the tip
+            // without compressing the turn into the remaining visible length.
+            for (int i = 0; i < count; i++) {
+                Location from = end;
+                Vector axis = bend.direction(i / (double) Math.max(1, count - 1));
+                int steps = Math.min(4, quarters - 4 * i);
+                int passed = 0;
+                for (int q = 1; q <= steps; q++) {
+                    if (!ready()) return;
+                    Location next = from.clone().add(axis.clone().multiply(q * .25));
+                    if (!visible(end, next, .08)) {
+                        struckWall = hitTerrain(end, next);
+                        break;
+                    }
+                    if (blocked(end, next, true)) break;
+                    end = next;
+                    passed = q;
+                }
+                if (passed > 0) spans.add(new Span(from, end, axis, passed * .25));
+                if (passed < steps) break;
+            }
         }
-        if (blocked(start, true)) return;
-        for (double d = .25; d <= reach; d += .25) {
-            if (!ready()) return;
-            Location next = start.clone().add(aim.clone().multiply(d));
-            if (!visible(end, next, .08) || blocked(next, true)) break;
-            end = next;
-        }
+        if (!ready()) return;
+        // A stopped origin can clash but cannot render or hit.
+        if (spans.isEmpty()) spans.add(new Span(start, end, aim, 0));
+        path = spans;
+        bounds = BoundingBox.of(start, end);
+        for (Span span : spans) bounds.union(span.bounds);
+        clashBounds = bounds.clone().expand(CLASH_DISTANCE + 1e-8);
+    }
+
+    private boolean hitTerrain(Location from, Location to) {
+        return AirMovementRoute.permitted(ability, from, to.toVector().subtract(from.toVector()))
+                && !GeneralMethods.projectileClear(to.getWorld(), to.toVector(), .08);
     }
 
     /** Resolve all current opposing volumes before any beam renders or damages a target. */
@@ -260,28 +321,42 @@ public final class SpiritBeam {
         return false;
     }
 
-    /** Project onto each finite beam. A beam stopped at its origin can still clash at that point. */
+    /** Compare only the current, already clipped spans, never the chord across a bend. */
     private Location contact(SpiritBeam other) {
-        Vector offset = other.start.toVector().subtract(start.toVector());
-        double length = start.distance(end);
-        double otherLength = other.start.distance(other.end);
-        double along = offset.dot(aim);
-        double across = offset.dot(other.aim);
-        double cosine = aim.dot(other.aim);
-        double denominator = 1 - cosine * cosine;
-        double first = denominator * length * length * otherLength * otherLength < 1e-9
-                ? 0 : Math.clamp((along - cosine * across) / denominator, 0, length);
-        double second = Math.clamp(cosine * first - across, 0, otherLength);
-        first = Math.clamp(along + cosine * second, 0, length);
-        Vector a = aim.clone().multiply(first);
-        Vector b = offset.add(other.aim.clone().multiply(second));
-        return a.distanceSquared(b) > .55 * .55 ? null : start.clone().add(a.midpoint(b));
+        List<Span> incoming = other.path;
+        for (Span a : path) {
+            if (!other.clashBounds.overlaps(a.bounds)) continue;
+            double limit = a.length + 1 + CLASH_DISTANCE + 1e-7;
+            for (int i = 0; i < incoming.size(); i++) {
+                Span b = incoming.get(i);
+                double gapSquared = a.from.distanceSquared(b.from);
+                if (gapSquared > limit * limit) {
+                    // Each subsequent span can close the gap by at most one block.
+                    i += (int) (Math.sqrt(gapSquared) - limit);
+                    continue;
+                }
+                Vector offset = b.from.toVector().subtract(a.from.toVector());
+                double along = offset.dot(a.axis);
+                double across = offset.dot(b.axis);
+                double cosine = a.axis.dot(b.axis);
+                double denominator = 1 - cosine * cosine;
+                double first = denominator < 1e-9 || a.length == 0 || b.length == 0
+                        ? 0 : Math.clamp((along - cosine * across) / denominator, 0, a.length);
+                double second = Math.clamp(cosine * first - across, 0, b.length);
+                first = Math.clamp(along + cosine * second, 0, a.length);
+                Location left = a.point(first), right = b.point(second);
+                if (left.distanceSquared(right) > CLASH_DISTANCE * CLASH_DISTANCE) continue;
+                Location impact = left.toVector().midpoint(right.toVector()).toLocation(left.getWorld());
+                if (connected(left, impact) && other.connected(right, impact)) return impact;
+                if (!ready() || !other.ready()) return null;
+            }
+        }
+        return null;
     }
 
     private boolean clash(SpiritBeam other) {
         if (dark == other.dark || !start.getWorld().equals(other.start.getWorld())
-                || !org.bukkit.util.BoundingBox.of(start, end).expand(.55)
-                        .overlaps(org.bukkit.util.BoundingBox.of(other.start, other.end))) return false;
+                || path.isEmpty() || other.path.isEmpty() || !clashBounds.overlaps(other.bounds)) return false;
         Location impact = contact(other);
         if (impact == null || !other.readyToResolve()) return false;
         if (!AirMovementRoute.permitted(ability, impact, new Vector())
@@ -289,6 +364,7 @@ public final class SpiritBeam {
                 || !ready() || !other.ready()) return false;
         impact.getWorld().spawnParticle(Particle.FLASH, impact, 1, org.bukkit.Color.WHITE);
         impact.getWorld().spawnParticle(Particle.END_ROD, impact, 20, .5, .5, .5, 0);
+        ExplosionDebris.burst(ability, impact, palette.accent);
         // Retire both frames before invoking either ability's normal cleanup/cooldown.
         this.aim = null;
         other.aim = null;
@@ -313,26 +389,28 @@ public final class SpiritBeam {
 
     private void displayAndHit() {
         var player = ability.getPlayer();
-        double length = start.distance(end);
-        if (length == 0) {
-            clearDisplays();
+        if (struckWall && (age >= nextChips || previousImpact == null || previousImpact.distanceSquared(end) >= 1)) {
+            previousImpact = end.clone();
+            nextChips = age + 6;
+            ExplosionDebris.burst(ability, end, palette.accent);
+        }
+        if (path.isEmpty() || path.getFirst().length == 0) {
+            rope.clear();
             return;
         }
-        render(length, aim, width);
+        render();
         if (!readyToResolve() || damage <= 0) return;
         hits.values().removeIf(hit -> hit <= age);
         if (hits.size() >= MAX_RECENT_HITS) return;
-        var bounds = org.bukkit.util.BoundingBox.of(start, end).expand(.8);
-        Set<UUID> attempted = new HashSet<>();
-        for (var entity : start.getWorld().getNearbyEntities(bounds)) {
+        // The rotating filaments reach just under half the rendered width.
+        double halfWidth = width * .5;
+        for (Contact contact : contacts(halfWidth)) {
             if (!ready() || hits.size() >= MAX_RECENT_HITS) return;
-            if (!(entity instanceof LivingEntity living) || hits.containsKey(living.getUniqueId())
-                    || !opponent(player, living)) continue;
-            var box = living.getBoundingBox().expand(.8);
-            if (!box.contains(start.toVector()) && box.rayTrace(start.toVector(), aim, length) == null) continue;
-            Location center = living.getBoundingBox().getCenter().toLocation(living.getWorld());
-            if (!visible(start, center, .05) || blocked(center, false)
-                    || !attempted.add(living.getUniqueId())) continue;
+            LivingEntity living = contact.target;
+            if (hits.containsKey(living.getUniqueId()) || !opponent(player, living)) continue;
+            BoundingBox body = living.getBoundingBox();
+            Location center = body.getCenter().toLocation(living.getWorld());
+            if (!connectedToBody(contact.index, halfWidth, body, center)) continue;
             if (!readyToResolve()) return;
             if (!stillAtContact(player, living, center)) continue;
             double healthBefore = living.getHealth() + living.getAbsorptionAmount();
@@ -340,6 +418,7 @@ public final class SpiritBeam {
             if (!readyToResolve()) return;
             if (living.getHealth() + living.getAbsorptionAmount() >= healthBefore) continue;
             hits.put(living.getUniqueId(), age + REHIT_TICKS);
+            ExplosionDebris.burst(ability, center, palette.accent);
             if (dark) {
                 for (var effect : List.copyOf(living.getActivePotionEffects())) {
                     if (!readyToResolve() || !stillAtContact(player, living, center)) break;
@@ -349,6 +428,40 @@ public final class SpiritBeam {
                 }
             }
         }
+    }
+
+    private record Contact(LivingEntity target, int index, double distanceSquared) {}
+
+    /** One world query and one candidate per body, ordered by first contact along the rope. */
+    private List<Contact> contacts(double halfWidth) {
+        var nearby = start.getWorld().getNearbyEntities(bounds.clone().expand(halfWidth), GeneralMethods.getEntityFilter());
+        List<Contact> contacts = new ArrayList<>();
+        for (var entity : nearby) {
+            if (!(entity instanceof LivingEntity target) || target == ability.getPlayer()
+                    || hits.containsKey(target.getUniqueId())) continue;
+            BoundingBox body = target.getBoundingBox();
+            BoundingBox search = body.clone().expand(halfWidth);
+            for (int i = 0; i < path.size(); i++) {
+                Span span = path.get(i);
+                if (!span.bounds.overlaps(search)) continue;
+                double distance = ProjectileContact.entryDistanceSquared(span.from, span.to, halfWidth, body);
+                if (!Double.isFinite(distance)) continue;
+                contacts.add(new Contact(target, i, distance));
+                break;
+            }
+        }
+        contacts.sort(Comparator.comparingInt(Contact::index).thenComparingDouble(Contact::distanceSquared)
+                .thenComparingInt(contact -> contact.target.getEntityId()));
+        return contacts;
+    }
+
+    private boolean connectedToBody(int index, double halfWidth, BoundingBox body, Location center) {
+        for (int i = index; i < path.size(); i++) {
+            Span span = path.get(i);
+            if (ProjectileContact.touches(span.from, span.to, halfWidth, body)
+                    && connected(span.closest(center), center)) return true;
+        }
+        return false;
     }
 
     private boolean stillAtContact(Player player, LivingEntity target, Location center) {
@@ -368,8 +481,23 @@ public final class SpiritBeam {
                 && AirMovementRoute.clear(ability, from, to.toVector().subtract(from.toVector()), width);
     }
 
-    private boolean blocked(Location point, boolean impact) {
-        if (AirShield.blocksAttack(ability, point) || Shelter.blocksAttack(ability, point, impact)) return true;
+    /** Only the short link off the traced curve must be clear, including local barriers. */
+    private boolean connected(Location from, Location to) {
+        if (!visible(from, to, .05)) return false;
+        int steps = Math.max(1, (int) Math.ceil(from.distance(to) * 4));
+        Vector step = to.toVector().subtract(from.toVector()).multiply(1.0 / steps);
+        Location previous = from;
+        for (int i = 1; i <= steps; i++) {
+            Location next = i == steps ? to : previous.clone().add(step);
+            if (blocked(previous, next, false)) return false;
+            previous = next;
+        }
+        return true;
+    }
+
+    private boolean blocked(Location from, Location point, boolean impact) {
+        if (GeneralMethods.crossesClosedCorner(from, point) || AirShield.blocksAttack(ability, from, point)
+                || Shelter.blocksAttack(ability, point, impact)) return true;
         for (SurgeWall wall : CoreAbility.getAbilities(SurgeWall.class)) {
             Player defender = wall.getPlayer();
             if (defender == ability.getPlayer() || defender.getWorld() != point.getWorld()
@@ -410,39 +538,19 @@ public final class SpiritBeam {
         return false;
     }
 
-    private void render(double length, Vector direction, double width) {
-        Material[] palette = dark ? new Material[]{Material.OBSIDIAN, Material.CRYING_OBSIDIAN, Material.OBSIDIAN}
-                : new Material[]{Material.LIGHT_BLUE_STAINED_GLASS, Material.CYAN_STAINED_GLASS, Material.WHITE_CONCRETE};
-        for (int i = 0; i < 3; i++) {
-            if (!ready()) return;
-            if (layers.size() <= i) {
-                Material material = palette[i];
-                BlockDisplay layer = start.getWorld().spawn(start, BlockDisplay.class, display -> {
-                    display.setPersistent(false);
-                    display.setBlock(material.createBlockData());
-                    display.setGravity(false);
-                    display.setInvulnerable(true);
-                });
-                if (!ready()) {
-                    layer.remove();
-                    return;
+    private void render() {
+        rope.begin();
+        try {
+            for (int i = 0; i < path.size() && ready(); i++) {
+                Span span = path.get(i);
+                if (!rope.segment(span.from, span.to, palette.core, palette.body, palette.accent, width * .5)
+                        && ready() && (age + i) % 2 == 0) {
+                    span.to.getWorld().spawnParticle(Particle.DUST, span.to, 2, .06, .06, .06, 0,
+                            new Particle.DustOptions(palette.color, .8f));
                 }
-                layers.add(layer);
             }
-            BlockDisplay layer = layers.get(i);
-            Location anchor = start.clone();
-            anchor.setYaw(0);
-            anchor.setPitch(0);
-            if (!layer.isValid() || !layer.teleport(anchor) || !ready() || !layer.isValid()
-                    || layer.getWorld() != anchor.getWorld() || layer.getLocation().distanceSquared(anchor) > .01) {
-                if (!ability.isRemoved()) ability.remove();
-                return;
-            }
-            float w = (float)(width * (i == 0 ? 1 : i == 1 ? .68 : .23) * (1 + .035 * Math.sin(age * .3)));
-            Quaternionf rotation = new Quaternionf().rotationTo(new Vector3f(0,0,1), new Vector3f((float) direction.getX(), (float) direction.getY(), (float) direction.getZ()))
-                    .rotateZ((float)(age * .035 + (i == 1 ? Math.PI / 4 : 0)));
-            layer.setTransformation(new Transformation(rotation.transform(new Vector3f(-w/2,-w/2,0)), rotation,
-                    new Vector3f(w,w,(float)length), new Quaternionf()));
+        } finally {
+            rope.end();
         }
     }
 
@@ -453,19 +561,10 @@ public final class SpiritBeam {
     public void close() {
         pending.remove(this);
         aim = null;
+        bend.clear();
+        path = List.of();
+        bounds = clashBounds = null;
         hits.clear();
-        clearDisplays();
-    }
-
-    private void clearDisplays() {
-        final var displays = List.copyOf(layers);
-        layers.clear();
-        for (BlockDisplay layer : displays) {
-            try {
-                layer.remove();
-            } catch (RuntimeException cleanup) {
-                org.bukkit.Bukkit.getLogger().log(java.util.logging.Level.WARNING, "Unable to remove a Spirit Beam display", cleanup);
-            }
-        }
+        rope.close();
     }
 }

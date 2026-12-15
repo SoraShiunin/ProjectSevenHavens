@@ -22,6 +22,7 @@ import com.projectsevenhavens.ability.ComboAbility;
 import com.projectsevenhavens.ability.util.ComboManager.AbilityInformation;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.command.Commands;
+import com.projectsevenhavens.interaction.ElementalPart;
 import com.projectsevenhavens.util.ClickType;
 
 public class Twister extends AirAbility implements ComboAbility {
@@ -127,6 +128,7 @@ public class Twister extends AirAbility implements ComboAbility {
 		for (int i = 0; i < height; i += 3) {
 			Location slice = this.currentLoc.clone().add(0, i, 0);
 			if (!loaded(slice)) continue;
+			if (this.allowedCenter(slice) && reactAt(slice)) { remove(); return; }
 			int seen = 0;
 			for (final Entity entity : slice.getWorld().getNearbyEntities(slice, radius * .75, radius * .75, radius * .75)) {
 				if (++seen > 128 || affectedEntities.size() >= 64) break;
@@ -274,4 +276,8 @@ public class Twister extends AirAbility implements ComboAbility {
 	public ArrayList<AbilityInformation> getCombination() {
 		return ComboUtil.generateCombinationFromList(this, ConfigManager.defaultConfig.get().getStringList("Abilities.Air.Twister.Combination"));
 	}
+
+    @Override public ElementalPart elementAt(org.bukkit.Location point) {
+        return ElementalPart.WIND;
+    }
 }

@@ -1,5 +1,7 @@
 package com.projectsevenhavens.airbending.flight;
 
+import com.projectsevenhavens.util.UiColors;
+
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -9,7 +11,6 @@ import java.util.UUID;
 
 import com.projectsevenhavens.configuration.ConfigManager;
 import com.projectsevenhavens.util.ChatUtil;
-import org.bukkit.ChatColor;
 import org.bukkit.Location;
 import org.bukkit.GameMode;
 import org.bukkit.World;
@@ -33,6 +34,7 @@ import com.projectsevenhavens.ability.util.MultiAbilityManager;
 import com.projectsevenhavens.ability.util.MultiAbilityManager.MultiAbilityInfoSub;
 import com.projectsevenhavens.airbending.AirScooter;
 import com.projectsevenhavens.airbending.AirSpout;
+import com.projectsevenhavens.airbending.combo.SwiftStream;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.firebending.FireJet;
 import com.projectsevenhavens.util.DamageHandler;
@@ -244,6 +246,8 @@ public class FlightMultiAbility extends FlightAbility implements MultiAbility {
 			remove();
 			return;
 		}
+		// Leave the accepted SwiftStream launch intact for one tick, then resume normal steering.
+		if (SwiftStream.launching(player)) return;
 		if (mode == FlightMode.LEVITATE) {
 			player.setGliding(false);
 			if (!canContinue()) { remove(); return; }
@@ -411,15 +415,15 @@ public class FlightMultiAbility extends FlightAbility implements MultiAbility {
 	public void requestCarry(final Player candidate) {
 		if (!canContinue() || !flying.contains(player.getUniqueId())) return;
 		if (!player.getPassengers().isEmpty()) {
-			player.sendMessage(ChatColor.RED + ConfigManager.languageConfig.get().getString("Abilities.Air.Flight.AlreadyHavePassenger"));
+			player.sendMessage(UiColors.NEGATIVE + ConfigManager.languageConfig.get().getString("Abilities.Air.Flight.AlreadyHavePassenger"));
 			return;
 		}
 		if (flying.contains(candidate.getUniqueId())) {
-			player.sendMessage(ChatColor.RED + ConfigManager.languageConfig.get().getString("Abilities.Air.Flight.CannotRequestAlreadyFlyingPlayer"));
+			player.sendMessage(UiColors.NEGATIVE + ConfigManager.languageConfig.get().getString("Abilities.Air.Flight.CannotRequestAlreadyFlyingPlayer"));
 			return;
 		}
 		if (rider != null || offered.containsKey(candidate.getUniqueId())) {
-			player.sendMessage(ChatColor.RED + ConfigManager.languageConfig.get().getString("Abilities.Air.Flight.CarryAlreadyRequest"));
+			player.sendMessage(UiColors.NEGATIVE + ConfigManager.languageConfig.get().getString("Abilities.Air.Flight.CarryAlreadyRequest"));
 			return;
 		}
 		if (offered.size() >= 128 || !readyPassenger(candidate)) return;
@@ -437,9 +441,9 @@ public class FlightMultiAbility extends FlightAbility implements MultiAbility {
 		expires = getCurrentTick() + 200;
 		requestedMap.put(player.getUniqueId(), rider.getUniqueId());
 		requestTime.put(player.getUniqueId(), System.currentTimeMillis()); // Legacy API timestamp only.
-		player.sendMessage(ChatColor.GREEN + ConfigManager.languageConfig.get().getString("Abilities.Air.Flight.PassengerRequest")
-				.replace("{target}", ChatColor.WHITE + rider.getName()));
-		rider.sendMessage(ChatColor.AQUA + invitation());
+		player.sendMessage(UiColors.POSITIVE + ConfigManager.languageConfig.get().getString("Abilities.Air.Flight.PassengerRequest")
+				.replace("{target}", UiColors.LINK + rider.getName() + UiColors.POSITIVE));
+		rider.sendMessage(UiColors.LINK + invitation());
 	}
 
 	private String invitation() {
@@ -480,8 +484,8 @@ public class FlightMultiAbility extends FlightAbility implements MultiAbility {
 		}
 		requestedMap.remove(player.getUniqueId());
 		requestTime.remove(player.getUniqueId());
-		player.sendMessage(ConfigManager.languageConfig.get().getString("Abilities.Air.Flight.CarryRequestAccepted")
-				.replace("{target}", ChatColor.WHITE + accepted.getName() + ChatColor.GREEN));
+		player.sendMessage(UiColors.POSITIVE + ConfigManager.languageConfig.get().getString("Abilities.Air.Flight.CarryRequestAccepted")
+				.replace("{target}", UiColors.LINK + accepted.getName() + UiColors.POSITIVE));
 	}
 
 	private void releasePassenger() {
@@ -570,7 +574,7 @@ public class FlightMultiAbility extends FlightAbility implements MultiAbility {
 	public void manageSoarSpeed() {
 		speedLevel = (speedLevel + 1) % speedLevels;
 		String label = speedLevels == 3 ? new String[]{"Slow", "Normal", "Fast"}[speedLevel] : Integer.toString(speedLevel + 1);
-		ChatUtil.sendActionBar(ChatColor.AQUA + "Flight speed: " + label + " (" + (speedLevel + 1) + "/" + speedLevels + ")", player);
+		ChatUtil.sendActionBar(getElement().getColor() + "Flight speed: " + UiColors.TITLE + label + UiColors.MUTED + " (" + (speedLevel + 1) + "/" + speedLevels + ")", player);
 	}
 
 	public String getModeName() {
@@ -589,7 +593,7 @@ public class FlightMultiAbility extends FlightAbility implements MultiAbility {
 
 	public void cancel(final String reason) {
 		if (!closing && player.isOnline() && !MovementHandler.isStopped(player) && !bPlayer.isChiBlocked()) {
-			ChatUtil.sendActionBar(ChatColor.RED + ConfigManager.languageConfig.get().getString("Abilities.Air.Flight.FlightCancelledReason")
+			ChatUtil.sendActionBar(UiColors.NEGATIVE + ConfigManager.languageConfig.get().getString("Abilities.Air.Flight.FlightCancelledReason")
 					.replace("{reason}", reason), player);
 		}
 		remove();

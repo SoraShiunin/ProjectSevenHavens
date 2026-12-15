@@ -2,6 +2,27 @@
 ConfigVersion:
   AbilityDefaults: 1
 Abilities:
+  Earth:
+    Push:
+      Speed: 1.2
+    Pull:
+      Speed: 1.1
+    EarthSmash:
+      Shoot:
+        AnimationInterval: 50
+    MetalClips:
+      Shoot:
+        Speed: 1.37
+    EarthBlast:
+      Speed: 10
+      MatchWaterSpeed: true
+    RaiseEarth:
+      Duration: 6000
+    Collapse:
+      Duration: 8642
+  Water:
+    Plantbending:
+      RegrowTime: 180000
   Air:
     AirBlast:
       Range: 17.75

@@ -78,6 +78,7 @@ public class EarthDome extends EarthAbility {
 			if (above.getType() != org.bukkit.Material.SNOW && !above.isPassable() || wet(above)) continue;
 			if (floor.getState() instanceof TileState || wet(floor) || com.projectsevenhavens.util.TempBlock.isTempBlock(above)
 					|| com.projectsevenhavens.util.TempBlock.isTempBlock(floor)
+							&& (!EarthAbility.isEarthRevertOn() || !EarthLayers.settledSource(floor))
 					|| !cast.isEarthbendable(floor)
 					|| GeneralMethods.isRegionProtectedFromBuild(cast, floor.getLocation())
 					|| GeneralMethods.isRegionProtectedFromBuild(cast, above.getLocation())) return null;

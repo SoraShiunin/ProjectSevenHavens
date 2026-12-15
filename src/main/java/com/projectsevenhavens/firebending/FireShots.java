@@ -9,6 +9,8 @@ import com.projectsevenhavens.ability.util.Stamina;
 import com.projectsevenhavens.airbending.AirShield;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.firebending.util.FireDamageTimer;
+import com.projectsevenhavens.interaction.ElementalPart;
+import com.projectsevenhavens.interaction.TerrainReactions;
 import com.projectsevenhavens.region.RegionProtection;
 import com.projectsevenhavens.util.DamageHandler;
 import org.bukkit.FluidCollisionMode;
@@ -246,12 +248,16 @@ public final class FireShots extends FireAbility {
                     this.cancel();
                     return;
                 }
-                if (world.rayTraceBlocks(previous, direction, sample.distance(previous),
-                        FluidCollisionMode.NEVER, true) != null) {
+                var wall = world.rayTraceBlocks(previous, direction, sample.distance(previous), FluidCollisionMode.NEVER, true);
+                if (wall != null) {
+                    var block = wall.getHitBlock();
+                    boolean thawed = block != null && TerrainReactions.thaw(FireShots.this, block);
                     visual(sample);
                     this.cancel();
+                    if (block != null && !thawed) FireBlast.wallImpact(FireShots.this, block, previous, sample);
                     return;
                 }
+                if (FireShots.this.reactAt(sample, direction)) { this.cancel(); return; }
                 previous = sample;
 
                 LivingEntity target = null;
@@ -292,6 +298,7 @@ public final class FireShots extends FireAbility {
                         return;
                     }
 
+                    if (FireShots.this.reactAt(target.getBoundingBox().getCenter().toLocation(world), direction)) { cancel(); return; }
                     final Location struckAt = target.getLocation();
                     final double health = target.getHealth();
                     final double absorption = target.getAbsorptionAmount();
@@ -361,4 +368,8 @@ public final class FireShots extends FireAbility {
     @Override public boolean isSneakAbility() { return true; }
     @Override public boolean isHarmlessAbility() { return false; }
     @Override public boolean consumesSustainedStamina() { return false; }
+
+    @Override public ElementalPart elementAt(org.bukkit.Location point) {
+        return isCollidable() ? ElementalPart.FIRE_SHOT : ElementalPart.NONE;
+    }
 }

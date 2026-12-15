@@ -18,6 +18,7 @@ import com.projectsevenhavens.ability.ComboAbility;
 import com.projectsevenhavens.ability.IceAbility;
 import com.projectsevenhavens.ability.util.ComboManager.AbilityInformation;
 import com.projectsevenhavens.attribute.Attribute;
+import com.projectsevenhavens.interaction.ElementalPart;
 import com.projectsevenhavens.waterbending.WaterSpoutWave;
 
 public class IceWave extends IceAbility implements ComboAbility {
@@ -167,4 +168,8 @@ public class IceWave extends IceAbility implements ComboAbility {
 	public ArrayList<AbilityInformation> getCombination() {
 		return ComboUtil.generateCombinationFromList(this, ConfigManager.defaultConfig.get().getStringList("Abilities.Water.IceWave.Combination"));
 	}
+
+    @Override public ElementalPart elementAt(org.bukkit.Location point) {
+        return ElementalPart.FROST;
+    }
 }

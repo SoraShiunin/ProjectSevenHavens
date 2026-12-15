@@ -1,5 +1,7 @@
 package com.projectsevenhavens.waterbending.util;
 
+import com.projectsevenhavens.util.UiColors;
+
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -20,6 +22,7 @@ import org.bukkit.entity.Player;
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.Element;
 import com.projectsevenhavens.util.BlockSource;
+import com.projectsevenhavens.util.DynamicSources;
 import com.projectsevenhavens.ability.WaterAbility;
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.region.RegionProtection;
@@ -31,7 +34,7 @@ import com.projectsevenhavens.waterbending.plant.PlantRegrowth;
 public final class WaterSourceVolume {
     private static final Set<String> RECOVERED_CONSUMERS = Set.of("HealingWaters", "Surge", "Torrent",
             "OctopusForm", "WaterArms", "IceBullet", "IceSpike", "IceSpikeBlast", "WaterManipulation",
-            "IceBlast");
+            "IceBlast", "Stream", "Whip", "WaterControl");
     private record Recovered(Player owner, UUID world, long until) {}
     private static final Map<UUID, Recovered> RECOVERED = new HashMap<>();
     private record Portable(Player owner, UUID world, Recovered portion) {}
@@ -84,6 +87,24 @@ public final class WaterSourceVolume {
         return checkDraw(ability, source, units, preserveMatching, false);
     }
 
+    /** A fresh selection may change material. A held selection keeps its exact snapshot. */
+    public static Block followUp(WaterAbility owner, Block selected, double range, int units) {
+        return followUp(owner, selected, range, units, cell -> true);
+    }
+
+    public static Block followUp(WaterAbility owner, Block selected, double range, int units,
+            java.util.function.Predicate<Block> accepts) {
+        Player player = owner.getPlayer();
+        if (!DynamicSources.armed(player, owner.getName())) return selected;
+        // Respect explicit input. A cached river from the previous draw should
+        // not hide an eligible patch near the player who is now aiming away.
+        if (selected != null && (!DynamicSources.lastSource(player, selected)
+                || selected.equals(BlockSource.aimed(player, range)))) return selected;
+        // Bound full volume plans. Never combine unrelated partial draws.
+        Block next = DynamicSources.next(owner, range, 12, cell -> accepts.test(cell) && canDraw(owner, cell, units));
+        return next != null ? next : selected;
+    }
+
     /** Give feedback only for the player's selection, never for a background validity check. */
     public static boolean canSelect(WaterAbility ability, Block source, int units) {
         return checkDraw(ability, source, units, true, true);
@@ -123,20 +144,26 @@ public final class WaterSourceVolume {
     public static boolean draw(WaterAbility ability, Block source, int units, boolean preserveMatching,
             BooleanSupplier commit) {
         if (!Bukkit.isPrimaryThread() || units < 1 || units > 128 || !usable(ability, source)) return false;
-        if (reusableIce(source.getType())) {
+        Material original = source.getType();
+        boolean drawn;
+        if (reusableIce(original)) {
             // A draw never thaws a PhaseChange or Torrent lease. Its owner still controls expiry.
             Selection selected = Selection.capture(source);
-            return allowed(ability, ability.getPlayer()) && !ability.isRemoved() && selected.matches(source)
+            drawn = allowed(ability, ability.getPlayer()) && !ability.isRemoved() && selected.matches(source)
                     && commit.getAsBoolean() && !ability.isRemoved() && selected.matches(source)
                     && usable(ability, source);
+        } else if (!isFinite(ability, source, preserveMatching)) {
+            drawn = commit.getAsBoolean();
+        } else {
+            List<Block> cells = plan(ability, source, units);
+            if (cells.size() != units) {
+                shortDraw(ability, source, cells.size(), units);
+                return false;
+            }
+            drawn = PlantRegrowth.drainAll(ability, cells, false, commit);
         }
-        if (!isFinite(ability, source, preserveMatching)) return commit.getAsBoolean();
-        List<Block> cells = plan(ability, source, units);
-        if (cells.size() != units) {
-            shortDraw(ability, source, cells.size(), units);
-            return false;
-        }
-        return PlantRegrowth.drainAll(ability, cells, false, commit);
+        if (drawn && units > 1) DynamicSources.remember(ability, source, original);
+        return drawn;
     }
 
     /** Notify once on a failed player gesture, after all permitted source fallbacks have failed. */
@@ -156,7 +183,7 @@ public final class WaterSourceVolume {
         if (hit != null && plant(hit) && BlockSource.permitted(player, hit)
                 && !TempBlock.isTempBlock(hit) && !TempBlock.hasRecoveryRecord(hit)
                 && !RegionProtection.isRegionProtected(ability, hit.getLocation()) && !WaterAbility.isSource(player, hit)) {
-            ChatUtil.sendActionBar(Element.WATER.getColor() + ability.getName() + " · Plantbending required for this source", player);
+            ChatUtil.sendActionBar(UiColors.hint(ability.getElement().getColor(), ability.getName(), UiColors.WARNING, "Plantbending required for this source"), player);
         }
     }
 
@@ -179,8 +206,9 @@ public final class WaterSourceVolume {
                 && last.required() == required && last.ability().equals(ability.getName())) return;
         SHORT_DRAWS.put(player, new Shortfall(ability.getName(), available, required, now));
         if (required > 0 && source != null && plant(source)) {
-            ChatUtil.sendActionBar(Element.WATER.getColor() + ability.getName() + " · " + available + "/" + required
-                    + " nearby plant blocks · Try a denser patch or water", player);
+            ChatUtil.sendActionBar(ability.getElement().getColor() + ability.getName() + UiColors.DOT
+                    + UiColors.WARNING + available + "/" + required + " nearby plant blocks" + UiColors.DOT
+                    + UiColors.TEXT + "Try a denser patch or water", player);
         }
         for (int i = 0; i < 6; i++) {
             double a = i * Math.PI / 3;
@@ -340,7 +368,7 @@ public final class WaterSourceVolume {
                     && surviving.getAsBoolean() && player.getWorld() == world && player.isOnline() && !player.isDead();
             if (!allowStored || WaterReturn.hasContainer(player)) return WaterReturn.refill(player, surrender);
             if (!hold(player, surrender)) return false;
-            player.sendMessage("Water recovered for your next water ability (10 seconds).");
+            player.sendMessage(UiColors.POSITIVE + "Water recovered for your next water ability " + UiColors.WARNING + "(10 seconds).");
             return true;
         } finally {
             TRANSFERRING.remove(player.getUniqueId());

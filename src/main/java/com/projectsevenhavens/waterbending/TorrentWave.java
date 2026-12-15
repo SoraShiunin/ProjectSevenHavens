@@ -9,6 +9,7 @@ import java.util.Random;
 import java.util.concurrent.ConcurrentHashMap;
 
 import com.projectsevenhavens.attribute.markers.DayNightFactor;
+import com.projectsevenhavens.interaction.ElementalPart;
 import com.projectsevenhavens.region.RegionProtection;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -30,7 +31,7 @@ public class TorrentWave extends WaterAbility {
 
 	private long time;
 	private long interval;
-	private long lastFrame;
+	private final WaterPace.Cadence cadence = new WaterPace.Cadence();
 	@Attribute(Attribute.COOLDOWN) @DayNightFactor(invert = true)
 	private long cooldown;
 	private double radius;
@@ -115,8 +116,7 @@ public class TorrentWave extends WaterAbility {
 
 		}
 
-		if (getRunningTicks() - lastFrame >= Math.max(1L, (long) Math.ceil(interval / 50d))) {
-			lastFrame = getRunningTicks();
+		if (cadence.due(getRunningTicks(), interval, WaterPace.ATTACK)) {
 			if (this.radius < this.maxRadius) {
 				this.radius += this.growSpeed;
 			} else {
@@ -163,6 +163,7 @@ public class TorrentWave extends WaterAbility {
 				// The budget applies to this frame, including reused water exactly once.
 				// An overlapping ray or a full frame can separate again on the next step.
 				if (torrentBlocks.contains(block) || torrentBlocks.size() >= 2048) continue;
+				if (!previous.containsKey(block) && !contactWater(block)) { angles.remove(index); continue; }
 				TempBlock retained = previous.get(block);
 				if (retained != null && retained.isExposed() && block.getType() == Material.WATER) {
 					previous.remove(block);
@@ -188,7 +189,7 @@ public class TorrentWave extends WaterAbility {
 
 				for (final Entity entity : indexList) {
 					if (affectedEntities.contains(entity) || entity.getWorld() != origin.getWorld()
-							|| entity.getLocation().distanceSquared(location) > 4 || !mayMove(entity)
+							|| !entity.getBoundingBox().overlaps(org.bukkit.util.BoundingBox.of(block)) || !mayMove(entity)
 							|| !WaterSpout.clearTravelPath(origin, entity.getBoundingBox().getCenter().subtract(origin.toVector()), .1)) continue;
 					affectedEntities.add(entity);
 					affect(entity);
@@ -372,4 +373,8 @@ public class TorrentWave extends WaterAbility {
 		this.cooldown = cooldown;
 	}
 
+
+    @Override public ElementalPart elementAt(org.bukkit.Location point) {
+        return ElementalPart.WATER;
+    }
 }

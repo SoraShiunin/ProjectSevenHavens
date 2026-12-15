@@ -1,5 +1,7 @@
 package com.projectsevenhavens.spirit.ability.dark;
 
+import com.projectsevenhavens.util.UiColors;
+
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
@@ -39,7 +41,7 @@ public final class HuntStance extends WildsSpiritStance {
             } catch (ReflectiveOperationException | RuntimeException unsupported) {
                 SpiritModule.getInstance().getLogger().warning("HuntStance could not lease a transient attribute: "
                         + unsupported.getClass().getSimpleName());
-                player.sendMessage("HuntStance is unavailable on this server's attribute API.");
+                player.sendMessage(UiColors.WARNING + "HuntStance is unavailable on this server's attribute API.");
                 remove();
                 return;
             }

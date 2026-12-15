@@ -12,10 +12,12 @@ import org.bukkit.entity.Player;
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.Element;
 import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.interaction.ElementalPart;
 import com.projectsevenhavens.ProjectSevenHavens;
 import com.projectsevenhavens.ability.util.Collision;
 import com.projectsevenhavens.firebending.HeatControl;
 import com.projectsevenhavens.util.BlockSource;
+import com.projectsevenhavens.util.SourceFocus;
 import com.projectsevenhavens.util.TempBlock;
 import com.projectsevenhavens.waterbending.SurgeWall;
 import com.projectsevenhavens.waterbending.SurgeWave;
@@ -23,12 +25,23 @@ import com.projectsevenhavens.waterbending.Torrent;
 import com.projectsevenhavens.waterbending.WaterSpout;
 import com.projectsevenhavens.waterbending.ice.PhaseChange;
 import com.projectsevenhavens.waterbending.multiabilities.WaterArms;
+import com.projectsevenhavens.waterbending.util.WaterSourceVolume;
 
 public abstract class WaterAbility extends ElementalAbility {
 	public static final Map<Material, Material> WATER_TRANSFORMABLE_BLOCKS = getWaterTransformableBlocks();
 
 	public WaterAbility(final Player player) {
 		super(player);
+	}
+
+	/** Validate a forming water cell before taking out a temporary terrain lease.
+	 * A blocked extinguish must never be bypassed by covering the flame with water. */
+	protected final boolean contactWater(Block cell) {
+		if (isRemoved() || !BlockSource.loaded(cell.getLocation())) return false;
+		var at = cell.getLocation().add(.5, .5, .5);
+		if (reactAt(at, ElementalPart.WATER)
+				|| !BlockSource.loaded(at)) return false;
+		return !isFire(cell) && cell.getType() != Material.LAVA;
 	}
 
 	public boolean canAutoSource() {
@@ -68,14 +81,6 @@ public abstract class WaterAbility extends ElementalAbility {
 
 	public Block getSourceBlock() {
 		return null;
-	}
-
-	@Override
-	public void handleCollision(final Collision collision) {
-		super.handleCollision(collision);
-		if (collision.isRemovingFirst()) {
-			collision.getLocationFirst().getWorld().spawnParticle(Particle.BLOCK, collision.getLocationFirst(), 10, 1, 1, 1, 0.1, collision.getLocationFirst().getBlock().getBlockData(), true);
-		}
 	}
 
 	public double getNightFactor(final double value) {
@@ -324,6 +329,13 @@ public abstract class WaterAbility extends ElementalAbility {
 	}
 	 */
 
+	/** Use the captured material even when a paid draw has already changed the source cell. */
+	public static void playFocusWaterEffect(final Player viewer, final WaterSourceVolume.Selection selected) {
+		if (selected != null) SourceFocus.water(viewer, selected.source(), selected.data().getMaterial());
+	}
+
+	/** @deprecated Broadcast effect for legacy callers. Pass the caster and selection for a private marker. */
+	@Deprecated
 	public static void playFocusWaterEffect(final Block block) {
 		block.getLocation().getWorld().spawnParticle(Particle.SMOKE, block.getLocation().add(0.5, 0.5, 0.5), 4, 0, 0, 0, 0, null, true);
 	}

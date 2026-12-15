@@ -1,5 +1,7 @@
 package com.projectsevenhavens.command;
 
+import com.projectsevenhavens.util.UiColors;
+
 import java.util.List;
 import java.util.TreeMap;
 
@@ -33,13 +35,14 @@ public class StatusCommand extends BendingCommand {
                 return;
             }
             boolean on = ChatUtil.toggleFeedback(player);
-            player.sendMessage(on ? "Cast feedback on until disconnect or reload. Use /b status feedback to turn it off."
-                    : "Cast feedback off.");
+            player.sendMessage(UiColors.state(on) + (on ? "Cast feedback on" + UiColors.TEXT
+                    + " until disconnect or reload. Use " + UiColors.SETTING + "/b status feedback"
+                    + UiColors.TEXT + " to turn it off." : "Cast feedback off."));
             return;
         }
         BendingPlayer bending = ChatUtil.viewerProfile(player);
         if (bending == null) {
-            sender.sendMessage(ConfigManager.languageConfig.get().getString("Commands.Bind.LoadingInfo", "Bending data is still loading."));
+            sender.sendMessage(UiColors.WARNING + ConfigManager.languageConfig.get().getString("Commands.Bind.LoadingInfo", "Bending data is still loading."));
             return;
         }
         Player session = bending.getPlayer();
@@ -47,15 +50,15 @@ public class StatusCommand extends BendingCommand {
                 .filter(ability -> ability.getPlayer() == session && !(ability instanceof PassiveAbility))
                 .map(CoreAbility::getName).distinct().count();
         var language = ConfigManager.languageConfig.get();
-        String summary = language.getString("Commands.Status.Active", "{active} active").replace("{active}", Long.toString(active));
+        String summary = language.getString("Commands.Status.Active", "{active} active").replace("{active}", UiColors.TITLE + Long.toString(active) + UiColors.MUTED);
         if (Stamina.enabled()) {
             summary = language.getString("Commands.Status.Stamina", "Stamina {current}/{maximum} · {active}")
-                    .replace("{current}", Long.toString(Math.round(Stamina.remaining(session))))
-                    .replace("{maximum}", Long.toString(Math.round(Stamina.maximum())))
+                    .replace("{current}", Stamina.displayColor(session) + Long.toString(Math.round(Stamina.remaining(session))) + UiColors.DIVIDER)
+                    .replace("{maximum}", UiColors.TEXT + Long.toString(Math.round(Stamina.maximum())) + UiColors.DIVIDER)
                     .replace("{active}", summary);
         }
-        sender.sendMessage(summary);
-        sender.sendMessage(ChatUtil.selectedStatus(player, bending));
+        sender.sendMessage(UiColors.MUTED + summary);
+        sender.sendMessage(ChatUtil.coloredStatus(player, bending));
         long now = System.currentTimeMillis();
         // Keep subactions beside their owner and show the longest timer for duplicate display labels.
         var timers = new TreeMap<String, Long>(String.CASE_INSENSITIVE_ORDER);
@@ -63,9 +66,10 @@ public class StatusCommand extends BendingCommand {
             long end = cooldown.getCooldown();
             if (end > now) timers.merge(BendingBoard.cooldownLabel(key), end, Math::max);
         });
+        if (!timers.isEmpty()) ChatUtil.sectionBreak(sender);
         String format = language.getString("Commands.Status.Cooldown", "{ability}: {seconds}s");
-        timers.forEach((label, end) -> sender.sendMessage(format.replace("{ability}", label)
-                .replace("{seconds}", ChatUtil.cooldownSeconds(end - now))));
+        timers.forEach((label, end) -> sender.sendMessage(format.replace("{ability}", UiColors.TEXT + label + UiColors.DIVIDER)
+                .replace("{seconds}", UiColors.WARNING + ChatUtil.cooldownSeconds(end - now))));
     }
 
     @Override

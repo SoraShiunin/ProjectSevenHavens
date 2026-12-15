@@ -57,6 +57,7 @@ public class EarthPillars extends EarthAbility implements ComboAbility {
 	private Location center;
 	private Block support;
 	private BlockData admitted;
+	private TempBlock supportLayer;
 	private boolean progressing;
 
 	@Override
@@ -67,6 +68,7 @@ public class EarthPillars extends EarthAbility implements ComboAbility {
 		private final LivingEntity target;
 		private final BlockData cover;
 		private final List<BlockData> source = new ArrayList<>();
+		private final java.util.Map<Block, TempBlock> borrowed = new java.util.HashMap<>();
 		private final List<TempBlock> changes = new ArrayList<>();
 		private int steps;
 		private int waits;
@@ -81,6 +83,7 @@ public class EarthPillars extends EarthAbility implements ComboAbility {
 			this.cover = above.getType() == Material.SNOW ? above.getBlockData() : null;
 			for (int depth = 0; depth < (moveTerrain ? HEIGHT : 1); depth++) {
 				Block block = floor.getRelative(0, -depth, 0);
+				if (EarthLayers.settledSource(block)) borrowed.put(block, TempBlock.get(block));
 				if (!canEdit(block) || !isEarthbendable(block)) break;
 				source.add(block.getBlockData());
 			}
@@ -177,14 +180,16 @@ public class EarthPillars extends EarthAbility implements ComboAbility {
 			for (int offset = 0; offset < source.size(); offset++) {
 				Block next = destination.getRelative(0, -offset, 0);
 				BlockData data = harden(source.get(offset));
-				if (!canEdit(next) || !next.getBlockData().equals(data) && !EarthLayers.place(EarthPillars.this, next, data, changes)) {
+				TempBlock prior = TempBlock.get(next);
+				if (!canEdit(next) || (!next.getBlockData().equals(data) || prior != null && borrowed.get(next) == prior)
+						&& !EarthLayers.shift(EarthPillars.this, next, data, changes, prior)) {
 					finished = true;
 					revert();
 					return;
 				}
 			}
 			Block tail = floor.getRelative(0, steps - source.size() + 1, 0);
-			if (!canEdit(tail) || !EarthLayers.place(EarthPillars.this, tail, Material.AIR.createBlockData(), changes)) {
+			if (!canEdit(tail) || !EarthLayers.shift(EarthPillars.this, tail, Material.AIR.createBlockData(), changes, TempBlock.get(tail))) {
 				finished = true;
 				revert();
 				return;
@@ -192,13 +197,26 @@ public class EarthPillars extends EarthAbility implements ComboAbility {
 			destination.getWorld().spawnParticle(Particle.BLOCK, destination.getLocation().add(.5, .5, .5),
 					10, .45, .1, .45, source.getFirst());
 			destination.getWorld().playSound(destination.getLocation(), org.bukkit.Sound.BLOCK_GRAVEL_BREAK, 1, 1);
-			if (++steps >= source.size()) finished = true;
+			if (++steps >= source.size()) {
+				finished = true;
+				// Only expose the final solid column, never an intermediate step hidden below another lease.
+				for (TempBlock layer : List.copyOf(changes)) {
+					Block cell = layer.getBlock();
+					if (TempBlock.get(cell) != layer && changes.contains(TempBlock.get(cell))) {
+						EarthLayers.retire(layer);
+						changes.remove(layer);
+					} else if (cell.getY() > floor.getY() && layer.isExposed() && cell.getType().isSolid()) {
+						EarthLayers.settled(layer);
+					}
+				}
+			}
 		}
 
 		private boolean canEdit(Block block) {
 			if (!dryCell(block)) return false;
 			TempBlock layer = TempBlock.get(block);
-			return layer == null ? !TempBlock.hasRecoveryRecord(block) : changes.contains(layer) && layer.isExposed();
+			return layer == null ? !borrowed.containsKey(block) && !TempBlock.hasRecoveryRecord(block)
+					: changes.contains(layer) && layer.isExposed() || borrowed.get(block) == layer && EarthLayers.settledSource(block);
 		}
 
 		private void revert() {
@@ -218,6 +236,7 @@ public class EarthPillars extends EarthAbility implements ComboAbility {
 		Location below = center.clone().subtract(0, 1, 0);
 		if (!loaded(below) || !loaded(center)) return;
 		support = below.getBlock();
+		supportLayer = TempBlock.get(support);
 		admitted = support.getBlockData();
 		if (!supported()) return;
 		double threshold = getConfig().getDouble("Abilities.Earth.EarthPillars.FallThreshold");
@@ -262,7 +281,8 @@ public class EarthPillars extends EarthAbility implements ComboAbility {
 		Block above = support.getRelative(BlockFace.UP);
 		return EarthLayers.openSurface(this, above) && !above.isLiquid() && !isWater(above.getBlockData())
 				&& !TempBlock.isTempBlock(above) && !TempBlock.hasRecoveryRecord(above)
-				&& !TempBlock.isTempBlock(support) && !TempBlock.hasRecoveryRecord(support)
+				&& (supportLayer == null ? !TempBlock.isTempBlock(support) && !TempBlock.hasRecoveryRecord(support)
+						: TempBlock.get(support) == supportLayer && EarthLayers.settledSource(support))
 				&& admitted.equals(support.getBlockData()) && player.getLocation().getBlock().equals(above);
 	}
 
@@ -400,7 +420,7 @@ public class EarthPillars extends EarthAbility implements ComboAbility {
 			return;
 		}
 		if (finishedAt >= 0) {
-			if (now - finishedAt >= Math.max(50, getConfig().getLong("Abilities.Earth.EarthPillars.Duration", 300000))) remove();
+			if (now - finishedAt >= Math.max(50, getConfig().getLong("Abilities.Earth.EarthPillars.Duration", 120000))) remove();
 			return;
 		}
 		if (now < nextStep) return;

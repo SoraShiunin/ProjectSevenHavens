@@ -1,5 +1,7 @@
 package com.projectsevenhavens.board;
 
+import com.projectsevenhavens.util.UiColors;
+
 import java.util.List;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -163,7 +165,7 @@ public class BendingBoard {
 
 		bendingBoard = Bukkit.getScoreboardManager().getNewScoreboard();
 		
-		String title = ChatColor.translateAlternateColorCodes('&', ConfigManager.languageConfig.get().getString("Board.Title"));
+		String title = ChatUtil.color(ConfigManager.languageConfig.get().getString("Board.Title"));
 		bendingSlots = bendingBoard.registerNewObjective("Board Slots", "dummy", title);
 		bendingSlots.setDisplaySlot(DisplaySlot.SIDEBAR);
 		
@@ -172,8 +174,8 @@ public class BendingBoard {
 		}
 		
 		prefix = ChatColor.stripColor(ConfigManager.languageConfig.get().getString("Board.Prefix.Text"));
-		emptySlot = ChatColor.translateAlternateColorCodes('&', ConfigManager.languageConfig.get().getString("Board.EmptySlot"));
-		miscSeparator = ChatColor.translateAlternateColorCodes('&', ConfigManager.languageConfig.get().getString("Board.MiscSeparator"));
+		emptySlot = ChatUtil.color(ConfigManager.languageConfig.get().getString("Board.EmptySlot"));
+		miscSeparator = ChatUtil.color(ConfigManager.languageConfig.get().getString("Board.MiscSeparator"));
 
 		for (int i = 0; i < status.length; i++) {
 			status[i] = new BoardSlot(bendingBoard, bendingSlots, 9 + i);
@@ -310,6 +312,7 @@ public class BendingBoard {
     private void setSlot(int slot, String ability, boolean cooldown, List<BoardTimer> timers, ModeView modes) {
         if (slot < 1 || slot > slots.length || !isVisible() || BendingPlayer.getBendingPlayer(player) != bendingPlayer) return;
         if (modes != null) ability = modes.label().apply(slot - 1);
+        String separator = UiColors.DOT;
         String suffix;
         if (ability == null || ability.isBlank()) {
             suffix = emptySlot.replace("{slot_number}", Integer.toString(slot));
@@ -326,11 +329,12 @@ public class BendingBoard {
             CoreAbility coreAbility = modes == null ? CoreAbility.getAbility(name) : null;
             boolean primaryCooldown = (modes == null && cooldown) || slotTimers.containsKey("") || slotTimers.containsKey("source");
             if (coreAbility != null) {
+                separator = " " + coreAbility.getElement().getColor() + coreAbility.getElement().getIcon() + " ";
                 suffix = coreAbility.getMovePreviewWithoutCooldownTimer(player, primaryCooldown);
                 if ("FireJet".equalsIgnoreCase(name)) {
                     var ski = CoreAbility.getAbility(player, FireSki.class);
                     if (ski != null && ski.isFlying()) {
-                        suffix += ChatColor.RESET + " · " + ski.getElement().getColor() + ChatColor.BOLD + ChatColor.UNDERLINE + ski.getName();
+                        suffix += UiColors.DOT + ski.getElement().getColor() + ChatColor.BOLD + ChatColor.UNDERLINE + ski.getName();
                     }
                 }
             } else if (ability.endsWith(name)) {
@@ -351,13 +355,13 @@ public class BendingBoard {
                 slotTimers.entrySet().stream().limit(2).forEach(timer -> labels.add(
                         (timer.getKey().isEmpty() ? "" : timer.getKey() + " ") + remainingTime(timer.getValue())));
                 if (slotTimers.size() > 2) labels.add("+" + (slotTimers.size() - 2));
-                suffix += ChatColor.RESET + "" + ChatColor.GRAY + " [" + labels + "]";
+                suffix += UiColors.WARNING + " [" + labels + "]";
             }
         }
         String marker = slot == selectedSlot ? prefix : "  ";
         if (!isVisible() || BendingPlayer.getBendingPlayer(player) != bendingPlayer) return;
         slots[slot - 1].update((slot == selectedSlot ? selectedColor : altColor) + marker
-                + ChatColor.GRAY + slot + " · ", suffix);
+                + slot + separator, suffix);
     }
 
     public static String cooldownLabel(String key) {
@@ -413,8 +417,8 @@ public class BendingBoard {
         return new BoardTimer(key, ability.getName(), lane, remaining);
     }
 	public void updateColors() {
-		selectedColor = getColor(ConfigManager.languageConfig.get().getString("Board.Prefix.SelectedColor"), ChatColor.WHITE);
-		altColor = getColor(ConfigManager.languageConfig.get().getString("Board.Prefix.NonSelectedColor"), ChatColor.DARK_GRAY);
+		selectedColor = getColor(ConfigManager.languageConfig.get().getString("Board.Prefix.SelectedColor"), UiColors.TITLE);
+		altColor = getColor(ConfigManager.languageConfig.get().getString("Board.Prefix.NonSelectedColor"), UiColors.MUTED);
 	}
 
 	public void updateAll() {
@@ -489,7 +493,7 @@ public class BendingBoard {
             String region = language.getString(protectedRegion ? "Board.RegionProtected" : "Board.RegionOpen",
                     protectedRegion ? "Protected" : "Open");
             String format = language.getString("Board.Region", "&bRegion &7· &f{status}");
-            regionLine = ChatColor.translateAlternateColorCodes('&', format.replace("{status}", region));
+            regionLine = ChatUtil.color(format.replace("{status}", region));
         }
         updateModeSlots();
     }
@@ -525,8 +529,8 @@ public class BendingBoard {
             BoardTimer timer = cooldowns.get(i);
             CoreAbility ability = CoreAbility.getAbility(timer.owner());
             ChatColor color = extraColors.getOrDefault(timer.key(), BendingBoardManager.cooldownColor(timer.key(),
-                    ability == null ? ChatColor.GRAY : ability.getElement().getColor()));
-            status[row++].update("", color + timer.label() + ChatColor.GRAY + " · "
+                    ability == null ? UiColors.TEXT : ability.getElement().getColor()));
+            status[row++].update("", color + timer.label() + UiColors.DOT + UiColors.WARNING
                     + remainingTime(timer.remaining()));
         }
         while (row < status.length) {
@@ -538,7 +542,7 @@ public class BendingBoard {
     /** Legacy formatter for addons. The built-in sidebar leaves stamina to the boss bar. */
 	public static String staminaLine(Player player) {
         String format = ConfigManager.languageConfig.get().getString("Board.Stamina", "&bStamina &f{current}&7/&f{maximum}");
-        return ChatColor.translateAlternateColorCodes('&', format
+        return ChatUtil.color(format
                 .replace("{current}", Long.toString((long) Math.ceil(Stamina.remaining(player))))
                 .replace("{maximum}", Long.toString((long) Math.ceil(Stamina.maximum()))));
     }

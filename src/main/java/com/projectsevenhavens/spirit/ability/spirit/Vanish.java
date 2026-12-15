@@ -11,6 +11,7 @@ import org.bukkit.potion.PotionEffectType;
 
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.CoreAbility;
+import com.projectsevenhavens.ability.util.ChargeParticles;
 import com.projectsevenhavens.ability.util.MultiAbilityManager;
 import com.projectsevenhavens.attribute.Attribute;
 
@@ -116,8 +117,12 @@ public class Vanish extends SpiritAbility {
                 // Steering begins on the charge-completion tick.
                 hasChargedSequence();
             }
-            else if (new Random().nextInt(Math.max(1, particleFrequency)) == 0)
-                player.getWorld().spawnParticle(Particle.DRAGON_BREATH, player.getLocation().add(0, 1, 0), 1, 0, 0, 0, 0,  0.09f);
+            else if (new Random().nextInt(Math.max(1, particleFrequency)) == 0) {
+                double progress = ChargeParticles.progress(getRunningTicks() * 50L, chargeTime);
+                double spread = .35 - .28 * progress;
+                player.getWorld().spawnParticle(Particle.DRAGON_BREATH, player.getLocation().add(0, .5 + .5 * progress, 0),
+                        1 + (int) (progress * 3), spread, .1, spread, 0, .09f);
+            }
         } else if (!isCharged) {
             remove();
         }

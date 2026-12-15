@@ -1,5 +1,7 @@
 package com.projectsevenhavens.earthbending;
 
+import com.projectsevenhavens.util.ProjectileContact;
+
 import com.projectsevenhavens.board.BendingBoardManager;
 import com.projectsevenhavens.util.BlockSource;
 
@@ -23,7 +25,6 @@ import org.bukkit.entity.Zombie;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.LeatherArmorMeta;
 import org.bukkit.metadata.FixedMetadataValue;
-import org.bukkit.util.BoundingBox;
 import org.bukkit.util.Vector;
 
 import com.projectsevenhavens.BendingPlayer;
@@ -107,7 +108,7 @@ public class EarthGrab extends EarthAbility {
 		this.origin = GeneralMethods.getBendingPosition(this.player).clone();
 		// A ground pulse follows the cast yaw, including when the player looks straight up or down.
 		final double yaw = Math.toRadians(this.origin.getYaw());
-		this.direction = new Vector(-Math.sin(yaw), 0, Math.cos(yaw));
+		this.direction = new Vector(-Math.sin(yaw), 0, Math.cos(yaw)).multiply(.75);
 		this.lastHit = 0;
 	}
 
@@ -190,6 +191,7 @@ public class EarthGrab extends EarthAbility {
 	}
 
 	public void project() {
+		Location previous = origin.clone();
 		this.origin = this.origin.add(this.direction);
 		if (this.origin.distance(this.player.getLocation()) > Math.min(this.range, 80)) {
 			this.remove();
@@ -239,10 +241,8 @@ public class EarthGrab extends EarthAbility {
 
 		this.origin.getWorld().spawnParticle(Particle.BLOCK, this.origin, 27, 0.2, 0.5, 0.2, 0, this.origin.getBlock().getRelative(BlockFace.DOWN).getBlockData(), true);
 		playEarthbendingSound(this.origin);
-		final BoundingBox contact = BoundingBox.of(this.origin, 1, 1, 1);
-		for (final Entity entity : this.origin.getWorld().getNearbyEntities(this.origin, 1, 1, 1)) {
-			if (entity instanceof LivingEntity && entity.isValid() && entity.getEntityId() != this.player.getEntityId()
-					&& contact.overlaps(entity.getBoundingBox())) {
+		for (final Entity entity : ProjectileContact.between(previous, origin, .4)) {
+			if (entity instanceof LivingEntity && entity.isValid() && entity.getEntityId() != this.player.getEntityId()) {
 				final Block support = loadedBlock(entity.getLocation().subtract(0, 1, 0));
 				if (support == null || !this.isEarthbendable(support)
 						|| GeneralMethods.isRegionProtectedFromBuild(this, support.getLocation())) continue;
@@ -287,7 +287,8 @@ public class EarthGrab extends EarthAbility {
 		}
 		if (!this.initiated) {
 			Block support = loadedBlock(target.getLocation().subtract(0, 1, 0));
-			if (support == null || !isEarthbendable(support) || TempBlock.isTempBlock(support)
+			if (support == null || !isEarthbendable(support)
+					|| !EarthColumnGuard.unclaimed(support) && !EarthLayers.settledSource(support)
 					|| support.getState() instanceof org.bukkit.block.TileState
 					|| GeneralMethods.isRegionProtectedFromBuild(this, support.getLocation())) {
 				remove();

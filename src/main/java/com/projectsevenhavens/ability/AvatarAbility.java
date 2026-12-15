@@ -25,7 +25,7 @@ public abstract class AvatarAbility extends ElementalAbility {
 	}
 
 	@Override
-	public final Element getElement() {
+	public Element getElement() {
 		return Element.AVATAR;
 	}
 

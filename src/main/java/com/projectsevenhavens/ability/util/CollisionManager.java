@@ -66,6 +66,7 @@ public class CollisionManager {
 
 	private ArrayList<Collision> collisions;
 	private final Set<Collision> defaults = Collections.newSetFromMap(new IdentityHashMap<>());
+	private final CollisionEffects effects = new CollisionEffects();
 	private BukkitRunnable detectionRunnable;
 
 	public CollisionManager() {
@@ -123,6 +124,7 @@ public class CollisionManager {
 	}
 
 	private void detectCollisions() {
+		effects.beginSweep();
 		// Freeze membership for the tick. Addons may register new pairs, start casts or reload in an event.
 		Map<Class<?>, List<CoreAbility>> active = new HashMap<>();
 		int activeCount = 0;
@@ -188,9 +190,16 @@ public class CollisionManager {
 					hit.left.clone(), hit.right.clone());
 			Collision reverse = new Collision(hit.second, hit.first, result.isRemovingSecond(), result.isRemovingFirst(),
 					hit.right.clone(), hit.left.clone());
+			// Only a dispatched removal counts. Use the validated shot/stream point, never a shield's center
+			// or an interpolated cell outside the protection checks.
+			Location impact = forward.isRemovingFirst() ? hit.left : null;
 			hit.first.handleCollision(forward);
 			if (detectionRunnable != null && hit.second.getPlayer() == hit.opponent && live(hit.second)
-					&& present(hit.second, hit.right, hit.rule)) hit.second.handleCollision(reverse);
+					&& present(hit.second, hit.right, hit.rule)) {
+				if (impact == null && reverse.isRemovingFirst()) impact = hit.right;
+				hit.second.handleCollision(reverse);
+			}
+			if (impact != null && detectionRunnable != null) effects.show(hit.first, hit.second, impact);
 			if (!removeMultipleInstances) {
 				used.add(hit.first);
 				used.add(hit.second);

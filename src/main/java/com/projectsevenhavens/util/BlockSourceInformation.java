@@ -16,6 +16,14 @@ public class BlockSourceInformation {
 	private BlockSourceType sourceType;
 	private ClickType clickType;
 	private long creationTime;
+	private final int slot;
+	private final String binding;
+
+	boolean current(Player caster) {
+		var profile = com.projectsevenhavens.BendingPlayer.getBendingPlayer(caster);
+		return caster == player && profile != null && slot == caster.getInventory().getHeldItemSlot()
+				&& java.util.Objects.equals(binding, profile.getBoundAbilityName());
+	}
 	// Two gestures can arrive in the same millisecond. Preserve their server order.
 	private static final java.util.concurrent.atomic.AtomicLong SEQUENCE = new java.util.concurrent.atomic.AtomicLong();
 	private final long order = SEQUENCE.incrementAndGet();
@@ -37,6 +45,9 @@ public class BlockSourceInformation {
 		this.block = block;
 		this.sourceType = sourceType;
 		this.creationTime = System.currentTimeMillis();
+		var profile = com.projectsevenhavens.BendingPlayer.getBendingPlayer(player);
+		this.binding = profile == null ? null : profile.getBoundAbilityName();
+		this.slot = player.getInventory().getHeldItemSlot();
 		this.clickType = clickType;
 	}
 

@@ -17,6 +17,7 @@ import com.projectsevenhavens.ability.ElementalAbility;
 import com.projectsevenhavens.ability.util.Collision;
 import com.projectsevenhavens.ability.util.CastTiming;
 import com.projectsevenhavens.attribute.Attribute;
+import com.projectsevenhavens.interaction.ElementalPart;
 import com.projectsevenhavens.region.RegionProtection;
 
 public class AirSpout extends AirAbility {
@@ -284,6 +285,7 @@ public class AirSpout extends AirAbility {
 			double radius = .75 + 1.25 * Math.pow(1 - fraction, 1.15);
 			Location center = new Location(castWorld, feet.getX(), ground + (lift + .9) * fraction, feet.getZ())
 					.add(sway.clone().multiply(Math.sin(Math.PI * fraction)));
+			if (motionPointAllowed(center) && reactAt(center)) return;
 			for (int arm = 0; arm < 4; arm++) {
 				double theta = age * .11 + Math.toRadians(angle) + fraction * 1.1 + arm * Math.PI / 2;
 				Location point = center.clone().add(radius * Math.cos(theta), 0, radius * Math.sin(theta));
@@ -371,4 +373,8 @@ public class AirSpout extends AirAbility {
 		this.cooldown = cooldown;
 	}
 
+
+    @Override public ElementalPart elementAt(org.bukkit.Location point) {
+        return ElementalPart.WIND;
+    }
 }

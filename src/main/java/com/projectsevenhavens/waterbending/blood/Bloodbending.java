@@ -1,5 +1,7 @@
 package com.projectsevenhavens.waterbending.blood;
 
+import com.projectsevenhavens.waterbending.WaterPace;
+
 import com.projectsevenhavens.board.BendingBoardManager;
 
 import java.util.ArrayList;
@@ -151,7 +153,7 @@ public class Bloodbending extends BloodAbility {
 	}
 
 	private boolean eligible(Entity entity) {
-		if (closing || isRemoved() || player.getWorld() != castWorld
+		if (closing || isRemoved() || player.getWorld() != castWorld || BloodControl.held(entity)
 				|| !(entity instanceof LivingEntity) || entity == player || entity instanceof ArmorStand || entity.hasMetadata("BendingImmunity")
 				|| BLOODLESS_ENTITIES.contains(entity.getType()) || entity.isDead() || !entity.isValid() || entity.isInvulnerable()
 				|| BendingBoardManager.isTeammate(player, entity)
@@ -193,7 +195,7 @@ public class Bloodbending extends BloodAbility {
 				vector = GeneralMethods.getDirection(location, GeneralMethods.getTargetedLocation(this.player, location.distance(target)));
 			}
 			if (vector.lengthSquared() < .0001) continue;
-			if (GeneralMethods.trySetVelocity(this, entity, vector.normalize().multiply(this.knockback),
+			if (GeneralMethods.trySetVelocity(this, entity, vector.normalize().multiply(WaterPace.ATTACK.scale(this.knockback)),
 					(affected, actual) -> affected == entity && TARGETED_ENTITIES.get(entity) == player
 							&& eligible(entity) && permittedMotion(entity, actual))) {
 				new HorizontalVelocityTracker(entity, this.player, 200, this);
@@ -299,7 +301,7 @@ public class Bloodbending extends BloodAbility {
                 }
                 Vector delta = desired.toVector().subtract(entity.getLocation().toVector());
                 double error = delta.length();
-                vector = error > .12 ? delta.multiply(Math.min(.5, error * .35) / error) : new Vector();
+                vector = error > .12 ? delta.multiply(WaterPace.ATTACK.scale(Math.min(.5, error * .35)) / error) : new Vector();
                 if (entity.hasGravity()) vector.setY(vector.getY() + .0784);
                 if (!GeneralMethods.trySetVelocity(this, entity, vector, (affected, actual) ->
                         affected == entity && !closing && TARGETED_ENTITIES.get(entity) == player

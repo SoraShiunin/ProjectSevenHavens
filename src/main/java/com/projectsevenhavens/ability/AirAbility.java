@@ -36,14 +36,6 @@ public abstract class AirAbility extends ElementalAbility {
 		return Element.AIR;
 	}
 
-	@Override
-	public void handleCollision(final Collision collision) {
-		super.handleCollision(collision);
-		if (collision.isRemovingFirst()) {
-			collision.getLocationFirst().getWorld().spawnParticle(Particle.BLOCK, collision.getLocationFirst(), 10, 1, 1, 1, 0.1, Material.WHITE_WOOL.createBlockData(), true);
-		}
-	}
-
 	/**
 	 * Breaks a breathbendng hold on an entity or one a player is inflicting on
 	 * an entity.

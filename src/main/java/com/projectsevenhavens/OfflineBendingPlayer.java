@@ -1,5 +1,7 @@
 package com.projectsevenhavens;
 
+import com.projectsevenhavens.util.UiColors;
+
 import com.projectsevenhavens.ability.Ability;
 import com.projectsevenhavens.ability.ComboAbility;
 import com.projectsevenhavens.ability.CoreAbility;
@@ -120,7 +122,8 @@ public class OfflineBendingPlayer {
         this.subelements.addAll(player.subelements);
         this.tempElements.putAll(player.tempElements);
         this.tempSubElements.putAll(player.tempSubElements);
-        this.abilities.putAll(player.savedBinds());
+        this.abilities.putAll(player instanceof BendingPlayer online && online.spiritSwitch().active()
+                ? online.spiritSwitch().original() : player.savedBinds());
         this.cooldowns.putAll(player.cooldowns);
         this.toggledElements.addAll(player.toggledElements);
         this.toggledPassives.addAll(player.toggledPassives);
@@ -281,6 +284,9 @@ public class OfflineBendingPlayer {
         if (secondary.contains("b")) subelements.add(Element.BLOOD);
         if (secondary.contains("p")) subelements.add(Element.PLANT);
         if (secondary.contains("r")) subelements.add(Element.BLUE_FIRE);
+        if (secondary.contains("n")) subelements.add(Element.SOUND);
+        if (secondary.contains("d")) subelements.add(Element.DAGGERS);
+        if (secondary.contains("g")) subelements.add(Element.ENERGY);
         restoreExtras(data.subelements(), true);
         permaRemoved = data.removed();
         savedBendingEnabled = data.bendingEnabled();
@@ -333,6 +339,11 @@ public class OfflineBendingPlayer {
 		DBConnection.sql.modifyQuery("UPDATE psh_players SET element = ? WHERE uuid = ?", storedElements(), uuid.toString());
 	}
 
+	/** The profile underneath a temporary Spirit switch, for committed element edits. */
+	public final List<Element> savedElements() {
+		return List.copyOf(elements);
+	}
+
 	private String storedElements() {
         StringBuilder saved = new StringBuilder();
         if (elements.contains(Element.AIR)) saved.append('a');
@@ -368,6 +379,9 @@ public class OfflineBendingPlayer {
         if (subelements.contains(Element.BLOOD)) saved.append('b');
         if (subelements.contains(Element.PLANT)) saved.append('p');
         if (subelements.contains(Element.BLUE_FIRE)) saved.append('r');
+        if (subelements.contains(Element.SOUND)) saved.append('n');
+        if (subelements.contains(Element.DAGGERS)) saved.append('d');
+        if (subelements.contains(Element.ENERGY)) saved.append('g');
         appendExtras(saved, subelements, Arrays.asList(Element.getAddonSubElements()), missingSubs);
         return saved.toString();
     }
@@ -409,14 +423,15 @@ public class OfflineBendingPlayer {
     public void bindAbility(final String ability, final int slot) {
         if (slot < 1 || slot > 9) return;
         if (this instanceof BendingPlayer active && MultiAbilityManager.hasMultiAbilityBound(active.getPlayer())) {
-            ChatUtil.sendBrandingMessage(active.getPlayer(), ChatColor.RED + ConfigManager.languageConfig.get().getString("Commands.Bind.CantEditBinds"));
+            ChatUtil.sendBrandingMessage(active.getPlayer(), UiColors.NEGATIVE + ConfigManager.languageConfig.get().getString("Commands.Bind.CantEditBinds"));
             return;
         }
         var move = CoreAbility.getAbility(ability);
         if (move == null || !editSlot(slot, move)) return;
         if (this instanceof BendingPlayer active) {
-            ChatUtil.sendBrandingMessage(active.getPlayer(), move.getElement().getColor() + ConfigManager.languageConfig.get()
-                    .getString("Commands.Bind.SuccessfullyBound").replace("{ability}", move.getName()).replace("{slot}", String.valueOf(slot)));
+            ChatUtil.sendBrandingMessage(active.getPlayer(), UiColors.POSITIVE + ConfigManager.languageConfig.get()
+                    .getString("Commands.Bind.SuccessfullyBound").replace("{ability}", move.getElement().getColor() + move.getName() + UiColors.POSITIVE)
+                    .replace("{slot}", UiColors.TITLE + String.valueOf(slot) + UiColors.POSITIVE));
         }
     }
 
@@ -499,6 +514,7 @@ public class OfflineBendingPlayer {
      * @param slot The slot we are saving
      */
     public void saveAbility(final String ability, final int slot) {
+        if (this instanceof BendingPlayer active && active.spiritSwitch().active()) return;
         if (slot < 1 || slot > 9) return;
         // Temp code to block modifications of binds, Should be replaced when bind event is added.
         if (this instanceof BendingPlayer && MultiAbilityManager.playerAbilities.containsKey((Player)this.getPlayer())) {
@@ -636,6 +652,7 @@ public class OfflineBendingPlayer {
      * @return true If the player has permission to bend that subelement.
      */
     public boolean canUseSubElement(final SubElement sub) {
+        if (sub == Element.SOUND || sub == Element.DAGGERS || sub == Element.ENERGY) return hasElement(sub);
         return this.subelements.contains(sub);
     }
 
@@ -778,13 +795,16 @@ public class OfflineBendingPlayer {
     public boolean hasElement(@NotNull final Element element) {
         if (element == Element.GLOBAL) return true;
         if (element == Element.AVATAR) {
-            // At the moment we'll allow for both permissions to return true.
-            // Later on we can consider deleting the bending.ability.avatarstate option.
-            return this.player instanceof Player && ((Player)this.player).hasPermission("bending.avatar");
+            return getPlayer() instanceof Player online && online.hasPermission("bending.avatar");
+        } else if (element == Element.ENERGY) {
+            return hasSubElement(Element.ENERGY);
+        } else if (element == Element.SOUND || element == Element.DAGGERS) {
+            SubElement branch = (SubElement) element;
+            return hasElement(branch.getParentElement()) && hasSubElement(branch);
         } else if (hasTempElement(element)) {
             return true;
         } else if (!(element instanceof SubElement)) {
-            return this.elements.contains(element);
+            return getElements().contains(element);
         } else {
             return this.hasSubElement((SubElement) element);
         }
@@ -797,6 +817,11 @@ public class OfflineBendingPlayer {
      * @return true If the player knows the element
      */
     public boolean hasSubElement(@NotNull final SubElement sub) {
+        // Avatar is a live permission, never one of the four permanent or temporary elemental grants.
+        if (sub == Element.ENERGY) {
+            if (!hasElement(Element.AVATAR)) return false;
+            if (this instanceof BendingPlayer active && active.hasSubElementPermission(sub)) return true;
+        }
         return this.subelements.contains(sub) || hasTempSubElement(sub);
     }
 
@@ -1033,15 +1058,21 @@ public class OfflineBendingPlayer {
     public void setAbilities(@NotNull final HashMap<Integer, String> abilities) {
         if (!ownsProfile() || savedBinds().equals(abilities)) return;
         // Queue the complete edit first. Slot changes made by end handlers must be saved after it.
-        final Object[] values = new Object[10];
+        if (!(this instanceof BendingPlayer online && online.spiritSwitch().active())) persistSlots(abilities, false);
+        applySavedBinds(abilities);
+    }
+
+    final void persistSlots(Map<Integer, String> slots, boolean includeElements) {
+        final Object[] values = new Object[includeElements ? 11 : 10];
         for (int slot = 1; slot <= 9; slot++) {
-            final String ability = abilities.get(slot);
+            final String ability = slots.get(slot);
             values[slot - 1] = ability == null ? "null" : ability;
         }
-        values[9] = this.uuid.toString();
+        if (includeElements) values[9] = storedElements();
+        values[values.length - 1] = this.uuid.toString();
         DBConnection.sql.modifyQuery("UPDATE psh_players SET slot1 = ?, slot2 = ?, slot3 = ?, "
-                + "slot4 = ?, slot5 = ?, slot6 = ?, slot7 = ?, slot8 = ?, slot9 = ? WHERE uuid = ?", values);
-        applySavedBinds(abilities);
+                + "slot4 = ?, slot5 = ?, slot6 = ?, slot7 = ?, slot8 = ?, slot9 = ?"
+                + (includeElements ? ", element = ?" : "") + " WHERE uuid = ?", values);
     }
 
     /**
@@ -1408,17 +1439,26 @@ public class OfflineBendingPlayer {
             return added;
         }
 
-        SubElement subElement = element instanceof SubElement sub ? sub : null;
         if (time < 0) time = Math.max(0L, getTempElementRelativeTime(element) + time);
         if (time == 0) return removeTempElement(element, sender);
-        if (getTempElementTime(element) <= System.currentTimeMillis()) return addTempElement(element, sender, time);
         long now = System.currentTimeMillis();
-        long expiry = now + Math.min(time, Long.MAX_VALUE - now);
-        if (subElement != null) {
-            this.getTempSubElements().put(subElement, expiry);
-        } else {
-            this.getTempElements().put(element, expiry);
-        }
+        if (getTempElementTime(element) <= now) return addTempElement(element, sender, time);
+        return saveTempExpiry(element, now + Math.min(time, Long.MAX_VALUE - now));
+    }
+
+    /** Adjust an independent, live grant. Never create access or detach a child from its parent. */
+    public boolean adjustTempElement(@NotNull Element element, @Nullable CommandSender sender, long delta) {
+        if (!ownsProfile() || element == Element.GLOBAL || delta == 0 || delta > 0 && isPermaRemoved()) return false;
+        long before = getTempElementTime(element);
+        long now = System.currentTimeMillis();
+        if (before <= now) return false;
+        long expiry = before + Math.min(delta, Long.MAX_VALUE - before);
+        return expiry <= now ? removeTempElement(element, sender) : saveTempExpiry(element, expiry);
+    }
+
+    private boolean saveTempExpiry(Element element, long expiry) {
+        if (element instanceof SubElement sub) tempSubElements.put(sub, expiry);
+        else tempElements.put(element, expiry);
 
         if (this instanceof BendingPlayer bPlayer) {
             bPlayer.recalculateTempElements(false);

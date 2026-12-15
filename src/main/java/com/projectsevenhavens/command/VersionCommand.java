@@ -1,8 +1,9 @@
 package com.projectsevenhavens.command;
 
+import com.projectsevenhavens.util.UiColors;
+
 import java.util.List;
 
-import org.bukkit.ChatColor;
 import org.bukkit.command.CommandSender;
 
 import com.projectsevenhavens.ProjectSevenHavens;
@@ -23,9 +24,9 @@ public class VersionCommand extends BendingCommand {
 			return;
 		}
 
-		sender.sendMessage(ChatColor.GREEN + "ProjectSevenHavens Version: " + ChatColor.RED + ProjectSevenHavens.plugin.getDescription().getVersion());
-		sender.sendMessage(ChatColor.GREEN + "Founded by: " + ChatColor.RED + "MistPhizzle");
-		sender.sendMessage(ChatColor.GREEN + "Special thanks to " + ChatColor.RED + "Orion304 " + ChatColor.GREEN + "for establishing this great community.");
+		sender.sendMessage(UiColors.TITLE + "ProjectSevenHavens Version: " + UiColors.TEXT + ProjectSevenHavens.plugin.getDescription().getVersion());
+		sender.sendMessage(UiColors.TEXT + "Founded by: " + UiColors.TITLE + "MistPhizzle");
+		sender.sendMessage(UiColors.TEXT + "Special thanks to " + UiColors.TITLE + "Orion304 " + UiColors.TEXT + "for establishing this great community.");
 	}
 
 }

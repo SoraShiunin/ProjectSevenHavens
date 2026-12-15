@@ -23,6 +23,9 @@ import com.projectsevenhavens.util.ClickType;
 import com.projectsevenhavens.util.DamageHandler;
 
 import com.projectsevenhavens.spirit.utilities.Methods;
+import com.projectsevenhavens.spirit.utilities.SpiritFieldTargets;
+import com.projectsevenhavens.spirit.utilities.SpiritPalette;
+import com.projectsevenhavens.spirit.utilities.SpiritShards;
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.DarkAbility;
 
@@ -47,10 +50,13 @@ public class Nightmare extends DarkAbility implements ComboAbility {
 	private long releasedAt = -1;
     private org.bukkit.World castWorld;
     private boolean closing;
+    private static final int SPIKES = 6;
+    private final SpiritShards spikes = new SpiritShards(SPIKES, SpiritPalette.DARK);
     public boolean holding() { return isStarted() && releasedAt < 0 && !closing && !isRemoved(); }
     public void release() {
         if (!holding()) return;
         releasedAt = getRunningTicks();
+        spikes.close();
         bPlayer.addCooldown(this);
     }
 	private double size;
@@ -84,7 +90,8 @@ public class Nightmare extends DarkAbility implements ComboAbility {
                 .toList();
         for (Entity entity : candidates) {
 			if (isRemoved() || entities.size() == 64) break;
-			if (entity instanceof LivingEntity living && eligible(living)) {
+			if (entity instanceof LivingEntity living && SpiritFieldTargets.overlapsCircle(center, reach, living.getBoundingBox())
+					&& eligible(living)) {
 				double health = living.getHealth() + living.getAbsorptionAmount();
                 if (damage > 0 && DamageHandler.damageEntityConfirmed(living, damage, this)
                         && living.getHealth() + living.getAbsorptionAmount() < health) entities.add(living);
@@ -154,6 +161,7 @@ public class Nightmare extends DarkAbility implements ComboAbility {
 	@Override public void remove() {
         if (closing || isRemoved()) return;
         closing = true;
+        spikes.close();
         if (isStarted() && releasedAt < 0) bPlayer.addCooldown(this);
         super.remove();
     }
@@ -174,6 +182,20 @@ public class Nightmare extends DarkAbility implements ComboAbility {
 	        loc.add(x, 0, z);
 	        if (!GeneralMethods.isRegionProtectedFromBuild(this, loc)) GeneralMethods.displayColoredParticle("48217A", loc);
     	}
+        // Keep the taller points moving slowly around the expanding particle ring.
+        Location center = player.getLocation();
+        for (int i = 0; i < SPIKES && holding(); i++) {
+            double angle = i * Math.TAU / SPIKES - rotation * .035;
+            float height = (float) (.18 + .12 * Math.min(1, size) + .08 * Math.sin(rotation * .18 + i * Math.PI));
+            Location at = center.clone().add(size * Math.cos(angle), height * .5, size * Math.sin(angle));
+            if (at.getWorld() != castWorld || at.getBlockY() < castWorld.getMinHeight() || at.getBlockY() >= castWorld.getMaxHeight()
+                    || !castWorld.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4)
+                    || !castWorld.getWorldBorder().isInside(at) || GeneralMethods.isRegionProtectedFromBuild(this, at)) {
+                spikes.hide(i);
+                continue;
+            }
+            spikes.place(i, at, SpiritPalette.DARK.segment(i), .095F, height, .14F, -angle, .35);
+        }
 	}
 
 	@Override

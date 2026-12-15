@@ -1,5 +1,7 @@
 package com.projectsevenhavens.spirit.ability.primal;
 
+import com.projectsevenhavens.spirit.utilities.SpiritPalette;
+
 import com.projectsevenhavens.airbending.AirMovementRoute;
 import com.projectsevenhavens.spirit.utilities.SpiritSummons;
 import com.projectsevenhavens.GeneralMethods;
@@ -9,7 +11,6 @@ import com.projectsevenhavens.spirit.ability.api.PrimalAbility;
 import com.projectsevenhavens.util.DamageHandler;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
-import org.bukkit.Material;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
 import org.bukkit.entity.LivingEntity;
@@ -113,7 +114,7 @@ public final class CallingRift2 extends PrimalAbility {
                 || player.getGameMode() == GameMode.SPECTATOR || !allowed(origin)
                 || !bPlayer.canBendIgnoreBindsCooldowns(this)) { remove(); return; }
         long tick = getRunningTicks();
-        if (!portal.draw(this, origin, Material.CRYING_OBSIDIAN, charge)) { remove(); return; }
+        if (!portal.draw(this, origin, SpiritPalette.DARK, charge)) { remove(); return; }
         if (tick < charge) return;
         if (opened < 0 && !open(origin.clone().add(.6, 0, 0))) { remove(); return; }
         if (terror == null || !terror.isValid() || terror.isDead() || tick - opened >= duration

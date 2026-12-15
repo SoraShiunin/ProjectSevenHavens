@@ -25,10 +25,13 @@ import org.bukkit.util.Vector;
 
 import com.projectsevenhavens.Element;
 import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.interaction.ElementalPart;
 import com.projectsevenhavens.ProjectSevenHavens;
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.ElementalAbility;
 import com.projectsevenhavens.ability.WaterAbility;
+import com.projectsevenhavens.ability.util.ChargeParticles;
+import com.projectsevenhavens.ability.util.Stamina;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.command.Commands;
 import com.projectsevenhavens.region.RegionProtection;
@@ -36,8 +39,8 @@ import com.projectsevenhavens.util.DamageHandler;
 import com.projectsevenhavens.util.TempBlock;
 import com.projectsevenhavens.waterbending.combo.IceWave;
 
+import com.projectsevenhavens.waterbending.util.WaterIntake;
 import com.projectsevenhavens.waterbending.util.WaterSourceVolume;
-import com.projectsevenhavens.waterbending.plant.PlantRegrowth;
 
 public class WaterSpoutWave extends WaterAbility {
 
@@ -140,7 +143,7 @@ public class WaterSpoutWave extends WaterAbility {
 
 		if (type == AbilityType.CLICK && CoreAbility.getAbility(player, WaterSpoutWave.class) != null) {
 			final WaterSpoutWave wave = CoreAbility.getAbility(player, WaterSpoutWave.class);
-			if (wave.charging || wave.moving) {
+			if (wave.type == AbilityType.SHIFT || wave.type == AbilityType.RELEASE) {
 				this.remove();
 				return;
 			}
@@ -161,7 +164,7 @@ public class WaterSpoutWave extends WaterAbility {
 		if (lastProgressTick == getCurrentTick()) return;
 		lastProgressTick = getCurrentTick();
 		this.progressCounter++;
-		if (!ownsWave() || !charging && type == AbilityType.CLICK && getRunningTicks() > 200) {
+		if (!ownsWave() || !charging && getRunningTicks() > 200) {
 			if (!isRemoved()) this.remove();
 			return;
 		}
@@ -175,6 +178,10 @@ public class WaterSpoutWave extends WaterAbility {
 			if (this.origin == null) {
 				this.removeOldType(this.player, AbilityType.CLICK);
 				this.sourceBlock = com.projectsevenhavens.util.BlockSource.recentWater(this.player, this.selectRange, this.plant);
+				sourceBlock = WaterSourceVolume.followUp(this, sourceBlock, selectRange, WaterSourceVolume.LARGE_DRAW_UNITS,
+						cell -> (iceOnly ? isIcebendable(cell) || isSnow(cell) : plant || !isPlantSource(cell.getType()))
+								&& cell.getY() + 1 < cell.getWorld().getMaxHeight()
+								&& (cell.getRelative(BlockFace.UP).isPassable() || isWaterbendable(cell.getRelative(BlockFace.UP))));
 
 				if (this.sourceBlock == null) {
 					missingSource = plant && !iceOnly;
@@ -213,8 +220,11 @@ public class WaterSpoutWave extends WaterAbility {
 				return;
 			} else if (this.player.isSneaking()) {
 				this.setType(AbilityType.SHIFT);
+				// Let the wave win the click before attempting a pull. An immediately blocked
+				// stream must not fall through to a paid column in the WaterSpout constructor.
+				if (getRunningTicks() == 0) return;
 			} else {
-				playFocusWaterEffect(this.origin.getBlock());
+				playFocusWaterEffect(player, selected);
 				return;
 			}
 		}
@@ -224,65 +234,21 @@ public class WaterSpoutWave extends WaterAbility {
 				this.remove();
 				return;
 			}
-			if (this.direction == null) {
-				this.direction = GeneralMethods.getBendingEye(this.player).getDirection();
-			}
-			if (!this.charging) {
-				if (!containsType(this.player, AbilityType.SHIFT)) {
-					this.removeOldType(this.player, AbilityType.CLICK);
-					this.remove();
-					return;
-				}
-
-				if (!validSelection()) {
-					remove();
-					return;
-				}
-				Block source = this.sourceBlock;
-				boolean paid = WaterSourceVolume.draw(this, source, WaterSourceVolume.LARGE_DRAW_UNITS,
-						() -> ownsWave() && com.projectsevenhavens.ability.util.Stamina.spend(this, false));
-				if (!paid || isRemoved()) {
-                    remove();
-                    return;
-                }
-                this.charging = true;
-                this.chargeTick = getRunningTicks();
-                this.time = System.currentTimeMillis();
-                this.animation = AnimateState.RISE;
-                this.location = this.origin.clone().add(.5, .5, .5);
-				if (PlantRegrowth.drying(this)) return;
-            }
-
 			this.removeOldType(this.player, AbilityType.CLICK);
-
-            if (this.animation == AnimateState.RISE && this.location != null) {
-                this.revertBlocks();
-                Location next = this.location.clone().add(0, this.animationSpeed, 0);
-                if (!advanceGathering(next)) { remove(); return; }
-				if (this.location.getY() - this.origin.getY() > 2.5) this.animation = AnimateState.TOWARD_PLAYER;
-            } else if (this.animation == AnimateState.TOWARD_PLAYER) {
-                this.revertBlocks();
-                Location eye = GeneralMethods.getBendingEye(player);
-                Location aim = GeneralMethods.getTargetedLocation(player, 2, getTransparentMaterials());
-                aim.setY(eye.getY());
-                Vector delta = aim.toVector().subtract(location.toVector());
-                if (delta.lengthSquared() >= 1.7) {
-                    Location next = location.clone().add(delta.normalize().multiply(animationSpeed));
-                    if (!advanceGathering(next)) { remove(); return; }
-                }
-                if (location.distanceSquared(aim) < 1.7) {
-                    animation = AnimateState.CIRCLE;
-					direction.setY(0);
-                    if (direction.lengthSquared() < 1e-8) direction.setZ(1);
-                    direction.normalize();
-                    revertBlocks();
-                }
-            } else if (this.animation == AnimateState.CIRCLE) {
+			if (!charging && !advanceGathering()) return;
+			if (this.animation == AnimateState.CIRCLE) {
 				this.drawCircle(120, 5);
+			}
+			if (charging && !isRemoved()) {
+				long age = getRunningTicks() - chargeTick;
+				long duration = WaterPace.UTILITY.ticks(Math.round(chargeTime / 50.0)) + 1;
+				var particle = isIceWave() ? org.bukkit.Particle.SNOWFLAKE : org.bukkit.Particle.SPLASH;
+				ChargeParticles.gather(player.getLocation().add(0, .85, 0), age, duration, age >= duration,
+						6, at -> at.getWorld().spawnParticle(particle, at, 1, 0, 0, 0, 0));
 			}
 		} else if (this.type == AbilityType.RELEASE) {
 			if (this.animation == AnimateState.SHRINK) {
-				this.radius -= 0.20;
+				this.radius -= (isIceWave() ? WaterPace.ATTACK : WaterPace.UTILITY).scale(.20);
 				this.drawCircle(360, 15);
 
 				if (this.radius < 1) {
@@ -300,7 +266,7 @@ public class WaterSpoutWave extends WaterAbility {
 				}
 
 				double rideDuration = Math.max(1, Math.round(flightDuration / 50.0));
-				double currentSpeed = Math.clamp(speed, 0, 3) * Math.max(0, 1 - rideTicks++ / rideDuration);
+				double currentSpeed = (isIceWave() ? WaterPace.ATTACK : WaterPace.UTILITY).scale(Math.clamp(speed, 0, 3)) * Math.max(0, 1 - rideTicks++ / rideDuration);
 				Vector velocity = GeneralMethods.getBendingEye(player).getDirection().multiply(currentSpeed);
 				if (!allowedRideMotion(velocity) || !GeneralMethods.trySetVelocity(this, player, velocity,
 						(target, motion) -> target == player && allowedRideMotion(motion))) {
@@ -385,7 +351,7 @@ public class WaterSpoutWave extends WaterAbility {
 					final Location point = new Location(castWorld, x, y, z);
 					if (point.distanceSquared(center) > squared || !loaded(point)) continue;
 					final Block block = point.getBlock();
-					if (!ElementalAbility.isAir(block.getType()) || RegionProtection.isRegionProtected(this, point)
+					if (!(ElementalAbility.isAir(block.getType()) || owner == null && isFire(block)) || RegionProtection.isRegionProtected(this, point)
 							|| isRemoved() || player.getWorld() != castWorld || !loaded(point)) continue;
 					if (owner != iceOwner || owner != null && !owner.ownsRide(this)) return;
 					if (owner != null) this.createBlockDelay(block, Material.ICE, 2L);
@@ -402,21 +368,56 @@ public class WaterSpoutWave extends WaterAbility {
                 && world.isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4);
     }
 
-    private boolean advanceGathering(Location next) {
-        Vector difference = next.toVector().subtract(location.toVector());
-        int steps = Math.max(1, (int) Math.ceil(difference.length() / .1));
-        for (int step = 0; step <= steps; step++) {
-            Location point = location.clone().add(difference.clone().multiply((double) step / steps));
-            if (!loaded(point)) return false;
-            Block block = point.getBlock();
-            if (RegionProtection.isRegionProtected(this, point)
-					|| !block.isPassable() && !PlantRegrowth.extracted(this, block)
-					&& (!block.equals(sourceBlock) || selected == null || !selected.matches(block))) return false;
-        }
-        location = next;
-        if (next.getBlock().isPassable() && !next.getBlock().isLiquid()) createBlock(next.getBlock(), Material.WATER);
-        return true;
-    }
+	/** Rise out of the selected cell, then join the forward edge of the first ring. */
+	private boolean advanceGathering() {
+		if (!validSelection() || bPlayer.isOnCooldown("WaterSpoutWave")) {
+			remove();
+			return false;
+		}
+		if (animation == null) {
+			animation = AnimateState.RISE;
+			chargeTick = getRunningTicks();
+		}
+		boolean rising = animation == AnimateState.RISE;
+		Location goal;
+		if (rising) {
+			goal = origin.clone().add(.5, 2.5, .5);
+		} else {
+			goal = GeneralMethods.getBendingEye(player);
+			goal.setPitch(0);
+			direction = goal.getDirection();
+			goal.add(direction.clone().multiply(radius));
+		}
+
+		var status = WaterIntake.step(this, sourceBlock, goal, !rising);
+		if (status == WaterIntake.Status.BLOCKED || isRemoved()) {
+			remove();
+			return false;
+		}
+		if (status == WaterIntake.Status.MOVING) {
+			location = WaterIntake.head(this);
+			return false;
+		}
+		location = goal;
+		if (rising) {
+			animation = AnimateState.TOWARD_PLAYER;
+			return false;
+		}
+
+		// Hold time can accrue during the pull, but only a paid ring can release into a ride.
+		if (!ownsWave() || !validSelection()
+				|| !WaterSourceVolume.draw(this, sourceBlock, WaterSourceVolume.LARGE_DRAW_UNITS,
+						() -> type == AbilityType.SHIFT && player.isSneaking() && ownsWave()
+								&& !bPlayer.isOnCooldown("WaterSpoutWave") && Stamina.spend(this, false))
+				|| isRemoved()) {
+			remove();
+			return false;
+		}
+		charging = true;
+		time = System.currentTimeMillis();
+		animation = AnimateState.CIRCLE;
+		return true;
+	}
 
 	public void drawCircle(final double theta, final double increment) {
 		final double rotateSpeed = 45;
@@ -498,10 +499,12 @@ public class WaterSpoutWave extends WaterAbility {
 	}
 
 	private void createOwnedBlock(final Block block, final Material mat, final long lifetime) {
-		if (!loaded(block.getLocation()) || affectedBlocks.size() >= 128 || affectedBlocks.containsKey(block) || TempBlock.isTempBlock(block)
+		if (!loaded(block.getLocation()) || affectedBlocks.size() >= 128 || affectedBlocks.containsKey(block)
 				|| !block.isPassable() || block.getState() instanceof org.bukkit.block.TileState
 				|| RegionProtection.isRegionProtected(this, block.getLocation())) return;
+		if (mat == Material.WATER && !contactWater(block) || TempBlock.isTempBlock(block)) return;
 		TempBlock tb = new TempBlock(block, mat.createBlockData(), lifetime, this).setBendableSource(false);
+		if (mat == Material.ICE) tb.surface(ElementalPart.ICE, null);
 		if (isRemoved() || !tb.isExposed()) {
 			WaterSourceVolume.releaseLayer(tb);
 			return;
@@ -593,6 +596,7 @@ public class WaterSpoutWave extends WaterAbility {
 				|| !sphere && !owner.ownsRide(this) || !selection.matches(block)
 				|| material == Material.ICE && occupiedIce(block)) return;
 		TempBlock layer = new TempBlock(block, material.createBlockData(), owner).setCanSuffocate(false).setBendableSource(false);
+		if (material == Material.ICE) layer.surface(ElementalPart.ICE, null);
 		if (!layer.isExposed() || owner != iceOwner || !owner.ownsIce(this) || !sphere && !owner.ownsRide(this)
 				|| material == Material.ICE && FROZEN_BLOCKS.putIfAbsent(block, layer) != null) {
 			WaterSourceVolume.releaseLayer(layer);
@@ -649,17 +653,16 @@ public class WaterSpoutWave extends WaterAbility {
 	}
 
 	private void releaseHeldWave() {
-		if (!ownsWave() || !charging || getRunningTicks() - chargeTick <= Math.max(0, Math.round(chargeTime / 50.0))) {
+		if (!ownsWave() || !charging || animation != AnimateState.CIRCLE
+				|| getRunningTicks() - chargeTick <= WaterPace.UTILITY.ticks(Math.round(chargeTime / 50.0))) {
 			if (!isRemoved()) this.remove();
 			return;
 		}
-		final boolean gatheringPreview = animation != AnimateState.CIRCLE;
 		final Location look = GeneralMethods.getBendingEye(player);
 		look.setPitch(0);
 		this.direction = look.getDirection();
 		this.type = AbilityType.RELEASE;
 		this.animation = AnimateState.SHRINK;
-		if (gatheringPreview) this.revertBlocks();
 	}
 
 	/** A gathering or shrinking wave owns foreign bending punches, not vanilla hits. */
@@ -993,4 +996,8 @@ public class WaterSpoutWave extends WaterAbility {
 	public boolean allowBreakPlants() {
 		return false;
 	}
+
+    @Override public ElementalPart elementAt(org.bukkit.Location point) {
+        return isIceWave() ? ElementalPart.FROST : ElementalPart.WATER;
+    }
 }

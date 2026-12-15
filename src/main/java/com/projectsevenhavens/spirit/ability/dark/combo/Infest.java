@@ -1,10 +1,11 @@
 package com.projectsevenhavens.spirit.ability.dark.combo;
 
+import com.projectsevenhavens.spirit.utilities.SpiritPalette;
+
 import java.util.ArrayList;
 import java.util.Random;
 
 import org.bukkit.Particle;
-import org.bukkit.Color;
 import org.bukkit.Location;
 import org.bukkit.Particle.DustOptions;
 import org.bukkit.Sound;
@@ -130,7 +131,8 @@ public class Infest extends DarkAbility implements ComboAbility {
                 var root = anchor.getWorld().spawn(anchor, org.bukkit.entity.BlockDisplay.class);
                 if (isRemoved()) { root.remove(); return; }
                 root.setPersistent(false);
-                root.setBlock((i % 3 == 0 ? org.bukkit.Material.CRYING_OBSIDIAN : org.bukkit.Material.BLACKSTONE).createBlockData());
+                root.setBlock(SpiritPalette.DARK.segment(i).createBlockData());
+                root.setBrightness(SpiritPalette.DARK.brightness);
                 root.setInterpolationDuration(2);
                 roots.add(root);
             }

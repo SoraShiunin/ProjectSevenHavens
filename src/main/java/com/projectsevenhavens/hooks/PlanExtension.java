@@ -88,7 +88,7 @@ public class PlanExtension implements DataExtension {
     )
     public String elementsShort(UUID playerUUID) {
         OfflineBendingPlayer bPlayer = getPlayer(playerUUID);
-        return bPlayer.getElements().isEmpty() ? "Nonbender" : (bPlayer.getElements().size() > 1 ? ChatColor.DARK_PURPLE + "Avatar" : bPlayer.getElements().get(0).getColor() + bPlayer.getElements().get(0).getName());
+        return bPlayer.getElements().isEmpty() ? "Nonbender" : (bPlayer.getElements().size() > 1 ? com.projectsevenhavens.Element.AVATAR.getColor() + "Avatar" : bPlayer.getElements().get(0).getColor() + bPlayer.getElements().get(0).getName());
     }
 
     @NumberProvider(

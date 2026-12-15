@@ -12,14 +12,27 @@ commands:
     description: Review and confirm an element choice.
     usage: /elements [element]
     permission: bending.command.choose
-  paintcolor:
-    description: Choose the color for new Paint strokes.
-    usage: /paintcolor <#RRGGBB>
-    permission: bending.ability.paint
 permissions:
+  # A child with {default: false} is registered and granted through its parent.
+  # It has no separate grant when that parent is denied.
   bending.command.stats:
     description: View bending totals and rankings when statistics are enabled.
     default: true
+  bending.command.energy:
+    description: Allows an operator to restore bending with /b energy restore.
+    default: op
+  bending.ability.LandCorruption:
+    description: Allows an operator to cast LandCorruption.
+    default: op
+  bending.ability.LandPurity:
+    description: Allows an operator to cast LandPurity.
+    default: op
+  bending.ability.EnergySever:
+    description: Allows an operator with Energybending to cast EnergySever.
+    default: op
+  bending.ability.FlameBreath.rainbow:
+    description: Uses rainbow particles for FlameBreath.
+    default: false
   bending.global.passive:
     description: Allows use of global physical passives when their individual ability permission is granted.
     default: true
@@ -31,7 +44,7 @@ permissions:
     default: false
   bending.admin:
     default: op
-    description: Grants access to all commands and abilities.
+    description: Grants administrative access. Operator-only actions still require operator status.
     children:
       bending.player: true
       bending.command.reload: true
@@ -52,7 +65,6 @@ permissions:
       bending.command.temp.reduce: true
       bending.admin.choose: true
       bending.command.choose.ignorecooldown: true
-      bending.ability.AvatarState: true
       bending.water.bloodbending.anytime: true
       bending.water.bloodbending: true
       bending.fire.bluefire: true
@@ -64,7 +76,7 @@ permissions:
       bending.command.toggle.all: true
       bending.admin.toggle: true
       bending.command.invincible: true
-      bending.command.check: true
+      bending.command.preset.list.other: true
       bending.command.preset.bind.assign: true
       bending.command.preset.bind.external: true
       bending.command.preset.bind.external.other: true
@@ -82,6 +94,7 @@ permissions:
       bending.command.list: true
       bending.command.firecolor: true
       bending.command.status: true
+      bending.command.spirit: true
       bending.command.bind: true
       bending.command.display: true
       bending.command.toggle: true
@@ -111,8 +124,12 @@ permissions:
       bending.command.add.air: true
       bending.command.add.flight: true
       bending.command.add.spiritual: true
+      bending.command.add.sound: {default: false}
+      bending.air.soundbending: {default: false}
       bending.command.choose.air: true
       bending.ability.AirBlast: true
+      bending.ability.AirStep: true
+      bending.ability.Crosswind: true
       bending.ability.AirBreath: true
       bending.ability.AirBurst: true
       bending.ability.AirScooter: true
@@ -125,6 +142,16 @@ permissions:
       bending.ability.AirCombo: true
       bending.air.passive: true
       bending.ability.Flight: true
+      bending.ability.AirBlade: {default: false}
+      bending.ability.AirGlide: {default: false}
+      bending.ability.AirKick: {default: false}
+      bending.ability.DeflectStance: {default: false}
+      bending.ability.GaleGust: {default: false}
+      bending.ability.Meditate: {default: false}
+      bending.ability.SonicBlast: {default: false}
+      bending.ability.SpiritScout: {default: false}
+      bending.ability.Taming: {default: false}
+      bending.ability.WhistleCall: {default: false}
   bending.water:
     default: true
     description: Grants access to most waterbending abilities.
@@ -147,6 +174,9 @@ permissions:
       bending.ability.Surge: true
       bending.ability.Torrent: true
       bending.ability.WaterBubble: true
+      bending.ability.WaterRing: true
+      bending.ability.IceBridge: true
+      bending.ability.PlantControl: true
       bending.ability.WaterManipulation: true
       bending.ability.FrostBreath: true
       bending.ability.WaterSpout: true
@@ -169,6 +199,19 @@ permissions:
       bending.ability.WaterArms.Ending: true
       bending.ability.Bottlebending: true
       bending.water.nightfactor: true
+      bending.ability.CurrentSkiff: {default: false}
+      bending.ability.Stream: {default: false}
+      bending.ability.TideParcel: {default: false}
+      bending.ability.Fishing: {default: false}
+      bending.ability.Whip: {default: false}
+      bending.ability.IceClaws: {default: false}
+      bending.ability.IceWall: {default: false}
+      bending.ability.ShapeIce: true
+      bending.ability.PlantWhip: {default: false}
+      bending.ability.Reshape: true
+      bending.ability.Sprout: {default: false}
+      bending.ability.BloodControl: true
+      bending.ability.BloodRip: {default: false}
   bending.earth:
     default: true
     description: Grants access to all Earthbending abilities.
@@ -184,6 +227,11 @@ permissions:
       bending.ability.EarthBlast: true
       bending.ability.EarthGrab: true
       bending.ability.EarthTunnel: true
+      bending.ability.Push: true
+      bending.ability.Pull: true
+      bending.ability.EarthSurf: true
+      bending.ability.EarthFold: true
+      bending.ability.Shatter: true
       bending.ability.RaiseEarth: true
       bending.ability.Shockwave: true
       bending.ability.Tremorsense: true
@@ -198,6 +246,26 @@ permissions:
       bending.ability.EarthSmash: true
       bending.ability.SandSpout: true
       bending.ability.EarthCombo: true
+      bending.ability.Bulldoze: {default: false}
+      bending.ability.Dig: {default: false}
+      bending.ability.EarthKick: {default: false}
+      bending.ability.EarthLaunch: {default: false}
+      bending.ability.EarthLine: {default: false}
+      bending.ability.EarthMole: {default: false}
+      bending.ability.EarthShard: {default: false}
+      bending.ability.OrePull: {default: false}
+      bending.ability.Repressure: {default: false}
+      bending.ability.ShapeEarth: true
+      bending.ability.SandDome: {default: false}
+      bending.ability.SandSurge: {default: false}
+      bending.ability.MetalGloves: {default: false}
+      bending.ability.MetalStrips: {default: false}
+      bending.ability.Shrapnel: {default: false}
+      bending.ability.QuickWeld: {default: false}
+      bending.ability.Fissure: {default: false}
+      bending.ability.LavaDisc: {default: false}
+      bending.ability.LavaFlux: {default: false}
+      bending.ability.LavaThrow: {default: false}
   bending.fire:
     default: true
     description: Grants access to all firebending abilities.
@@ -218,6 +286,8 @@ permissions:
       bending.ability.HeatControl: true
       bending.ability.Illumination: true
       bending.ability.Lightning: true
+      bending.ability.Backdraft: true
+      bending.ability.LightningStream: true
       bending.ability.WallOfFire: true
       bending.ability.Combustion: true
       bending.ability.FireManipulation: true
@@ -228,15 +298,28 @@ permissions:
       bending.fire.lightningbending: true
       bending.fire.combustionbending: true
       bending.fire.dayfactor: true
+      bending.ability.ChiReading: {default: false}
+      bending.ability.FireComet: {default: false}
+      bending.ability.FlameWelding: {default: false}
+      bending.ability.HeatRelay: {default: false}
+      bending.ability.InnerWarmth: {default: false}
+      bending.ability.Jets: {default: false}
+      bending.ability.ChargeBolt: {default: false}
+      bending.ability.Electrify: {default: false}
+      bending.ability.JetsCombustion: {default: false}
+      bending.ability.SuperHeat: {default: false}
   bending.chi:
     default: true
     description: Grants access to all ChiBlocking abilities.
     children:
       bending.command.add.chi: true
+      bending.command.add.daggers: {default: false}
+      bending.chi.daggers: {default: false}
       bending.command.choose.chi: true
       bending.ability.HighJump: true
       bending.ability.Paralyze: true
       bending.ability.RapidPunch: true
+      bending.ability.RopeArrow: true
       bending.ability.Smokescreen: true
       bending.ability.WarriorStance: true
       bending.ability.AcrobatStance: true
@@ -244,9 +327,88 @@ permissions:
       bending.ability.SwiftKick: true
       bending.ability.ChiCombo: true
       bending.chi.passive: true
+      bending.ability.Backstab: {default: false}
+      bending.ability.Bola: {default: false}
+      bending.ability.Jab: {default: false}
+      bending.ability.NinjaStance: {default: false}
+      bending.ability.QuickHands: {default: false}
+      bending.ability.DaggerThrow: {default: false}
   bending.avatar:
     default: op
-    description: Grants the Avatar Color.
+    description: Grants the Avatar color, Avatar abilities and Energybending.
+    children:
+      bending.command.add.energy: {default: false}
+      bending.avatar.energybending: {default: false}
+      bending.avatar.passive: true
+      bending.ability.AvatarState: {default: false}
+      bending.ability.ElementSphere: true
+      bending.ability.EnergyBeam: {default: false}
+      bending.ability.EnergySeal: {default: false}
+  bending.avatar.passive:
+    default: false
+    description: Grants access to Avatar passives.
+    children:
+      bending.ability.SpiritAvatar: {default: false}
+  bending.ability.ShapeIce:
+    default: false
+    description: Grants access to ShapeIce and its hotbar controls.
+    children:
+      bending.ability.ShapeIce.Block: {default: false}
+      bending.ability.ShapeIce.Wall: {default: false}
+      bending.ability.ShapeIce.Platform: {default: false}
+      bending.ability.ShapeIce.Pillar: {default: false}
+      bending.ability.ShapeIce.Ramp: {default: false}
+      bending.ability.ShapeIce.PushPull: {default: false}
+      bending.ability.ShapeIce.ControlBlock: {default: false}
+      bending.ability.ShapeIce.Undo: {default: false}
+      bending.ability.ShapeIce.Exit: {default: false}
+  bending.ability.Reshape:
+    default: false
+    description: Grants access to Reshape and its hotbar controls.
+    children:
+      bending.ability.Reshape.Fertile: {default: false}
+      bending.ability.Reshape.Path: {default: false}
+      bending.ability.Reshape.Boost: {default: false}
+      bending.ability.Reshape.Regrow: {default: false}
+      bending.ability.Reshape.Prune: {default: false}
+      bending.ability.Reshape.Bloom: {default: false}
+      bending.ability.Reshape.Exit: {default: false}
+  bending.ability.BloodControl:
+    default: false
+    description: Grants access to BloodControl and its hotbar controls.
+    children:
+      bending.ability.BloodControl.Add: {default: false}
+      bending.ability.BloodControl.Fight: {default: false}
+      bending.ability.BloodControl.Hurt: {default: false}
+      bending.ability.BloodControl.Weaken: {default: false}
+      bending.ability.BloodControl.Control: {default: false}
+      bending.ability.BloodControl.Mapping: {default: false}
+      bending.ability.BloodControl.PassOut: {default: false}
+      bending.ability.BloodControl.Kill: {default: false}
+      bending.ability.BloodControl.Exit: {default: false}
+  bending.ability.ShapeEarth:
+    default: false
+    description: Grants access to ShapeEarth and its hotbar controls.
+    children:
+      bending.ability.ShapeEarth.Block: {default: false}
+      bending.ability.ShapeEarth.Wall: {default: false}
+      bending.ability.ShapeEarth.Platform: {default: false}
+      bending.ability.ShapeEarth.Pillar: {default: false}
+      bending.ability.ShapeEarth.Ramp: {default: false}
+      bending.ability.ShapeEarth.PushPull: {default: false}
+      bending.ability.ShapeEarth.ControlBlock: {default: false}
+      bending.ability.ShapeEarth.Undo: {default: false}
+      bending.ability.ShapeEarth.Exit: {default: false}
+  bending.ability.ElementSphere:
+    default: false
+    description: Grants access to ElementSphere and its hotbar controls.
+    children:
+      bending.ability.ElementSphere.Air: {default: false}
+      bending.ability.ElementSphere.Earth: {default: false}
+      bending.ability.ElementSphere.Fire: {default: false}
+      bending.ability.ElementSphere.Water: {default: false}
+      bending.ability.ElementSphere.Stream: {default: false}
+      bending.ability.ElementSphere.Ending: {default: false}
   bending.ability.MetalClips.loot:
     default: false
     description: Lets a Metalbender loot a player's inventory of its iron.
@@ -260,6 +422,10 @@ permissions:
       bending.ability.AirSweep: true
       bending.ability.AirStream: true
       bending.ability.Twister: true
+      bending.ability.AirSlam: {default: false}
+      bending.ability.AirSpin: {default: false}
+      bending.ability.Tailwind: {default: false}
+      bending.ability.SwiftStream: {default: false}
   bending.ability.Flight:
     default: false
     description: Grants access to Flight sub-abilities.
@@ -276,6 +442,11 @@ permissions:
       bending.ability.IceBullet: true
       bending.ability.IceBulletLeftClick: true
       bending.ability.IceBulletRightClick: true
+      bending.ability.Whirlpool: {default: false}
+      bending.ability.WaterControl: {default: false}
+      bending.ability.FlashFreeze: {default: false}
+      bending.ability.IceWalk: {default: false}
+      bending.ability.Siphon: {default: false}
   bending.ability.EarthCombo:
     default: false
     description: Grants access to all EarthCombos.
@@ -283,6 +454,9 @@ permissions:
       bending.ability.EarthPillars: true
       bending.ability.EarthDome: true
       bending.ability.EarthDomeOthers: true
+      bending.ability.Crevice: {default: false}
+      bending.ability.EarthSphere: {default: false}
+      bending.ability.Toss: {default: false}
   bending.ability.FireCombo:
     default: false
     description: Grants access to all FireCombos.
@@ -292,11 +466,19 @@ permissions:
       bending.ability.JetBlast: true
       bending.ability.JetBlaze: true
       bending.ability.FireWheel: true
+      bending.ability.Evaporate: {default: false}
+      bending.ability.FireWave: {default: false}
+      bending.ability.FlameBreath: {default: false}
+      bending.ability.FlameRush: {default: false}
+      bending.ability.RagingFire: {default: false}
+      bending.ability.TurboJet: {default: false}
   bending.ability.ChiCombo:
     default: false
     description: Grants access to all ChiCombos.
     children:
       bending.ability.Immobilize: true
+      bending.ability.FlyingKick: {default: false}
+      bending.ability.WeakeningJab: {default: false}
   bending.air.passive:
     default: false
     description: Grants access to all air passives.
@@ -304,6 +486,7 @@ permissions:
       bending.ability.AirAgility: true
       bending.ability.AirSaturation: true
       bending.ability.GracefulDescent: true
+      bending.ability.QuietStep: {default: false}
   bending.chi.passive:
     default: false
     description: Grants access to all chi passives.
@@ -311,6 +494,11 @@ permissions:
       bending.ability.Acrobatics: true
       bending.ability.ChiAgility: true
       bending.ability.ChiSaturation: true
+      bending.ability.Camouflage: {default: false}
+      bending.ability.Dodging: {default: false}
+      bending.ability.KyoshiArts: {default: false}
+      bending.ability.TrainedBody: {default: false}
+      bending.ability.WeaponProspector: {default: false}
   bending.earth.passive:
     default: false
     description: Grants access to all earth passives.
@@ -323,10 +511,14 @@ permissions:
     default: false
     description: Grants access to all fire passives.
     children:
+      bending.ability.FieryCalm: {default: false}
+      bending.ability.FieryRage: {default: false}
   bending.water.passive:
     default: false
     description: Grants access to all water passives.
     children:
+      bending.ability.Hydrojet: {default: false}
+      bending.ability.WaterAffinity: {default: false}
       bending.ability.FastSwim: true
       bending.ability.HydroSink: true
   bending.neutralspirit:
@@ -377,7 +569,6 @@ permissions:
       bending.lightspirit.passive: true
       bending.ability.orb: true
       bending.ability.rejuvenate: true
-      bending.ability.LuminousCorruption: true
       bending.ability.RadiantCorruption: true
       bending.ability.shelter: true
       bending.ability.lightblast: true

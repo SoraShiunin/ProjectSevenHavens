@@ -127,14 +127,14 @@ public class WaterBubble extends WaterAbility {
 
 		if (this.removing) {
 			if (committed) detached = true;
-			this.radius -= this.speed;
+			this.radius -= WaterPace.UTILITY.scale(this.speed);
 
 			if (this.radius <= 0.1) {
 				this.remove();
 				return;
 			}
 		} else {
-			this.radius += this.speed;
+			this.radius += WaterPace.UTILITY.scale(this.speed);
 
 			if (this.radius > this.maxRadius) {
 				this.radius = this.maxRadius;

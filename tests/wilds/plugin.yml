@@ -1,0 +1,9 @@
+name: WildsChecks
+main: checks.WildsCheck
+version: 1
+api-version: 1.21.11
+depend: [ProjectSevenHavens]
+commands:
+  wildscheck:
+    usage: /wildscheck start
+    description: Run the console-only disposable two-player Wilds checks once.

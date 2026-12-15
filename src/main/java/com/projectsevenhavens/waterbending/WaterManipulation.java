@@ -1,5 +1,7 @@
 package com.projectsevenhavens.waterbending;
 
+import com.projectsevenhavens.util.ProjectileContact;
+
 import com.projectsevenhavens.board.BendingBoardManager;
 
 import com.projectsevenhavens.airbending.AirShield;
@@ -9,6 +11,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 import com.projectsevenhavens.attribute.markers.DayNightFactor;
+import com.projectsevenhavens.interaction.ElementalPart;
 import com.projectsevenhavens.region.RegionProtection;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -18,7 +21,6 @@ import org.bukkit.block.data.BlockData;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
-import org.bukkit.util.BoundingBox;
 import org.bukkit.util.Vector;
 
 import com.projectsevenhavens.BendingPlayer;
@@ -31,8 +33,10 @@ import com.projectsevenhavens.command.Commands;
 import com.projectsevenhavens.util.BlockSource;
 import com.projectsevenhavens.util.ClickType;
 import com.projectsevenhavens.util.DamageHandler;
+import com.projectsevenhavens.util.DynamicSources;
 import com.projectsevenhavens.util.TempBlock;
 import com.projectsevenhavens.ability.util.Stamina;
+import com.projectsevenhavens.waterbending.ice.FlashFreeze;
 import com.projectsevenhavens.waterbending.util.WaterSourceVolume;
 
 public class WaterManipulation extends WaterAbility {
@@ -52,11 +56,14 @@ public class WaterManipulation extends WaterAbility {
 	private boolean settingUp;
 	private boolean displacing;
 	private boolean prepared;
+	private DynamicSources.FollowUp automaticMark;
 	private WaterSourceVolume.Selection selected;
 	private int preparedSlot = -1;
+	private static final java.util.Set<java.util.UUID> RELEASING = new java.util.HashSet<>();
 	private int dispelRange;
 	private long time;
 	private long lastFrame;
+	private final WaterPace.Cadence cadence = new WaterPace.Cadence();
 	@Attribute(Attribute.COOLDOWN) @DayNightFactor(invert = true)
 	private long cooldown;
 	private long interval;
@@ -97,16 +104,43 @@ public class WaterManipulation extends WaterAbility {
 
 		// A fresh gesture replaces an unlaunched selection, even on a miss. Never retire a flight.
 		cancelPrevious(player);
-		// Both gestures prepare one draw. A remembered sneak source takes priority over a bottle.
+		// A paid draw arms follow-ups on this slot only. The punch ray now aims the
+		// stream. Search the nearby terrain independently, without using inventory bottles.
+		boolean follow = DynamicSources.armed(player, getName());
+		if (follow && (idlePunch || BlockSource.aimed(player, selectRange) == null)) {
+			if (idlePunch && !bPlayer.canBend(this)) return;
+			Block next = nextSource();
+			if (next != null) {
+				if (!idlePunch) automaticMark = new DynamicSources.FollowUp();
+				prepare(next);
+				if (idlePunch && isPreparingSource()) moveWater();
+			} else if (!idlePunch) WaterSourceVolume.missingSource(this, selectRange);
+			return;
+		}
+		// The first gesture only prepares a draw. A remembered sneak source takes priority over a bottle.
 		Block block = WaterSourceVolume.hasRecovered(this) ? portableOrigin() : null;
 		if (block == null) block = BlockSource.getWaterSourceBlock(player, selectRange,
 				ClickType.SHIFT_DOWN, true, true, bPlayer.canPlantbend(), true, false);
+		// The opening sneak of another WaterControl combo must preserve its own paid draw.
+		if (!idlePunch && !DynamicSources.armed(player, "WaterControl")) DynamicSources.forget(player);
 		if (block == null) block = portableOrigin();
 		if (block == null) {
 			WaterSourceVolume.missingSource(this, selectRange);
 			return;
 		}
 		prepare(block);
+	}
+
+	private Block nextSource() {
+		return DynamicSources.next(this, selectRange, block -> {
+			if (!WaterSourceVolume.canDraw(this, block, 1)) return false;
+			Location from = block.getLocation().add(.5, .5, .5);
+			for (int i = 1; i <= 2; i++) {
+				Location above = from.clone().add(0, i, 0);
+				if (!loaded(above) || RegionProtection.isRegionProtected(this, above)) return false;
+			}
+			return WaterSpout.clearProjectilePath(from, new Vector(0, 2, 0), .03, block::equals);
+		});
 	}
 
 	private Block portableOrigin() {
@@ -250,6 +284,7 @@ public class WaterManipulation extends WaterAbility {
 						remove();
 						return;
 					}
+					if (!portable) DynamicSources.remember(this, selected.source(), selected.data().getMaterial());
 					this.returnableWater = portable;
 					this.progressing = true;
 				}
@@ -266,12 +301,13 @@ public class WaterManipulation extends WaterAbility {
 			return;
 		}
 
-		if (!this.progressing && !this.falling && !this.canUsePreparedSource()) {
-			this.remove();
-			return;
+		if (!this.progressing && !this.falling) {
+			if (!canUsePreparedSource() || automaticMark != null && !automaticMark.valid(this)) { remove(); return; }
+			if (automaticMark != null && automaticMark.due(this)) { releaseMark(); return; }
 		}
 
-		if (getRunningTicks() - lastFrame >= Math.max(1L, (long) Math.ceil(interval / 50d))) {
+		if (progressing && !falling ? cadence.due(getRunningTicks(), interval, WaterPace.ATTACK)
+				: BlockSource.projectileFrame(getRunningTicks(), lastFrame, interval)) {
 			lastFrame = getRunningTicks();
 			if (this.falling) {
 				this.remove();
@@ -279,7 +315,7 @@ public class WaterManipulation extends WaterAbility {
 				return;
 			} else {
 				if (!this.progressing) {
-					this.sourceBlock.getWorld().spawnParticle(Particle.SMOKE, this.sourceBlock.getLocation().clone().add(0.5, 0.5, 0.5), 4, 0, 0, 0, 0, null, true);
+					playFocusWaterEffect(player, selected);
 					return;
 				}
 
@@ -323,6 +359,7 @@ public class WaterManipulation extends WaterAbility {
 					return;
 				}
 
+				if (!settingUp && !displacing && reactAlong(previous, sweep)) { remove(); return; }
 				if (canLiftThrough(block)) {
 					// Never overwrite the original ice or a paid cell's dry result.
 					return;
@@ -340,11 +377,9 @@ public class WaterManipulation extends WaterAbility {
 				}
 
 				if (!this.displacing && !this.settingUp && this.collisionRadius > 0) {
-					final Location center = this.location.clone();
-					final double radius = Math.min(8, this.collisionRadius);
-					final BoundingBox contact = BoundingBox.of(center.toVector(), radius, radius, radius);
+					final Location center = block.getLocation().add(.5, .5, .5);
 					int visited = 0;
-					for (final Entity entity : center.getWorld().getNearbyEntities(contact)) {
+					for (final Entity entity : ProjectileContact.inBlock(block, this.collisionRadius)) {
 						if (++visited > 128) break;
 						if (!(entity instanceof LivingEntity living) || living.getWorld() != center.getWorld() || !opponent(player, entity)
 								|| RegionProtection.isRegionProtected(this, entity.getLocation())) continue;
@@ -353,6 +388,7 @@ public class WaterManipulation extends WaterAbility {
 						boolean accepted = DamageHandler.damageEntityConfirmed(living, this.damage, this);
 						if (isRemoved() || player.getWorld() != center.getWorld()) return;
 						if (!accepted) continue;
+						boolean firstHit = this.progressing;
 						this.progressing = false;
 						if (!opponent(player, living) || living.getWorld() != player.getWorld()) continue;
 						Vector push = GeneralMethods.getBendingEye(player).getDirection().multiply(this.knockback);
@@ -363,6 +399,8 @@ public class WaterManipulation extends WaterAbility {
 								&& !RegionProtection.isRegionProtected(this, living.getLocation().add(actual)));
 						if (isRemoved() || player.getWorld() != center.getWorld()) return;
 						AirAbility.breakBreathbendingHold(living);
+						if (firstHit) FlashFreeze.acceptedHit(this, living);
+						if (isRemoved()) return;
 					}
 				}
 
@@ -530,8 +568,27 @@ public class WaterManipulation extends WaterAbility {
 				layer -> movingWater(player, layer));
 	}
 
+	private void releaseMark() {
+		if (!isPreparingSource()) return;
+		if (automaticMark != null) {
+			if (!automaticMark.valid(this)) { remove(); return; }
+			if (!automaticMark.press(this)) return;
+			if (!bPlayer.canBend(this) || !DynamicSources.visible(GeneralMethods.getBendingEye(player), sourceBlock, selectRange)) {
+				remove();
+				return;
+			}
+		} else if (bPlayer.isOnCooldown(this)) return;
+		moveWater();
+	}
+
 	/** A punch steers every detached stream first, then releases at most one prepared draw. */
 	public static void moveWater(final Player player) {
+		if (!RELEASING.add(player.getUniqueId())) return;
+		try { releaseOrPrepare(player); }
+		finally { RELEASING.remove(player.getUniqueId()); }
+	}
+
+	private static void releaseOrPrepare(Player player) {
 		final BendingPlayer profile = BendingPlayer.getBendingPlayer(player);
 		if (profile == null) return;
 		WaterManipulation held = null;
@@ -555,8 +612,8 @@ public class WaterManipulation extends WaterAbility {
 			if (aim != null && !shot.isRemoved() && aim.getWorld() == shot.location.getWorld()) shot.steer(aim.clone());
 		}
 		if (held != null) {
-			if (held.isPreparingSource() && !profile.isOnCooldown(held)) held.moveWater();
-		} else if (!inFlight) {
+			held.releaseMark();
+		} else if (!inFlight || DynamicSources.armed(player, "WaterManipulation")) {
 			new WaterManipulation(player, true);
 		}
 	}
@@ -888,4 +945,8 @@ public class WaterManipulation extends WaterAbility {
 		this.collisionRadius = collisionRadius;
 	}
 
+
+    @Override public ElementalPart elementAt(org.bukkit.Location point) {
+        return progressing && !settingUp && !displacing ? ElementalPart.WATER_SHOT : ElementalPart.NONE;
+    }
 }

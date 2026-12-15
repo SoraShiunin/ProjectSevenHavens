@@ -7,8 +7,8 @@ import java.util.ArrayList;
 
 import org.bukkit.util.BoundingBox;
 import com.projectsevenhavens.ability.util.Stamina;
+import com.projectsevenhavens.interaction.Momentum;
 import com.projectsevenhavens.util.TempBlock;
-import java.util.concurrent.ThreadLocalRandom;
 
 import org.bukkit.Effect;
 import org.bukkit.Location;
@@ -158,7 +158,7 @@ public class Catapult extends EarthAbility {
 		for (var change : shiftPlan.entrySet())
 			if (!matchesShiftSource(change.getKey(), change.getValue().before())) return true;
 
-		final long duration = Math.max(50, getConfig().getLong("Abilities.Earth.Catapult.TerrainRevert", 300000));
+		final long duration = Math.max(50, getConfig().getLong("Abilities.Earth.Catapult.TerrainRevert", 120000));
 		final var shifted = new ArrayList<TempBlock>();
 		boolean complete = false;
 		try {
@@ -177,6 +177,8 @@ public class Catapult extends EarthAbility {
 				if (loadedBlock(block.getLocation()) == null || TempBlock.get(block) != lease
 						|| !block.getBlockData().equals(lease.getBlockData())) return false;
 			}
+			if (!shifted.isEmpty() && shifted.getFirst().getBlock().equals(shiftPlan.firstEntry().getKey()))
+				EarthLayers.settled(shifted.getFirst());
 			complete = true;
 			return true;
 		} finally {
@@ -219,8 +221,11 @@ public class Catapult extends EarthAbility {
 				if (getRunningTicks() - this.stageStart >= Math.ceil(Math.max(0, this.stageTimeMult) * 20) * (this.stage - 1)) {
 					this.stage++;
 					this.stageStart = getRunningTicks();
-					this.player.getWorld().spawnParticle(Particle.BLOCK, this.player.getLocation(), 15, ThreadLocalRandom.current().nextFloat(), ThreadLocalRandom.current().nextFloat(), ThreadLocalRandom.current().nextFloat(), 0, this.bentBlockData, true);
-					this.player.getWorld().spawnParticle(Particle.BLOCK, this.player.getLocation().add(0, 0.5, 0), 10, ThreadLocalRandom.current().nextFloat(), ThreadLocalRandom.current().nextFloat(), ThreadLocalRandom.current().nextFloat(), 0, this.bentBlockData, true);
+					double spread = .1 * stage;
+					player.getWorld().spawnParticle(Particle.BLOCK, player.getLocation().add(0, spread, 0),
+							stage * 3, spread, .5 * spread, spread, 0, bentBlockData, true);
+					if (stage == 4) player.getWorld().spawnParticle(Particle.BLOCK, player.getLocation().add(0, .8, 0),
+							6, .22, .1, .22, 0, bentBlockData, true);
 					this.player.getWorld().playEffect(this.player.getLocation(), Effect.GHAST_SHOOT, 0, 10);
 				}
 			}
@@ -243,8 +248,8 @@ public class Catapult extends EarthAbility {
 		}
 
 		final Location tar = this.origin.clone().add(direction.clone().normalize().multiply(Math.min(5, (this.stage + .5) * speed)));
-		this.target = tar;
-		final Vector apply = this.target.clone().toVector().subtract(this.origin.clone().toVector());
+		final Vector apply = Momentum.launch(player, tar.toVector().subtract(this.origin.toVector()));
+		this.target = this.origin.clone().add(apply);
 		if (!Double.isFinite(apply.lengthSquared()) || !allowedMotion(player, apply) || !clearLaunch(apply)
 				|| !GeneralMethods.trySetVelocity(this, player, apply.clone(), (affected, velocity) ->
 					affected == player && Double.isFinite(velocity.lengthSquared()) && allowedMotion(player, velocity)
@@ -271,6 +276,7 @@ public class Catapult extends EarthAbility {
 
 	private boolean usableGround(final Block block) {
 		return block != null && isEarthbendable(block) && !wet(block)
+				&& (!TempBlock.isTempBlock(block) || EarthLayers.settledSource(block))
 				&& !(block.getState() instanceof org.bukkit.block.TileState)
 				&& !GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation());
 	}

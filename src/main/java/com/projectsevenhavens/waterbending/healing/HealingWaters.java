@@ -1,9 +1,12 @@
 package com.projectsevenhavens.waterbending.healing;
 
+import com.projectsevenhavens.waterbending.WaterPace;
+
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.AirAbility;
 import com.projectsevenhavens.ability.ElementalAbility;
 import com.projectsevenhavens.ability.HealingAbility;
+import com.projectsevenhavens.ability.util.ChargeParticles;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.attribute.markers.DayNightFactor;
 import com.projectsevenhavens.chiblocking.Smokescreen;
@@ -12,6 +15,7 @@ import com.projectsevenhavens.util.LightManager;
 import com.projectsevenhavens.util.TempBlock;
 import org.bukkit.Location;
 import com.projectsevenhavens.util.BlockSource;
+import com.projectsevenhavens.waterbending.util.WaterIntake;
 import com.projectsevenhavens.waterbending.util.WaterSourceVolume;
 import com.projectsevenhavens.waterbending.plant.PlantRegrowth;
 import org.bukkit.block.Block;
@@ -53,11 +57,11 @@ public class HealingWaters extends HealingAbility {
 	private boolean closing;
 	private static final java.util.Set<java.util.UUID> STARTING = new java.util.HashSet<>();
 	private Block supply;
-	private Location gatheredWater;
+	private boolean gathered;
 	private int startingSlot;
 	private WaterSourceVolume.Selection selectedSupply;
-    private boolean paidOnPull;
-    private boolean drawing;
+	private boolean paidFinite;
+	private boolean progressing;
 	private boolean recovered;
 	private int pstage;
 	private int tstage1;
@@ -92,7 +96,6 @@ public class HealingWaters extends HealingAbility {
 		this.supply = recovered ? null : locateSupply(preferred);
 		if (supply != null) {
 			selectedSupply = WaterSourceVolume.Selection.capture(supply);
-			gatheredWater = supply.getLocation().add(.5, 1.1, .5);
 		} else if (!WaterSourceVolume.selectPortable(this)) {
 			if (preferred != null && validSupply(preferred)
 					&& clearPath(preferred.getLocation().add(.5, 1.1, .5), player.getEyeLocation()))
@@ -130,8 +133,16 @@ public class HealingWaters extends HealingAbility {
 
 	@Override
 	public void progress() {
+		if (closing || progressing || isRemoved() || !isStarted()) return;
+		progressing = true;
+		try {
+			advance();
+		} finally {
+			progressing = false;
+		}
+	}
 
-		if (closing || drawing || isRemoved()) return;
+	private void advance() {
 		if (!this.origin.getWorld().equals(this.player.getWorld())) {
 			this.finish(this.charged);
 			return;
@@ -155,30 +166,14 @@ public class HealingWaters extends HealingAbility {
 			return;
 		}
 
-        if (!charged && !paidOnPull) {
-            if (supply != null ? !validSupply(supply) || !selectedSupply.matches(supply)
-                    : !WaterSourceVolume.available(this)) {
-                remove();
-                return;
-            }
-            // Finite water physically leaves the source on the first accepted pull.
-            // Reusable and portable supplies remain unspent until the channel is ready.
-            if (supply != null && WaterSourceVolume.isFinite(this, supply)) {
-                drawing = true;
-                try {
-                    paidOnPull = WaterSourceVolume.draw(this, supply, 2, this::pay);
-                } finally {
-                    drawing = false;
-                }
-                if (!paidOnPull || closing || isRemoved()) { remove(); return; }
-            }
-        }
-        if (!charged && paidOnPull) {
-            if (PlantRegrowth.drying(this)) return;
-            if (!accessible(supply) || !PlantRegrowth.extracted(this, supply)) { remove(); return; }
-        }
-        boolean gathered = charged || supply == null || gatherWater();
-        if (isRemoved()) return;
+		if (!charged && !paidFinite) {
+			if (supply != null ? !validSupply(supply) || !selectedSupply.matches(supply)
+					: !WaterSourceVolume.available(this)) {
+				remove();
+				return;
+			}
+			if (supply != null && !gathered && !gatherWater()) return;
+		}
 		if (target != null && !eligible(target)) { releaseRecipient(); target = null; hasReached = false; }
 		if (closing || isRemoved()) return;
 		if (enableParticles) {
@@ -186,21 +181,27 @@ public class HealingWaters extends HealingAbility {
 			else displayHealingParticlesOther();
 		}
 
-		// Never pay a second time when the finite draw arrives.
-		if (gathered && tick >= this.intervalTicks(this.chargeTime)) {
-			if (!this.charged) {
-				boolean paid = paidOnPull || (supply != null
-						? WaterSourceVolume.draw(this, supply, 2, this::pay)
-						: WaterSourceVolume.usePortable(this, this::pay));
+		// Arrival and charge are independent. Wait for both before consuming any supply.
+		if (!charged && tick >= WaterPace.UTILITY.ticks(intervalTicks(chargeTime))) {
+			if (!paidFinite) {
+				boolean finite = supply != null && WaterSourceVolume.isFinite(this, supply);
+				boolean paid = supply != null
+						? selectedSupply.matches(supply) && WaterSourceVolume.draw(this, supply, 2, this::pay)
+						: WaterSourceVolume.usePortable(this, this::pay);
 				if (!paid || closing || isRemoved()) { remove(); return; }
-				bottle = supply == null;
-				this.charged = true;
-				com.projectsevenhavens.util.ChatUtil.castStarted(this);
-				this.channelStartTick = tick;
-				this.lastHealTick = tick - this.intervalTicks(this.interval);
+				paidFinite = finite;
 			}
-		} else {
-			if (enableParticles && !gathered) emitLight(gatheredWater);
+			if (paidFinite) {
+				if (PlantRegrowth.drying(this)) return;
+				if (!accessible(supply) || !PlantRegrowth.extracted(this, supply)) { remove(); return; }
+			}
+			bottle = supply == null;
+			this.charged = true;
+			if (enableParticles) GeneralMethods.displayColoredParticle(hex, player.getLocation().add(0, .85, 0),
+					6, .3, .12, .3);
+			com.projectsevenhavens.util.ChatUtil.castStarted(this);
+			this.channelStartTick = tick;
+			this.lastHealTick = tick - WaterPace.UTILITY.ticks(intervalTicks(interval));
 		}
 
 		// If the ability is charged, try healing.
@@ -212,7 +213,7 @@ public class HealingWaters extends HealingAbility {
 				this.displayHealingWater(this.player);
 			}
 
-			if (tick - this.lastHealTick >= this.intervalTicks(this.interval)) {
+			if (tick - this.lastHealTick >= WaterPace.UTILITY.ticks(intervalTicks(interval))) {
 				this.lastHealTick = tick;
 				this.heal(this.player);
 				if (this.closing || this.isRemoved()) return;
@@ -226,6 +227,10 @@ public class HealingWaters extends HealingAbility {
 	}
 
 	private boolean pay() {
+		// Finite extraction fires callbacks before this debit. They may revoke the cast.
+		if (supply != null && (!gathered || !accessible(supply) || !bPlayer.canBend(this)
+				|| !player.isSneaking() || player.getInventory().getHeldItemSlot() != startingSlot
+				|| player.getWorld() != supply.getWorld() || getAbility(player, HealingWaters.class) != this)) return false;
 		return !closing && !isRemoved() && com.projectsevenhavens.ability.util.Stamina.spend(this, false);
 	}
 
@@ -242,7 +247,7 @@ public class HealingWaters extends HealingAbility {
 	}
 
 	public void click() {
-		if (this.closing || this.isRemoved() || !player.isSneaking()) return;
+		if (this.closing || this.isRemoved() || !player.isSneaking() || supply != null && !gathered) return;
 		Location eye = GeneralMethods.getBendingEye(player);
 		LivingEntity selected = null;
 		double nearest = range * range;
@@ -259,32 +264,19 @@ public class HealingWaters extends HealingAbility {
 		target = selected;
 	}
 
-    private boolean gatherWater() {
-        Location eye = GeneralMethods.getBendingEye(player);
-        Location end = eye.clone().add(eye.getDirection().multiply(.8));
-        Location goal = end.clone();
-        if (gatheredWater.getBlockX() == supply.getX() && gatheredWater.getBlockZ() == supply.getZ()) {
-            goal.setY(Math.max(goal.getY(), supply.getY() + 1.1));
-        }
-        Vector offset = goal.toVector().subtract(gatheredWater.toVector());
-        if (gatheredWater.distanceSquared(end) <= .16) return true;
-        if (offset.lengthSquared() < .000001) {
-            remove();
-            return false;
-        }
-        double step = Math.min(.55, offset.length());
-        Vector direction = offset.normalize();
-        Location next = gatheredWater.clone().add(direction.clone().multiply(step));
-        if (!BlockSource.loaded(next) || !BlockSource.loaded(gatheredWater) || RegionProtection.isRegionProtected(this, next)
-                || gatheredWater.getWorld().rayTraceBlocks(gatheredWater, direction, step,
-                    org.bukkit.FluidCollisionMode.NEVER, true) != null) {
-            remove();
-            return false;
-        }
-        gatheredWater = next;
-        GeneralMethods.displayColoredParticle(hex, gatheredWater);
-        return gatheredWater.distanceSquared(end) <= .16;
-    }
+	private boolean gatherWater() {
+		Location eye = GeneralMethods.getBendingEye(player);
+		Location end = eye.clone().add(eye.getDirection().multiply(.8));
+		WaterIntake.Status status = WaterIntake.step(this, supply, end);
+		if (status == WaterIntake.Status.BLOCKED || closing || isRemoved()) {
+			remove();
+			return false;
+		}
+		gathered = status == WaterIntake.Status.ARRIVED;
+		location = gathered ? end : WaterIntake.head(this);
+		return gathered;
+	}
+
 	private boolean eligible(LivingEntity candidate) {
 		if (candidate == player || !candidate.isValid() || candidate.isDead() || candidate instanceof org.bukkit.entity.ArmorStand
 				|| player.getWorld() != candidate.getWorld() || RegionProtection.isRegionProtected(this, candidate.getLocation())
@@ -321,36 +313,13 @@ public class HealingWaters extends HealingAbility {
 		return Math.abs((long) x) <= 5 && Math.abs(y) <= 5 && Math.abs((long) z) <= 5 && x*x + y*y + z*z <= 25;
 	}
 
-	private record Offset(int x, int y, int z) {
-		int distance() { return x*x + y*y + z*z; }
-	}
-
-	private static final java.util.List<Offset> NEARBY = nearbyOffsets();
-
-	private static java.util.List<Offset> nearbyOffsets() {
-		var offsets = new java.util.ArrayList<Offset>();
-		for (int z = 5; z >= -5; z--)
-			for (int y = 3; y >= -3; y--)
-				for (int x = 5; x >= -5; x--) {
-					Offset delta = new Offset(x, y, z);
-					if (delta.distance() <= 25) offsets.add(delta);
-				}
-		offsets.sort(java.util.Comparator.comparingInt(Offset::distance));
-		return java.util.List.copyOf(offsets);
+	private boolean reachableSupply(Block block) {
+		return validSupply(block) && clearPath(block.getLocation().add(.5, 1.1, .5), player.getEyeLocation());
 	}
 
 	private Block locateSupply(Block preferred) {
-		if (preferred != null && validSupply(preferred)
-				&& clearPath(preferred.getLocation().add(.5, 1.1, .5), player.getEyeLocation())
-				&& WaterSourceVolume.canDraw(this, preferred, 2)) return preferred;
-		Block feet = player.getLocation().getBlock();
-		Location eye = player.getEyeLocation();
-		for (Offset offset : NEARBY) {
-			Block block = feet.getRelative(offset.x(), offset.y(), offset.z());
-			if (block.equals(preferred) || !validSupply(block)) continue;
-			if (clearPath(block.getLocation().add(.5, 1.1, .5), eye) && WaterSourceVolume.canDraw(this, block, 2)) return block;
-		}
-		return null;
+		Block source = WaterSourceVolume.followUp(this, preferred, 5, 2, this::reachableSupply);
+		return source != null && reachableSupply(source) && WaterSourceVolume.canDraw(this, source, 2) ? source : null;
 	}
 
 	private void heal(Player caster) {
@@ -465,7 +434,7 @@ public class HealingWaters extends HealingAbility {
 			final double x = centre.getX() + (0.75 * Math.cos(angle));
 			final double z = centre.getZ() + (0.75 * Math.sin(angle));
 			Location loc = new Location(centre.getWorld(), x, centre.getY(), z);
-			GeneralMethods.displayColoredParticle(this.hex, loc);
+			displayOrbitParticle(loc);
 			emitLight(loc);
 
 			if (this.pstage >= 36) {
@@ -490,8 +459,8 @@ public class HealingWaters extends HealingAbility {
 				Location point1 = new Location(centre.getWorld(), x1, centre.getY() + (0.75 * Math.cos(angle1)), z1);
 				Location point2 = new Location(centre.getWorld(), x2, centre.getY() + (0.75 * Math.cos(angle2)), z2);
 
-				GeneralMethods.displayColoredParticle(this.hex, point1);
-				GeneralMethods.displayColoredParticle(this.hex, point2);
+				displayOrbitParticle(point1);
+				displayOrbitParticle(point2);
 
 				emitLight(point1);
 				emitLight(point2);
@@ -510,12 +479,22 @@ public class HealingWaters extends HealingAbility {
 		}
 	}
 
+	private void displayOrbitParticle(Location point) {
+		if (charged) {
+			GeneralMethods.displayColoredParticle(hex, point);
+			return;
+		}
+		double progress = ChargeParticles.progress(getRunningTicks(), WaterPace.UTILITY.ticks(intervalTicks(chargeTime)));
+		double spread = .15 * (1 - progress);
+		GeneralMethods.displayColoredParticle(hex, point, 1 + (int) (progress * 2), spread, spread, spread);
+	}
+
 	public void displayHealingWater(final LivingEntity target) {
 		final Location targetLoc = target.getBoundingBox().getCenter().toLocation(target.getWorld());
 		if (location.getWorld() != targetLoc.getWorld()) return;
 		Vector delta = targetLoc.toVector().subtract(location.toVector());
 		double distance = delta.length();
-		if (distance > .001) location.add(delta.multiply(Math.min(.2, distance) / distance));
+		if (distance > .001) location.add(delta.multiply(Math.min(WaterPace.UTILITY.scale(.2), distance) / distance));
 		hasReached = location.distanceSquared(targetLoc) <= .25;
 
 		GeneralMethods.displayColoredParticle(this.hex, this.location);
@@ -546,7 +525,7 @@ public class HealingWaters extends HealingAbility {
 		if (this.closing) return;
 		this.closing = true;
 		try {
-			if (paidOnPull || applyCooldown && charged) this.bPlayer.addCooldown(this);
+			if (paidFinite || applyCooldown && charged) this.bPlayer.addCooldown(this);
 		} finally {
 			try {
 				WaterSourceVolume.releasePortable(this);

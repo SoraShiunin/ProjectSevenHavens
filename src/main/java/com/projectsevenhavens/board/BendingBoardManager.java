@@ -1,5 +1,7 @@
 package com.projectsevenhavens.board;
 
+import com.projectsevenhavens.util.UiColors;
+
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.Collections;
@@ -155,7 +157,7 @@ public final class BendingBoardManager {
 	 */
 	public static void toggleBoard(Player player, boolean force) {
 		if (!force && (!enabled || disabledWorlds.contains(player.getWorld().getName()))) {
-			ChatUtil.sendBrandingMessage(player, ChatColor.RED + ConfigManager.languageConfig.get().getString("Commands.Board.Disabled"));
+			ChatUtil.sendBrandingMessage(player, UiColors.NEGATIVE + ConfigManager.languageConfig.get().getString("Commands.Board.Disabled"));
 			return;
 		}
 
@@ -165,13 +167,13 @@ public final class BendingBoardManager {
             changeWorld(player);
             var board = scoreboardPlayers.get(player);
             var language = ConfigManager.languageConfig.get();
-            ChatUtil.sendBrandingMessage(player, ChatColor.GREEN + (board != null && board.isVisible()
+            ChatUtil.sendBrandingMessage(player, UiColors.POSITIVE + (board != null && board.isVisible()
                     ? language.getString("Commands.Board.ToggledOn")
                     : language.getString("Commands.Board.Pending", "Bending board enabled. It will appear when the sidebar is available.")));
         } else {
             var board = scoreboardPlayers.remove(player);
             if (board != null) board.destroy();
-            ChatUtil.sendBrandingMessage(player, ChatColor.RED + ConfigManager.languageConfig.get().getString("Commands.Board.ToggledOff"));
+            ChatUtil.sendBrandingMessage(player, UiColors.NEGATIVE + ConfigManager.languageConfig.get().getString("Commands.Board.ToggledOff"));
         }
 	}
 

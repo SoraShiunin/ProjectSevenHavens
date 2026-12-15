@@ -21,6 +21,7 @@ import com.projectsevenhavens.ability.util.Collision;
 import com.projectsevenhavens.airbending.AirMovementRoute;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.firebending.util.FireDamageTimer;
+import com.projectsevenhavens.interaction.ElementalPart;
 
 public class FireShield extends FireAbility {
 
@@ -199,7 +200,7 @@ public class FireShield extends FireAbility {
 					if (++seen > 512) return;
 					final Block block = cell.getBlock();
 					final var type = block.getType();
-					if (type != org.bukkit.Material.WET_SPONGE && type != org.bukkit.Material.SNOW
+					if (!isIce(type) && type != org.bukkit.Material.WET_SPONGE && type != org.bukkit.Material.SNOW
 							&& type != org.bukkit.Material.SNOW_BLOCK && type != org.bukkit.Material.POWDER_SNOW) continue;
 					final Vector delta = cell.add(.5, .5, .5).toVector().subtract(location.toVector());
 					if (loadedLine(location, delta)) dryContactedBlock(block, location, this);
@@ -340,4 +341,8 @@ public class FireShield extends FireAbility {
 		this.shieldCooldown = cooldown;
 	}
 
+
+    @Override public ElementalPart elementAt(org.bukkit.Location point) {
+        return ElementalPart.FLAME;
+    }
 }

@@ -1,8 +1,12 @@
 package com.projectsevenhavens.firebending.lightning;
 
+import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.ability.LightningAbility;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
+import java.util.concurrent.ThreadLocalRandom;
 
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -19,14 +23,38 @@ final class LightningVisual implements AutoCloseable {
 	private static final int CAST_LIMIT = 192;
 	private static final int GLOBAL_LIMIT = 768;
 	private static int allocated;
-	private final Lightning lightning;
+	private final LightningAbility lightning;
 	private final List<BlockDisplay> displays = new ArrayList<>();
 	private int used;
+	private double rotation;
 	private boolean supportsDisplays = true;
 	private boolean closed;
 
-	LightningVisual(Lightning lightning) {
+	LightningVisual(LightningAbility lightning) {
 		this.lightning = lightning;
+	}
+
+	double rotation() { return rotation; }
+	void rotation(double value) { rotation = value; }
+
+	/** Both lightning casts orbit the caster, then gather in front of the aiming eye. */
+	Location charge(boolean ready, long frame) {
+		var player = lightning.getPlayer();
+		Location at;
+		if (ready) {
+			at = GeneralMethods.pointAhead(player, 1.2).add(0, .3, 0);
+		} else {
+			double horizontal = rotation * Math.PI / 20;
+			double vertical = rotation * Math.PI / 50;
+			at = player.getLocation().add(Math.cos(horizontal), 1 + Math.cos(vertical), Math.sin(horizontal));
+			rotation++;
+		}
+		if (lightning.allowed(at)) {
+			spark(at, frame);
+			lightning.emitFirebendingLight(at);
+			if (ThreadLocalRandom.current().nextDouble() < .2) LightningAbility.playLightningbendingChargingSound(at);
+		}
+		return at;
 	}
 
 	void begin() {

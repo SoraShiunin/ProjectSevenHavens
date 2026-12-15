@@ -30,13 +30,11 @@ import com.projectsevenhavens.ability.FireAbility;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.earthbending.lava.LavaFlow;
 import com.projectsevenhavens.util.TempBlock;
-import com.projectsevenhavens.waterbending.SurgeWave;
-import com.projectsevenhavens.waterbending.Torrent;
+import com.projectsevenhavens.interaction.ContactFields;
+import com.projectsevenhavens.interaction.ElementalPart;
+import com.projectsevenhavens.interaction.Reaction;
+import com.projectsevenhavens.interaction.TerrainReactions;
 import com.projectsevenhavens.waterbending.WaterManipulation;
-import com.projectsevenhavens.waterbending.WaterSpoutWave;
-import com.projectsevenhavens.waterbending.combo.IceWave;
-import com.projectsevenhavens.waterbending.ice.PhaseChange;
-import com.projectsevenhavens.waterbending.multiabilities.WaterArmsSpear;
 
 public class HeatControl extends FireAbility {
 
@@ -116,7 +114,11 @@ public class HeatControl extends FireAbility {
 
 		} else if (this.heatControlType == HeatControlType.MELT) {
 			if (!bPlayer.canBend(this)) return;
-			meltAimed();
+			start(false);
+			if (!isStarted() || isRemoved()) return;
+			try {
+				if (player.getWorld() == castWorld && bPlayer.canBend(this)) meltAimed();
+			} finally { remove(); }
 
 		} else if (this.heatControlType == HeatControlType.SOLIDIFY) {
 			if (!this.bPlayer.canBend(this)) {
@@ -282,6 +284,8 @@ public class HeatControl extends FireAbility {
 
 	private void meltAimed() {
 		if (!Double.isFinite(meltRange) || !Double.isFinite(meltRadius)) return;
+		if (ContactFields.aim(this, meltRange, ElementalPart.FLAME, this::commit)
+				|| !Reaction.HEAT_THAWS_ICE.enabled() || isRemoved()) return;
 		final Location center = aimedThawCenter(player, Math.clamp(meltRange, 0, 32), true);
 		if (center == null) return;
 		final World world = center.getWorld();
@@ -295,7 +299,8 @@ public class HeatControl extends FireAbility {
 					final Block block = world.getBlockAt(x, y, z);
 					if (!isMeltable(block) || RegionProtection.isRegionProtected(this, block.getLocation())) continue;
 					final TempBlock layer = TempBlock.get(block);
-					if (layer != null && !layer.isExposed()) continue;
+					if (layer != null && (layer.surface().matter() != ElementalPart.Matter.ICE
+							|| !TerrainReactions.canChange(player, layer))) continue;
 					final var before = block.getBlockData();
 					if (!commit()) return;
 					if (!player.isOnline() || player.isDead() || player.getWorld() != world) return;
@@ -499,47 +504,22 @@ public class HeatControl extends FireAbility {
 	}
 
 	public static void melt(final Player player, final Block block) {
-		if (RegionProtection.isRegionProtected(player, block.getLocation(), "HeatControl")) {
-			return;
-		} else if (!SurgeWave.canThaw(block)) {
-			SurgeWave.thaw(block);
-			return;
-		} else if (!Torrent.canThaw(block)) {
-			Torrent.thaw(block);
-			return;
-		} else if (WaterArmsSpear.canThaw(block)) {
-			WaterArmsSpear.thaw(block);
+		if (!Reaction.HEAT_THAWS_ICE.enabled() || player.getWorld() != block.getWorld() || !TempBlock.loaded(block)
+				|| RegionProtection.isRegionProtected(player, block.getLocation(), "HeatControl")) return;
+		TempBlock layer = TempBlock.get(block);
+		if (layer != null) {
+			if (TerrainReactions.canChange(player, layer)) TerrainReactions.releaseIce(layer);
 			return;
 		}
-
-		if (TempBlock.isTempBlock(block)) {
-			final TempBlock tb = TempBlock.get(block);
-			if (PhaseChange.getFrozenBlocksMap().containsKey(tb)) {
-				PhaseChange.thaw(tb);
-			}
-		}
-
-		WaterSpoutWave.thaw(block);
-		IceWave.thaw(block);
+		if (TempBlock.hasRecoveryRecord(block)) return;
 
 		if (isMeltable(block) && !TempBlock.isTempBlock(block) && WaterManipulation.canPhysicsChange(block)) {
-			if (isSnow(block)) {
-				block.setType(Material.AIR);
-				return;
-			} else {
-				final TempBlock tb = new TempBlock(block, Material.WATER);
-				MELTED_BLOCKS.put(block, tb);
-
-				new BukkitRunnable() {
-					@Override
-					public void run() {
-						// A later thaw or an outside edit must never be undone by this old timer.
-						if (MELTED_BLOCKS.get(block) != tb) return;
-						MELTED_BLOCKS.remove(block);
-						if (!tb.isReverted() && !tb.forgetIfExternallyChanged()) tb.revertBlock();
-					}
-				}.runTaskLater(ProjectSevenHavens.plugin, Math.max(1L, getConfig().getLong("Abilities.Fire.HeatControl.Melt.RevertTime", 300000L) / 50));
-			}
+			Material after = isSnow(block) ? Material.AIR : Material.WATER;
+			long lifetime = Math.clamp(getConfig().getLong("Abilities.Fire.HeatControl.Melt.RevertTime", 120000L), 50, 600000);
+			TempBlock thaw = new TempBlock(block, after.createBlockData(), lifetime);
+			if (!thaw.isExposed() || after.isAir()) return;
+			MELTED_BLOCKS.put(block, thaw);
+			thaw.setRevertTask((Runnable) () -> MELTED_BLOCKS.remove(block, thaw));
 		}
 	}
 
@@ -620,6 +600,7 @@ public class HeatControl extends FireAbility {
 						} else {
 							tempBlock.setType(Material.COBBLESTONE);
 						}
+						com.projectsevenhavens.earthbending.EarthLayers.settled(tempBlock);
 						tempBlock.setRevertTime(HeatControl.this.solidifyRevertTime);
 					} else {
 						final Material cooled = bool ? Material.STONE : Material.COBBLESTONE;
@@ -691,4 +672,8 @@ public class HeatControl extends FireAbility {
 
 	}
 
+
+    @Override public ElementalPart elementAt(org.bukkit.Location point) {
+        return heatControlType == HeatControlType.MELT ? ElementalPart.FLAME : ElementalPart.NONE;
+    }
 }

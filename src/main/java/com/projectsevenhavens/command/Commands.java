@@ -99,17 +99,6 @@ public class Commands {
 		};
 		sevenHavens.setExecutor(exe);
 		sevenHavens.setTabCompleter(new BendingTabComplete());
-
-        PluginCommand paintColor = plugin.getCommand("paintcolor");
-        if (paintColor != null) {
-            paintColor.setExecutor((sender, command, label, args) -> {
-                BendingCommand.instances.get("paintcolor").execute(sender, List.of(args));
-                return true;
-            });
-            paintColor.setTabCompleter((sender, command, alias, args) -> args.length == 1
-                    ? BendingTabComplete.getPossibleCompletions(args, BendingCommand.instances.get("paintcolor")
-                            .getTabCompletion(sender, List.of())) : List.of());
-        }
 	}
 
 	/**
@@ -119,13 +108,13 @@ public class Commands {
 	static void initializeCommands() {
 		new AddCommand();
 		new BindCommand();
-		new CheckCommand();
 		new BoardCommand();
 		new ChooseCommand();
 		new ClearCommand();
 		new CopyCommand();
 		new DebugCommand();
         new ExtractionCommand();
+		new EnergyCommand();
 		new DisplayCommand();
 		new ListCommand();
 		new HelpCommand();
@@ -136,6 +125,7 @@ public class Commands {
 		new RemoveCommand();
 		new StatsCommand();
 		new StatusCommand();
+		new SpiritCommand();
 		new FireColorCommand();
         new PaintColorCommand();
 		new PassiveCommand();

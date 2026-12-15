@@ -1,11 +1,13 @@
 package com.projectsevenhavens.firebending;
 
 import com.projectsevenhavens.ability.util.Stamina;
+import com.projectsevenhavens.ability.util.ChargeParticles;
 import java.util.ArrayList;
 import java.util.List;
 
 import com.projectsevenhavens.attribute.markers.DayNightFactor;
 import org.bukkit.Location;
+import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Player;
@@ -16,6 +18,7 @@ import com.projectsevenhavens.Element.SubElement;
 import com.projectsevenhavens.ability.BlueFireAbility;
 import com.projectsevenhavens.ability.FireAbility;
 import com.projectsevenhavens.attribute.Attribute;
+import com.projectsevenhavens.interaction.ExplosionDebris;
 
 public class FireBurst extends FireAbility {
 
@@ -151,6 +154,9 @@ public class FireBurst extends FireAbility {
 				blasts.add(blast);
 			}
 		}
+		if (!isRemoved() && blasts.stream().anyMatch(blast -> !blast.isRemoved())) {
+			ExplosionDebris.burst(this, eye, getFireType() == Material.SOUL_FIRE ? Material.SEA_LANTERN : Material.OCHRE_FROGLIGHT);
+		}
 		bPlayer.addCooldown(this);
 		remove();
 		if (!cone) handleSmoothParticles();
@@ -179,13 +185,13 @@ public class FireBurst extends FireAbility {
 			remove();
 			return;
 		}
-		if (chargeReady()) {
-			final Location location = GeneralMethods.getBendingEye(this.player);
-			location.add(location.getDirection());
-			if (loadedPoint(location)) {
-				playFirebendingParticles(location, 1, .01, .01, .01);
-				emitFirebendingLight(location);
-			}
+		boolean ready = chargeReady();
+		final Location location = GeneralMethods.pointAhead(player, 1);
+		if (loadedPoint(location)) {
+			ChargeParticles.gather(location.clone().subtract(0, .4, 0), getRunningTicks(),
+					Math.max(0, chargeTime) / 50 + 1, ready, 6,
+					at -> playFirebendingParticles(at, 1, .01, .01, .01));
+			if (ready) emitFirebendingLight(location);
 		}
 	}
 

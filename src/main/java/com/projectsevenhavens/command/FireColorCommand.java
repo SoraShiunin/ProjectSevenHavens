@@ -1,5 +1,7 @@
 package com.projectsevenhavens.command;
 
+import com.projectsevenhavens.util.UiColors;
+
 import java.util.List;
 import java.util.Locale;
 import com.projectsevenhavens.ability.FireAbility;
@@ -26,11 +28,15 @@ public class FireColorCommand extends BendingCommand {
             if (name.equals("reset") || name.equals("default")) data.remove(key);
             else if (color.equals("rainbow") || color.matches("#[0-9a-f]{6}")) data.set(key, PersistentDataType.STRING, name);
             else {
-                sender.sendMessage("Choose orange, blue, jade, violet, crimson, pearl, rainbow, #RRGGBB or reset.");
+                sender.sendMessage(UiColors.WARNING + "Choose orange, blue, jade, violet, crimson, pearl, rainbow, #RRGGBB or reset.");
                 return;
             }
         }
-        sender.sendMessage("Your fire particles: " + data.getOrDefault(key, PersistentDataType.STRING, "default"));
+        String name = data.getOrDefault(key, PersistentDataType.STRING, "default");
+        String color = FireAbility.resolveParticleColor(name);
+        String sample = color.equals("rainbow") ? UiColors.NEGATIVE + " ■" + UiColors.TITLE + "■" + UiColors.POSITIVE + "■" + UiColors.LINK + "■" + UiColors.SETTING + "■"
+                : color.matches("#[0-9a-fA-F]{6}") ? " " + net.md_5.bungee.api.ChatColor.of(color) + "■" : "";
+        sender.sendMessage(UiColors.SETTING + "Your fire particles: " + UiColors.TEXT + name + sample);
     }
     @Override
     protected List<String> getTabCompletion(CommandSender sender, List<String> args) {

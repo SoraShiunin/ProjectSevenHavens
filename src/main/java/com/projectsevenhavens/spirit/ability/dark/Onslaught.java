@@ -12,9 +12,11 @@ import org.bukkit.potion.PotionEffectType;
 import org.bukkit.util.Vector;
 
 import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.interaction.ExplosionDebris;
 import com.projectsevenhavens.util.DamageHandler;
 
 import com.projectsevenhavens.spirit.utilities.Methods;
+import com.projectsevenhavens.spirit.utilities.SpiritPalette;
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.DarkAbility;
 import com.projectsevenhavens.spirit.ability.api.SpiritAbility;
@@ -109,19 +111,23 @@ public class Onslaught extends DarkAbility {
 		Methods.spawnParticle(Particle.DRAGON_BREATH, chest, 5, 0F, 0F, 0F, .05F, 1F);
 		if (isRemoved()) return;
 		com.projectsevenhavens.spirit.ability.api.SpiritBuffs.maintain(player, this, PotionEffectType.RESISTANCE, 1);
+		// The rush follows the caster's body and its smoke, including crouching and scale changes.
+		var body = player.getBoundingBox().expand(.2);
 		int checked = 0;
         for (Entity entity : player.getWorld().getNearbyEntities(player.getLocation(), hitRadius, hitRadius, hitRadius)) {
             if (isRemoved()) return;
-			if (!(entity instanceof LivingEntity living) || living == player) continue;
+			if (!(entity instanceof LivingEntity living) || living == player || !body.overlaps(living.getBoundingBox())) continue;
 			if (++checked > 128) break;
 			if (!DarkInputs.visibleOpponent(this, living, player.getEyeLocation())
 					|| !DamageHandler.damageEntityConfirmed(living, damage, this)
 					|| !binding.valid(this) || !DarkInputs.opponent(this, living)) continue;
 			player.getWorld().playSound(player.getLocation(), Sound.ENTITY_ZOMBIE_BREAK_WOODEN_DOOR, .4F, .5F);
-			Methods.spawnParticle(Particle.EXPLOSION, living.getLocation(), 1);
+			Location impact = living.getLocation();
+			Methods.spawnParticle(Particle.EXPLOSION, impact, 1);
 			living.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, potionDuration, potionPower));
 			if (binding.valid(this) && DarkInputs.opponent(this, living))
 				living.addPotionEffect(new PotionEffect(PotionEffectType.POISON, potionDuration, potionPower));
+			if (!closing && !isRemoved() && binding.valid(this)) ExplosionDebris.burst(this, impact, SpiritPalette.DARK.core);
 		}
 	}
 

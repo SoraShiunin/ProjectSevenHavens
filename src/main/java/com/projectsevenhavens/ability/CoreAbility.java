@@ -1,5 +1,7 @@
 package com.projectsevenhavens.ability;
 
+import com.projectsevenhavens.util.UiColors;
+
 import java.io.File;
 import java.io.IOException;
 import java.lang.annotation.Annotation;
@@ -40,6 +42,9 @@ import org.bukkit.plugin.java.JavaPlugin;
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.Element;
 import com.projectsevenhavens.Element.SubElement;
+import com.projectsevenhavens.interaction.ContactFields;
+import com.projectsevenhavens.interaction.ElementalPart;
+import com.projectsevenhavens.interaction.TerrainReactions;
 import com.projectsevenhavens.Manager;
 import com.projectsevenhavens.ProjectSevenHavens;
 import com.projectsevenhavens.ability.util.AbilityLoader;
@@ -171,9 +176,14 @@ public abstract class CoreAbility implements Ability {
 		start(true);
 	}
 
+	private boolean accessRevoked() {
+		return com.projectsevenhavens.avatar.EnergyLocks.isLocked(player.getUniqueId())
+				|| !com.projectsevenhavens.wilds.Wilds.permits(player, this);
+	}
+
 	/** Preparation and child projectiles can delegate their stamina cost to the releasing cast. */
 	protected final void start(boolean chargeActivation) {
-		if (player == null || starting || removed || !isEnabled()) return;
+		if (player == null || starting || removed || !isEnabled() || accessRevoked()) return;
 		starting = true;
 		try {
 			final var origin = player.getWorld();
@@ -184,7 +194,7 @@ public abstract class CoreAbility implements Ability {
 			if (removed) return;
 			// Afterglow starts at the confirmed death location and owns its own finite pulse task.
 			boolean deathPassive = this instanceof com.projectsevenhavens.spirit.ability.lightspirit.passive.Afterglow;
-			if (event.isCancelled() || !player.isOnline() || player.isDead() && !deathPassive || origin != player.getWorld()
+			if (event.isCancelled() || !player.isOnline() || accessRevoked() || player.isDead() && !deathPassive || origin != player.getWorld()
 					|| bPlayer != BendingPlayer.getBendingPlayer(player) || bPlayer != null && bPlayer.isPermaRemoved()
 					|| (!started && !(this instanceof PassiveAbility) && Stamina.exhausted(player))
 					|| (!started && chargeActivation && !Stamina.spend(this, false))) {
@@ -222,6 +232,8 @@ public abstract class CoreAbility implements Ability {
 	public void remove() {
 		if (this.player == null || this.removed) return;
 		this.removed = true;
+		ContactFields.forget(this);
+		com.projectsevenhavens.waterbending.util.WaterIntake.release(this);
 		Bukkit.getPluginManager().callEvent(new AbilityEndEvent(this));
 
 		final Map<UUID, Map<Integer, CoreAbility>> classMap = INSTANCES_BY_PLAYER.get(this.getClass());
@@ -260,6 +272,10 @@ public abstract class CoreAbility implements Ability {
 		for (final Set<CoreAbility> setAbils : INSTANCES_BY_CLASS.values()) {
 			for (final CoreAbility abil : setAbils) {
 				if (abil.isRemoved()) continue;
+				if (abil.accessRevoked()) {
+					abil.remove();
+					continue;
+				}
 				if (abil instanceof PassiveAbility) {
 					if (!((PassiveAbility) abil).isProgressable()) {
 						continue;
@@ -306,7 +322,7 @@ public abstract class CoreAbility implements Ability {
 					e.printStackTrace();
 					Bukkit.getLogger().severe(abil.toString());
 					try {
-						abil.getPlayer().sendMessage(ChatColor.YELLOW + "[" + new SimpleDateFormat("dd-MM-yyyy HH:mm:ss").format(new Date()) + "] " + ChatColor.RED + "There was an error running " + abil.getName() + ". please notify the server owner describing exactly what you were doing at this moment");
+						abil.getPlayer().sendMessage(UiColors.MUTED + "[" + new SimpleDateFormat("dd-MM-yyyy HH:mm:ss").format(new Date()) + "] " + UiColors.NEGATIVE + "There was an error running " + abil.getName() + ". please notify the server owner describing exactly what you were doing at this moment");
 					} catch (final Exception me) {
 						Bukkit.getLogger().severe("unable to notify ability user of error");
 					}
@@ -318,6 +334,8 @@ public abstract class CoreAbility implements Ability {
 				}
 			}
 		}
+		// Retire abandoned pickup cells after every active cast has had its turn.
+		com.projectsevenhavens.waterbending.util.WaterIntake.tick();
 		try {
 			com.projectsevenhavens.spirit.ability.api.SpiritBeam.resolvePending();
 		} catch (RuntimeException failure) {
@@ -851,15 +869,55 @@ public abstract class CoreAbility implements Ability {
 		String displayedMessage = getMovePreviewWithoutCooldownTimer(player, false);
 		if (bPlayer.isOnCooldown(this)) {
 			final long cooldown = bPlayer.getCooldown(this.getName()) - System.currentTimeMillis();
-			displayedMessage += this.getElement().getColor() + " - " + TimeUtil.formatTime(cooldown);
+			displayedMessage += UiColors.DIVIDER + " - " + UiColors.WARNING + TimeUtil.formatTime(cooldown);
 		}
 
 		return displayedMessage;
 	}
 
+	/** Describe this point for material reactions. Non-physical effects opt out by default. */
+	public ElementalPart elementAt(Location point) {
+		return ElementalPart.NONE;
+	}
+
+	/** Call after checking the traveled path and before applying a hit. True retires only this component. */
+	public final boolean reactAt(Location point) {
+		return reactAt(point, elementAt(point));
+	}
+
+	/** Supply the direction even when a projectile changes heading between frames. */
+	public final boolean reactAt(Location point, org.bukkit.util.Vector travel) {
+		return reactAt(point, elementAt(point), travel);
+	}
+
+	/** Multi-part shots resolve their own material at a swept sample, independent of the cast center. */
+	public final boolean reactAt(Location point, ElementalPart part) {
+		return reactAt(point, part, null);
+	}
+
+	/** Travel is the actual step of this component. Guard fields let receding shots pass. */
+	public final boolean reactAt(Location point, ElementalPart part, org.bukkit.util.Vector travel) {
+		if (part == ElementalPart.NONE || isRemoved()) return isRemoved();
+		if (ContactFields.intercept(this, point, part, travel) || isRemoved()) return true;
+		TerrainReactions.touch(this, point, part);
+		return isRemoved();
+	}
+
+	/** Sample one already validated movement step, never a ray through unknown terrain. */
+	public final boolean reactAlong(Location from, org.bukkit.util.Vector motion) {
+		double length = motion.length();
+		if (!Double.isFinite(length) || length > 128) return true;
+		int n = Math.max(1, (int) Math.ceil(length / .25));
+		for (int i = 1; i <= n; i++) {
+			Location sample = from.clone().add(motion.clone().multiply(i / (double) n));
+			if (reactAt(sample, elementAt(sample), motion)) return true;
+		}
+		return false;
+	}
+
 	public boolean consumesSustainedStamina() {
-        return true;
-    }
+		return true;
+	}
 
     public String getMovePreviewWithoutCooldownTimer(final Player player, boolean forceCooldown) {
 		final BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(player);

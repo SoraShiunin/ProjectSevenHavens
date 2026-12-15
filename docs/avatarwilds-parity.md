@@ -2,6 +2,8 @@
 
 The [November 18 Paper plugin](november18-parity.md) is the reference for the latest port of existing abilities. ProjectSevenHavens runs as a standalone Spigot plugin. Earlier waves compared behavior with the maintained Avatar Wilds NeoForge working source for Minecraft 26.3.
 
+For the current EarthBlast controls, repeat sourcing and the newer abilities, see [Elemental interactions and controls](elemental-interactions.md). The wave records below describe the behavior at the time of each comparison.
+
 ## Locked scope
 
 - Existing PSH abilities, including their already-shipped combos, passives and hidden child behaviors. No new standalone binds, combinations, progression unlocks or NPC systems.
@@ -487,7 +489,7 @@ The table maps the original comparison inventory and incorporates the November c
 | LightShot | [LightShot.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/LightShot.java) | `lightshot` (lightspirit/active) | SpiritHealing. Sneak-punch spends health above a two-health floor. Sweep by width, intercept at terrain and shields and bless only exposed recipients. |
 | LightTether | [LightTether.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/LightTether.java) | `lighttether` (lightspirit/active) | SpiritTethers. Share eligible benefits and Regeneration under tracked ownership. Retarget after elapsed windup and stop when the original bind changes. |
 | Lumen | [Lumen.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/Lumen.java) | `lumen` (lightspirit/active) | SpiritVitality. Prefer real melee over speculative aim. Scale from fractional saturation and convert only benefits actually removed after a landed hit. |
-| LuminousCorruption | [LuminousCorruption.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/LuminousCorruption.java) | — | The reference migrates this name to Lumen. Keep the existing PSH contact variant, tuning and accumulated conversion. Validate contact, payment and actual effect removal. |
+| LuminousCorruption | [Lumen.java](../src/main/java/com/projectsevenhavens/spirit/ability/light/Lumen.java) | — | Retired. Existing hotbars and presets load this slot as Lumen. For RadiantCorruption, punch twice with Lumen and tap Sneak. |
 | MaliceStance | [MaliceStance.java](../src/main/java/com/projectsevenhavens/spirit/ability/dark/MaliceStance.java) | `malicestance` (darkspirit/active) | DarkStances. Deter eligible mobs every ten ticks while active. Share guarded replacement and bind cleanup with Hunt and Predator. |
 | Mend | [Mend.java](../src/main/java/com/projectsevenhavens/waterbending/healing/Mend.java) | `mend` (healing/active) | WaterHealing. Held charge with original slot and accepted release. Retain configured Hunger cost, duration and self-healing. |
 | MetalClips | [MetalClips.java](../src/main/java/com/projectsevenhavens/earthbending/metal/MetalClips.java) | `metalclips` (metal/active) | MetalBindings. Sweep shots, confirm contact and require enough marks for restraint. Track armor ownership, protected control and throw, exact ingot transfers and pending returns. |

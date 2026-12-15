@@ -1,5 +1,7 @@
 package com.projectsevenhavens.command;
 
+import com.projectsevenhavens.util.UiColors;
+
 import java.util.ArrayDeque;
 import java.util.HashMap;
 import java.util.Map;
@@ -99,7 +101,7 @@ final class ElementReminders {
 					|| profile.isOnCooldown("ChooseElement") && !ChooseCommand.exempt(player)
 					|| !ElementMenu.available(player) || ElementMenu.busy(player)) continue;
 			TextComponent reminder = new TextComponent(TextComponent.fromLegacyText(
-					ElementMenu.text("Reminder", "Choose your element with /elements.")));
+					UiColors.LINK + ElementMenu.text("Reminder", "Choose your element with /elements.")));
 			reminder.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/elements"));
 			session.sent++;
 			ChatUtil.sendBrandingMessage(player, reminder);

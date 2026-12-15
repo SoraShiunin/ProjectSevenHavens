@@ -4,6 +4,8 @@ import com.projectsevenhavens.GeneralMethods;
 import org.bukkit.entity.Player;
 
 import com.projectsevenhavens.Element;
+import com.projectsevenhavens.interaction.CastChecks;
+import com.projectsevenhavens.interaction.ElementalPart;
 
 public abstract class LightningAbility extends FireAbility implements SubAbility {
 
@@ -19,6 +21,15 @@ public abstract class LightningAbility extends FireAbility implements SubAbility
 	@Override
 	public Element getElement() {
 		return Element.LIGHTNING;
+	}
+
+	public boolean allowed(org.bukkit.Location at) {
+		return CastChecks.permitted(this, at);
+	}
+
+	@Override
+	public ElementalPart elementAt(org.bukkit.Location point) {
+		return ElementalPart.ELECTRIC;
 	}
 
 	@Override

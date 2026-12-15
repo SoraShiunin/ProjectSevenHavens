@@ -23,8 +23,12 @@ import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.firebending.util.FireDamageTimer;
 import com.projectsevenhavens.util.DamageHandler;
 import com.projectsevenhavens.util.TempBlock;
+import com.projectsevenhavens.interaction.ContactFields;
+import com.projectsevenhavens.interaction.ElementalPart;
+import com.projectsevenhavens.interaction.Reaction;
+import com.projectsevenhavens.interaction.TerrainReactions;
 
-public class WallOfFire extends FireAbility {
+public class WallOfFire extends FireAbility implements ContactFields.Receiver {
 
 	private int damageTick;
 	private int intervalTick;
@@ -98,6 +102,30 @@ public class WallOfFire extends FireAbility {
 		this.initializeBlocks();
 		if (this.blocks.isEmpty()) return;
 		this.start();
+		publishCells();
+	}
+
+	private void publishCells() {
+		if (!isStarted() || isRemoved()) return;
+		ContactFields.publish(this, blocks.stream().map(b -> b.getLocation().add(.5,.5,.5)).toList(), .87);
+	}
+
+	@Override public ElementalPart elementAt(Location point) { return ElementalPart.FLAME; }
+
+	@Override public boolean accepts(Reaction reaction, com.projectsevenhavens.ability.CoreAbility source, Location where) {
+		Block cell = where.getBlock();
+		return (reaction == Reaction.FIRE_ABSORPTION || reaction == Reaction.WATER_EXTINGUISHES_FIRE
+				|| reaction == Reaction.AIR_EXTINGUISHES_FIRE) && blocks.contains(cell) && availableCell(cell)
+				&& cell.isPassable() && !cell.isLiquid();
+	}
+
+	@Override public boolean receive(Reaction reaction, com.projectsevenhavens.ability.CoreAbility source, Location where) {
+		if (!blocks.remove(where.getBlock())) return false;
+		if (reaction == Reaction.WATER_EXTINGUISHES_FIRE)
+			where.getWorld().spawnParticle(org.bukkit.Particle.CLOUD, where, 6, .2, .2, .2, .015);
+		if (blocks.isEmpty()) remove();
+		else publishCells();
+		return true;
 	}
 
 	private boolean loadedWallPoint(final Location point) {
@@ -161,8 +189,9 @@ public class WallOfFire extends FireAbility {
 			if (++seen > 128) break;
 			if (!canAffectTarget(this, target)) continue;
 			final Location feet = target.getLocation();
+			final var body = target.getBoundingBox();
 			if (feet.getWorld() != origin.getWorld() || !loadedWallPoint(feet)
-					|| active.stream().noneMatch(cell -> feet.distanceSquared(cell.getLocation()) <= 2.25 && availableCell(cell))) continue;
+					|| active.stream().noneMatch(cell -> body.overlaps(org.bukkit.util.BoundingBox.of(cell)) && availableCell(cell))) continue;
 			final Location center = feet.clone().add(0, target.getHeight() / 2, 0);
 			if (!clearWallContact(center)) continue;
 			affect(target);
@@ -173,12 +202,15 @@ public class WallOfFire extends FireAbility {
 		for (final Block block : active) {
 			if (isRemoved()) return;
 			if (!availableCell(block)) continue;
+			Location contact = block.getLocation().add(.5,.5,.5);
+			ContactFields.intercept(this, contact);
+			TerrainReactions.touch(this, contact);
 			if (!block.isPassable()) {
 				dryContactedBlock(block, origin, this);
 				continue;
 			}
 
-			playFirebendingParticles(block.getLocation(), 3, 0.6, 0.6, 0.6);
+			playFirebendingParticles(contact, 3, .25, .25, .25);
 			emitFirebendingLight(block.getLocation());
 			if (this.random.nextInt(7) == 0) {
 				playFirebendingSound(block.getLocation());

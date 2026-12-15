@@ -1,7 +1,10 @@
 package com.projectsevenhavens.command;
 
+import com.projectsevenhavens.util.UiColors;
+
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.configuration.ConfigManager;
 import com.projectsevenhavens.object.Preset;
 import com.projectsevenhavens.util.ChatUtil;
@@ -10,7 +13,6 @@ import net.md_5.bungee.api.chat.ComponentBuilder;
 import net.md_5.bungee.api.chat.HoverEvent;
 import net.md_5.bungee.api.chat.TextComponent;
 import org.bukkit.Bukkit;
-import org.bukkit.ChatColor;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 
@@ -26,9 +28,9 @@ public class PresetCommand extends BendingCommand {
 	private static final String[] createaliases = { "create", "c", "save" };
 	private static final String[] deletealiases = { "delete", "remove", "d", "del" };
 	private static final String[] listaliases = { "list", "l" };
-	private static final String[] bindaliases = { "bind", "equip", "b" };
+	private static final String[] bindaliases = { "bind", "equip", "load", "b" };
 	private static final String[] exportaliases = { "export", "e", "share" };
-	private static final String[] importaliases = { "import", "i", "load" };
+	private static final String[] importaliases = { "import", "i" };
 
 	public static final String INVALID_NAME = ".*[.,;:*'\"?=`<>+\\-\\[\\]{}^@!#$/\\\\%&()].*";
 
@@ -67,7 +69,7 @@ public class PresetCommand extends BendingCommand {
 	private final String importNotSpecified;
 
 	public PresetCommand() {
-		super("preset", "/b preset [save|load|remove|bind|create|delete|list|export|import] [Preset]", ConfigManager.languageConfig.get().getString("Commands.Preset.Description"), new String[] { "preset", "presets", "pre", "set", "p" });
+		super("preset", "/b preset [save|load|remove|export] <name> | import <code> | list [player] [page]", ConfigManager.languageConfig.get().getString("Commands.Preset.Description"), new String[] { "preset", "presets", "pre", "set", "p" });
 
 		this.noPresets = ConfigManager.languageConfig.get().getString("Commands.Preset.NoPresets");
 		this.noPresetName = ConfigManager.languageConfig.get().getString("Commands.Preset.NoPresetName");
@@ -100,78 +102,76 @@ public class PresetCommand extends BendingCommand {
 	@Override
 	public void execute(final CommandSender sender, final List<String> input) {
         if (sender instanceof Player active && !Preset.ready(active)) return;
-        final List<String> args;
-        if (input.size() == 2 && "load".equalsIgnoreCase(input.get(0)) && sender instanceof Player player
-                && (Preset.presetExists(player, input.get(1)) || Preset.externalPresetExists(input.get(1)))) {
-            args = List.of("bind", input.get(1));
-        } else {
-            List<String> parameters = new ArrayList<>(input);
-			if (parameters.isEmpty()) parameters.add("list");
-			else parameters.set(0, parameters.getFirst().toLowerCase(java.util.Locale.ROOT));
-			args = parameters;
-        }
+		List<String> args = new ArrayList<>(input);
+		if (args.isEmpty()) args.add("list");
+		else args.set(0, args.getFirst().toLowerCase(java.util.Locale.ROOT));
 		if (!this.correctLength(sender, args.size(), 1, 3)) {
 			return;
 		} else if (sender instanceof Player player && Preset.editingMode(player) && !Arrays.asList(listaliases).contains(args.get(0))) {
-			ChatUtil.sendBrandingMessage(sender, this.cantEditBinds);
+			ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.cantEditBinds);
 			return;
 		}
 
 		Player target = null;
 
-		int page = 1;
-		String name = null;
-		if (args.size() == 1 && !Arrays.asList(listaliases).contains(args.get(0))) {
+		boolean listing = Arrays.asList(listaliases).contains(args.getFirst());
+		if (args.size() == 1 && !listing) {
 			this.help(sender, false);
 			return;
-		} else if (args.size() >= 2) {
-			if (Arrays.asList(listaliases).contains(args.get(0))) {
-				if (args.size() == 3) {
-					target = Bukkit.getPlayerExact(args.get(1));
-					if (target == null) {
-						ChatUtil.sendBrandingMessage(sender, this.playerNotFound);
-						return;
-					}
-					page = parseInt(args.get(2));
-				} else {
-					page = parseInt(args.get(1));
-				}
-
-			} else {
-				name = args.get(1);
-			}
 		}
+		String name = args.size() >= 2 ? args.get(1) : null;
 
-		// bending preset list.
-		if (Arrays.asList(listaliases).contains(args.get(0)) && this.hasPermission(sender, "list")) {
-			boolean firstMessage = true;
-
-			if (target == null) {
+		if (listing) {
+			if (!this.hasPermission(sender, "list")) return;
+			boolean named = args.size() == 3 || name != null && !name.matches("[+-]?[0-9]+");
+			if (named && !sender.getName().equalsIgnoreCase(name)) {
+				if (!hasPermission(sender, "list.other")) return;
+				target = Bukkit.getPlayerExact(name);
+				if (target == null || target.hasMetadata("NPC") || sender instanceof Player viewer && !viewer.canSee(target)) {
+					ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.playerNotFound);
+					return;
+				}
+			} else {
 				if (!isPlayer(sender)) return;
-
 				target = (Player) sender;
 			}
-
 			if (!Preset.ready(target)) return;
 			final List<String> presetNames = Preset.orderedNames(target);
+			int page = args.size() > (named ? 2 : 1) ? parseInt(args.getLast()) : 1;
+			int pages = Math.max(1, (presetNames.size() + 7) / 8);
+			if (page < 1 || page > pages) {
+				sender.sendMessage(UiColors.NEGATIVE + (pages == 1 ? "Only page 1 is available." : "Choose a page between 1 and " + pages + "."));
+				return;
+			}
+			// Server starters never enter the player's saved list, page count or quota.
+			List<String> starters = !named && page == 1 ? availableStarters(target) : List.of();
 			if (presetNames.size() == 1 && GeneralMethods.getMaxPresets(target) < 1 && !Preset.presetExists(target, Preset.OFFHAND_SWAP)) {
-				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.noPresets);
+				if (!starters.isEmpty()) {
+					showStarters(target, starters);
+					return;
+				}
+				ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.noPresets);
 				return;
 			}
 
-			for (final String s : this.getPage(presetNames, ChatColor.GOLD + "Presets: ", page, false)) {
-				if (firstMessage) {
-					ChatUtil.sendBrandingMessage(sender, s);
-					firstMessage = false;
-				} else if (Preset.OFFHAND_SWAP.equalsIgnoreCase(s) && sender instanceof Player viewer) {
+			var rows = this.getPage(presetNames, UiColors.TITLE + (named ? "Presets for " + target.getName() : "Presets"), page, false);
+			ChatUtil.sendBrandingMessage(sender, rows.getFirst());
+			sender.sendMessage(rows.get(1));
+			ChatUtil.sectionBreak(sender);
+			for (String s : rows.subList(2, rows.size())) {
+				if (Preset.OFFHAND_SWAP.equalsIgnoreCase(s) && sender instanceof Player viewer) {
                     TextComponent row = new TextComponent(s + " ?");
-                    row.setColor(net.md_5.bungee.api.ChatColor.YELLOW);
+                    row.setColor(UiColors.SETTING);
                     row.setHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, new ComponentBuilder(
                             ConfigManager.languageConfig.get().getString("Commands.Preset.OffhandHint")).create()));
                     viewer.spigot().sendMessage(row);
                 } else {
-					sender.sendMessage(ChatColor.YELLOW + s);
+					sender.sendMessage(UiColors.TEXT + s);
 				}
+			}
+			if (!starters.isEmpty()) {
+				ChatUtil.sectionBreak(sender);
+				showStarters(target, starters);
 			}
 		} else if (Arrays.asList(deletealiases).contains(args.get(0)) && this.hasPermission(sender, "delete")) { // bending preset delete name.
 			if (args.size() >= 3) {
@@ -180,7 +180,7 @@ public class PresetCommand extends BendingCommand {
 				name = args.get(2);
 
 				if (target == null) {
-					ChatUtil.sendBrandingMessage(sender, this.playerNotFound);
+					ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.playerNotFound);
 					return;
 				}
 			} else {
@@ -191,22 +191,22 @@ public class PresetCommand extends BendingCommand {
 
 			if (!Preset.ready(target)) return;
             if (Preset.OFFHAND_SWAP.equalsIgnoreCase(name)) {
-                ChatUtil.sendBrandingMessage(sender, ChatColor.RED + ConfigManager.languageConfig.get()
+                ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + ConfigManager.languageConfig.get()
                         .getString("Commands.Preset.OffhandReserved"));
                 return;
             }
 
             if (!Preset.presetExists(target, name)) {
-				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.noPresetName);
+				ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.noPresetName);
 				return;
 			}
 
 			final Preset preset = Preset.getPreset(target, name);
 			preset.delete().thenAccept(b -> {
 				if (b) {
-					ChatUtil.sendBrandingMessage(sender, ChatColor.GREEN + this.deletePreset.replace("{name}", ChatColor.YELLOW + preset.getName() + ChatColor.GREEN));
+					ChatUtil.sendBrandingMessage(sender, UiColors.POSITIVE + this.deletePreset.replace("{name}", UiColors.TITLE + preset.getName() + UiColors.POSITIVE));
 				} else {
-					ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.databaseError.replace("{name}", ChatColor.YELLOW + preset.getName() + ChatColor.RED));
+					ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.databaseError.replace("{name}", UiColors.TITLE + preset.getName() + UiColors.NEGATIVE));
 				}
 			}).exceptionally(e -> {
 				e.printStackTrace();
@@ -223,45 +223,46 @@ public class PresetCommand extends BendingCommand {
 				if (!external && !this.hasPermission(sender, "bind.assign")) return;
 			}
 			if (target == null || !target.isOnline()) {
-				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.playerNotFound);
+				ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.playerNotFound);
 				return;
 			}
 			if (!Preset.ready(target)) return;
 			var profile = BendingPlayer.getBendingPlayer(target);
 			if (profile == null || Preset.editingMode(target)) {
-				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.cantEditBinds);
+				ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.cantEditBinds);
 				return;
 			}
 			if (profile.isPermaRemoved()) {
-				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + (other ? this.bendingRemovedOther : this.bendingRemoved));
+				ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + (other ? this.bendingRemovedOther : this.bendingRemoved));
 				return;
 			}
 			Preset preset = Preset.getPreset(target, name);
 			if (!other) {
 				external &= preset == null;
-				if (external && !hasPermission(sender, "bind.external")) return;
+				if (external && !ConfigManager.STARTER_PRESETS.containsKey(name.toLowerCase(java.util.Locale.ROOT))
+						&& !hasPermission(sender, "bind.external")) return;
 			}
 			if (!external && preset == null) {
 				String missing = sender.hasPermission("bending.command.preset.bind.external")
 						? this.noPresetNameExternal : this.noPresetName;
-				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + missing);
+				ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + missing);
 				return;
 			}
 			if (!external && !Preset.withinLimit(target, name)) {
-				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.reachedMax);
+				ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.reachedMax);
 				return;
 			}
 			boolean applied = external ? Preset.bindExternalPreset(target, name) : Preset.bindPreset(target, preset);
 			if (!applied) {
-				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.cannotEquip);
+				ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.cannotEquip);
 				return;
 			}
-			String shown = ChatColor.YELLOW + (external ? name : preset.getName()) + ChatColor.GREEN;
+			String shown = UiColors.TITLE + (external ? name : preset.getName()) + UiColors.POSITIVE;
 			if (target != sender) {
-				ChatUtil.sendBrandingMessage(sender, ChatColor.GREEN + this.boundOtherConfirm
-						.replace("{target}", ChatColor.YELLOW + target.getName() + ChatColor.GREEN).replace("{name}", shown));
+				ChatUtil.sendBrandingMessage(sender, UiColors.POSITIVE + this.boundOtherConfirm
+						.replace("{target}", UiColors.TITLE + target.getName() + UiColors.POSITIVE).replace("{name}", shown));
 			}
-			ChatUtil.sendBrandingMessage(target, ChatColor.GREEN + this.bound.replace("{name}", shown));
+			ChatUtil.sendBrandingMessage(target, UiColors.POSITIVE + this.bound.replace("{name}", shown));
 		} else if (Arrays.asList(createaliases).contains(args.get(0)) && this.hasPermission(sender, "create")) { // bending preset create name.
 			if (!isPlayer(sender)) return;
 			target = (Player) sender;
@@ -272,42 +273,42 @@ public class PresetCommand extends BendingCommand {
 				return;
 			}
 			if (bPlayer == null || !validName(name)) {
-				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.invalidName);
+				ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.invalidName);
 				return;
 			}
 			var abilities = bPlayer.savedBinds();
 			if (!Preset.canSave(target, bPlayer, abilities)) {
-				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.cantEditBinds);
+				ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.cantEditBinds);
 				return;
 			}
 			Preset existing = Preset.getPreset(target, name);
 			if (existing != null && "save".equalsIgnoreCase(args.get(0))) {
 				if (!Preset.withinLimit(target, name)) {
-					ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.reachedMax);
+					ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.reachedMax);
 					return;
 				}
 				boolean saved = existing.replaceBindings(abilities);
 				String message = saved ? ConfigManager.languageConfig.get().getString("Commands.Preset.Updated")
 						: this.databaseError;
-				ChatUtil.sendBrandingMessage(sender, (saved ? ChatColor.GREEN : ChatColor.RED)
+				ChatUtil.sendBrandingMessage(sender, UiColors.state(saved)
 						+ message.replace("{name}", existing.getName()));
 				return;
 			}
 			if (existing != null) {
-				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.alreadyExists);
+				ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.alreadyExists);
 				return;
 			}
 			if (Preset.orderedNames(target).size() >= GeneralMethods.getMaxPresets(target)) {
-				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.reachedMax);
+				ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.reachedMax);
 				return;
 			}
 			final Preset preset = new Preset(target.getUniqueId(), name, abilities);
 			final String finalName = name;
 			preset.save(target).thenAccept(b -> {
 				if (b) {
-					ChatUtil.sendBrandingMessage(sender, ChatColor.GREEN + this.createdNewPreset.replace("{name}", ChatColor.YELLOW + finalName + ChatColor.GREEN));
+					ChatUtil.sendBrandingMessage(sender, UiColors.POSITIVE + this.createdNewPreset.replace("{name}", UiColors.TITLE + finalName + UiColors.POSITIVE));
 				} else {
-					ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.databaseError.replace("{name}", ChatColor.YELLOW + finalName + ChatColor.RED));
+					ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.databaseError.replace("{name}", UiColors.TITLE + finalName + UiColors.NEGATIVE));
 				}
 			});
 		} else if (Arrays.asList(exportaliases).contains(args.get(0)) && this.hasPermission(sender, "export")) { // bending preset export name.
@@ -315,13 +316,13 @@ public class PresetCommand extends BendingCommand {
 			Player player = (Player) sender;
 
 			if (args.size() < 2) {
-				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.exportNotSpecified);
+				ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.exportNotSpecified);
 				return;
 			}
 
 			name = args.get(1);
 			if (!Preset.presetExists(player, name)) {
-				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.noPresetName);
+				ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.noPresetName);
 				return;
 			}
 
@@ -329,27 +330,27 @@ public class PresetCommand extends BendingCommand {
 			String exportCode = preset.exportToString();
 			if (exportCode != null) {
 				String message = this.exportSuccess
-						.replace("{name}", ChatColor.YELLOW + name + ChatColor.GREEN)
-						.replace("{code}", ChatColor.AQUA + exportCode + ChatColor.GREEN);
-				ChatUtil.sendBrandingMessage(sender, ChatColor.GREEN + message);
+						.replace("{name}", UiColors.TITLE + name + UiColors.POSITIVE)
+						.replace("{code}", UiColors.LINK + exportCode + UiColors.POSITIVE);
+				ChatUtil.sendBrandingMessage(sender, UiColors.POSITIVE + message);
 				TextComponent copyComponent = new TextComponent(this.exportCodeButton);
-				copyComponent.setColor(ChatColor.AQUA.asBungee());
+				copyComponent.setColor(UiColors.LINK);
 				copyComponent.setClickEvent(new ClickEvent(
 						ClickEvent.Action.COPY_TO_CLIPBOARD, exportCode));
 				copyComponent.setHoverEvent(new HoverEvent(
 						HoverEvent.Action.SHOW_TEXT,
-						new ComponentBuilder(this.exportHoverCode.replace("{code}", exportCode)).color(ChatColor.YELLOW.asBungee()).create()));
+						new ComponentBuilder(this.exportHoverCode.replace("{code}", exportCode)).color(UiColors.TITLE).create()));
 				ChatUtil.sendBrandingMessage(sender, copyComponent);
 				TextComponent copyImportComponent = new TextComponent(this.exportCommandButton);
-				copyImportComponent.setColor(ChatColor.AQUA.asBungee());
+				copyImportComponent.setColor(UiColors.LINK);
 				copyImportComponent.setClickEvent(new ClickEvent(
 						ClickEvent.Action.COPY_TO_CLIPBOARD, "/b preset import " + exportCode));
 				copyImportComponent.setHoverEvent(new HoverEvent(
 						HoverEvent.Action.SHOW_TEXT,
-						new ComponentBuilder(this.exportHoverCommand).color(ChatColor.YELLOW.asBungee()).create()));
+						new ComponentBuilder(this.exportHoverCommand).color(UiColors.TITLE).create()));
 				ChatUtil.sendBrandingMessage(sender, copyImportComponent);
 			} else {
-				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.exportFailed);
+				ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.exportFailed);
 			}
 		}
 		else if (Arrays.asList(importaliases).contains(args.get(0)) && this.hasPermission(sender, "import")) { // bending preset import key.
@@ -357,32 +358,81 @@ public class PresetCommand extends BendingCommand {
 			Player player = (Player) sender;
 
 			if (args.size() < 2) {
-				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.importNotSpecified);
+				ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.importNotSpecified);
 				return;
 			}
 
 			int limit = GeneralMethods.getMaxPresets(player);
 			if (Preset.orderedNames(player).size() >= limit) {
-				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.reachedMax);
+				ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.reachedMax);
 				return;
 			}
 			Preset importedPreset = Preset.importFromString(player, args.get(1));
 			if (importedPreset == null) {
-				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.importFailed);
+				ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.importFailed);
 				return;
 			}
 
 			importedPreset.save(player).thenAccept(b -> {
 				if (b) {
-					ChatUtil.sendBrandingMessage(sender, ChatColor.GREEN + this.importSuccess
-							.replace("{name}", ChatColor.YELLOW + importedPreset.getName() + ChatColor.GREEN));
+					ChatUtil.sendBrandingMessage(sender, UiColors.POSITIVE + this.importSuccess
+							.replace("{name}", UiColors.TITLE + importedPreset.getName() + UiColors.POSITIVE));
 				} else {
-					ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.databaseError
-							.replace("{name}", ChatColor.YELLOW + importedPreset.getName() + ChatColor.RED));
+					ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.databaseError
+							.replace("{name}", UiColors.TITLE + importedPreset.getName() + UiColors.NEGATIVE));
 				}
 			});
 		} else {
 			this.help(sender, false);
+		}
+	}
+
+	private static List<String> availableStarters(Player player) {
+		var profile = BendingPlayer.getBendingPlayer(player);
+		if (profile == null || !player.hasPermission("bending.command.preset.bind")) return List.of();
+		List<String> names = new ArrayList<>();
+		for (String key : ConfigManager.STARTER_PRESETS.keySet()) {
+			var slots = Preset.externalPresets.get(key);
+			if (slots == null || Preset.presetExists(player, key)) continue;
+			boolean available = true;
+			for (String name : slots) {
+				if (name.isBlank() || "null".equalsIgnoreCase(name)) continue;
+				var move = CoreAbility.getAbility(name);
+				if (!Preset.selectable(move) || !profile.canBindPreview(move)) {
+					available = false;
+					break;
+				}
+			}
+			if (available) names.add(key);
+		}
+		names.sort(String::compareTo);
+		return names;
+	}
+
+	private static void showStarters(Player player, List<String> names) {
+		player.sendMessage(UiColors.TITLE + "Starter presets" + UiColors.DOT + UiColors.MUTED + "Hover to preview");
+		var row = new TextComponent();
+		for (int i = 0; i < names.size(); i++) {
+			String name = names.get(i);
+			var slots = Preset.externalPresets.get(name);
+			var first = CoreAbility.getAbility(ConfigManager.STARTER_PRESETS.get(name).getFirst());
+			var button = first == null ? UiColors.text(name, UiColors.LINK)
+					: UiColors.text(first.getElement().withIcon(name), first.getElement().getColor());
+			var preview = new ComponentBuilder(name).color(UiColors.TITLE);
+			for (int slot = 0; slot < slots.size(); slot++) {
+				String move = slots.get(slot);
+				if (move.isBlank() || "null".equalsIgnoreCase(move)) continue;
+				preview.append("\n" + (slot + 1) + "  ").color(UiColors.MUTED).append(move).color(UiColors.TEXT);
+			}
+			preview.append("\nClick, then press Enter to replace your binds.").color(UiColors.LINK);
+			button.setHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, preview.create()));
+			button.setClickEvent(new ClickEvent(ClickEvent.Action.SUGGEST_COMMAND, "/b preset load " + name));
+			if (i % 2 == 1) row.addExtra(UiColors.DOT);
+			row.addExtra(button);
+			if (i % 2 == 1 || i == names.size() - 1) {
+				player.spigot().sendMessage(row);
+				row = new TextComponent();
+			}
 		}
 	}
 
@@ -397,6 +447,13 @@ public class PresetCommand extends BendingCommand {
 			if (sender.hasPermission("bending.command.preset.delete")) l.addAll(List.of("delete", "remove"));
 			if (sender.hasPermission("bending.command.preset.bind")) l.addAll(List.of("bind", "load"));
 			for (String verb : List.of("list", "import", "export")) if (sender.hasPermission("bending.command.preset." + verb)) l.add(verb);
+			return l;
+		} else if (Arrays.asList(listaliases).contains(args.getFirst().toLowerCase(java.util.Locale.ROOT))) {
+			if (!sender.hasPermission("bending.command.preset.list")) return List.of();
+			if (args.size() == 1 && sender.hasPermission("bending.command.preset.list.other")) {
+				for (Player online : getOnlinePlayers(sender)) if (!online.hasMetadata("NPC")) l.add(online.getName());
+			}
+			if (args.size() == 1 || sender.hasPermission("bending.command.preset.list.other")) l.add("1");
 			return l;
 		} else if (args.size() == 1) {
 			String action = args.getFirst().toLowerCase(java.util.Locale.ROOT);
@@ -413,11 +470,12 @@ public class PresetCommand extends BendingCommand {
 			if ("delete".equals(permission) || "create".equals(permission) || !Preset.presetExists(player, Preset.OFFHAND_SWAP)) {
 				presetNames.remove(Preset.OFFHAND_SWAP);
 			}
-			//Add external presets if they are binding
-			if (sender.hasPermission("bending.command.preset.bind.external")
-					&& "bind".equals(permission)) {
-				if (Preset.externalPresets.keySet().size() > 0) {
-					presetNames.addAll(Preset.externalPresets.keySet());
+			if ("bind".equals(permission)) {
+				presetNames.addAll(availableStarters(player));
+				if (sender.hasPermission("bending.command.preset.bind.external")) {
+					for (String key : Preset.externalPresets.keySet()) {
+						if (!ConfigManager.STARTER_PRESETS.containsKey(key) && !Preset.presetExists(player, key)) presetNames.add(key);
+					}
 				}
 			}
 			return presetNames;

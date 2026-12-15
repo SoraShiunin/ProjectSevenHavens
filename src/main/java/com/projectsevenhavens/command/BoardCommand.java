@@ -1,5 +1,7 @@
 package com.projectsevenhavens.command;
 
+import com.projectsevenhavens.util.UiColors;
+
 import java.util.List;
 
 import org.bukkit.command.CommandSender;
@@ -24,11 +26,11 @@ public class BoardCommand extends BendingCommand {
 			return;
 		}
 		if (!args.isEmpty()) {
-			if (!args.get(0).equalsIgnoreCase("stamina")) { sender.sendMessage("/b board [stamina]"); return; }
+			if (!args.get(0).equalsIgnoreCase("stamina")) { sender.sendMessage(UiColors.SETTING + "/b board [stamina]"); return; }
 			boolean enabled = Stamina.toggleBar((Player) sender);
 			var language = ConfigManager.languageConfig.get();
-			sender.sendMessage(enabled ? language.getString("Commands.Board.StaminaOn", "Stamina bar preference enabled.")
-					: language.getString("Commands.Board.StaminaOff", "Stamina bar hidden."));
+			sender.sendMessage(UiColors.state(enabled) + (enabled ? language.getString("Commands.Board.StaminaOn", "Stamina bar preference enabled.")
+					: language.getString("Commands.Board.StaminaOff", "Stamina bar hidden.")));
 			return;
 		}
 		BendingBoardManager.toggleBoard((Player) sender, false);

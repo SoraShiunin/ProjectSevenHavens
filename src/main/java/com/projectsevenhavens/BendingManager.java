@@ -104,12 +104,15 @@ public class BendingManager implements Runnable {
 		this.time = System.currentTimeMillis();
 		ProjectSevenHavens.time_step = this.interval;
 
+		com.projectsevenhavens.interaction.ExplosionDebris.tick();
 		try {
 			CoreAbility.progressAll();
+			com.projectsevenhavens.wilds.WildsControls.tick();
 		} finally {
 			BendingListener.clearTurns();
 		}
 		Stamina.tick();
+		com.projectsevenhavens.airbending.AirStep.landings();
 		com.projectsevenhavens.firebending.FireBlastCharged.cleanupExplosions();
 		com.projectsevenhavens.util.LightManager.get().tick();
 		if (CoreAbility.getCurrentTick() % 10 == 0) {

@@ -1,5 +1,7 @@
 package com.projectsevenhavens.spirit.ability.dark;
 
+import com.projectsevenhavens.spirit.utilities.SpiritPalette;
+
 import org.bukkit.Location;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
@@ -160,7 +162,8 @@ public class Strike extends DarkAbility {
             if (i == tendril.size()) {
                 var display = anchor.getWorld().spawn(anchor, org.bukkit.entity.BlockDisplay.class);
                 if (isRemoved()) { display.remove(); return; }
-                display.setBlock((i % 2 == 0 ? org.bukkit.Material.OBSIDIAN : org.bukkit.Material.CRYING_OBSIDIAN).createBlockData());
+                display.setBlock(SpiritPalette.DARK.segment(i).createBlockData());
+                display.setBrightness(SpiritPalette.DARK.brightness);
                 display.setPersistent(false);
                 tendril.add(display);
             }

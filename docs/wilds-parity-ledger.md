@@ -1,5 +1,7 @@
 # Wilds → ProjectSevenHavens parity ledger
 
+The [current guide to the 96 new moves](ability-guide.md) lists controls, names, branches and costs. The [Wilds checks](../tests/wilds/) exercise those moves on the packaged plugin. The earlier roster and wave notes below record what was available at each stage of the port.
+
 Scope: registered, executable Wilds prototype abilities across Spirits, Fire, Water, Air, Earth, Chi, and Avatar. Source of truth is each module's active catalog and selected session, not uncalled builders or class names. PSH-only abilities stay available unless removed by the maintainer. Record differences in input, permissions, behavior, tuning, region rules, and help; avoid silently changing administrator-authored settings. Debug-only and disabled entries are tracked separately.
 
 Evidence states: **source-mapped**, **ported**, **registered on Spigot**, **gameplay verified**. A build or startup alone is not gameplay verification.

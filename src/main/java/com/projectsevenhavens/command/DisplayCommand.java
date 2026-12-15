@@ -1,5 +1,7 @@
 package com.projectsevenhavens.command;
 
+import com.projectsevenhavens.util.UiColors;
+
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.Element;
 import com.projectsevenhavens.Element.SubElement;
@@ -49,7 +51,7 @@ public class DisplayCommand extends BendingCommand {
 	private final String comboPassiveHeader;
 
 	public DisplayCommand() {
-		super("display", "/b display [element] [tab] [page] [catalog|learned]", ConfigManager.languageConfig.get().getString("Commands.Display.Description"), new String[] { "display", "dis", "d" });
+		super("display", "/b display binds or /b display [element] [tab] [page] [catalog|learned]", ConfigManager.languageConfig.get().getString("Commands.Display.Description"), new String[] { "display", "dis", "d" });
 
 		this.noCombosAvailable = ConfigManager.languageConfig.get().getString("Commands.Display.NoCombosAvailable");
 		this.noPassivesAvailable = ConfigManager.languageConfig.get().getString("Commands.Display.NoPassivesAvailable");
@@ -105,11 +107,12 @@ public class DisplayCommand extends BendingCommand {
 					}
 					
 					if (allPermittedCombos.isEmpty()) {
-						ChatUtil.sendBrandingMessage(sender, ChatColor.GOLD + (allCombos.isEmpty() ? this.noCombosAvailable : this.noCombosAccess).replace("{element}", ""));
+						ChatUtil.sendBrandingMessage(sender, UiColors.WARNING + (allCombos.isEmpty() ? this.noCombosAvailable : this.noCombosAccess).replace("{element}", ""));
 						return;
 					}
 					
-					sender.sendMessage(ChatColor.BOLD + "Combos");
+					sender.sendMessage(UiColors.TITLE.toString() + ChatColor.BOLD + "Combos");
+					ChatUtil.sectionBreak(sender);
 					this.iterateAbilities(sender, allPermittedCombos);
 					return;
 				}
@@ -118,11 +121,12 @@ public class DisplayCommand extends BendingCommand {
 				final List<String> combos = this.filterAbilities(sender, allCombos);
 				
 				if (combos.isEmpty()) {
-					ChatUtil.sendBrandingMessage(sender, color + (allCombos.isEmpty() ? this.noCombosAvailable : this.noCombosAccess).replace("{element}", element.getName()));
+					ChatUtil.sendBrandingMessage(sender, color + (allCombos.isEmpty() ? this.noCombosAvailable : this.noCombosAccess).replace("{element}", element.getDisplayName()));
 					return;
 				}
 				
-				sender.sendMessage(element.getColor() + (ChatColor.BOLD + element.getName()) + element.getType().getBending() +  " Combos");
+				sender.sendMessage(element.getColor() + (ChatColor.BOLD + element.getDisplayName()) + element.getType().getBending() +  " Combos");
+				ChatUtil.sectionBreak(sender);
 				this.iterateAbilities(sender, combos);
 				return;
 				// Passives.
@@ -138,11 +142,12 @@ public class DisplayCommand extends BendingCommand {
 					}
 					
 					if (allPermittedPassives.isEmpty()) {
-						ChatUtil.sendBrandingMessage(sender, ChatColor.GOLD + (allPassives.isEmpty() ? this.noPassivesAvailable : this.noPassivesAccess).replace("{element}", ""));
+						ChatUtil.sendBrandingMessage(sender, UiColors.WARNING + (allPassives.isEmpty() ? this.noPassivesAvailable : this.noPassivesAccess).replace("{element}", ""));
 						return;
 					}
 					
-					sender.sendMessage(ChatColor.BOLD + "Passives");
+					sender.sendMessage(UiColors.TITLE.toString() + ChatColor.BOLD + "Passives");
+					ChatUtil.sectionBreak(sender);
 					this.iterateAbilities(sender, allPermittedPassives);
 					return;
 				}
@@ -151,17 +156,18 @@ public class DisplayCommand extends BendingCommand {
 				final List<String> passives = this.filterAbilities(sender, allPassives);
 
 				if (passives.isEmpty()) {
-					ChatUtil.sendBrandingMessage(sender, color + (allPassives.isEmpty() ? this.noPassivesAvailable : this.noPassivesAccess).replace("{element}", element.getName()));
+					ChatUtil.sendBrandingMessage(sender, color + (allPassives.isEmpty() ? this.noPassivesAvailable : this.noPassivesAccess).replace("{element}", element.getDisplayName()));
 					return;
 				}
 
-				sender.sendMessage(element.getColor() + (ChatColor.BOLD + element.getName()) + element.getType().getBending() + " Passives");
+				sender.sendMessage(element.getColor() + (ChatColor.BOLD + element.getDisplayName()) + element.getType().getBending() + " Passives");
+				ChatUtil.sectionBreak(sender);
 				this.iterateAbilities(sender, passives);
 				return;
 			} else if (element != null) {
 				this.displayElement(sender, element);
 			} else {
-				final ComponentBuilder elements = new ComponentBuilder().appendLegacy(ChatColor.RED + this.invalidArgument).append("\nElements: ").color(ChatColor.WHITE);
+				final ComponentBuilder elements = new ComponentBuilder().appendLegacy(UiColors.NEGATIVE + this.invalidArgument).append("\nElements: ").color(UiColors.TITLE);
 				
 				for (final Element e : Element.getAllElements()) {
 					if (e instanceof SubElement || (sender instanceof Player && !sender.hasPermission("bending." + e.getName()))) {
@@ -169,26 +175,26 @@ public class DisplayCommand extends BendingCommand {
 					}
 					
 					if (elements.getParts().size() > 2) {
-						elements.append(" | ").color(ChatColor.WHITE);
+						elements.append(" | ").color(UiColors.DIVIDER);
 					}
 					
-					elements.appendLegacy(e.getName()).color(e.getColor());
-					elements.event(this.hoverEvent(e.getColor() + this.hoverType.replace("{type}", e.getName())));
+					elements.appendLegacy(e.getDisplayName()).color(e.getColor());
+					elements.event(this.hoverEvent(e.getColor() + this.hoverType.replace("{type}", e.getDisplayName())));
 					elements.event(this.clickEvent("/b display " + e.getName()));
 				}
 				
-				final ComponentBuilder subelements = new ComponentBuilder().append("SubElements: ").color(ChatColor.WHITE);
+				final ComponentBuilder subelements = new ComponentBuilder().append("SubElements: ").color(UiColors.TITLE);
 				for (final SubElement e : Element.getAllSubElements()) {
 					if (sender instanceof Player && !sender.hasPermission("bending." + e.getParentElement().getName() + "." + e.getName())) {
 						continue;
 					}
 					
 					if (subelements.getParts().size() > 1) {
-						subelements.append(" | ").color(ChatColor.WHITE);
+						subelements.append(" | ").color(UiColors.DIVIDER);
 					}
 					
-					subelements.append(e.getName()).color(e.getColor());
-					subelements.event(this.hoverEvent(e.getColor() + this.hoverType.replace("{type}", e.getName())));
+					subelements.append(e.getDisplayName()).color(e.getColor());
+					subelements.event(this.hoverEvent(e.getColor() + this.hoverType.replace("{type}", e.getDisplayName())));
 					subelements.event(this.clickEvent("/b display " + e.getName()));
 				}
 				
@@ -200,7 +206,7 @@ public class DisplayCommand extends BendingCommand {
 		if (args.isEmpty()) {
 			// Bending Display.
 			if (!(sender instanceof Player)) {
-				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.playersOnly);
+				ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.playersOnly);
 				return;
 			}
 			
@@ -256,35 +262,37 @@ public class DisplayCommand extends BendingCommand {
 		final List<String> allCombos = this.getCombos(element);
 		final List<String> combos = this.filterAbilities(sender, allCombos);
 		final String elementName = element.getName();
+		final String label = element.getDisplayName();
 		final String bending = element.getType().getBending();
 		final ChatColor mainColor = element.getColor();
 		final ChatColor subColor = element instanceof SubElement || element == Element.AVATAR ? mainColor : element.getSubColor();
 
 		if (abilities.isEmpty() && combos.isEmpty() && passives.isEmpty()) {
-			sender.sendMessage(ChatColor.YELLOW + (allAbilities.isEmpty() && allCombos.isEmpty() && allPassives.isEmpty() ? this.noAbilitiesAvailable : this.noAbilitiesAccess).replace("{element}", mainColor + elementName + ChatColor.YELLOW));
+			sender.sendMessage(UiColors.WARNING + (allAbilities.isEmpty() && allCombos.isEmpty() && allPassives.isEmpty() ? this.noAbilitiesAvailable : this.noAbilitiesAccess).replace("{element}", mainColor + label + UiColors.WARNING));
 			return;
 		}
 		
-		sender.sendMessage(mainColor + (ChatColor.BOLD + elementName) + bending);
+		sender.sendMessage(mainColor + (ChatColor.BOLD + label) + bending);
+		ChatUtil.sectionBreak(sender);
 		
 		this.iterateAbilities(sender, abilities);
 
 		if (!(combos.isEmpty() || passives.isEmpty()) && ChatColor.stripColor(this.comboPassiveHeader).length() > 0) {
 			sender.spigot().sendMessage(TextComponent.fromLegacyText(ChatUtil.multiline(mainColor + ChatUtil.color(this.comboPassiveHeader
-					.replaceAll("\\{(?i)element}", elementName).replaceAll("\\{(?i)element_?color}", mainColor.toString())))));
+					.replaceAll("\\{(?i)element}", label).replaceAll("\\{(?i)element_?color}", mainColor.toString())))));
 		}
 
 		//Display the number of Passives and Combos
 		if (!combos.isEmpty()) {
-			final ComponentBuilder messageBuilder = new ComponentBuilder().appendLegacy(subColor + elementName + " Combos (#)".replace("#", String.valueOf(combos.size())));
-			messageBuilder.event(this.hoverEvent(mainColor + ChatUtil.color(this.hoverType.replace("{type}", subColor + elementName + "Combos"))));
+			final ComponentBuilder messageBuilder = new ComponentBuilder().appendLegacy(subColor + label + " Combos (#)".replace("#", String.valueOf(combos.size())));
+			messageBuilder.event(this.hoverEvent(mainColor + ChatUtil.color(this.hoverType.replace("{type}", subColor + label + " Combos"))));
 			messageBuilder.event(this.clickEvent("/b display " + elementName + "Combos"));
 			sender.spigot().sendMessage(messageBuilder.create());
 		}
 		
 		if (!passives.isEmpty()) {
-			final ComponentBuilder messageBuilder = new ComponentBuilder().appendLegacy(subColor + elementName + " Passives (#)".replace("#", String.valueOf(passives.size())));
-			messageBuilder.event(this.hoverEvent(mainColor + ChatUtil.color(this.hoverType.replace("{type}", subColor + elementName + "Passives"))));
+			final ComponentBuilder messageBuilder = new ComponentBuilder().appendLegacy(subColor + label + " Passives (#)".replace("#", String.valueOf(passives.size())));
+			messageBuilder.event(this.hoverEvent(mainColor + ChatUtil.color(this.hoverType.replace("{type}", subColor + label + " Passives"))));
 			messageBuilder.event(this.clickEvent("/b display " + elementName + "Passives"));
 			sender.spigot().sendMessage(messageBuilder.create());
 		}
@@ -302,15 +310,15 @@ public class DisplayCommand extends BendingCommand {
 						message.appendLegacy(ChatUtil.color(this.separator));
 					}
 					
-					message.appendLegacy(color + name + " Abilities (#)".replace("#", String.valueOf(count)));
-					message.event(this.hoverEvent(color + ChatUtil.color(this.hoverType.replace("{type}", color + name))));
+					message.appendLegacy(color + sub.getDisplayName() + " Abilities (#)".replace("#", String.valueOf(count)));
+					message.event(this.hoverEvent(color + ChatUtil.color(this.hoverType.replace("{type}", color + sub.getDisplayName()))));
 					message.event(this.clickEvent("/b display " + name));
 				}
 			}
 			if (!message.getParts().isEmpty()) {
 				if (ChatColor.stripColor(this.subHeader).length() > 0) {
 					sender.spigot().sendMessage(TextComponent.fromLegacyText(ChatUtil.multiline(mainColor + ChatUtil.color(this.subHeader)
-							.replaceAll("\\{(?i)element}", elementName).replaceAll("\\{(?i)element_?color}", mainColor.toString()))));
+							.replaceAll("\\{(?i)element}", label).replaceAll("\\{(?i)element_?color}", mainColor.toString()))));
 				}
 				sender.spigot().sendMessage(message.create());
 			}
@@ -325,25 +333,26 @@ public class DisplayCommand extends BendingCommand {
 	private void displayBinds(final CommandSender sender) {
 		BendingPlayer bPlayer = ChatUtil.viewerProfile((Player) sender);
         if (bPlayer == null) {
-            sender.sendMessage(ConfigManager.languageConfig.get().getString("Commands.Bind.LoadingInfo", "Bending data is still loading."));
+            sender.sendMessage(UiColors.WARNING + ConfigManager.languageConfig.get().getString("Commands.Bind.LoadingInfo", "Bending data is still loading."));
             return;
         }
         var abilities = bPlayer.savedBinds();
 
 		if (abilities.isEmpty()) {
-			sender.sendMessage(ChatColor.RED + this.noBinds);
+			sender.sendMessage(UiColors.NEGATIVE + this.noBinds);
 			return;
 		}
 
-		sender.sendMessage(ChatColor.WHITE + (ChatColor.BOLD + "Abilities"));
+		sender.sendMessage(UiColors.TITLE + (ChatColor.BOLD + "Abilities"));
+		ChatUtil.sectionBreak(sender);
 
 		for (int i = 1; i <= 9; i++) {
 			final String ability = abilities.get(i);
             if (ability == null || ability.isBlank()) continue;
             CoreAbility coreAbil = CoreAbility.getAbility(ability);
             if (coreAbil == null || !coreAbil.isEnabled() || coreAbil.isHiddenAbility()) continue;
-            var row = new TextComponent(i + ". " + coreAbil.getName());
-            row.setColor(coreAbil.getElement().getColor());
+            var row = UiColors.text(i + ". ", UiColors.TITLE);
+            row.addExtra(UiColors.text(coreAbil.getElement().withIcon(coreAbil.getName()), coreAbil.getElement().getColor()));
             if (sender.hasPermission("bending.command.help"))
                 row.setClickEvent(clickEvent("/b help " + coreAbil.getName()));
             sender.spigot().sendMessage(row);

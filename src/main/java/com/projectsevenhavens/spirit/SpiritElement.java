@@ -9,10 +9,10 @@ import net.md_5.bungee.api.ChatColor;
 
 public class SpiritElement extends Element {
 
-    public static final SpiritElement NEUTRAL = new SpiritElement("Spirit", ChatColor.DARK_AQUA, "Neutral", 0x408fff);
-    public static final SpiritElement LIGHT = new SpiritElement("LightSpirit", ChatColor.AQUA, "LightSpirit", 0xfffa63);
-    public static final SpiritElement DARK = new SpiritElement("DarkSpirit", ChatColor.BLUE, "DarkSpirit", 0x4f00cf);
-    public static final SpiritElement PRIMAL = new SpiritElement("Primal", ChatColor.LIGHT_PURPLE, "Primal", 0x4f00cf); //146037168
+    public static final SpiritElement NEUTRAL = new SpiritElement("Spirit", ChatColor.of("#8FAEFF"), "Neutral", 0x408fff);
+    public static final SpiritElement LIGHT = new SpiritElement("LightSpirit", ChatColor.of("#FFF2A5"), "LightSpirit", 0xfffa63);
+    public static final SpiritElement DARK = new SpiritElement("DarkSpirit", ChatColor.of("#BC9BFF"), "DarkSpirit", 0x4f00cf);
+    public static final SpiritElement PRIMAL = new SpiritElement("Primal", ChatColor.of("#FF9ADD"), "Primal", 0x4f00cf); //146037168
     
     private ChatColor defaultColor;
     private String configName;
@@ -27,14 +27,23 @@ public class SpiritElement extends Element {
         this.dustColor = Color.fromRGB(dustColor);
     }
 
+    @Override
     public ChatColor getColor() {
-        String color = ConfigManager.languageConfig.get().getString("Chat.Colors." + getName());
-        return (color != null) ? ChatColor.of(color) : getDefaultColor();
+        return configuredColor(getName(), getDefaultColor());
     }
 
+    @Override
     public ChatColor getSubColor() {
-        String color = ConfigManager.languageConfig.get().getString("Chat.Colors." + getColor() + "Sub");
-        return (color != null) ? ChatColor.of(color) : ChatColor.WHITE;
+        return configuredColor(getName() + "Sub", getColor());
+    }
+
+    private static ChatColor configuredColor(String name, ChatColor fallback) {
+        String color = ConfigManager.languageConfig.get().getString("Chat.Colors." + name);
+        try {
+            return color == null ? fallback : ChatColor.of(color);
+        } catch (IllegalArgumentException ex) {
+            return fallback;
+        }
     }
 
     public ChatColor getDefaultColor() {

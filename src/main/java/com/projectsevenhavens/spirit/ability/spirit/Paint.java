@@ -1,5 +1,7 @@
 package com.projectsevenhavens.spirit.ability.spirit;
 
+import com.projectsevenhavens.util.UiColors;
+
 import com.projectsevenhavens.GeneralMethods;
 import org.bukkit.Color;
 import org.bukkit.Location;
@@ -99,7 +101,9 @@ public class Paint extends SpiritAbility {
     public static void selectColor(Player player, int rgb) {
         rgb &= 0xffffff;
         player.getPersistentDataContainer().set(new org.bukkit.NamespacedKey(SpiritModule.plugin, "paint_color"), org.bukkit.persistence.PersistentDataType.INTEGER, rgb);
-        com.projectsevenhavens.util.ActionBar.sendActionBar(String.format("Paint colour #%06x", rgb), player);
+        String code = String.format("#%06x", rgb);
+        com.projectsevenhavens.util.ChatUtil.sendActionBar(UiColors.SETTING + "Paint colour " + UiColors.TEXT
+                + code + " " + net.md_5.bungee.api.ChatColor.of(code) + "■", player);
     }
 
     private void add(boolean manual) {

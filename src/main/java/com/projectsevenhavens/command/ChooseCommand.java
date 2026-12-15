@@ -1,12 +1,13 @@
 package com.projectsevenhavens.command;
 
+import com.projectsevenhavens.util.UiColors;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.function.BooleanSupplier;
 
 import com.projectsevenhavens.util.ChatUtil;
-import net.md_5.bungee.api.ChatColor;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 
@@ -23,6 +24,7 @@ import com.projectsevenhavens.util.TimeUtil;
  */
 public class ChooseCommand extends BendingCommand {
 
+	private final ElementEdits.Reviews reviews = new ElementEdits.Reviews();
 	private final String invalidElement;
 	private final String playerNotFound;
 	private final String onCooldown;
@@ -51,8 +53,10 @@ public class ChooseCommand extends BendingCommand {
 			showMenu(sender, null);
 			return;
 		}
-		if (!correctLength(sender, args.size(), 1, 2)) return;
-		boolean admin = args.size() == 2;
+		boolean confirming = args.getLast().equalsIgnoreCase(ElementEdits.Reviews.FLAG);
+		int count = args.size() - (confirming ? 1 : 0);
+		if (!correctLength(sender, count, 1, 2)) return;
+		boolean admin = count == 2;
 		if (admin) {
 			if (!sender.hasPermission("bending.admin.choose")) {
 				ChatUtil.sendBrandingMessage(sender, noPermissionMessage);
@@ -62,12 +66,26 @@ public class ChooseCommand extends BendingCommand {
 
 		Element element = resolve(args.getFirst());
 		if (element == null || element == Element.GLOBAL || element instanceof SubElement || admin && element == Element.AVATAR) {
-			ChatUtil.sendBrandingMessage(sender, ChatColor.RED + invalidElement);
+			ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + invalidElement);
 			return;
 		}
 		if (!admin && !hasPermission(sender, element.getName().toLowerCase(Locale.ROOT))) return;
-		editProfile(sender, admin ? args.get(1) : sender.getName(), playerNotFound,
-				profile -> choose(sender, profile, element, admin, () -> true));
+		editProfile(sender, admin ? args.get(1) : sender.getName(), playerNotFound, profile -> {
+			boolean replaces = !profile.savedElements().isEmpty() || !profile.getSubElements().isEmpty()
+					|| !profile.savedBinds().isEmpty();
+			if (replaces || confirming) {
+				if (!admin && ElementMenu.selectable(element)) {
+					showMenu(sender, element.getName());
+					return;
+				}
+				if (admin && !sender.hasPermission("bending.admin.choose") || !eligible(sender, profile, admin)) return;
+				String command = "/b choose " + element.getName() + (admin ? " " + profile.getName() : "");
+				if (!reviews.confirmed(sender, profile, command, List.of(element), confirming,
+						"Replace " + profile.getName() + "'s permanent elements with " + element.getDisplayName()
+						+ "? Incompatible hotbar bindings will be removed.")) return;
+			}
+			choose(sender, profile, element, admin, () -> true);
+		});
 	}
 
 	private static Element resolve(String name) {
@@ -87,13 +105,13 @@ public class ChooseCommand extends BendingCommand {
 		Player player = (Player) sender;
 		Element element = name == null ? null : resolve(name);
 		if (name != null && !ElementMenu.selectable(element)) {
-			ChatUtil.sendBrandingMessage(sender, ChatColor.RED + invalidElement);
+			ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + invalidElement);
 			return;
 		}
 		if (element != null && !hasPermission(sender, element.getName().toLowerCase(Locale.ROOT))) return;
 		BendingPlayer profile = BendingPlayer.getBendingPlayer(player);
 		if (!currentProfile(sender, profile) || profile.getPlayer() != player) {
-			ChatUtil.sendBrandingMessage(sender, ChatColor.RED + playerNotFound);
+			ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + playerNotFound);
 			return;
 		}
 		if (eligible(sender, profile, false)) ElementMenu.open(this, player, profile, element);
@@ -106,7 +124,7 @@ public class ChooseCommand extends BendingCommand {
 
 	private boolean eligible(CommandSender sender, OfflineBendingPlayer profile, boolean admin) {
 		if (profile.isPermaRemoved()) {
-			ChatUtil.sendBrandingMessage(sender, ChatColor.RED + ConfigManager.languageConfig.get().getString(
+			ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + ConfigManager.languageConfig.get().getString(
 					admin ? "Commands.Preset.Other.BendingPermanentlyRemoved" : "Commands.Preset.BendingPermanentlyRemoved"));
 			return false;
 		}
@@ -115,7 +133,7 @@ public class ChooseCommand extends BendingCommand {
 			return false;
 		}
 		if (!admin && !exempt((Player) sender) && profile.isOnCooldown("ChooseElement")) {
-			ChatUtil.sendBrandingMessage(sender, ChatColor.RED + onCooldown.replace("%cooldown%",
+			ChatUtil.sendBrandingMessage(sender, UiColors.WARNING + onCooldown.replace("%cooldown%",
 					TimeUtil.formatTime(profile.getCooldown("ChooseElement") - System.currentTimeMillis())));
 			return false;
 		}
@@ -147,9 +165,9 @@ public class ChooseCommand extends BendingCommand {
 		}
 		boolean vowel = element == Element.AIR || element == Element.EARTH;
 		String message = online == sender ? (vowel ? chosenAE : chosenCFW) : (vowel ? chosenOtherAE : chosenOtherCFW);
-		ChatUtil.sendBrandingMessage(sender, element.getColor() + message
-				.replace("{target}", ChatColor.DARK_AQUA + profile.getName() + element.getColor())
-				.replace("{element}", element.getName() + element.getType().getBender()));
+		ChatUtil.sendBrandingMessage(sender, UiColors.POSITIVE + message
+				.replace("{target}", UiColors.LINK + profile.getName() + UiColors.POSITIVE)
+				.replace("{element}", element + element.getType().getBender() + UiColors.POSITIVE));
 	}
 
 	public static boolean isVowel(final char c) {

@@ -14,6 +14,8 @@ import java.util.function.Supplier;
 
 import com.projectsevenhavens.Element;
 import com.projectsevenhavens.configuration.ConfigManager;
+import com.projectsevenhavens.interaction.ElementalPart;
+import com.projectsevenhavens.interaction.PhysicalObjects;
 import com.projectsevenhavens.region.RegionProtection;
 import com.projectsevenhavens.util.ChatUtil;
 import org.bukkit.FluidCollisionMode;
@@ -168,6 +170,7 @@ public class MetalClips extends MetalAbility {
 			Item shot = transfer(player, source, true);
 			if (shot != null) {
 				trackedIngots.add(shot);
+				PhysicalObjects.manage(shot);
 				flights.put(shot, new Flight(shot.getLocation(), shot.getVelocity(), Math.clamp(range, 1, 48)));
 				fired = true;
 				idleTicks = 0;
@@ -549,7 +552,10 @@ public class MetalClips extends MetalAbility {
 			try {
 				tickShot(item, flight);
 			} finally {
-				if (!flights.containsKey(item)) trackedIngots.remove(item);
+				if (!flights.containsKey(item)) {
+					PhysicalObjects.release(item);
+					trackedIngots.remove(item);
+				}
 			}
 		}
 	}
@@ -573,6 +579,8 @@ public class MetalClips extends MetalAbility {
 		var contact = castWorld.rayTraceEntities(from, travel, reach, .25, candidate ->
 				candidate instanceof LivingEntity victim && mayControl(victim)
 				&& TARGET_TO_ABILITY.getOrDefault(victim, this) == this);
+		Vector segment = contact == null ? travel : contact.getHitPosition().clone().subtract(from.toVector());
+		if (reactAlong(from, segment) || !validShot(shot)) return;
 		if (contact != null && contact.getHitEntity() instanceof LivingEntity victim) {
 			Vector center = victim.getBoundingBox().getCenter().subtract(from.toVector());
 			if (center.lengthSquared() > .0001 && !canPullAlong(from, center)) return;
@@ -644,6 +652,7 @@ public class MetalClips extends MetalAbility {
 		if (paid && isMagnetized && !fired) bPlayer.addCooldown("MetalClips Magnet", magnetCooldown);
 		else if (paid) bPlayer.addCooldown(this);
 		flights.clear();
+		trackedIngots.forEach(PhysicalObjects::release);
 		this.trackedIngots.clear();
 		this.metalClipsCount = 0;
 
@@ -857,4 +866,8 @@ public class MetalClips extends MetalAbility {
 		this.cooldown = cooldown;
 	}
 
+
+    @Override public ElementalPart elementAt(org.bukkit.Location point) {
+        return trackedIngots.isEmpty() ? ElementalPart.NONE : ElementalPart.METAL_SHOT;
+    }
 }

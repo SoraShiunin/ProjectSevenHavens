@@ -1,12 +1,13 @@
 package com.projectsevenhavens.spirit.ability.spirit;
 
+import com.projectsevenhavens.spirit.utilities.SpiritPalette;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
 
 import org.bukkit.Particle;
 import org.bukkit.Location;
-import org.bukkit.Material;
 import org.bukkit.Sound;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.EntityType;
@@ -170,7 +171,7 @@ public class Calling extends SpiritAbility {
 			return;
 		}	
 		portalTicks = (int) getRunningTicks();
-		if (!portal.draw(this, origin, Material.WARPED_STEM, charge)) { remove(); return; }
+		if (!portal.draw(this, origin, SpiritPalette.SPIRIT, charge)) { remove(); return; }
 		if (portalTicks < charge) return;
 		if (!opened) {
 			opened = true;
@@ -185,7 +186,7 @@ public class Calling extends SpiritAbility {
                 if (spirit == null) continue;
 				SpiritSummon = spirit;
 				entities.add(spirit);
-				spirit.setCustomName(ChatColor.AQUA + "" + ChatColor.BOLD + NeutralSpiritNames[rand.nextInt(NeutralSpiritNames.length)]);
+				spirit.setCustomName(getElement().getColor().toString() + ChatColor.BOLD + NeutralSpiritNames[rand.nextInt(NeutralSpiritNames.length)]);
 				at.getWorld().playSound(at, Sound.ENTITY_ENDERMAN_TELEPORT, 1F, .5F);
 				Methods.spawnParticle(Particle.NAUTILUS, at, 2, .2F, .2F, .2F, .2F);
 			}

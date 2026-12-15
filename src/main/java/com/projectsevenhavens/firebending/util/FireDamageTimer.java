@@ -11,6 +11,8 @@ import org.bukkit.entity.Player;
 import com.projectsevenhavens.Element;
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.firebending.HeatControl;
+import com.projectsevenhavens.interaction.ContactFields;
+import com.projectsevenhavens.interaction.ElementalPart;
 import com.projectsevenhavens.util.DamageHandler;
 
 public class FireDamageTimer {
@@ -29,6 +31,11 @@ public class FireDamageTimer {
 				|| !com.projectsevenhavens.ability.FireAbility.canAffectTarget(cast, target)
 				|| cast.isRemoved() || source.getWorld() != target.getWorld() || target.isDead()
 				|| !target.isValid() || target.getFireTicks() >= duration) return;
+		// A confirmed ignition also touches restraints wrapped around the target.
+		var at = target.getBoundingBox().getCenter().toLocation(target.getWorld());
+		ContactFields.transform(cast, at,
+		        ElementalPart.FLAME, () -> true);
+		if (cast.isRemoved() || !target.isValid() || target.isDead() || source.getWorld() != target.getWorld()) return;
 		target.setFireTicks(duration);
 		if (target.getFireTicks() >= duration) new FireDamageTimer(target, source, cast);
 	}

@@ -2,17 +2,22 @@ package com.projectsevenhavens.airbending;
 
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.util.CastTiming;
+import com.projectsevenhavens.ability.util.ChargeParticles;
 import com.projectsevenhavens.ability.util.Stamina;
 import java.util.ArrayList;
 import java.util.List;
 
 import org.bukkit.Location;
+import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.util.Vector;
 
+import com.projectsevenhavens.interaction.ContactFields;
+import com.projectsevenhavens.interaction.ElementalPart;
+import com.projectsevenhavens.interaction.ExplosionDebris;
 import com.projectsevenhavens.ProjectSevenHavens;
 import com.projectsevenhavens.ability.AirAbility;
 import com.projectsevenhavens.attribute.Attribute;
@@ -58,6 +63,7 @@ public class AirBurst extends AirAbility {
 	private Location waveOrigin;
 	private Vector waveAim;
 	private boolean waveCone;
+	private boolean burstShown;
 	private double waveRadius;
 	private final java.util.Set<java.util.UUID> waveHits = new java.util.HashSet<>();
 	private final java.util.Set<org.bukkit.block.Block> waveCells = new java.util.HashSet<>();
@@ -142,8 +148,10 @@ public class AirBurst extends AirAbility {
 		}
 
 		this.observedSneak = true;
-		this.chargeReady();
-		if (getRunningTicks() % 3 == 0) playAirbendingParticles(player.getLocation().add(0, 1, 0), Math.clamp(sneakParticles, 0, 64), .3F, .3F, .3F);
+		boolean ready = this.chargeReady();
+		ChargeParticles.gather(player.getLocation().add(0, .9, 0), getRunningTicks(),
+				CastTiming.ticksFromMillis(chargeTime), ready, sneakParticles,
+				at -> playAirbendingParticles(at, 1, .02, .02, .02));
 	}
 
 	boolean pendingCharge() {
@@ -210,8 +218,17 @@ public class AirBurst extends AirAbility {
 		waveAim = GeneralMethods.getBendingEye(player).getDirection();
 		waveCone = cone;
 		bPlayer.addCooldown(this);
+		showBurst(origin, null);
 		if (getConfig().getBoolean("Properties.Air.PlaySound"))
 			origin.getWorld().playSound(origin, org.bukkit.Sound.ENTITY_BREEZE_SHOOT, .8f, .8f);
+	}
+
+	/** Legacy bursts emit many rays. Only the first accepted one establishes a burst. */
+	private void showBurst(Location origin, AirBlast ray) {
+		if (burstShown || isRemoved() || player.getWorld() != castWorld
+				|| ray != null && (!ray.isStarted() || ray.isRemoved())) return;
+		burstShown = true;
+		ExplosionDebris.burst(this, origin, Material.WHITE_WOOL);
 	}
 
 	private boolean reachable(Location point) {
@@ -235,6 +252,8 @@ public class AirBurst extends AirAbility {
 			double theta = i * Math.PI * (3 - Math.sqrt(5));
 			Location at = waveOrigin.clone().add(waveRadius * horizontal * Math.cos(theta), waveRadius * y, waveRadius * horizontal * Math.sin(theta));
 			if (!reachable(at)) continue;
+			ContactFields.intercept(this, at);
+			if (isRemoved()) return;
 			if ((i & 1) == 0) at.getWorld().spawnParticle(org.bukkit.Particle.CLOUD, at, 1, .06, .06, .06, 0);
 			if (waveCells.size() >= 256) continue;
 			var block = at.getBlock();
@@ -245,8 +264,7 @@ public class AirBurst extends AirAbility {
 			} else if (block.getType() == org.bukkit.Material.LAVA && block.getBlockData() instanceof org.bukkit.block.data.Levelled level) {
 				waveCells.add(block);
 				if (AirMechanisms.mayBreak(this, block)) {
-					new com.projectsevenhavens.util.TempBlock(block,
-							level.getLevel() == 0 ? org.bukkit.Material.OBSIDIAN : org.bukkit.Material.COBBLESTONE).setRevertTime(4000);
+					AirMechanisms.harden(this, block);
 				}
 			}
 			if (isRemoved() || player.getWorld() != castWorld) return;
@@ -302,6 +320,7 @@ public class AirBurst extends AirAbility {
 				final Vector direction = new Vector(x, z, y);
 				final AirBlast blast = new AirBlast(this.player, location, direction.normalize(), this.pushFactor, this);
 				blast.setDamage(this.damage);
+				showBurst(location, blast);
 			}
 		}
 	}
@@ -338,6 +357,7 @@ public class AirBurst extends AirAbility {
 					if (direction.angle(vector) <= angle) {
 						final AirBlast blast = new AirBlast(this.player, location, direction.normalize(), this.pushFactor, this);
 						blast.setDamage(this.damage);
+						showBurst(location, blast);
 					}
 				}
 			}
@@ -384,6 +404,7 @@ public class AirBurst extends AirAbility {
 					blast.setDamage(this.damage);
 					blast.setShowParticles(false);
 					this.blasts.add(blast);
+					showBurst(location, blast);
 				}
 			}
 		}
@@ -499,4 +520,8 @@ public class AirBurst extends AirAbility {
 	public ArrayList<AirBlast> getBlasts() {
 		return this.blasts;
 	}
+
+    @Override public ElementalPart elementAt(org.bukkit.Location point) {
+        return waveOrigin == null ? ElementalPart.NONE : ElementalPart.WIND;
+    }
 }

@@ -22,6 +22,7 @@ import com.projectsevenhavens.spirit.utilities.Methods;
 import com.projectsevenhavens.spirit.utilities.SpiritSummons;
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.PrimalAbility;
+import com.projectsevenhavens.spirit.SpiritElement;
 import net.md_5.bungee.api.ChatColor;
 
 public class CallingRift extends PrimalAbility {
@@ -146,7 +147,7 @@ public class CallingRift extends PrimalAbility {
                 if (spirit == null) continue;
 				entities.add(spirit);
 				SpiritSummon = spirit;
-				spirit.setCustomName(ChatColor.AQUA + "" + ChatColor.BOLD + (bigRift ? "Dark Terror" : "Light Terror"));
+				spirit.setCustomName((bigRift ? SpiritElement.DARK : SpiritElement.LIGHT).getColor().toString() + ChatColor.BOLD + (bigRift ? "Dark Terror" : "Light Terror"));
 				Methods.spawnParticle(Particle.PORTAL, at, 4, .2F, .2F, .2F, .2F);
 				Methods.spawnParticle(Particle.NAUTILUS, at, 2, .2F, .2F, .2F, .2F);
 				at.getWorld().playSound(at, Sound.ENTITY_ENDERMAN_TELEPORT, 1F, .5F);

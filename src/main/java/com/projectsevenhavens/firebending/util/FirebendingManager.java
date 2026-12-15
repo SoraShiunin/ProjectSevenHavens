@@ -11,6 +11,8 @@ import com.projectsevenhavens.firebending.FireShots;
 import com.projectsevenhavens.firebending.HeatControl;
 import com.projectsevenhavens.firebending.combustion.Combustion;
 import com.projectsevenhavens.firebending.lightning.Lightning;
+import com.projectsevenhavens.firebending.Backdraft;
+import com.projectsevenhavens.firebending.lightning.LightningStream;
 import org.bukkit.entity.Player;
 
 public class FirebendingManager implements Runnable {
@@ -23,6 +25,9 @@ public class FirebendingManager implements Runnable {
 
 	/** Only held inputs reserve gestures. Released projectiles never claim the next bind. */
 	public static boolean reserves(Player player, String boundName) {
+		if (!"LightningStream".equalsIgnoreCase(boundName) && CoreAbility.hasAbility(player, LightningStream.class)) return true;
+		Backdraft draft = CoreAbility.getAbility(player, Backdraft.class);
+		if (draft != null && draft.absorbing() && !"Backdraft".equalsIgnoreCase(boundName)) return true;
 		if (CoreAbility.hasAbility(player, FireBreath.class)) return true;
 		Combustion charge = CoreAbility.getAbility(player, Combustion.class);
 		if (charge != null && charge.isPreparing() && !"Combustion".equalsIgnoreCase(boundName)) return true;
@@ -41,6 +46,10 @@ public class FirebendingManager implements Runnable {
 	}
 
 	public static void release(Player player) {
+		LightningStream stream = CoreAbility.getAbility(player, LightningStream.class);
+		if (stream != null) stream.remove();
+		Backdraft draft = CoreAbility.getAbility(player, Backdraft.class);
+		if (draft != null) draft.release();
 		HeatControl heat = CoreAbility.getAbility(player, HeatControl.class);
 		if (heat != null) heat.remove();
 		Lightning.release(player);
@@ -57,6 +66,10 @@ public class FirebendingManager implements Runnable {
 	}
 
 	public static void slotChanged(Player player, int newSlot) {
+		LightningStream stream = CoreAbility.getAbility(player, LightningStream.class);
+		if (stream != null && stream.ownerSlot() != newSlot + 1) stream.remove();
+		Backdraft draft = CoreAbility.getAbility(player, Backdraft.class);
+		if (draft != null && draft.absorbing() && draft.ownerSlot() != newSlot + 1) draft.remove();
 		FireShots.slotChanged(player, newSlot);
 		FireBlastCharged.slotChanged(player, newSlot);
 		FireManipulation draw = CoreAbility.getAbility(player, FireManipulation.class);
@@ -64,6 +77,10 @@ public class FirebendingManager implements Runnable {
 	}
 
 	public static void bindingChanged(Player player, int oneBasedSlot, String replacement) {
+		LightningStream stream = CoreAbility.getAbility(player, LightningStream.class);
+		if (stream != null && stream.ownerSlot() == oneBasedSlot && !"LightningStream".equalsIgnoreCase(replacement)) stream.remove();
+		Backdraft draft = CoreAbility.getAbility(player, Backdraft.class);
+		if (draft != null && draft.absorbing() && draft.ownerSlot() == oneBasedSlot && !"Backdraft".equalsIgnoreCase(replacement)) draft.remove();
 		FireShots.bindingChanged(player, oneBasedSlot, replacement);
 		if (oneBasedSlot == player.getInventory().getHeldItemSlot() + 1) {
 			if (!"FireBlast".equalsIgnoreCase(replacement)) FireBlastCharged.slotChanged(player, -1);

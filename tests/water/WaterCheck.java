@@ -16,8 +16,10 @@ import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.data.BlockData;
+import org.bukkit.block.data.Levelled;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
+import org.bukkit.entity.BlockDisplay;
 import org.bukkit.entity.Cow;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -39,6 +41,7 @@ import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.Element;
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.CoreAbility;
+import com.projectsevenhavens.ability.WaterAbility;
 import com.projectsevenhavens.ability.util.ComboManager;
 import com.projectsevenhavens.ability.util.MultiAbilityManager;
 import com.projectsevenhavens.ability.util.Stamina;
@@ -50,13 +53,16 @@ import com.projectsevenhavens.event.PlayerCooldownChangeEvent;
 import com.projectsevenhavens.event.PlayerSwingEvent;
 import com.projectsevenhavens.object.HorizontalVelocityTracker;
 import com.projectsevenhavens.region.RegionProtection;
+import com.projectsevenhavens.interaction.ElementalPart;
 import com.projectsevenhavens.util.BlockSource;
 import com.projectsevenhavens.util.ClickType;
+import com.projectsevenhavens.util.DynamicSources;
 import com.projectsevenhavens.waterbending.OctopusForm;
 import com.projectsevenhavens.waterbending.SurgeWall;
 import com.projectsevenhavens.waterbending.SurgeWave;
 import com.projectsevenhavens.waterbending.Torrent;
 import com.projectsevenhavens.waterbending.WaterManipulation;
+import com.projectsevenhavens.waterbending.WaterPace;
 import com.projectsevenhavens.waterbending.WaterSpout;
 import com.projectsevenhavens.waterbending.WaterSpoutWave;
 import com.projectsevenhavens.waterbending.blood.Bloodbending;
@@ -73,6 +79,7 @@ import com.projectsevenhavens.waterbending.multiabilities.WaterArmsFreeze;
 import com.projectsevenhavens.waterbending.multiabilities.WaterArmsSpear;
 import com.projectsevenhavens.waterbending.multiabilities.WaterArmsWhip;
 import com.projectsevenhavens.waterbending.plant.PlantRegrowth;
+import com.projectsevenhavens.waterbending.util.WaterIntake;
 import com.projectsevenhavens.waterbending.util.WaterReturn;
 import com.projectsevenhavens.waterbending.util.WaterSourceVolume;
 
@@ -95,6 +102,11 @@ public final class WaterCheck extends JavaPlugin implements Listener {
     private boolean interruptDraw;
     private IceBullet bullet;
     private double bulletBalance;
+    private Location bulletArrivalPoint;
+    private HealingWaters healing;
+    private WaterReturn refill;
+    private SurgeWave surge;
+    private boolean sawWallPull;
     private final List<Block> bulletCells = new ArrayList<>();
     private BukkitTask task;
     private Block source;
@@ -231,7 +243,7 @@ public final class WaterCheck extends JavaPlugin implements Listener {
             if (permissions == null) return;
             for (var type : List.of(FrostBreath.class, Bloodbending.class, WaterArmsWhip.class, WaterArmsFreeze.class, WaterArmsSpear.class, WaterArms.class, IceWave.class, IceBullet.class,
                     IceBlast.class, IceSpikeBlast.class, HealingWaters.class, SurgeWave.class, SurgeWall.class,
-                    WaterSpoutWave.class, WaterSpout.class, WaterManipulation.class, OctopusForm.class, Torrent.class, PhaseChange.class, PlantRegrowth.class)) {
+                    WaterSpoutWave.class, WaterSpout.class, WaterManipulation.class, WaterReturn.class, OctopusForm.class, Torrent.class, PhaseChange.class, PlantRegrowth.class)) {
                 for (CoreAbility a : List.copyOf(CoreAbility.getAbilities(p, type))) if (!a.isRemoved()) a.remove();
             }
             if (MultiAbilityManager.hasMultiAbilityBound(p, "WaterArms")) MultiAbilityManager.unbindMultiAbility(p);
@@ -266,7 +278,7 @@ public final class WaterCheck extends JavaPlugin implements Listener {
             current = step.name();
             checkPlayers();
             for (Session s : sessions) require(profile(s.p) == s.bp && s.p.getWorld() == world, "session changed");
-            require(++total <= 740, "overall timeout");
+            require(++total <= 1120, "overall timeout");
             if (!step.done().getAsBoolean()) {
                 require(++elapsed < step.timeout(), "timeout " + elapsed + " ticks");
                 return;
@@ -450,11 +462,28 @@ public final class WaterCheck extends JavaPlugin implements Listener {
         plantRing(true);
         plantSource(Material.GRASS_BLOCK, Material.DIRT);
         plantSource(Material.OAK_LOG, Material.STRIPPED_OAK_LOG);
+        torrentIntake();
         once("source punches reserve only the selected cell", () -> {
             put(source, Material.ICE);
             face(one, source);
-            require(!com.projectsevenhavens.util.BlockSource.selectsOnPunch(one, source),
-                    "WaterManipulation uses sneak, leaving ordinary mining alone");
+            var caster = profile(one);
+            String move = "WaterManipulation";
+            require(one.getInventory().getHeldItemSlot() == 0 && caster.getBoundAbility() instanceof WaterManipulation
+                    && !caster.isOnCooldown(move) && !CoreAbility.hasAbility(one, WaterManipulation.class),
+                    "expected an idle WaterManipulation in slot one");
+            require(BlockSource.selectsOnPunch(one, source), "idle WaterManipulation selects ice by punch");
+            Block stone = cell(8, 0, 7);
+            require(stone.getType() == Material.STONE && !BlockSource.selectsOnPunch(one, stone),
+                    "WaterManipulation reserved the ordinary stone floor");
+            try {
+                caster.addCooldown(move, 5000L, false);
+                require(caster.isOnCooldown(move) && !BlockSource.selectsOnPunch(one, source),
+                        "WaterManipulation must leave ice alone during cooldown");
+            } finally {
+                caster.removeCooldown(move);
+            }
+            require(!caster.isOnCooldown(move) && BlockSource.selectsOnPunch(one, source),
+                    "ice selection did not recover after cooldown");
             select(2);
             require(com.projectsevenhavens.util.BlockSource.selectsOnPunch(one, source), "WaterSpout selects ice by punch");
             var contact = new PlayerInteractEvent(one, Action.LEFT_CLICK_BLOCK, null, source,
@@ -489,9 +518,12 @@ public final class WaterCheck extends JavaPlugin implements Listener {
         once("terrain launch", () -> {
             sneak(false);
             face(one, null);
+            double balance = Stamina.remaining(one);
             punch(one);
-            require(shot.isProgressing() && !shot.isPrepared() && !shot.isRemoved()
-                    && profile(one).isOnCooldown("WaterManipulation"), "launch not committed");
+            require(shot.isProgressing() && !shot.isPrepared() && !shot.isRemoved() && intakeGone(shot)
+                    && profile(one).isOnCooldown("WaterManipulation")
+                    && Math.abs(balance - Stamina.remaining(one) - 16) < 1e-6,
+                    "WaterManipulation must fire directly from the source and pay on punch");
         });
         stages.add(new Stage("terrain travel", 16, () -> {
             require(!shot.isRemoved() && source.getType() == Material.WATER, "lost cast or full source");
@@ -539,9 +571,8 @@ public final class WaterCheck extends JavaPlugin implements Listener {
         once("selection invalidation", this::sourceInvalidation);
         once("finite debit and rollback", this::finite);
         once("dry sponge replacement supersedes regrowth", this::replaceSponge);
-        once("IceBullet finite pull, interruption and restoration", this::bulletIntake);
-        stages.add(new Stage("IceBullet dry wave and single-payment formation", 32, this::bulletArrival));
-        once("HealingWaters charges finite intake only", this::healingIntake);
+        bulletChecks();
+        healingChecks();
         once("portable veto", () -> {
             put(source, Material.STONE);
             one.getInventory().setItemInOffHand(WaterReturn.waterBottleItem());
@@ -561,6 +592,7 @@ public final class WaterCheck extends JavaPlugin implements Listener {
                     "cancelled portable start charged or leaked");
             bottles(true);
         });
+        once("prepare portable collision", this::preparePortable);
         once("ability collision consumes a portable draw", () -> {
             punch(one);
             shot = CoreAbility.getAbility(one, WaterManipulation.class);
@@ -572,6 +604,7 @@ public final class WaterCheck extends JavaPlugin implements Listener {
             profile(one).removeCooldown("WaterManipulation");
             one.getInventory().setItemInOffHand(WaterReturn.waterBottleItem());
         });
+        once("prepare portable launch", this::preparePortable);
         once("portable launch", () -> {
             punch(one);
             shot = CoreAbility.getAbility(one, WaterManipulation.class);
@@ -589,6 +622,7 @@ public final class WaterCheck extends JavaPlugin implements Listener {
             one.getInventory().setItemInOffHand(null);
             return true;
         }));
+        returningTrail();
         once("IceBlast offset launch and steering", this::blastAim);
         once("IceSpike simultaneous ownership and paid interception", this::spikeControl);
         surgeInputs();
@@ -603,10 +637,27 @@ public final class WaterCheck extends JavaPlugin implements Listener {
                     && !CoreAbility.hasAbility(one, WaterSpout.class), "unspent selection charged or fell back");
             return true;
         }));
+        once("start a WaterSpoutWave draw for early release", this::startWave);
+        stages.add(new Stage("WaterSpoutWave early release cancels without a ride", 12, () -> {
+            require(!wave.isRemoved() && !wave.isCharging(), "wave charged without a travelling intake");
+            unpaid(wave, "WaterSpoutWave");
+            if (WaterIntake.head(wave) == null) return false;
+            sneak(false);
+            require(wave.isRemoved() && intakeGone(wave) && source.getType() == Material.WATER
+                    && !TempBlock.owns(source) && !wave.isMoving() && !CoreAbility.hasAbility(one, WaterSpout.class)
+                    && !profile(one).isOnCooldown("WaterSpoutWave") && Stamina.remaining(one) == beforePull,
+                    "early wave release paid, launched or left water");
+            return true;
+        }));
         once("wave-first click", this::startWave);
-        stages.add(new Stage("foreign punch reserved", 14, this::foreignPunch));
+        stages.add(new Stage("foreign punch reserved", 20, this::foreignPunch));
+        stages.add(new Stage("WaterSpoutWave completes its hold before release", 20, () -> {
+            require(!wave.isRemoved() && wave.isCharging() && !wave.isMoving(), "interrupted wave hold");
+            return wave.getRunningTicks() >= WaterPace.UTILITY.ticks(Math.round(wave.getChargeTime() / 50.0)) + 3;
+        }));
         once("IceWave reservation", this::reserve);
         stages.add(new Stage("IceWave attachment", 44, this::attach));
+        terrainArms();
         once("WaterArms pending", () -> {
             select(3);
             face(one, null);
@@ -619,7 +670,7 @@ public final class WaterCheck extends JavaPlugin implements Listener {
         stages.add(new Stage("WaterArms loadout veto", 12, () -> {
             if (!arms.isRemoved()) return false;
             vetoArms = false;
-            require(vetoedBindings == 1 && !profile(one).isOnCooldown("WaterArms"), "veto not honored");
+            require(vetoedBindings == 2 && !profile(one).isOnCooldown("WaterArms"), "bottle veto not honored");
             checkBase();
             bottles(true);
             return true;
@@ -630,7 +681,7 @@ public final class WaterCheck extends JavaPlugin implements Listener {
         stages.add(new Stage("WaterArms punch counters", 32, this::armFinish));
         armModes();
         bloodControls();
-        once("FrostBreath active ticks and release", this::breathCost);
+        breathChecks();
     }
 
     private Cow bloodTarget(double z) {
@@ -654,7 +705,8 @@ public final class WaterCheck extends JavaPlugin implements Listener {
     private void bloodPunch(int acquired) {
         double before = Stamina.remaining(one);
         double cost = ConfigManager.staminaConfig.get().getDouble("Abilities.Bloodbending.AddTarget");
-        require(cost > 0 && before >= cost, "stock target cost and sufficient stamina");
+        require(cost == 120 && ConfigManager.staminaConfig.get().getDouble("Abilities.Bloodbending.PerSecond") == 80
+                && before >= cost, "fivefold Bloodbending costs and sufficient stamina, balance=" + before);
         int swings = swingCount;
         punch(one);
         require(swingCount == swings + 1, "Bloodbending punch did not reach swing routing");
@@ -669,6 +721,8 @@ public final class WaterCheck extends JavaPlugin implements Listener {
     }
 
     private void bloodControls() {
+        // Two new grabs now cost 240. Leave room to check a third, denied grab and the following frost burst.
+        stages.add(new Stage("Bloodbending recover after WaterArms", 130, () -> Stamina.remaining(one) >= 500));
         once("Bloodbending free preparation and team protection", () -> {
             face(one, null);
             require(two.teleport(new Location(world, 7.5, floor + 1, 6.5)), "position allied player");
@@ -868,20 +922,221 @@ public final class WaterCheck extends JavaPlugin implements Listener {
         }));
     }
 
+    private void returningTrail() {
+        var path = new IntakePath();
+        once("spent water starts returning to an empty bottle", () -> {
+            face(one, null);
+            for (int z = 5; z <= 11; z++) put(cell(7, 2, z), Material.AIR);
+            one.getInventory().setItemInOffHand(new ItemStack(Material.GLASS_BOTTLE));
+            refill = new WaterReturn(one, cell(7, 2, 11));
+            require(refill.isStarted() && !refill.isRemoved() && noIntakeDisplays(), "refill did not start cleanly");
+            bottles(false);
+        });
+        stages.add(new Stage("refill travels with a full water head and two flowing blocks", 16, () -> {
+            require(CoreAbility.getAbility(one, WaterReturn.class) == refill, "refill lost before its wake");
+            bottles(false);
+            path.sample(refill, cell(7, 2, 11));
+            if (!path.advanced()) return false;
+            require(refill.getBlock().isExposed() && refill.getBlock() == TempBlock.get(WaterIntake.head(refill).getBlock()),
+                    "refill does not own its real water head");
+            return true;
+        }));
+        stages.add(new Stage("one refill and no lingering wake", 32, () -> {
+            if (CoreAbility.hasAbility(one, WaterReturn.class)) {
+                bottles(false);
+                return false;
+            }
+            bottles(true);
+            require(refill.isRemoved() && intakeGone(refill), "refill left its wake behind");
+            clearLane();
+            one.getInventory().setItemInOffHand(null);
+            return true;
+        }));
+    }
+
+    private boolean noIntakeDisplays() {
+        return world.getEntitiesByClass(BlockDisplay.class).stream()
+                .noneMatch(d -> d.isValid() && d.getScoreboardTags().contains("psh_water_intake"));
+    }
+
+    private boolean intakeGone(CoreAbility cast) {
+        return WaterIntake.head(cast) == null && noIntakeDisplays();
+    }
+
+    private void unpaid(CoreAbility cast, String key) {
+        require(!cast.consumesSustainedStamina() && !profile(cast.getPlayer()).isOnCooldown(key)
+                && Stamina.remaining(cast.getPlayer()) >= beforePull && noIntakeDisplays(),
+                key + " paid, began sustaining or displayed a fake intake before arrival");
+        // Natural regeneration can resume during a long pull. Always compare the next debit with the last balance.
+        beforePull = Stamina.remaining(cast.getPlayer());
+    }
+
+    private void clearLane() {
+        for (int z = 5; z <= 13; z++) for (int y = 1; y <= 3; y++) {
+            Block b = cell(7, y, z);
+            require(b.getType().isAir() && !TempBlock.owns(b) && !TempBlock.hasRecoveryRecord(b),
+                    "intake residue y=" + y + " z=" + z + " " + b.getBlockData());
+        }
+    }
+
+    // These lanes run due north through open air. Read the actual world cells on every tick.
+    private final class IntakePath {
+        private Location previous;
+        private double first = Double.NaN, nearest = Double.POSITIVE_INFINITY;
+        private int steps;
+        private boolean flowing;
+
+        void sample(CoreAbility cast, Block start) {
+            require(noIntakeDisplays(), "unexpected intake display");
+            Location head = WaterIntake.head(cast);
+            if (head == null) return;
+            require(head.getWorld() == world && head.getBlockX() == 7 && head.getY() > floor
+                    && head.getY() < floor + 4, "intake escaped the lane " + head);
+            if (previous != null) {
+                double step = head.distance(previous);
+                require(step <= .501, "intake skipped ahead by " + step);
+                if (Math.abs(step - .5) < .001) steps++;
+            }
+            previous = head.clone();
+            nearest = Math.min(nearest, head.getZ());
+            if (Double.isNaN(first)) {
+                first = nearest;
+                require(Math.abs(first - (start.getZ() + .5)) < 1.6, "intake did not start at source z=" + first);
+            }
+            // The test lanes climb or stay level as z decreases, so this scans from head to tail.
+            List<Integer> levels = new ArrayList<>();
+            for (int z = 5; z <= 13; z++) for (int y = 3; y >= 1; y--) {
+                Block b = cell(7, y, z);
+                TempBlock layer = TempBlock.get(b);
+                if (layer == null) {
+                    require(b.getType().isAir() && !TempBlock.hasRecoveryRecord(b),
+                            "unowned intake cell y=" + y + " z=" + z + " " + b.getBlockData());
+                    continue;
+                }
+                require(b.getType() == Material.WATER && layer.isExposed() && layer.getAbility().orElse(null) == cast
+                        && layer.surface() == ElementalPart.WATER_SCREEN && TempBlock.getAll(b).size() == 1
+                        && !WaterAbility.isBendableWaterTempBlock(layer),
+                        "invalid or reusable intake layer at " + b.getLocation());
+                int level = ((Levelled)b.getBlockData()).getLevel();
+                require((level == 0) == b.equals(head.getBlock()) && z >= head.getBlockZ(),
+                        "head and flowing water disagree at " + b.getLocation() + " level=" + level);
+                levels.add(level);
+            }
+            require(!levels.isEmpty() && levels.size() <= 3
+                    && levels.equals(List.of(0, 7, 6).subList(0, levels.size())), "invalid wake " + levels);
+            if (levels.size() == 3) flowing = true;
+        }
+
+        boolean advanced() { return flowing && steps >= 2 && first - nearest > 1.5; }
+    }
+
+    private void torrentIntake() {
+        once("Torrent refuses a protected pool without starting a trail", () -> {
+            source = cell(7, 0, 13);
+            put(source, Material.WATER);
+            profile(one).getAbilities().put(5, "Torrent");
+            select(4);
+            BlockSource.forget(one);
+            ComboManager.forget(one);
+            // At nine blocks, a lower ray hits the stone lip ahead of a full water cell.
+            face(one, source, .94);
+            require(source.equals(BlockSource.aimed(one, 16)), "missed distant Torrent reservoir");
+            int previous = denied;
+            double before = Stamina.remaining(one);
+            protect = true;
+            RegionProtection.invalidate(one);
+            try {
+                punch(one);
+                require(denied > previous && !CoreAbility.hasAbility(one, Torrent.class)
+                        && !profile(one).isOnCooldown("Torrent") && Stamina.remaining(one) == before
+                        && noIntakeDisplays() && source.getType() == Material.WATER && !TempBlock.owns(source),
+                        "protected Torrent draw produced a cast, trail, charge or terrain change");
+            } finally {
+                protect = false;
+                denied = previous;
+                RegionProtection.invalidate(one);
+            }
+        });
+        for (String reason : List.of("released", "obstructed", "source replaced")) {
+            var path = new IntakePath();
+            once("Torrent selects distant water without animating it, " + reason, () -> {
+                put(source, Material.WATER);
+                BlockSource.forget(one);
+                ComboManager.forget(one);
+                beforePull = Stamina.remaining(one);
+                punch(one);
+                torrent = CoreAbility.getAbility(one, Torrent.class);
+                require(torrent != null && torrent.isSourceSelected() && source.equals(torrent.getSourceBlock())
+                        && intakeGone(torrent), "expected only a selected reservoir");
+                clearLane();
+            });
+            once("hold Sneak to draw the selected water, " + reason, () -> {
+                require(torrent.isSourceSelected() && intakeGone(torrent), "early Torrent intake");
+                sneak(true);
+                unpaid(torrent, "Torrent");
+            });
+            stages.add(new Stage("Torrent streams full and flowing water, " + reason, 16, () -> {
+                require(!torrent.isRemoved() && !torrent.isForming() && !torrent.isFormed()
+                        && source.getType() == Material.WATER && !TempBlock.owns(source),
+                        "Torrent reached the ring without a visible travelling intake or took the pool");
+                unpaid(torrent, "Torrent");
+                path.sample(torrent, source);
+                if (!path.advanced()) return false;
+                require(torrent.isSettingUp() && WaterIntake.head(torrent) != null, "missing active intake");
+                if (reason.equals("released")) {
+                    sneak(false);
+                    require(torrent.isRemoved() && intakeGone(torrent), "released Torrent left its moving trail");
+                } else if (reason.equals("obstructed")) {
+                    for (int y = 1; y <= 3; y++) put(cell(7, y, 9), Material.STONE);
+                } else put(source, Material.PACKED_ICE);
+                return true;
+            }));
+            stages.add(new Stage("unpaid Torrent cleanup, " + reason, 16, () -> {
+                unpaid(torrent, "Torrent");
+                require(!torrent.isForming() && !torrent.isFormed(), "interrupted draw formed a ring");
+                if (!torrent.isRemoved()) return false;
+                if (one.isSneaking()) sneak(false);
+                Material expected = reason.equals("source replaced") ? Material.PACKED_ICE : Material.WATER;
+                require(intakeGone(torrent) && source.getType() == expected && !TempBlock.owns(source)
+                        && !TempBlock.hasRecoveryRecord(source) && !WaterReturn.hasPortableWater(one)
+                        && !DynamicSources.armed(one, "Torrent"), "late intake, source replacement or free credit");
+                if (reason.equals("obstructed")) for (int y = 1; y <= 3; y++) {
+                    Block obstacle = cell(7, y, 9);
+                    require(obstacle.getType() == Material.STONE && !TempBlock.owns(obstacle),
+                            "intake replaced the obstruction");
+                    put(obstacle, Material.AIR);
+                }
+                clearLane();
+                return true;
+            }));
+        }
+        once("restore Torrent lane", () -> {
+            put(source, Material.STONE);
+            source = cell(7, 0, 7);
+            select(0);
+            profile(one).getAbilities().remove(5);
+            profile(one).removeCooldown("Torrent");
+            BlockSource.forget(one);
+            ComboManager.forget(one);
+        });
+    }
+
     private void torrentPatch(boolean turf) {
         Material plant = turf ? Material.GRASS_BLOCK : Material.OAK_LEAVES;
         Material dry = turf ? Material.DIRT : Material.MANGROVE_ROOTS;
         int level = turf ? 0 : 1;
+        int front = turf ? 11 : 8;
+        var path = new IntakePath();
         var patch = new ArrayList<Block>();
         for (int count : List.of(1, 15, 16)) {
             once("Torrent selects patch of " + count + " " + plant, () -> {
                 if (count == 1) {
                     profile(one).getAbilities().put(5, "Torrent");
                     select(4);
-                    source = cell(7, level, 8);
+                    source = cell(7, level, front);
                 }
                 for (int i = patch.size(); i < count; i++) {
-                    Block block = cell(6 + (i + 1) % 4, level, 8 + i / 4);
+                    Block block = cell(6 + (i + 1) % 4, level, front + i / 4);
                     put(block, plant);
                     if (block.getBlockData() instanceof org.bukkit.block.data.type.Leaves leaves) {
                         leaves.setPersistent(true);
@@ -898,6 +1153,7 @@ public final class WaterCheck extends JavaPlugin implements Listener {
                 Bukkit.getPluginManager().callEvent(contact);
                 require(contact.useInteractedBlock() == org.bukkit.event.Event.Result.DENY, "selection allowed harvesting");
                 torrent = CoreAbility.getAbility(one, Torrent.class);
+                require(torrent == null ? noIntakeDisplays() : intakeGone(torrent), "unpaid Torrent selection started a trail");
                 require(beforePull == Stamina.remaining(one) && !profile(one).isOnCooldown("Torrent")
                         && patch.stream().allMatch(b -> b.getType() == plant), "selection charged or drained early");
                 if (count < 16) {
@@ -909,10 +1165,17 @@ public final class WaterCheck extends JavaPlugin implements Listener {
                 sneak(true);
             });
         }
-        stages.add(new Stage("Torrent paid plant pull", 8, () -> {
+        stages.add(new Stage("Torrent paid plant pull", 32, () -> {
             require(!torrent.isRemoved(), "Torrent aborted before pulling the patch");
-            if (torrent.isSourceSelected()) return false;
-            require(Math.abs(beforePull - Stamina.remaining(one) - 36) < 1e-6
+            if (torrent.isSourceSelected() || torrent.isSettingUp()) {
+                unpaid(torrent, "Torrent");
+                if (turf) path.sample(torrent, source);
+                require(patch.stream().allMatch(b -> b.getType() == plant)
+                        && !CoreAbility.hasAbility(one, PlantRegrowth.class), "Torrent drained plants en route");
+                return false;
+            }
+            require(intakeGone(torrent) && (torrent.isForming() || torrent.isFormed())
+                    && Math.abs(beforePull - Stamina.remaining(one) - 36) < 1e-6
                     && CoreAbility.getAbilities(one, PlantRegrowth.class).size() == 16
                     && patch.stream().allMatch(b -> b.getType() == dry && PlantRegrowth.extracted(torrent, b)),
                     "expected one activation and exactly 16 plant draws");
@@ -921,6 +1184,9 @@ public final class WaterCheck extends JavaPlugin implements Listener {
         stages.add(new Stage("Torrent formed from " + plant, 64, () -> {
             require(!torrent.isRemoved(), "Torrent lost the paid patch");
             if (!torrent.isFormed()) return false;
+            if (turf) require(path.advanced() && path.nearest <= one.getLocation().getZ() + 5,
+                    "trail never reached the ring, z=" + path.first + " to " + path.nearest);
+            require(intakeGone(torrent), "intake survived ring formation");
             require(!torrent.getBlocks().isEmpty(), "empty Torrent ring");
             face(one, null);
             punch(one);
@@ -989,25 +1255,38 @@ public final class WaterCheck extends JavaPlugin implements Listener {
                         && patch.stream().allMatch(b -> b.getType() == (b.equals(source) ? Material.SHORT_GRASS : rest)), "selection charged or drained early");
             });
             once("OctopusForm sneak draw from " + count + " grass", () -> {
-                double before = Stamina.remaining(one);
+                beforePull = Stamina.remaining(one);
                 sneak(true);
                 if (count == 1) {
                     require(octopus.isRemoved() && !CoreAbility.hasAbility(one, OctopusForm.class)
-                            && !profile(one).isOnCooldown("OctopusForm") && before == Stamina.remaining(one)
+                            && !profile(one).isOnCooldown("OctopusForm") && beforePull == Stamina.remaining(one)
                             && source.getType() == Material.SHORT_GRASS && !CoreAbility.hasAbility(one, PlantRegrowth.class)
                             && !WaterReturn.hasPortableWater(one), "short patch paid or partially consumed");
                     sneak(false);
                     return;
                 }
                 put(footing, Material.WATER);
-                double cost = ConfigManager.staminaConfig.get().getDouble("Abilities.OctopusForm.Activation");
-                require(!octopus.isRemoved() && octopus.isSettingUp() && cost == 24
-                        && Math.abs(before - Stamina.remaining(one) - cost) < 1e-6, "expected one OctopusForm activation");
-                require(CoreAbility.getAbilities(one, PlantRegrowth.class).size() == 16
-                        && patch.stream().allMatch(b -> b.getType() == (b.equals(source) ? Material.AIR : dry) && PlantRegrowth.extracted(octopus, b)),
-                        "expected all 16 plant cells to dry under this cast");
+                require(!octopus.isRemoved() && octopus.isSettingUp(), "OctopusForm missed the full patch");
+                unpaid(octopus, "OctopusForm");
             });
         }
+        stages.add(new Stage("OctopusForm pays for " + rest + " at the ring", 20, () -> {
+            require(!octopus.isRemoved(), "OctopusForm lost the incoming water");
+            if (octopus.isSettingUp()) {
+                unpaid(octopus, "OctopusForm");
+                require(!CoreAbility.hasAbility(one, PlantRegrowth.class)
+                        && patch.stream().allMatch(b -> b.getType() == (b.equals(source) ? Material.SHORT_GRASS : rest)),
+                        "OctopusForm extracted plants during travel");
+                return false;
+            }
+            double cost = Stamina.activationCost(octopus);
+            require(intakeGone(octopus) && (octopus.isForming() || octopus.isFormed()) && cost == 24
+                    && Math.abs(beforePull - Stamina.remaining(one) - cost) < 1e-6, "expected one OctopusForm activation");
+            require(CoreAbility.getAbilities(one, PlantRegrowth.class).size() == 16
+                    && patch.stream().allMatch(b -> b.getType() == (b.equals(source) ? Material.AIR : dry) && PlantRegrowth.extracted(octopus, b)),
+                    "expected all 16 plant cells to dry under this cast");
+            return true;
+        }));
         stages.add(new Stage("OctopusForm from " + rest + " finishes formation", 64, () -> {
             require(!octopus.isRemoved(), "plant ring aborted after draw");
             if (!octopus.isFormed()) return false;
@@ -1202,10 +1481,12 @@ public final class WaterCheck extends JavaPlugin implements Listener {
                     && Stamina.remaining(one) == beforePull, "single ice Torrent selection");
             sneak(true);
         });
-        stages.add(new Stage("Torrent forms from solitary blue ice", 32, () -> {
+        stages.add(new Stage("Torrent forms from solitary blue ice", 40, () -> {
             checkIceSupply();
             require(!torrent.isRemoved(), "Torrent lost intact ice");
+            if (torrent.isSourceSelected() || torrent.isSettingUp()) unpaid(torrent, "Torrent");
             if (!torrent.isFormed()) return false;
+            require(intakeGone(torrent), "ice intake survived ring formation");
             require(!torrent.getBlocks().isEmpty() && Math.abs(beforePull - Stamina.remaining(one) - 36) < 1e-6,
                     "empty ring or incorrect Torrent debit");
             torrent.remove(); // End the ring before release so it cannot start a second wave.
@@ -1221,16 +1502,27 @@ public final class WaterCheck extends JavaPlugin implements Listener {
             BlockSource.forget(one);
             ComboManager.forget(one);
             face(one, source);
-            double before = Stamina.remaining(one);
+            beforePull = Stamina.remaining(one);
             punch(one);
             octopus = CoreAbility.getAbility(one, OctopusForm.class);
             require(octopus != null && octopus.isSourceSelected() && source.equals(octopus.getSourceBlock())
-                    && before == Stamina.remaining(one), "single ice OctopusForm selection");
+                    && beforePull == Stamina.remaining(one), "single ice OctopusForm selection");
             sneak(true);
-            require(octopus.isSettingUp() && Math.abs(before - Stamina.remaining(one) - 24) < 1e-6,
-                    "single ice OctopusForm activation");
+            require(octopus.isSettingUp(), "single ice OctopusForm intake");
+            unpaid(octopus, "OctopusForm");
             checkIceSupply();
         });
+        stages.add(new Stage("OctopusForm pays for blue ice only on arrival", 16, () -> {
+            checkIceSupply();
+            require(!octopus.isRemoved(), "OctopusForm lost the incoming ice");
+            if (octopus.isSettingUp()) {
+                unpaid(octopus, "OctopusForm");
+                return false;
+            }
+            require(intakeGone(octopus) && (octopus.isForming() || octopus.isFormed())
+                    && Math.abs(beforePull - Stamina.remaining(one) - 24) < 1e-6, "single ice OctopusForm activation");
+            return true;
+        }));
         stages.add(new Stage("OctopusForm forms without covering the ice", 48, () -> {
             checkIceSupply();
             require(!octopus.isRemoved(), "OctopusForm lost intact ice");
@@ -1276,6 +1568,16 @@ public final class WaterCheck extends JavaPlugin implements Listener {
         }
     }
 
+    private void preparePortable() {
+        double before = Stamina.remaining(one);
+        punch(one);
+        shot = CoreAbility.getAbility(one, WaterManipulation.class);
+        require(shot != null && shot.isPrepared() && !shot.isProgressing() && WaterSourceVolume.available(shot)
+                && !profile(one).isOnCooldown("WaterManipulation") && Stamina.remaining(one) == before,
+                "expected an unpaid portable preparation without flight or cooldown");
+        bottles(true);
+    }
+
     private void manipulationInputs() {
         String move = "WaterManipulation";
         once("idle punch prepares aimed water without firing", () -> {
@@ -1302,7 +1604,7 @@ public final class WaterCheck extends JavaPlugin implements Listener {
             punch(one);
             require(!CoreAbility.hasAbility(one, WaterManipulation.class), "punch recalled a punch-only source");
         });
-        once("slot change clears preparation but retains sneak source", () -> {
+        once("slot change clears preparation and source", () -> {
             face(one, source);
             sneak(true);
             sneak(false);
@@ -1313,6 +1615,15 @@ public final class WaterCheck extends JavaPlugin implements Listener {
             require(shot.isRemoved(), "slot change retained preparation");
             face(one, null);
             ComboManager.forget(one);
+        });
+        once("slot return needs a new water mark", () -> {
+            double before = Stamina.remaining(one);
+            punch(one);
+            require(!CoreAbility.hasAbility(one, WaterManipulation.class) && before == Stamina.remaining(one),
+                    "slot return recalled another session");
+            face(one, source);
+            BlockSource.update(one, ClickType.SHIFT_DOWN);
+            face(one, null);
         });
         once("disabled dynamic sourcing refuses remembered water", () -> {
             double before = Stamina.remaining(one);
@@ -1467,40 +1778,94 @@ public final class WaterCheck extends JavaPlugin implements Listener {
                 "invalidated draw charged");
     }
 
-    private void breathCost() {
-        var bp = profile(one);
-        face(one, null);
-        // Keep both in the beam. The player's screen vignette must not freeze mobs.
-        bloodTeam.removeEntry(two.getName());
-        require(two.teleport(new Location(world, 7.5, floor + 1, 6.5)), "position frost target");
-        two.setFreezeTicks(0);
-        Cow cow = bloodTarget(7.5);
-        bp.getAbilities().put(6, "FrostBreath");
-        select(5);
-        ComboManager.forget(one);
-        double start = Stamina.remaining(one);
-        var settings = ConfigManager.staminaConfig.get();
-        double activation = settings.getDouble("Abilities.FrostBreath.Activation");
-        double tick = settings.getDouble("Abilities.FrostBreath.BreathTick");
-        require(tick == .4 && activation == 16 && start >= activation + 2 * tick, "breath defaults or budget");
-        sneak(true);
-        var breath = CoreAbility.getAbility(one, FrostBreath.class);
-        require(breath != null && !breath.isRemoved() && Math.abs(start - Stamina.remaining(one) - activation) < 1e-6,
-                "FrostBreath activation charge");
-        breath.progress();
-        require(two.getFreezeTicks() == Math.min(139, two.getMaxFreezeTicks() - 1)
-                && cow.hasPotionEffect(org.bukkit.potion.PotionEffectType.SLOWNESS) && cow.getFreezeTicks() == 0,
-                "FrostBreath should frost the player screen and only slow the mob");
-        breath.progress();
-        double balance = Stamina.remaining(one);
-        require(!breath.isRemoved() && Math.abs(start - balance - activation - 2 * tick) < 1e-6,
-                "FrostBreath held tick count");
-        sneak(false);
-        require(breath.isRemoved() && balance == Stamina.remaining(one) && bp.isOnCooldown("FrostBreath"),
-                "release charged an extra tick or missed recovery");
-        bp.removeCooldown("FrostBreath");
-        two.setFreezeTicks(0);
-        two.removePotionEffect(org.bukkit.potion.PotionEffectType.SLOWNESS);
+    private void breathChecks() {
+        once("FrostBreath clean early cancel", () -> {
+            var bp = profile(one);
+            face(one, null);
+            bloodTeam.removeEntry(two.getName());
+            require(two.teleport(new Location(world, 7.5, floor + 1, 6.5)), "position frost target");
+            two.setFreezeTicks(0);
+            frostCow = bloodTarget(7.5);
+            frostBystander = bloodTarget(7.5);
+            positionBloodTarget(frostBystander, 9.2, 7.5);
+            bp.getAbilities().put(6, "FrostBreath");
+            select(5);
+            ComboManager.forget(one);
+            frostStart = Stamina.remaining(one);
+            var settings = ConfigManager.staminaConfig.get();
+            require(settings.getDouble("Abilities.FrostBreath.BreathTick") == .4
+                    && settings.getDouble("Abilities.FrostBreath.Activation") == 16 && frostStart >= 21,
+                    "breath defaults or budget " + frostStart);
+            sneak(true);
+            var initial = CoreAbility.getAbility(one, FrostBreath.class);
+            require(initial != null && initial.charging(), "no charge");
+            sneak(false);
+            require(initial.isRemoved() && !bp.isOnCooldown("FrostBreath") && frostStart == Stamina.remaining(one),
+                    "early release drained or started cooldown");
+            sneak(true);
+            frost = CoreAbility.getAbility(one, FrostBreath.class);
+            require(frost != null && frost.charging(), "cannot restart charge");
+        });
+        stages.add(new Stage("FrostBreath 30 ticks then automatic burst", 33, () -> {
+            long tick = frostTick;
+            require(!frost.isRemoved(), "removed before firing at " + tick);
+            if (tick < 30) {
+                require(frost.charging() && Stamina.remaining(one) == frostStart && !profile(one).isOnCooldown("FrostBreath")
+                        && two.getFreezeTicks() == 0 && shards() == 0, "early cost, hit or display at " + tick);
+                return false;
+            }
+            require(tick == 30 && !frost.charging() && profile(one).isOnCooldown("FrostBreath")
+                    && Math.abs(frostStart - Stamina.remaining(one) - 16.4) < 1e-6,
+                    "burst timing, cooldown or first debit tick=" + tick + " cost=" + (frostStart - Stamina.remaining(one)));
+            require(two.getFreezeTicks() >= 130 && two.getFreezeTicks() < two.getMaxFreezeTicks()
+                    && frostCow.hasPotionEffect(org.bukkit.potion.PotionEffectType.SLOWNESS) && frostCow.getFreezeTicks() == 0,
+                    "missing player frost cue or incorrect mob effect");
+            require(!frostBystander.hasPotionEffect(org.bukkit.potion.PotionEffectType.SLOWNESS),
+                    "frost reached beyond the visible snow");
+            require(shards() == 6 && held() && cell(7, 2, 6).getType().isAir()
+                    && cell(7, 3, 6).getType().isAir(), "expected six non-solid ankle displays, found " + shards());
+            sneak(false);
+            require(!frost.isRemoved() && held(), "release interrupted committed burst");
+            return true;
+        }));
+        stages.add(new Stage("FrostBreath one-second hold, payment and display cleanup", 23, () -> {
+            long tick = frostTick;
+            if (tick < 50) {
+                require(held() && shards() == 6, "hold ended early at " + tick);
+                return false;
+            }
+            double debit = frostStart - Stamina.remaining(one);
+            require(tick == 50 && !held() && shards() == 0 && frost.isRemoved() && Math.abs(debit - 20.8) < 1e-6,
+                    "residual hold / extra payment at " + tick + " cost=" + debit + " shards=" + shards());
+            getLogger().info("WATERCHECK FROST charge=30 hold=20 shards=6->0 debit=" + debit);
+            profile(one).removeCooldown("FrostBreath");
+            two.setFreezeTicks(0);
+            two.removePotionEffect(org.bukkit.potion.PotionEffectType.SLOWNESS);
+            return true;
+        }));
+    }
+
+    private long frostTick = -1;
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void observeFrost(com.projectsevenhavens.event.AbilityProgressEvent event) {
+        // CoreAbility increments the global clock after progress, before the next harness callback.
+        if (event.getAbility() == frost) frostTick = frost.getRunningTicks();
+    }
+
+    private Cow frostCow, frostBystander, armBystander;
+    private double armSideHealth, armTargetHealth;
+    private double frostStart;
+    private FrostBreath frost;
+    private long shards() {
+        return world.getEntitiesByClass(org.bukkit.entity.BlockDisplay.class).stream()
+                .filter(d -> d.isValid() && !d.isPersistent() && d.getLocation().distanceSquared(two.getLocation()) < .25
+                        && (d.getBlock().getMaterial() == Material.ICE || d.getBlock().getMaterial() == Material.PACKED_ICE)).count();
+    }
+
+    private boolean held() {
+        Location from = two.getLocation();
+        Location next = com.projectsevenhavens.util.FootRestraint.constrain(two, from, from.clone().add(.1, .2, 0));
+        return next.distanceSquared(from) < 1e-8;
     }
 
     private void replaceSponge() {
@@ -1543,14 +1908,52 @@ public final class WaterCheck extends JavaPlugin implements Listener {
         profile(one).removeCooldown("WaterManipulation");
     }
 
-    // Invoke the existing session directly. Same-tick progress isolates activation from sustain and regeneration.
+    // Start the combo directly, then let its intake advance on real server ticks.
     private IceBullet pullBullet() {
-        face(one, source);
+        return pullBullet(true);
+    }
+
+    private IceBullet pullBullet(boolean mark) {
+        face(one, mark ? source : null);
         BlockSource.update(one, ClickType.SHIFT_DOWN);
         IceBullet cast = new IceBullet(one);
         require(cast.isStarted() && !cast.isRemoved(), "IceBullet did not start");
         cast.progress();
         return cast;
+    }
+
+    private void bulletChecks() {
+        once("IceBullet requires a full selection and can cancel the first draw", this::bulletIntake);
+        stages.add(new Stage("IceBullet interrupted finite draw rolls back at arrival", 20, () -> {
+            if (!bullet.isRemoved()) {
+                require(interruptDraw, "interrupted draw continued after a slot change");
+                pendingBullet();
+                return false;
+            }
+            require(!interruptDraw && intakeGone(bullet) && CoreAbility.getAbilities(one, PlantRegrowth.class).isEmpty()
+                    && bulletCells.stream().allMatch(b -> b.getType() == Material.WET_SPONGE)
+                    && !profile(one).isOnCooldown("IceBullet") && Stamina.remaining(one) >= beforePull,
+                    "interrupted extraction leaked a debit, cooldown or regrowth owner");
+            startBullet(true);
+            return true;
+        }));
+        stages.add(new Stage("IceBullet first payment after the full pull", 20, () -> {
+            if (!paidBullet()) return false;
+            endPaidBullet();
+            require(DynamicSources.armed(one,"IceBullet") && !DynamicSources.armed(one,"IceBlast"),
+                    "paid chamber did not retain its own source");
+            profile(one).getAbilities().put(6, "WaterBubble");
+            select(5);
+            require(!DynamicSources.armed(one,"WaterBubble"), "combo lent its source to a recipe step");
+            select(4);
+            profile(one).getAbilities().remove(6);
+            require(DynamicSources.armed(one,"IceBullet"), "lost chamber draw across recipe slots");
+            startBullet(false);
+            require(!source.equals(bullet.getOrigin().getBlock()), "repeat reused the old center despite a full patch");
+            return true;
+        }));
+        stages.add(new Stage("IceBullet repeat gathers before paying", 20, this::paidBullet));
+        stages.add(new Stage("IceBullet dry wave and single-payment formation", 32, this::bulletArrival));
     }
 
     private void bulletIntake() {
@@ -1566,33 +1969,49 @@ public final class WaterCheck extends JavaPlugin implements Listener {
         double cost = ConfigManager.staminaConfig.get().getDouble("Abilities.IceBullet.Activation");
         require(cost > 0, "stock IceBullet activation required");
         put(source, Material.WATER);
+        require(pullBullet(false).isRemoved() && !DynamicSources.armed(one,"IceBullet")
+                && before==Stamina.remaining(one), "IceBullet guessed the initial source");
         IceBullet reusable = pullBullet();
-        require(!reusable.isRemoved() && !reusable.consumesSustainedStamina(), "full water prepaid");
+        require(!reusable.isRemoved() && !reusable.consumesSustainedStamina() && WaterIntake.head(reusable) != null,
+                "full water prepaid or skipped travel");
         reusable.remove();
+        require(intakeGone(reusable) && source.getType() == Material.WATER && !TempBlock.owns(source)
+                && Stamina.remaining(one) == before && !profile(one).isOnCooldown("IceBullet"),
+                "interrupted reusable pull was charged or left water");
         put(source, Material.WET_SPONGE);
         require(pullBullet().isRemoved() && source.getType() == Material.WET_SPONGE, "short draw accepted");
 
         for (Block block : cells) put(block, Material.WET_SPONGE);
         interruptDraw = true;
-        IceBullet interrupted = pullBullet();
-        require(!interruptDraw && interrupted.isRemoved() && CoreAbility.getAbilities(one, PlantRegrowth.class).isEmpty()
-                && cells.stream().allMatch(b -> b.getType() == Material.WET_SPONGE)
-                && !profile(one).isOnCooldown("IceBullet") && Stamina.remaining(one) == before,
-                "interrupted extraction leaked a debit, cooldown or regrowth owner");
-
-        startPaidBullet(cost);
-        endPaidBullet();
-        startPaidBullet(cost);
+        startBullet(true);
     }
 
-    private void startPaidBullet(double cost) {
-        bulletBalance = Stamina.remaining(one) - cost;
-        bullet = pullBullet();
-        require(!bullet.isRemoved() && bullet.consumesSustainedStamina() && bullet.getAffectedBlocks().isEmpty()
+    private void startBullet(boolean mark) {
+        beforePull = Stamina.remaining(one);
+        bullet = pullBullet(mark);
+        pendingBullet();
+    }
+
+    private void pendingBullet() {
+        require(!bullet.isRemoved() && WaterIntake.head(bullet) != null && bullet.getAffectedBlocks().isEmpty()
+                && !PlantRegrowth.drying(bullet) && bulletCells.stream().allMatch(b -> b.getType() == Material.WET_SPONGE),
+                "IceBullet skipped travel, formed or extracted water early");
+        unpaid(bullet, "IceBullet");
+    }
+
+    private boolean paidBullet() {
+        if (!bullet.consumesSustainedStamina()) {
+            pendingBullet();
+            return false;
+        }
+        bulletBalance = beforePull - Stamina.activationCost(bullet);
+        bulletArrivalPoint = bullet.getLocation().clone();
+        require(!bullet.isRemoved() && intakeGone(bullet) && bullet.getAffectedBlocks().isEmpty()
                 && PlantRegrowth.drying(bullet) && bulletCells.stream().allMatch(b ->
                         b.getType() == Material.SPONGE && PlantRegrowth.extracted(bullet, b))
                 && Math.abs(bulletBalance - Stamina.remaining(one)) < 1e-6,
-                "finite draw must commit before gather");
+                "IceBullet arrival did not commit exactly one finite draw");
+        return true;
     }
 
     private void endPaidBullet() {
@@ -1612,7 +2031,7 @@ public final class WaterCheck extends JavaPlugin implements Listener {
     private boolean bulletArrival() {
         require(!bullet.isRemoved(), "dry source aborted its own gather");
         if (PlantRegrowth.drying(bullet)) {
-            require(bullet.getAffectedBlocks().isEmpty() && bullet.getLocation().equals(bullet.getOrigin()),
+            require(bullet.getAffectedBlocks().isEmpty() && bullet.getLocation().equals(bulletArrivalPoint),
                     "IceBullet advanced during drying");
             return false;
         }
@@ -1622,8 +2041,14 @@ public final class WaterCheck extends JavaPlugin implements Listener {
         one.setSneaking(false);
         select(0);
         profile(one).getAbilities().remove(5);
+        require(!DynamicSources.armed(one,"IceBullet"), "combo draw leaked outside its recipe");
         face(one, null);
         return true;
+    }
+
+    private void healingChecks() {
+        once("HealingWaters needs an initial mark and releases a free draw", this::healingIntake);
+        stages.add(new Stage("HealingWaters waits for arrival and charge before draining", 42, this::healingArrival));
     }
 
     private void healingIntake() {
@@ -1635,41 +2060,78 @@ public final class WaterCheck extends JavaPlugin implements Listener {
         ComboManager.forget(one);
         Block next = source.getRelative(1, 0, 0);
         put(source, Material.WATER);
-        face(one, source);
+        face(one, null);
         double initial = Stamina.remaining(one);
         double cost = ConfigManager.staminaConfig.get().getDouble("Abilities.HealingWaters.Activation");
+        sneak(true);
+        require(!CoreAbility.hasAbility(one, HealingWaters.class) && Stamina.remaining(one) == initial
+                && !caster.isOnCooldown("HealingWaters"), "healing guessed a first supply");
+        sneak(false);
+        face(one, source);
         sneak(true);
         var reusable = CoreAbility.getAbility(one, HealingWaters.class);
         require(reusable != null && cost > 0 && initial >= cost, "missing HealingWaters intake");
         reusable.progress();
+        require(WaterIntake.head(reusable) != null, "healing skipped the reusable draw");
         sneak(false);
-        require(reusable.isRemoved() && !caster.isOnCooldown("HealingWaters")
+        require(reusable.isRemoved() && intakeGone(reusable) && !caster.isOnCooldown("HealingWaters")
                 && Stamina.remaining(one) == initial, "reusable source paid before charging");
         put(source, Material.WET_SPONGE);
         put(next, Material.WET_SPONGE);
         face(one, source);
         sneak(true);
-        var finite = CoreAbility.getAbility(one, HealingWaters.class);
-        require(finite != null && !finite.charged && Stamina.remaining(one) == initial, "early finite debit");
-        finite.progress();
-        require(!finite.isRemoved() && !finite.charged && PlantRegrowth.extracted(finite, source)
-                && PlantRegrowth.extracted(finite, next) && Math.abs(initial - cost - Stamina.remaining(one)) < 1e-6,
-                "finite channel did not extract two cells at first pull");
+        healing = CoreAbility.getAbility(one, HealingWaters.class);
+        require(healing != null && !healing.charged && Stamina.remaining(one) == initial, "early finite debit");
+        beforePull = initial;
+    }
+
+    private long healingDryTick = -1;
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void observeHealingDraw(com.projectsevenhavens.event.AbilityProgressEvent event) {
+        // The entire two-cell draw dries for just one tick. Read it before the ability clock advances.
+        if (healing != null && event.getAbility() == healing && PlantRegrowth.drying(healing)
+                && PlantRegrowth.extracted(healing, source) && PlantRegrowth.extracted(healing, source.getRelative(1, 0, 0))
+                && !healing.charged && WaterIntake.head(healing) == null) healingDryTick = CoreAbility.getCurrentTick();
+    }
+
+    private boolean healingArrival() {
+        var caster = profile(one);
+        Block next = source.getRelative(1, 0, 0);
+        require(!healing.isRemoved() && !healing.charged, "healing began or ended before the dry wave");
+        if (!PlantRegrowth.extracted(healing, source)) {
+            unpaid(healing, "HealingWaters");
+            require(source.getType() == Material.WET_SPONGE && next.getType() == Material.WET_SPONGE
+                    && !PlantRegrowth.extracted(healing, next), "healing partly drained a supply");
+            return false;
+        }
+        double expected = beforePull - Stamina.activationCost(healing);
+        require(intakeGone(healing) && healingDryTick == CoreAbility.getCurrentTick() - 1 && PlantRegrowth.extracted(healing, next)
+                && Math.abs(expected - Stamina.remaining(one)) < 1e-6,
+                "healing draw tick=" + healingDryTick + " now=" + CoreAbility.getCurrentTick()
+                        + " expected stamina=" + expected + " actual=" + Stamina.remaining(one));
         sneak(false);
-        require(finite.isRemoved() && caster.isOnCooldown("HealingWaters")
-                && Math.abs(initial - cost - Stamina.remaining(one)) < 1e-6, "paid channel cancelled without recovery");
+        require(healing.isRemoved() && caster.isOnCooldown("HealingWaters")
+                && Math.abs(expected - Stamina.remaining(one)) < 1e-6, "paid channel cancelled without recovery");
         for (var owner : List.copyOf(CoreAbility.getAbilities(one, PlantRegrowth.class))) owner.remove();
         require(source.getType() == Material.WET_SPONGE && next.getType() == Material.WET_SPONGE,
                 "finite channel did not restore both sources");
         put(next, Material.STONE);
-        put(source, Material.STONE);
+        put(source, Material.WATER);
         caster.removeCooldown("HealingWaters");
+        face(one, null);
+        sneak(true);
+        var repeat = CoreAbility.getAbility(one, HealingWaters.class);
+        require(repeat != null && !repeat.isRemoved() && !repeat.charged, "missing paid healing follow-up");
+        sneak(false);
+        put(source, Material.STONE);
         select(0);
         caster.getAbilities().remove(5);
         caster.getSubElements().remove(Element.HEALING);
         BlockSource.forget(one);
         ComboManager.forget(one);
         face(one, null);
+        return true;
     }
 
     private void spikeControl() {
@@ -1740,13 +2202,14 @@ public final class WaterCheck extends JavaPlugin implements Listener {
         require(cast.isStarted() && cast.isPrepared(), "ice selection");
         face(two, left, .5);
         punch(two);
-        require(cast.isProgressing() && bp.isOnCooldown("IceBlast") && aimsAt(cast, left), "offset launch missed block");
+        require(cast.isProgressing() && !bp.isOnCooldown("IceBlast") && aimsAt(cast, left), "offset launch missed block");
         double balance = Stamina.remaining(two);
         face(two, right, .5);
         IceBlast.activate(two);
         require(!cast.isRemoved() && aimsAt(cast, right) && balance == Stamina.remaining(two)
                 && CoreAbility.getAbilities(two, IceBlast.class).size() == 1, "steering missed, charged or duplicated");
         cast.remove();
+        require(bp.isOnCooldown("IceBlast"), "paid IceBlast ended without cooldown");
         bp.removeCooldown("IceBlast");
         bp.getAbilities().remove(7);
         two.getInventory().setHeldItemSlot(1);
@@ -1764,6 +2227,38 @@ public final class WaterCheck extends JavaPlugin implements Listener {
 
     private void surgeInputs() {
         Block supply = cell(12, 0, 7);
+        once("SurgeWave launches directly from the selected pool", () -> {
+            put(supply, Material.WATER);
+            profile(two).getAbilities().put(7, "Surge");
+            two.getInventory().setHeldItemSlot(6);
+            BlockSource.forget(two);
+            ComboManager.forget(two);
+            face(two, supply);
+            BlockSource.update(two, ClickType.SHIFT_DOWN);
+            double balance = Stamina.remaining(two);
+            SurgeWall.form(two);
+            surge = SurgeWave.active(two);
+            require(surge != null && !surge.isProgressing() && balance == Stamina.remaining(two),
+                    "SurgeWave selection failed or paid early");
+            face(two, null);
+            punch(two);
+            require(surge.isProgressing() && intakeGone(surge) && profile(two).isOnCooldown("SurgeWave")
+                    && Math.abs(balance - Stamina.remaining(two) - 28) < 1e-6, "SurgeWave did not pay on punch");
+        });
+        stages.add(new Stage("SurgeWave lifts real water over the source", 6, () -> {
+            Block lift = supply.getRelative(0, 1, 0);
+            TempBlock layer = TempBlock.get(lift);
+            require(!surge.isRemoved() && intakeGone(surge) && supply.getType() == Material.WATER
+                    && !TempBlock.owns(supply), "outbound wave replaced its pool or began an inward pull");
+            if (layer == null) return false;
+            require(layer.getAbility().orElse(null) == surge && layer.isExposed() && lift.getType() == Material.WATER
+                    && !WaterAbility.isBendableWaterTempBlock(layer), "invalid direct wave lift");
+            surge.remove();
+            require(lift.getType().isAir() && !TempBlock.owns(lift) && !TempBlock.hasRecoveryRecord(lift),
+                    "wave lift leaked after removal");
+            profile(two).removeCooldown("SurgeWave");
+            return true;
+        }));
         once("frozen Surge residue allows fresh selections", () -> {
             put(supply, Material.WATER);
             profile(two).getAbilities().put(7, "Surge");
@@ -1792,12 +2287,20 @@ public final class WaterCheck extends JavaPlugin implements Listener {
                     && balance == Stamina.remaining(two), "residue blocked wall or selection spent stamina");
             residue.remove();
             face(two, null);
+            beforePull = Stamina.remaining(two);
         });
-        stages.add(new Stage("Surge wall starts on existing sneak hold", 5, () -> {
+        stages.add(new Stage("Surge wall starts on existing sneak hold", 30, () -> {
             SurgeWall wall = CoreAbility.getAbility(two, SurgeWall.class);
             require(wall != null && two.isSneaking(), "lost wall or existing hold");
-            if (!wall.isProgressing()) return false;
-            require(wall.consumesSustainedStamina() && supply.getType() == Material.WATER, "wall activation");
+            if (!wall.isProgressing()) {
+                unpaid(wall, "SurgeWall");
+                require(!wall.isForming() && !wall.isCollidable(), "wall protects before delivery");
+                if (WaterIntake.head(wall) != null) sawWallPull = true;
+                return false;
+            }
+            require(sawWallPull && intakeGone(wall) && wall.isForming() && wall.consumesSustainedStamina()
+                    && supply.getType() == Material.WATER && Math.abs(beforePull - Stamina.remaining(two) - 28) < 1e-6,
+                    "wall did not activate and pay once on arrival");
             wall.remove();
             two.setSneaking(false);
             profile(two).getAbilities().remove(7);
@@ -1827,8 +2330,21 @@ public final class WaterCheck extends JavaPlugin implements Listener {
         cast.startNewType(PhaseChange.PhaseChangeType.FREEZE);
         require(CoreAbility.getAbility(two, PhaseChange.class) == cast && a.getType() == Material.ICE
                 && b.getType() == Material.ICE && first == Stamina.remaining(two), "repeat edit charged twice");
+        Block ice = cell(12, 0, 8);
+        put(ice, Material.PACKED_ICE);
+        cast.melt(ice);
+        TempBlock thaw = TempBlock.get(ice);
+        require(thaw != null && thaw.allowsOutflow() && WaterAbility.isSource(two,ice)
+                && thaw.getRevertTime()-System.currentTimeMillis() > 119900, "natural thaw timing or supply");
+        var blocked = new org.bukkit.event.block.BlockFromToEvent(ice, org.bukkit.block.BlockFace.NORTH);
+        Bukkit.getPluginManager().callEvent(blocked);
+        require(blocked.isCancelled(), "thawed water flowed into a reserved cell");
         cast.remove();
         require(a.getType() == Material.WATER && b.getType() == Material.WATER, "freeze cleanup");
+        require(ice.getType()==Material.WATER && thaw.isExposed(), "released thaw reverted early");
+        thaw.revertBlock();
+        require(ice.getType()==Material.PACKED_ICE && !TempBlock.hasRecoveryRecord(ice), "natural thaw lost original ice");
+        put(ice,Material.STONE);
         put(a, Material.STONE);
         put(b, Material.STONE);
     }
@@ -1850,12 +2366,19 @@ public final class WaterCheck extends JavaPlugin implements Listener {
     private void startWave() {
         selectWave();
         face(one, null);
+        beforePull = Stamina.remaining(one);
         sneak(true);
     }
 
     private boolean foreignPunch() {
         require(!wave.isRemoved(), "wave lost during charge");
-        if (!wave.isCharging()) return false;
+        if (!wave.isCharging()) {
+            unpaid(wave, "WaterSpoutWave");
+            return false;
+        }
+        require(intakeGone(wave) && wave.getAnimation() == WaterSpoutWave.AnimateState.CIRCLE
+                && wave.consumesSustainedStamina() && Math.abs(beforePull - Stamina.remaining(one) - 20) < 1e-6,
+                "ride charge did not start with one activation on delivery");
         select(1);
         require(WaterSpoutWave.preparingForeignPunch(one, "PhaseChange") == wave, "foreign owner lost");
         int before = swingCount;
@@ -1875,16 +2398,18 @@ public final class WaterCheck extends JavaPlugin implements Listener {
         iceCooldowns.clear();
         punch(one);
         ice = CoreAbility.getAbility(one, IceWave.class);
-        require(ice != null && !ice.isRemoved() && !ice.ownsRide(wave) && !wave.isIceWave()
+        require(ice != null && !ice.isRemoved() && ice.ownsRide(wave) && wave.isIceWave()
+                && wave.getAnimation() == WaterSpoutWave.AnimateState.SHRINK
+                && iceCooldowns.size() == 1 && iceCooldowns.getFirst().duration() == ice.getCooldown()
                 && before == swingCount && !CoreAbility.hasAbility(one, PhaseChange.class),
-                "IceWave not synchronously reserved");
+                "IceWave did not attach and start cooldown during shrink");
     }
 
     private boolean attach() {
         require(!ice.isRemoved() && !wave.isRemoved(), "lost reserved ride");
         if (!wave.isMoving() || !ice.ownsRide(wave)) return false;
         long cooldown = ice.getCooldown();
-        // The default cooldown lasts one tick. Sample before reading the clock so expiry is unambiguous.
+        // Sample before reading the clock so expiry is unambiguous for short configured cooldowns.
         boolean onCooldown = profile(one).isOnCooldown("IceWave");
         long elapsed = iceCooldowns.isEmpty() ? -1 : System.currentTimeMillis() - iceCooldowns.getFirst().time();
         boolean foreign = CoreAbility.hasAbility(two, IceWave.class);
@@ -1909,6 +2434,64 @@ public final class WaterCheck extends JavaPlugin implements Listener {
         require(!MultiAbilityManager.hasMultiAbilityBound(one) && profile(one).getAbilities().equals(BINDINGS)
                 && one.getInventory().getHeldItemSlot() == 3 && !CoreAbility.hasAbility(one, WaterArms.class),
                 "loadout or selected slot not restored");
+    }
+
+    private void terrainArms() {
+        for (boolean veto : List.of(true, false)) {
+            String draw = veto ? "finite veto" : "reusable pool";
+            once("WaterArms terrain selection, " + draw, () -> {
+                select(3);
+                checkBase();
+                put(cell(7, 0, 4), Material.STONE);
+                if (veto) for (Block b : bulletCells) put(b, Material.WET_SPONGE);
+                else put(source, Material.WATER);
+                BlockSource.forget(one);
+                ComboManager.forget(one);
+                face(one, source);
+                vetoArms = veto;
+                beforePull = Stamina.remaining(one);
+                punch(one);
+                arms = CoreAbility.getAbility(one, WaterArms.class);
+                require(arms != null && !arms.isRemoved() && !MultiAbilityManager.hasMultiAbilityBound(one),
+                        "WaterArms did not wait for the terrain draw");
+                unpaid(arms, "WaterArms");
+            });
+            stages.add(new Stage("WaterArms travels without taking the hotbar, " + draw, 12, () -> {
+                require(!arms.isRemoved() && !MultiAbilityManager.hasMultiAbilityBound(one)
+                        && profile(one).getAbilities().equals(BINDINGS), "early overlay or interrupted intake");
+                unpaid(arms, "WaterArms");
+                return WaterIntake.head(arms) != null;
+            }));
+            stages.add(new Stage("WaterArms receives terrain water, " + draw, 20, () -> {
+                if (!arms.isRemoved() && !arms.consumesSustainedStamina()) {
+                    unpaid(arms, "WaterArms");
+                    require(!MultiAbilityManager.hasMultiAbilityBound(one)
+                            && !CoreAbility.hasAbility(one, PlantRegrowth.class), "early loadout or finite drain");
+                    return false;
+                }
+                require(intakeGone(arms), "lingering WaterArms intake");
+                if (veto) {
+                    vetoArms = false;
+                    require(arms.isRemoved() && vetoedBindings == 1 && !profile(one).isOnCooldown("WaterArms")
+                            && Stamina.remaining(one) >= beforePull && !CoreAbility.hasAbility(one, PlantRegrowth.class)
+                            && bulletCells.stream().allMatch(b -> b.getType() == Material.WET_SPONGE),
+                            "vetoed terrain loadout charged or drained the patch");
+                    for (Block b : bulletCells) put(b, Material.STONE);
+                } else {
+                    require(!arms.isRemoved() && MultiAbilityManager.hasMultiAbilityBound(one, "WaterArms")
+                            && BINDINGS.equals(MultiAbilityManager.playerAbilities.get(one))
+                            && source.getType() == Material.WATER && !TempBlock.owns(source)
+                            && Math.abs(beforePull - Stamina.remaining(one) - 40) < 1e-6,
+                            "WaterArms must pay once and bind when water arrives");
+                    arms.remove();
+                    profile(one).removeCooldown("WaterArms");
+                }
+                checkBase();
+                BlockSource.forget(one);
+                ComboManager.forget(one);
+                return true;
+            }));
+        }
     }
 
     private void armStart() {
@@ -1943,19 +2526,38 @@ public final class WaterCheck extends JavaPlugin implements Listener {
         require(arms.getMaxUses() == uses - 1 && arms.getMaxPunches() == punches
                 && arms.getMaxIceBlasts() == blasts, "wrong launch debit");
         Location hand = whip.getArm() == WaterArms.Arm.LEFT ? arms.getLeftArmEnd() : arms.getRightArmEnd();
-        Location target = hand.clone().add(one.getLocation().getDirection().multiply(2));
-        target.setY(floor + 1);
+        // The idle hand is two blocks to the side. The active tip converges on the crosshair.
+        Location side = hand.clone().add(one.getLocation().getDirection().multiply(2));
+        armBystander = bloodTarget(side.getZ());
+        positionBloodTarget(armBystander, side.getX(), side.getZ());
+        armSideHealth = armBystander.getHealth();
+        armTargetHealth = two.getHealth();
+        Location target = one.getLocation().add(one.getLocation().getDirection().multiply(arms.getInitLength()+2));
         require(two.teleport(target), "position punch recipient");
     }
 
     private boolean armFinish() {
         require(!arms.isRemoved(), "loadout removed before child finished");
+        require(armBystander.isValid() && armBystander.getHealth()==armSideHealth, "punch hit outside the visible arm");
         if (!whip.isRemoved()) return false;
         require(whip.isHasDamaged() && arms.getMaxUses() == uses - 1 && arms.getMaxPunches() == punches - 1
                 && arms.getMaxIceBlasts() == blasts, "expected one confirmed punch debit");
+        require(two.getHealth() < armTargetHealth, "punch missed the target at the extended tip");
+        getLogger().info("WATERCHECK ARM beside=" + armBystander.getHealth() + " direct=" + two.getHealth() + "/" + armTargetHealth);
+        armBystander.remove();
+        bloodTargets.remove(armBystander);
         uses = arms.getMaxUses();
         face(two, null);
         return true;
+    }
+
+    private void armTips(Material expected) {
+        for (var point : List.of(arms.getLeftArmEnd(), arms.getRightArmEnd())) {
+            Block tip = point.getBlock();
+            require(tip.getType() == expected && TempBlock.isTempBlock(tip),
+                    "expected " + expected + " tip, got " + tip.getType());
+            require(tip.getRelative(0, 0, -1).getType() == Material.WATER, "arm behind tip changed");
+        }
     }
 
     private void armModes() {
@@ -1974,6 +2576,47 @@ public final class WaterCheck extends JavaPlugin implements Listener {
             if (!whip.isRemoved() || arms.isLeftArmCooldown() || arms.isRightArmCooldown()) return false;
             require(whip.isGrappled() && pulls == 1, "close grapple did not pull exactly once");
             put(cell(7, 2, 6), Material.AIR);
+            face(one, null);
+            return true;
+        }));
+        once("WaterArms grapple a distant wall", () -> {
+            put(cell(7, 2, 10), Material.STONE);
+            pulls = 0;
+            punch(one);
+            whip = CoreAbility.getAbility(one, WaterArmsWhip.class);
+            uses--;
+            require(whip != null && arms.getMaxUses() == uses, "distant grapple launch");
+        });
+        stages.add(new Stage("WaterArms stalled grapple releases the hand", 20, () -> {
+            // The loopback client accepts velocity but deliberately does not walk forward.
+            if (!whip.isRemoved()) return false;
+            require(whip.isGrappled(), "distant wall never latched");
+            require(pulls <= 10, "grapple still pulling a stationary player after " + pulls + " pulls");
+            if (arms.isLeftArmCooldown() || arms.isRightArmCooldown()) return false;
+            require(pulls >= 3, "grapple released without giving the player time to move");
+            getLogger().info("WATERCHECK GRAPPLE stalled pulls=" + pulls);
+            put(cell(7, 2, 10), Material.AIR);
+            face(one, cell(7, 0, 9), 1);
+            pulls = 0;
+            punch(one);
+            whip = CoreAbility.getAbility(one, WaterArmsWhip.class);
+            uses--;
+            require(whip != null && arms.getMaxUses() == uses, "could not grapple again");
+            return true;
+        }));
+        stages.add(new Stage("WaterArms follow the pull to a low landing", 22, () -> {
+            if (!whip.isRemoved() || pulls == 0) return false;
+            require(whip.isGrappled(), "missed floor anchor");
+            if (arms.isLeftArmCooldown() || arms.isRightArmCooldown()) {
+                require(pulls < 12, "grapple held player near the floor");
+                // Advance a little each tick, then stop within reach of the surface.
+                Location next = one.getLocation();
+                next.setZ(Math.min(8.5, next.getZ() + .4));
+                require(one.teleport(next), "follow floor grapple");
+                return false;
+            }
+            require(one.getLocation().getZ() >= 8 && pulls >= 9, "released an advancing grapple too early");
+            getLogger().info("WATERCHECK GRAPPLE landing pulls=" + pulls);
             face(one, null);
             return true;
         }));
@@ -2015,8 +2658,17 @@ public final class WaterCheck extends JavaPlugin implements Listener {
             face(two, null);
             return true;
         }));
-        once("WaterArms Freeze debit", () -> {
+        once("WaterArms select Freeze", () -> select(4));
+        once("WaterArms Freeze tips and water shafts", () -> {
+            armTips(Material.ICE);
+            select(0);
+        });
+        once("WaterArms thaw when switching away", () -> {
+            armTips(Material.WATER);
             select(4);
+        });
+        once("WaterArms Freeze debit", () -> {
+            armTips(Material.ICE);
             punch(one);
             freeze = CoreAbility.getAbility(one, WaterArmsFreeze.class);
             require(freeze != null && freeze.getWaterArms() == arms && arms.getMaxUses() == uses
@@ -2036,8 +2688,20 @@ public final class WaterCheck extends JavaPlugin implements Listener {
             require(trail.isEmpty(), "cancelled Freeze leaked ice");
         });
         stages.add(new Stage("WaterArms hand recovery", 8, () -> freeze.getRunningTicks() >= 4));
-        once("WaterArms first spear", () -> {
+        once("WaterArms select Spear", () -> {
+            require(profile(one).getSubElements().remove(Element.ICE), "missing Ice grant");
             select(5);
+        });
+        once("WaterArms Spear without icebending stays water", () -> {
+            try {
+                require(!profile(one).canIcebend(), "test player retained icebending");
+                armTips(Material.WATER);
+            } finally {
+                profile(one).getSubElements().add(Element.ICE);
+            }
+        });
+        once("WaterArms first spear", () -> {
+            armTips(Material.ICE);
             punch(one);
             spear = CoreAbility.getAbility(one, WaterArmsSpear.class);
             uses--;
@@ -2046,6 +2710,8 @@ public final class WaterCheck extends JavaPlugin implements Listener {
         });
         once("WaterArms second spear", () -> {
             require(!spear.isRemoved() && spear.getLocation().getBlock().getType() == Material.ICE, "ice spear frame");
+            Block remaining = (arms.getLeftArmConsumed() ? arms.getRightArmEnd() : arms.getLeftArmEnd()).getBlock();
+            require(remaining.getType() == Material.ICE, "second arm lost its ice tip");
             punch(one);
             uses--;
             require(arms.getLeftArmConsumed() && arms.getRightArmConsumed() && arms.getMaxUses() == uses

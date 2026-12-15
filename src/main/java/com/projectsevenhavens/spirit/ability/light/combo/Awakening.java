@@ -365,8 +365,10 @@ public class Awakening extends LightAbility implements ComboAbility {
                 return;
             }
         }
-        if (dark(living) && Double.isFinite(damage) && damage > 0 && SpiritFieldTargets.hostile(this, living))
-            DamageHandler.damageEntity(living, damage, this);
+        if (dark(living) && Double.isFinite(damage) && damage > 0 && SpiritFieldTargets.hostile(this, living)
+                && DamageHandler.damageEntityConfirmed(living, damage, this) && !closing && enableParticles)
+            com.projectsevenhavens.interaction.ExplosionDebris.burst(this, center(living),
+                    com.projectsevenhavens.spirit.utilities.SpiritPalette.LIGHT.accent);
     }
 
     private void releaseSpirits() {

@@ -1,5 +1,8 @@
 package com.projectsevenhavens.command;
 
+import com.projectsevenhavens.util.UiColors;
+
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -42,7 +45,7 @@ import com.projectsevenhavens.util.ChatUtil;
 
 /** The server owns the choices and confirmation. No item or inventory title is an authorization token. */
 public final class ElementMenu implements Listener {
-	private record Choice(int slot, Element element, Material icon, String label) {
+	private record Choice(int slot, Element element, Material icon) {
 		boolean allowed(Player player) {
 			return Element.getElement(element.getName()) == element
 					&& player.hasPermission("bending.command.choose." + element.getName().toLowerCase(Locale.ROOT));
@@ -50,14 +53,14 @@ public final class ElementMenu implements Listener {
 	}
 
 	private static final List<Choice> CHOICES = List.of(
-			new Choice(10, Element.AIR, Material.FEATHER, "Air"),
-			new Choice(12, Element.WATER, Material.WATER_BUCKET, "Water"),
-			new Choice(14, Element.EARTH, Material.GRASS_BLOCK, "Earth"),
-			new Choice(16, Element.FIRE, Material.BLAZE_POWDER, "Fire"),
-			new Choice(28, Element.CHI, Material.STICK, "Chi"),
-			new Choice(30, SpiritElement.NEUTRAL, Material.AMETHYST_SHARD, "Spirit"),
-			new Choice(32, SpiritElement.LIGHT, Material.GLOWSTONE_DUST, "Light Spirit"),
-			new Choice(34, SpiritElement.DARK, Material.ECHO_SHARD, "Dark Spirit"));
+			new Choice(10, Element.AIR, Material.FEATHER),
+			new Choice(12, Element.WATER, Material.WATER_BUCKET),
+			new Choice(14, Element.EARTH, Material.GRASS_BLOCK),
+			new Choice(16, Element.FIRE, Material.BLAZE_POWDER),
+			new Choice(28, Element.CHI, Material.STICK),
+			new Choice(30, SpiritElement.NEUTRAL, Material.AMETHYST_SHARD),
+			new Choice(32, SpiritElement.LIGHT, Material.GLOWSTONE_DUST),
+			new Choice(34, SpiritElement.DARK, Material.ECHO_SHARD));
 	private static final int CONFIRM = 38;
 	private static final int CLOSE = 53;
 	private static ElementMenu active;
@@ -148,8 +151,8 @@ public final class ElementMenu implements Listener {
 		View(Review review, boolean confirming) {
 			this.review = review;
 			this.confirming = confirming;
-			this.inventory = Bukkit.createInventory(this, 54, confirming ? text("ConfirmTitle", "Confirm element change")
-					: text("Title", "Choose your element"));
+			this.inventory = Bukkit.createInventory(this, 54, confirming ? ChatColor.DARK_RED + text("ConfirmTitle", "Confirm element change")
+					: ChatColor.DARK_BLUE + text("Title", "Choose your element"));
 		}
 
 		@Override
@@ -167,11 +170,24 @@ public final class ElementMenu implements Listener {
 		return item;
 	}
 
+	// Preview the branches that pass this player's permission check. The actual
+	// grants are reviewed by ElementEdits and its cancellable events on confirm.
+	private static ItemStack choiceItem(Choice choice, BendingPlayer profile, String instruction) {
+		var lore = new ArrayList<String>();
+		for (SubElement branch : Element.getSubElements()) {
+			if (!branch.childOf(choice.element) || !profile.hasSubElementPermission(branch)) continue;
+			if (lore.isEmpty()) lore.add(UiColors.MUTED + text("Branches", "Available branches"));
+			lore.add("  " + branch.getColor() + branch.getDisplayName());
+		}
+		lore.add(instruction);
+		return item(choice.icon, choice.element.getColor() + choice.element.getDisplayName(), lore.toArray(String[]::new));
+	}
+
 	static void open(ChooseCommand command, Player player, BendingPlayer profile, Element requested) {
 		if (active == null || active.command != command) return;
 		if (busy(player) || player.getOpenInventory().getTopInventory().getType() != InventoryType.CRAFTING
 				&& !(player.getOpenInventory().getTopInventory().getHolder() instanceof View)) {
-			ChatUtil.sendBrandingMessage(player, ChatColor.RED + text("Busy", "Finish your current activity before choosing an element."));
+			ChatUtil.sendBrandingMessage(player, UiColors.NEGATIVE + text("Busy", "Finish your current activity before choosing an element."));
 			return;
 		}
 		Review review = new Review(profile);
@@ -183,25 +199,25 @@ public final class ElementMenu implements Listener {
 				return;
 			}
 			view.slots.put(choice.slot, choice);
-			view.inventory.setItem(choice.slot, item(choice.icon, choice.element.getColor() + choice.label,
-					ChatColor.GRAY + text("Review", "Click to review this choice.")));
+			view.inventory.setItem(choice.slot, choiceItem(choice, profile,
+					UiColors.LINK + text("Review", "Click to review this choice.")));
 		}
 		if (requested != null || view.slots.isEmpty()) {
 			ChatUtil.sendBrandingMessage(player, command.noPermissionMessage);
 			return;
 		}
-		view.inventory.setItem(CLOSE, item(Material.BARRIER, ChatColor.RED + text("Close", "Close")));
+		view.inventory.setItem(CLOSE, item(Material.BARRIER, UiColors.NEGATIVE + text("Close", "Close")));
 		player.openInventory(view.inventory);
 	}
 
 	private static void confirmation(Player player, Review review, Choice choice) {
 		View view = new View(review, true);
 		view.slots.put(CONFIRM, choice);
-		view.inventory.setItem(22, item(choice.icon, choice.element.getColor() + choice.label,
-				ChatColor.GRAY + text("Warning", "This replaces your permanent elements and removes unusable binds.")));
-		view.inventory.setItem(CONFIRM, item(Material.LIME_DYE, ChatColor.GREEN
-				+ text("Confirm", "Choose {element}").replace("{element}", choice.label)));
-		view.inventory.setItem(CLOSE, item(Material.BARRIER, ChatColor.RED + text("Cancel", "Cancel")));
+		view.inventory.setItem(22, choiceItem(choice, review.profile,
+				UiColors.WARNING + text("Warning", "This replaces your permanent elements and removes unusable binds.")));
+		view.inventory.setItem(CONFIRM, item(Material.LIME_DYE, UiColors.POSITIVE
+				+ text("Confirm", "Choose {element}").replace("{element}", choice.element.getDisplayName())));
+		view.inventory.setItem(CLOSE, item(Material.BARRIER, UiColors.NEGATIVE + text("Cancel", "Cancel")));
 		player.openInventory(view.inventory);
 	}
 
@@ -227,7 +243,7 @@ public final class ElementMenu implements Listener {
 		Review review = view.review;
 		if (!review.matches(player) || busy(player) || !player.hasPermission("bending.command.choose") || !choice.allowed(player)) {
 			close(player);
-			ChatUtil.sendBrandingMessage(player, ChatColor.RED + text("Changed", "Your profile changed. Open /elements again."));
+			ChatUtil.sendBrandingMessage(player, UiColors.NEGATIVE + text("Changed", "Your profile changed. Open /elements again."));
 			return;
 		}
 		if (!view.confirming) {

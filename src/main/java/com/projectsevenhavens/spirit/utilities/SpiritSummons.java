@@ -145,7 +145,7 @@ public final class SpiritSummons implements Listener {
         private final BlockDisplay[] rim = new BlockDisplay[16];
         private boolean closed;
 
-        public boolean draw(CoreAbility cast, Location origin, Material material, int charge) {
+        public boolean draw(CoreAbility cast, Location origin, SpiritPalette palette, int charge) {
             long age = cast.getRunningTicks();
             double growth = Math.min(1, age / (double) Math.max(1, charge));
             Location anchor = origin.clone();
@@ -166,7 +166,8 @@ public final class SpiritSummons implements Listener {
                         display.setPersistent(false);
                         display.setInvulnerable(true);
                         display.setGravity(false);
-                        display.setBlock(material.createBlockData());
+                        display.setBlock(palette.core.createBlockData());
+                        display.setBrightness(palette.brightness);
                         display.setInterpolationDuration(1);
                     });
                     if (closed || cast.isRemoved() || !piece.isValid()) {

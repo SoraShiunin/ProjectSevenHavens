@@ -2,6 +2,7 @@ package com.projectsevenhavens.firebending;
 
 import com.projectsevenhavens.attribute.markers.DayNightFactor;
 import org.bukkit.Location;
+import com.projectsevenhavens.interaction.ElementalPart;
 import com.projectsevenhavens.util.TempBlock;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
@@ -115,7 +116,7 @@ public class BlazeArc extends FireAbility {
 			// A cooldown or parent end listener can edit the terrain or its protection.
 			ignitable = getIgnitable(next.getBlock());
 		}
-		if (ignitable == null || isRemoved() || !this.ignite(ignitable)) {
+		if (ignitable == null || isRemoved() || reactAt(ignitable.getLocation().add(.5,.5,.5)) || !this.ignite(ignitable)) {
 			this.remove();
 			return;
 		}
@@ -271,4 +272,8 @@ public class BlazeArc extends FireAbility {
 		this.location = location;
 	}
 
+
+    @Override public ElementalPart elementAt(org.bukkit.Location point) {
+        return ElementalPart.FIRE_SHOT;
+    }
 }

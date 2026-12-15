@@ -59,6 +59,7 @@ public class Element {
 	public static final Element GLOBAL = new Element("Global", ElementType.NO_SUFFIX, ProjectSevenHavens.plugin, false);
 	public static final SubElement FLIGHT = new SubElement("Flight", AIR, ElementType.NO_SUFFIX);
 	public static final SubElement SPIRITUAL = new SubElement("Spiritual", AIR, ElementType.NO_SUFFIX);
+	public static final SubElement SOUND = new SubElement("Sound", AIR);
 	public static final SubElement BLOOD = new SubElement("Blood", WATER);
 	public static final SubElement HEALING = new SubElement("Healing", WATER, ElementType.NO_SUFFIX);
 	public static final SubElement ICE = new SubElement("Ice", WATER);
@@ -69,10 +70,12 @@ public class Element {
 	public static final SubElement LIGHTNING = new SubElement("Lightning", FIRE);
 	public static final SubElement COMBUSTION = new SubElement("Combustion", FIRE);
 	public static final SubElement BLUE_FIRE = new SubElement("BlueFire", FIRE);
+	public static final SubElement DAGGERS = new SubElement("Daggers", CHI, ElementType.NO_SUFFIX);
+	public static final SubElement ENERGY = new SubElement("Energy", AVATAR);
 
-	private static final Element[] ELEMENTS = { AIR, WATER, EARTH, FIRE, CHI, FLIGHT, SPIRITUAL, BLOOD, HEALING, ICE, PLANT, LAVA, METAL, SAND, LIGHTNING, COMBUSTION, BLUE_FIRE };
+	private static final Element[] ELEMENTS = { AIR, WATER, EARTH, FIRE, CHI, FLIGHT, SPIRITUAL, SOUND, BLOOD, HEALING, ICE, PLANT, LAVA, METAL, SAND, LIGHTNING, COMBUSTION, BLUE_FIRE, DAGGERS, ENERGY };
 	private static final Element[] MAIN_ELEMENTS = { AIR, WATER, EARTH, FIRE, CHI };
-	private static final SubElement[] SUB_ELEMENTS = { FLIGHT, SPIRITUAL, BLOOD, HEALING, ICE, PLANT, LAVA, METAL, SAND, LIGHTNING, COMBUSTION, BLUE_FIRE };
+	private static final SubElement[] SUB_ELEMENTS = { FLIGHT, SPIRITUAL, SOUND, BLOOD, HEALING, ICE, PLANT, LAVA, METAL, SAND, LIGHTNING, COMBUSTION, BLUE_FIRE, DAGGERS, ENERGY };
 
 	protected final String name;
 	protected final ElementType type;
@@ -124,12 +127,59 @@ public class Element {
 		if (selectable) ALL_ELEMENTS.put(name.toLowerCase(java.util.Locale.ROOT), this);
 	}
 
+	/** Presentation only. Commands, permissions and saved data always use getName(). */
+	public String getIcon() {
+		return switch (name) {
+			case "Air" -> "☁";
+			case "Water" -> "🌊";
+			case "Earth" -> "▲";
+			case "Fire" -> "🔥";
+			case "Chi" -> "✊";
+			case "Avatar" -> "☯";
+			case "Global" -> "◎";
+			case "Flight" -> "↑";
+			case "Spiritual" -> "✧";
+			case "Sound" -> "♫";
+			case "Blood" -> "♥";
+			case "Healing" -> "✚";
+			case "Ice" -> "❄";
+			case "Plant" -> "☘";
+			case "Lava" -> "♨";
+			case "Metal" -> "⚒";
+			case "Sand" -> "⌛";
+			case "Lightning" -> "⚡";
+			case "Combustion" -> "✹";
+			case "BlueFire" -> "☄";
+			case "Daggers" -> "⚔";
+			case "Energy" -> "✴";
+			case "Spirit" -> "✦";
+			case "LightSpirit" -> "☀";
+			case "DarkSpirit" -> "☽";
+			case "Primal" -> "❖";
+			default -> "◆";
+		};
+	}
+
+	public String getDisplayName() {
+		return withIcon(switch (name) {
+			case "BlueFire" -> "Blue Fire";
+			case "LightSpirit" -> "Light Spirit";
+			case "DarkSpirit" -> "Dark Spirit";
+			default -> name;
+		});
+	}
+
+	public String withIcon(String label) {
+		return label.isBlank() || label.contains(getIcon()) ? label : getIcon() + " " + label;
+	}
+
 	public String getPrefix() {
 		String configKey = this.name;
 		if (this instanceof SubElement subElement) {
 			configKey = subElement.parentElement.name;
 		}
-		return getColor() + ChatUtil.color(ConfigManager.languageConfig.get().getString("Chat.Prefixes." + configKey, this.name)) + " ";
+		String prefix = ChatUtil.color(ConfigManager.languageConfig.get().getString("Chat.Prefixes." + configKey, this.name));
+		return getColor() + withIcon(prefix) + " ";
 	}
 
 	public ChatColor getColor() {
@@ -165,8 +215,8 @@ public class Element {
 		String value = config.getString(key);
 
 		if (value == null && this instanceof SubElement && !(this instanceof MultiSubElement)) {
-			this.color = ((SubElement) this).parentElement.getSubColor();
-			return this.color;
+			this.subColor = ((SubElement) this).parentElement.getSubColor();
+			return this.subColor;
 		} else if (value == null) value = getColor().getName();
 
 		try {
@@ -209,7 +259,7 @@ public class Element {
 
 	@Override
 	public String toString() {
-		return (this == Element.BLUE_FIRE) ? this.getColor() + "Blue Fire": this.getColor() + this.getName();
+		return getColor() + getDisplayName();
 	}
 
 	public static Element getElement(String name) {

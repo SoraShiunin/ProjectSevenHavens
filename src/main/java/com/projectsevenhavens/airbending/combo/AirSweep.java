@@ -15,6 +15,7 @@ import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.util.Vector;
 
 import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.interaction.ElementalPart;
 import com.projectsevenhavens.ProjectSevenHavens;
 import com.projectsevenhavens.ability.AirAbility;
 import com.projectsevenhavens.ability.ComboAbility;
@@ -24,6 +25,7 @@ import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.command.Commands;
 import com.projectsevenhavens.firebending.combo.FireComboStream;
 import com.projectsevenhavens.util.DamageHandler;
+import com.projectsevenhavens.util.ProjectileContact;
 
 public class AirSweep extends AirAbility implements ComboAbility {
 
@@ -83,7 +85,7 @@ public class AirSweep extends AirAbility implements ComboAbility {
 
 	@Override
 	public boolean isCollidable() {
-		return true;
+		return !isRemoved();
 	}
 
 	@Override
@@ -212,13 +214,31 @@ public class AirSweep extends AirAbility implements ComboAbility {
         return !this.isRemoved() && loaded(from.clone().add(0, 1, 0))
                 && com.projectsevenhavens.airbending.AirMovementRoute.clearGust(this, from, motion, .05)
                 && !com.projectsevenhavens.airbending.AirShield.blocksAttack(this, from, from.clone().add(motion))
-                && !com.projectsevenhavens.firebending.FireShield.isWithinShield(from.clone().add(motion), player);
+                && !com.projectsevenhavens.firebending.FireShield.isWithinShield(from.clone().add(motion), player)
+                && !reactAlong(from, motion);
+    }
+
+    /** Draw the same cleared span that can hit, even when a gust crosses several cells in one tick. */
+    private static void traceGust(Location from, Location to, boolean endpoint) {
+        Vector step = to.toVector().subtract(from.toVector());
+        if (step.lengthSquared() <= 1 && !endpoint) return;
+        int samples = Math.min(8, (int) Math.ceil(step.length()));
+        step.multiply(1.0 / samples);
+        Location point = from.clone();
+        for (int i = 0; i < samples; i++) {
+            to.getWorld().spawnParticle(Particle.CLOUD, point.add(step), 1, 0, 0, 0, 0);
+        }
     }
 
     public void manageAirVectors() {
         this.tasks.removeIf(task -> {
             FireComboStream stream = (FireComboStream) task;
-            if (!stream.isCancelled()) return false;
+            if (!stream.isCancelled()) {
+                // Scheduler cancellation bypasses FireComboStream's own flag. Never
+                // replay the last segment of a stopped stream on every parent tick.
+                if (!hasLaunched(stream) || Bukkit.getScheduler().isQueued(stream.getTaskId())) return false;
+                stream.cancel();
+            }
             launches.remove(stream);
             return true;
         });
@@ -235,9 +255,11 @@ public class AirSweep extends AirAbility implements ComboAbility {
                 stream.remove();
                 continue;
             }
-            double reach = Math.clamp(radius, .05, 4);
+            Location from = stream.getPreviousLocation();
+            traceGust(from, at, stream.isSweepEndpoint());
+            double reach = ProjectileContact.radius(Math.clamp(radius, .05, 4), .5);
             int checked = 0;
-            for (Entity entity : at.getWorld().getNearbyEntities(at, reach, reach, reach)) {
+            for (Entity entity : ProjectileContact.between(from, at, reach)) {
                 if (++checked > 128) break;
                 if (!(entity instanceof LivingEntity living) || living == player || !living.isValid()
                         || living.hasMetadata("BendingImmunity") || !AirWallImpact.allowed(this, living)
@@ -272,11 +294,13 @@ public class AirSweep extends AirAbility implements ComboAbility {
 
     @Override
 	public void remove() {
+        if (isRemoved()) return;
         launches.clear();
-		super.remove();
 		for (final BukkitRunnable task : this.tasks) {
 			task.cancel();
 		}
+        this.tasks.clear();
+		super.remove();
 	}
 
 	@Override
@@ -392,4 +416,8 @@ public class AirSweep extends AirAbility implements ComboAbility {
 	public void setTasks(final ArrayList<BukkitRunnable> tasks) {
 		this.tasks = tasks;
 	}
+
+    @Override public ElementalPart elementAt(org.bukkit.Location point) {
+        return ElementalPart.AIR_SHOT;
+    }
 }

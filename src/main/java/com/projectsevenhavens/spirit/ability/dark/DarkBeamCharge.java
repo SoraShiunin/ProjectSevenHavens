@@ -8,8 +8,11 @@ import org.bukkit.entity.Player;
 
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.util.CastTiming;
+import com.projectsevenhavens.ability.util.ChargeParticles;
 import com.projectsevenhavens.spirit.ability.api.SpiritBeam;
 import com.projectsevenhavens.spirit.utilities.Methods;
+import com.projectsevenhavens.spirit.utilities.SpiritPalette;
+import com.projectsevenhavens.spirit.utilities.SpiritShards;
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.DarkAbility;
 import com.projectsevenhavens.spirit.ability.api.SpiritAbility;
@@ -21,6 +24,7 @@ public class DarkBeamCharge extends DarkAbility implements SpiritBeam.Held {
 	
 	private final long chargeTicks;
 	private final SpiritBeam.CastOrigin origin;
+	private final SpiritShards shards = new SpiritShards(6, SpiritPalette.DARK);
 	private boolean launching;
 	private long cooldown;
 	
@@ -35,6 +39,7 @@ public class DarkBeamCharge extends DarkAbility implements SpiritBeam.Held {
 	public void remove() {
 		if (closing || isRemoved()) return;
 		closing = true;
+		shards.close();
 		super.remove();
 	}
 
@@ -121,11 +126,10 @@ public class DarkBeamCharge extends DarkAbility implements SpiritBeam.Held {
 			return;
 		}
 		charged = getRunningTicks() >= chargeTicks;
-		if (charged) {
-			Methods.spawnParticle(Particle.WITCH, player.getLocation(), 5, 0F, 0.2F, 0F, 0.5F);
-		} else {
-			Methods.spawnParticle(Particle.PORTAL, player.getEyeLocation(), 5, 0.3F, 0.3F, 0.3F, 0.1F);
-		}
+		ChargeParticles.gather(player.getLocation().add(0, .95, 0), getRunningTicks(), chargeTicks,
+				charged, 5, at -> Methods.spawnParticle(charged ? Particle.WITCH : Particle.PORTAL,
+						at, 1, .02, .02, .02, .05));
+		shards.beamCharge(this, chargeTicks);
 	}
 
 	@Override

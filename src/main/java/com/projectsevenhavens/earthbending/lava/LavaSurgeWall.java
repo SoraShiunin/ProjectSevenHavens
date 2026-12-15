@@ -5,8 +5,8 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
+import com.projectsevenhavens.interaction.ElementalPart;
 import com.projectsevenhavens.region.RegionProtection;
-import org.bukkit.Effect;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.block.Block;
@@ -21,6 +21,7 @@ import com.projectsevenhavens.firebending.FireBlast;
 import com.projectsevenhavens.util.BlockSource;
 import com.projectsevenhavens.util.BlockSource.BlockSourceType;
 import com.projectsevenhavens.util.ClickType;
+import com.projectsevenhavens.util.SourceFocus;
 import com.projectsevenhavens.util.TempBlock;
 
 public class LavaSurgeWall extends LavaAbility {
@@ -155,7 +156,7 @@ public class LavaSurgeWall extends LavaAbility {
 			}
 
 			if (!this.progressing) {
-				this.sourceBlock.getWorld().playEffect(this.location, Effect.SMOKE, 4, (int) this.range);
+				SourceFocus.earth(player, sourceBlock, Material.LAVA);
 				return;
 			}
 
@@ -260,7 +261,9 @@ public class LavaSurgeWall extends LavaAbility {
 		if (!BlockSource.loaded(block.getLocation()) || RegionProtection.isRegionProtected(player, block.getLocation(), "LavaSurge")
 				|| isRemoved() || TempBlock.isTempBlock(block) || LAYERS.containsKey(block)
 				|| !(block.isEmpty() || block.getType() == Material.FIRE || isLavabendable(block))) return false;
-		TempBlock layer = new TempBlock(block, Material.LAVA.createBlockData(), this);
+		if (reactAt(block.getLocation().add(.5, .5, .5)) || TempBlock.isTempBlock(block)) return false;
+		TempBlock layer = new TempBlock(block, Material.LAVA.createBlockData(), this)
+				.surface(ElementalPart.LAVA_FIELD, null);
 		if (isRemoved() || !layer.isExposed()) {
 			layer.revertBlock();
 			return false;
@@ -452,4 +455,8 @@ public class LavaSurgeWall extends LavaAbility {
 		this.location = location;
 	}
 
+
+    @Override public ElementalPart elementAt(org.bukkit.Location point) {
+        return ElementalPart.LAVA_FIELD;
+    }
 }

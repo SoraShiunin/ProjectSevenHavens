@@ -1,5 +1,7 @@
 package com.projectsevenhavens.waterbending.combo;
 
+import com.projectsevenhavens.waterbending.WaterPace;
+
 import com.projectsevenhavens.board.BendingBoardManager;
 
 import com.projectsevenhavens.airbending.AirShield;
@@ -12,6 +14,10 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import com.projectsevenhavens.ability.util.CastTiming;
 import com.projectsevenhavens.ability.util.ComboUtil;
+import com.projectsevenhavens.interaction.CastChecks;
+import com.projectsevenhavens.interaction.ElementalPart;
+import com.projectsevenhavens.interaction.ExplosionDebris;
+import com.projectsevenhavens.waterbending.util.WaterIntake;
 import com.projectsevenhavens.waterbending.util.WaterSourceVolume;
 import com.projectsevenhavens.waterbending.plant.PlantRegrowth;
 import com.projectsevenhavens.attribute.markers.DayNightFactor;
@@ -37,7 +43,7 @@ import com.projectsevenhavens.ability.IceAbility;
 import com.projectsevenhavens.ability.util.Collision;
 import com.projectsevenhavens.ability.util.ComboManager.AbilityInformation;
 import com.projectsevenhavens.attribute.Attribute;
-import org.bukkit.entity.BlockDisplay;
+import com.projectsevenhavens.util.ProjectileVisual;
 import com.projectsevenhavens.util.BlockSource;
 import com.projectsevenhavens.util.ClickType;
 import com.projectsevenhavens.util.DamageHandler;
@@ -74,6 +80,7 @@ public class IceBullet extends IceAbility implements ComboAbility {
 	@Attribute("MaxShots")
 	private double maxShots;
 	private double animationSpeed;
+	private final WaterPace.Cadence cadence = new WaterPace.Cadence();
 	@Attribute(Attribute.COOLDOWN) @DayNightFactor(invert = true)
 	private long cooldown;
 	@Attribute("ShotCooldown") @DayNightFactor(invert = true)
@@ -172,45 +179,44 @@ public class IceBullet extends IceAbility implements ComboAbility {
 		private final double velocity;
 		private double remaining;
 		private boolean cancelled;
-		private BlockDisplay display;
+		private ProjectileVisual display;
+		private Block struckSurface;
 		private long lastTick = -1;
 
 		Pellet(Location start, Vector direction) {
 			at = start.clone();
 			heading = direction.clone().normalize();
-			velocity = Math.clamp(speed, .05, 4);
+			velocity = WaterPace.ATTACK.scale(Math.clamp(speed, .05, 4));
 			remaining = Math.clamp(range, 0, 128);
 		}
 
-		private Location displayPoint() {
-			Location point = at.clone().setDirection(heading);
-			Location back = point.clone().subtract(heading.clone().multiply(.25));
-			return loaded(back) ? back : point;
+		private void show() {
+			display = ProjectileVisual.create(ProjectileVisual.Shape.ICE,
+					getConfig().getBoolean("Abilities.Water.IceBullet.BlockDisplays",
+							getConfig().getBoolean("Abilities.Water.IceBlast.BlockDisplays", true)));
+			if (display != null) display.move(at, heading);
 		}
 
-		private void show() {
-			if (!getConfig().getBoolean("Abilities.Water.IceBullet.BlockDisplays",
-					getConfig().getBoolean("Abilities.Water.IceBlast.BlockDisplays", true))) return;
-			display = castWorld.spawn(displayPoint(), BlockDisplay.class, model -> {
-				model.setPersistent(false);
-				model.setBlock(Material.PACKED_ICE.createBlockData());
-				var transform = model.getTransformation();
-				transform.getTranslation().set(-.125F, -.125F, 0);
-				transform.getScale().set(.25F, .25F, .5F);
-				model.setTransformation(transform);
-				model.setTeleportDuration(1);
-			});
-			if (cancelled || isRemoved() || !display.isValid()) {
-				display.remove();
-				display = null;
-			}
+		// Invoked only for an actual shape overlap, never for a border or unloaded chunk.
+		private boolean passSurface(Block block) {
+			struckSurface = canExitThrough(block) ? null : block;
+			return struckSurface == null;
+		}
+
+		private void shatter() {
+			castWorld.spawnParticle(Particle.BLOCK, at, 8, .14, .14, .14, .04, Material.PACKED_ICE.createBlockData());
+			castWorld.spawnParticle(Particle.SNOWFLAKE, at, 5, .12, .12, .12, .025);
+			// Entity hits retain their particles. Only a solid contact can scatter chips.
+			if (struckSurface != null && struckSurface.getType().isSolid()
+					&& CastChecks.permitted(IceBullet.this, struckSurface.getLocation()))
+				ExplosionDebris.burst(IceBullet.this, at, Material.PACKED_ICE);
 		}
 
 		@Override public boolean isCancelled() { return cancelled; }
 		@Override public void cancel() {
 			cancelled = true;
 			if (display != null) {
-				display.remove();
+				display.close();
 				display = null;
 			}
 		}
@@ -231,11 +237,13 @@ public class IceBullet extends IceAbility implements ComboAbility {
 				if (!loaded(next) || !next.getWorld().getWorldBorder().isInside(next)
 						|| RegionProtection.isRegionProtected(IceBullet.this, next)
 						|| AirShield.blocksAttack(IceBullet.this, at, next)
-						|| !WaterSpout.clearProjectilePath(at, step, .25, IceBullet.this::canExitThrough)
+						|| !WaterSpout.clearProjectilePath(at, step, .25, this::passSurface)
 						|| cancelled || isRemoved()) {
+					if (struckSurface != null && !cancelled && !isRemoved() && loaded(at)) shatter();
 					cancel();
 					return;
 				}
+				if (reactAt(next, ElementalPart.ICE_SHOT, heading) || cancelled) { cancel(); return; }
 				at.add(step);
 				for (Entity entity : castWorld.getNearbyEntities(at, .25, .25, .25)) {
 					if (!(entity instanceof LivingEntity living) || living == player || living.isDead() || !living.isValid()
@@ -251,13 +259,14 @@ public class IceBullet extends IceAbility implements ComboAbility {
 					if (cancelled || isRemoved()) return;
 					cancel();
 					if (damage > 0 && DamageHandler.damageEntityConfirmed(living, damage, IceBullet.this)) {
-						castWorld.spawnParticle(Particle.SNOWFLAKE, at, 5, .12, .12, .12, 0);
+						shatter();
 					}
 					return;
 				}
 			}
-			if (display != null && display.isValid()) display.teleport(displayPoint());
-			else castWorld.spawnParticle(Particle.SNOWFLAKE, at, 3, .12, .12, .12, 0);
+			boolean rendered = display != null && display.move(at, heading);
+			if (cancelled || isRemoved()) return;
+			castWorld.spawnParticle(Particle.SNOWFLAKE, at, rendered ? 1 : 3, .07, .07, .07, .005);
 			remaining -= distance;
 			if (remaining <= 0) cancel();
 		}
@@ -335,7 +344,7 @@ public class IceBullet extends IceAbility implements ComboAbility {
 	}
 
 	private void formCavern() {
-		int budget = Math.clamp((int) animationSpeed, 1, 16);
+		int budget = cadence.budget(Math.clamp((int) animationSpeed, 1, 16), WaterPace.ATTACK);
 		while (!shell.isEmpty() && budget-- > 0) {
 			var expected = shell.removeFirst();
 			Block block = expected.source();
@@ -345,7 +354,8 @@ public class IceBullet extends IceAbility implements ComboAbility {
 				return;
 			}
 			if (occupied(block)) continue;
-			var ice = new TempBlock(block, Material.ICE.createBlockData(), this).setCanSuffocate(false);
+			var ice = new TempBlock(block, Material.ICE.createBlockData(), this).setCanSuffocate(false)
+			    .surface(ElementalPart.ICE, null);
 			if (fieldEnded || isRemoved() || !exposedIce(block, ice)) {
 				WaterSourceVolume.releaseLayer(ice);
 				endField();
@@ -420,59 +430,26 @@ public class IceBullet extends IceAbility implements ComboAbility {
 		return ownsField();
 	}
 
-	/** A dried support can be solid. Ignore only the exact states this cast extracted. */
-	private boolean clearIntake(Location from, Vector step) {
-		int samples = Math.max(1, (int) Math.ceil(step.length() / .1));
-		for (int index = 0; index <= samples; index++) {
-			Location at = from.clone().add(step.clone().multiply(index / (double) samples));
-			if (!BlockSource.loaded(at) || RegionProtection.isRegionProtected(this, at) || !ownsField()) return false;
-			var bounds = org.bukkit.util.BoundingBox.of(at.toVector(), .05, .05, .05);
-			if (bounds.getMinY() < castWorld.getMinHeight() || bounds.getMaxY() >= castWorld.getMaxHeight()) return false;
-			for (int x = Location.locToBlock(bounds.getMinX()); x <= Location.locToBlock(bounds.getMaxX()); x++) {
-				for (int z = Location.locToBlock(bounds.getMinZ()); z <= Location.locToBlock(bounds.getMaxZ()); z++) {
-					if (!castWorld.isChunkLoaded(x >> 4, z >> 4)) return false;
-					int minY = Math.max(castWorld.getMinHeight(), Location.locToBlock(bounds.getMinY()) - 1);
-					for (int y = minY; y <= Location.locToBlock(bounds.getMaxY()); y++) {
-						Block block = castWorld.getBlockAt(x, y, z);
-						if (block.getCollisionShape().overlaps(bounds.clone().shift(-x, -y, -z))
-								&& !PlantRegrowth.extracted(this, block)) return false;
-					}
-				}
-			}
-		}
-		return true;
-	}
-
-    private void gather() {
-		if (PlantRegrowth.drying(this)) return;
+	/** Use one physical intake. The legacy grabber only mirrors the position for API callers. */
+	private boolean gather() {
 		if (getRunningTicks() > 300 || selectedSource == null || !loaded(origin)
-				|| drawnAtTick < 0 && (!selectedSource.matches(selectedSource.source()) || !isSource(player, selectedSource.source()))
-				|| RegionProtection.isRegionProtected(this, origin)) {
+				|| !selectedSource.matches(origin.getBlock()) || !isSource(player, selectedSource.source())
+				|| RegionProtection.isRegionProtected(this, origin) || !ownsField()) {
 			remove();
-			return;
+			return false;
 		}
-		Location at = waterGrabber.getCurrentLoc();
 		Location eye = GeneralMethods.getBendingEye(player);
 		Location target = eye.clone().add(eye.getDirection().multiply(.8));
-		if (at.getWorld() != castWorld || !loaded(at)) {
+		WaterIntake.Status status = WaterIntake.step(this, selectedSource.source(), target);
+		if (status == WaterIntake.Status.BLOCKED || !ownsField()) {
 			remove();
-			return;
+			return false;
 		}
-		Location goal = target.clone();
-		if (at.getBlockX() == origin.getBlockX() && at.getBlockZ() == origin.getBlockZ()) {
-			goal.setY(Math.max(goal.getY(), origin.getBlockY() + 1.1));
-		}
-		Vector step = goal.toVector().subtract(at.toVector());
-		if (step.lengthSquared() > .55 * .55) step.normalize().multiply(.55);
-		Location next = at.clone().add(step);
-		if (!clearIntake(at, step)) {
-			remove();
-			return;
-		}
-		waterGrabber.setCurrentLoc(next);
-		location = next;
-		castWorld.spawnParticle(Particle.SPLASH, next, 4, .08, .08, .08, .01);
-		if (next.distanceSquared(target) < .16) waterGrabber.setState(WaterSourceGrabber.AnimationState.FINISHED);
+		boolean arrived = status == WaterIntake.Status.ARRIVED;
+		location = arrived ? target : WaterIntake.head(this);
+		waterGrabber.setCurrentLoc(location.clone());
+		waterGrabber.setState(arrived ? WaterSourceGrabber.AnimationState.FINISHED : WaterSourceGrabber.AnimationState.TOWARD);
+		return arrived;
 	}
 
     private boolean canFire(boolean use, long now) {
@@ -488,7 +465,11 @@ public class IceBullet extends IceAbility implements ComboAbility {
 	}
 
 	public void createBlock(final Block block, final Material mat, final BlockData data) {
-		this.affectedBlocks.put(block, new TempBlock(block, data, this).setCanSuffocate(false));
+		if (mat == Material.WATER && !contactWater(block)) return;
+		var layer = new TempBlock(block, data, this).setCanSuffocate(false);
+		if (mat == Material.ICE) layer.surface(ElementalPart.ICE, null);
+		if (layer.isExposed() && !isRemoved()) this.affectedBlocks.put(block, layer);
+		else WaterSourceVolume.releaseLayer(layer);
 	}
 
 	public void drawWaterCircle(final Location loc, final double theta, final double increment, final double radius) {
@@ -548,7 +529,8 @@ public class IceBullet extends IceAbility implements ComboAbility {
 
 			final double selectRange = getConfig().getDouble("Abilities.Water.IceBullet.SelectRange", 16);
             final Block waterBlock = WaterSourceVolume.hasRecovered(this) ? null
-                    : BlockSource.getWaterSourceBlock(player, selectRange, ClickType.SHIFT_DOWN, true, true, bPlayer.canPlantbend());
+                    : WaterSourceVolume.followUp(this, BlockSource.getWaterSourceBlock(player, selectRange,
+                            ClickType.SHIFT_DOWN, true, true, bPlayer.canPlantbend()), selectRange, SOURCE_UNITS);
             if (waterBlock == null) {
                 this.origin = player.getEyeLocation();
                 if (!loaded(origin) || RegionProtection.isRegionProtected(this, origin)
@@ -572,52 +554,47 @@ public class IceBullet extends IceAbility implements ComboAbility {
 			this.location = this.origin.clone();
 			this.state = AbilityState.ICE_BULLET_FORMING;
 			this.direction = new Vector(1, 0, 1);
-			this.waterGrabber = new WaterSourceGrabber(this.player,
-					portable ? origin.clone() : origin.clone().add(.5, 1.1, .5), .55);
-            // A portable portion already starts at eye height. Never place temporary water in the owner's head.
-            if (portable) {
+			this.waterGrabber = new WaterSourceGrabber(player, portable ? origin : origin.clone().add(.5, .92, .5), .5);
+			// A portable portion already starts at eye height. Keep its original timing.
+			if (portable) {
 				waterGrabber.setState(WaterSourceGrabber.AnimationState.FINISHED);
-			} else if (WaterSourceVolume.isFinite(this, waterBlock)) {
-				// The extracted portion travels independently of the regrowing source.
-				Location start = waterGrabber.getCurrentLoc();
-				if (!loaded(start) || RegionProtection.isRegionProtected(this, start) || !drawSupply()) {
-					remove();
-					return;
-				}
+				return;
 			}
-		} else if (this.waterGrabber.getState() == WaterSourceGrabber.AnimationState.FAILED) {
-			this.remove();
+		}
+		if (waterGrabber.getState() == WaterSourceGrabber.AnimationState.FAILED) {
+			remove();
 			return;
-		} else if (this.waterGrabber.getState() == WaterSourceGrabber.AnimationState.FINISHED) {
-			// A full source or portable portion only pays once the cavern can be formed.
-			// Finite sources paid on pull and still need a fresh plan at the arrival point.
-			if (cavernCenter == null && (!planCavern() || !held() || !drawSupply())) {
+		}
+		if (drawnAtTick < 0) {
+			if (!portable && !gather()) return;
+			// Arrival releases the intake cells before the shell is planned or any supply is consumed.
+			if (!planCavern() || !held() || !drawSupply()) {
 				remove();
 				return;
 			}
+			// A plant in the shell may have been harvested by this very draw. Leave it to regrow.
+			shell.removeIf(cell -> PlantRegrowth.extracted(this, cell.source()));
+		}
+		if (PlantRegrowth.drying(this)) return;
 
-			final long now = getCurrentTick();
-			if (this.state == AbilityState.ICE_BULLET_FORMING) {
-				if (readyAtTick < 0) {
-					formCavern();
-					return;
-				}
-				if (this.shootTime <= 0 || now - this.readyAtTick >= CastTiming.ticksFromMillis(Math.round(this.shootTime))) {
-					this.endField();
-					return;
-				}
-
-				if (this.rightClicks > 0 || this.leftClicks > 0) {
-					final boolean use = this.leftClicks <= 0;
-					this.leftClicks = 0;
-					this.rightClicks = 0;
-					fire(use);
-				}
-				if (shots >= maxShots) endField();
+		final long now = getCurrentTick();
+		if (this.state == AbilityState.ICE_BULLET_FORMING) {
+			if (readyAtTick < 0) {
+				formCavern();
+				return;
+			}
+			if (this.shootTime <= 0 || now - this.readyAtTick >= CastTiming.ticksFromMillis(Math.round(this.shootTime))) {
+				this.endField();
+				return;
 			}
 
-		} else {
-			gather();
+			if (this.rightClicks > 0 || this.leftClicks > 0) {
+				final boolean use = this.leftClicks <= 0;
+				this.leftClicks = 0;
+				this.rightClicks = 0;
+				fire(use);
+			}
+			if (shots >= maxShots) endField();
 		}
 	}
 
@@ -868,4 +845,8 @@ public class IceBullet extends IceAbility implements ComboAbility {
 	public void setLocation(final Location location) {
 		this.location = location;
 	}
+
+    @Override public ElementalPart elementAt(org.bukkit.Location point) {
+        return fieldEnded ? ElementalPart.ICE_SHOT : readyAtTick >= 0 ? ElementalPart.ICE : ElementalPart.WATER;
+    }
 }

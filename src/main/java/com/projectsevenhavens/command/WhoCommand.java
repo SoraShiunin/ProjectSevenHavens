@@ -1,5 +1,7 @@
 package com.projectsevenhavens.command;
 
+import com.projectsevenhavens.util.UiColors;
+
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -59,25 +61,25 @@ public class WhoCommand extends BendingCommand {
         this.elementSpaces = "    ";
 
         //Air
-        this.canFly = this.elementSpaces + ConfigManager.languageConfig.get().getString("Commands.Who.Air.CanFly");
-        this.canUseSpiritualProjection = this.elementSpaces + ConfigManager.languageConfig.get().getString("Commands.Who.Air.CanUseSpiritualProjection");
+        this.canFly = this.elementSpaces + Element.FLIGHT.getIcon() + " " + ConfigManager.languageConfig.get().getString("Commands.Who.Air.CanFly");
+        this.canUseSpiritualProjection = this.elementSpaces + Element.SPIRITUAL.getIcon() + " " + ConfigManager.languageConfig.get().getString("Commands.Who.Air.CanUseSpiritualProjection");
 
         //Water
-        this.canPlantbend = this.elementSpaces + ConfigManager.languageConfig.get().getString("Commands.Who.Water.CanPlantbend");
-        this.canBloodbendAnytime = this.elementSpaces + ConfigManager.languageConfig.get().getString("Commands.Who.Water.CanBloodbendAnytime");
-        this.canBloodbend = this.elementSpaces + ConfigManager.languageConfig.get().getString("Commands.Who.Water.CanBloodbend");
-        this.canIcebend = this.elementSpaces + ConfigManager.languageConfig.get().getString("Commands.Who.Water.CanIcebend");
-        this.canHeal = this.elementSpaces + ConfigManager.languageConfig.get().getString("Commands.Who.Water.CanHeal");
+        this.canPlantbend = this.elementSpaces + Element.PLANT.getIcon() + " " + ConfigManager.languageConfig.get().getString("Commands.Who.Water.CanPlantbend");
+        this.canBloodbendAnytime = this.elementSpaces + Element.BLOOD.getIcon() + " " + ConfigManager.languageConfig.get().getString("Commands.Who.Water.CanBloodbendAnytime");
+        this.canBloodbend = this.elementSpaces + Element.BLOOD.getIcon() + " " + ConfigManager.languageConfig.get().getString("Commands.Who.Water.CanBloodbend");
+        this.canIcebend = this.elementSpaces + Element.ICE.getIcon() + " " + ConfigManager.languageConfig.get().getString("Commands.Who.Water.CanIcebend");
+        this.canHeal = this.elementSpaces + Element.HEALING.getIcon() + " " + ConfigManager.languageConfig.get().getString("Commands.Who.Water.CanHeal");
 
         //Earth
-        this.canMetalbend = this.elementSpaces + ConfigManager.languageConfig.get().getString("Commands.Who.Earth.CanMetalbend");
-        this.canLavabend = this.elementSpaces + ConfigManager.languageConfig.get().getString("Commands.Who.Earth.CanLavabend");
-        this.canSandbend = this.elementSpaces + ConfigManager.languageConfig.get().getString("Commands.Who.Earth.CanSandbend");
+        this.canMetalbend = this.elementSpaces + Element.METAL.getIcon() + " " + ConfigManager.languageConfig.get().getString("Commands.Who.Earth.CanMetalbend");
+        this.canLavabend = this.elementSpaces + Element.LAVA.getIcon() + " " + ConfigManager.languageConfig.get().getString("Commands.Who.Earth.CanLavabend");
+        this.canSandbend = this.elementSpaces + Element.SAND.getIcon() + " " + ConfigManager.languageConfig.get().getString("Commands.Who.Earth.CanSandbend");
 
         //Fire
-        this.canCombustionbend = this.elementSpaces + ConfigManager.languageConfig.get().getString("Commands.Who.Fire.CanCombustionbend");
-        this.canLightningbend = this.elementSpaces + ConfigManager.languageConfig.get().getString("Commands.Who.Fire.CanLightningbend");
-        this.canUseBlueFire = this.elementSpaces + ConfigManager.languageConfig.get().getString("Commands.Who.Fire.CanUseBlueFire");
+        this.canCombustionbend = this.elementSpaces + Element.COMBUSTION.getIcon() + " " + ConfigManager.languageConfig.get().getString("Commands.Who.Fire.CanCombustionbend");
+        this.canLightningbend = this.elementSpaces + Element.LIGHTNING.getIcon() + " " + ConfigManager.languageConfig.get().getString("Commands.Who.Fire.CanLightningbend");
+        this.canUseBlueFire = this.elementSpaces + Element.BLUE_FIRE.getIcon() + " " + ConfigManager.languageConfig.get().getString("Commands.Who.Fire.CanUseBlueFire");
 
 	}
 
@@ -90,7 +92,7 @@ public class WhoCommand extends BendingCommand {
 			this.getPlayer(name).whenComplete((player, failure) -> {
 				if (!canReply(sender)) return;
 				if (failure != null || player == null || player.getName() == null) {
-					ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.playerUnknown.replace("{target}", name));
+					ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.playerUnknown.replace("{target}", name));
 					return;
 				}
 				this.whoPlayer(sender, player);
@@ -110,9 +112,9 @@ public class WhoCommand extends BendingCommand {
 
 				for (final Element element : bp.getElements()) {
 					if (result == "") {
-						result = ChatColor.WHITE + playerName + " - " + (((!bp.isElementToggled(element) || !bp.isToggled()) ? element.getColor() + "" + ChatColor.STRIKETHROUGH : element.getColor()) + element.getName().substring(0, 1));
+						result = UiColors.LINK + playerName + UiColors.DIVIDER + " - " + (((!bp.isElementToggled(element) || !bp.isToggled()) ? element.getColor() + "" + ChatColor.STRIKETHROUGH : element.getColor()) + element.getIcon());
 					} else {
-						result = result + ChatColor.WHITE + " | " + (((!bp.isElementToggled(element) || !bp.isToggled()) ? element.getColor() + "" + ChatColor.STRIKETHROUGH : element.getColor()) + element.getName().substring(0, 1));
+						result = result + UiColors.DIVIDER + " | " + (((!bp.isElementToggled(element) || !bp.isToggled()) ? element.getColor() + "" + ChatColor.STRIKETHROUGH : element.getColor()) + element.getIcon());
 					}
 				}
 				Set<Element> tempElements = new HashSet<>(bp.getTempElements().keySet());
@@ -124,27 +126,28 @@ public class WhoCommand extends BendingCommand {
 
 				for (Element element : tempElements) {
 					if (result == "") {
-						result = ChatColor.WHITE + playerName + " - " + (((!bp.isElementToggled(element) || !bp.isToggled()) ? element.getColor() + "" + ChatColor.STRIKETHROUGH : element.getColor()) + element.getName().substring(0, 1) + ChatColor.WHITE + "*");
+						result = UiColors.LINK + playerName + UiColors.DIVIDER + " - " + (((!bp.isElementToggled(element) || !bp.isToggled()) ? element.getColor() + "" + ChatColor.STRIKETHROUGH : element.getColor()) + element.getIcon() + UiColors.LINK + "*");
 					} else {
-						result = result + ChatColor.WHITE + " | " + (((!bp.isElementToggled(element) || !bp.isToggled()) ? element.getColor() + "" + ChatColor.STRIKETHROUGH : element.getColor()) + element.getName().substring(0, 1) + ChatColor.WHITE + "*");
+						result = result + UiColors.DIVIDER + " | " + (((!bp.isElementToggled(element) || !bp.isToggled()) ? element.getColor() + "" + ChatColor.STRIKETHROUGH : element.getColor()) + element.getIcon() + UiColors.LINK + "*");
 					}
 				}
 				if (result == "") {
-					result = ChatColor.WHITE + playerName;
+					result = UiColors.LINK + playerName;
 				}
 				players.add(result);
 			}
 			if (players.isEmpty()) {
-				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.noPlayersOnline);
+				ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.noPlayersOnline);
 			} else {
 				int pages = (players.size() + 7) / 8;
                 if (page < 1 || page > pages) {
-                    sender.sendMessage("Choose a page between 1 and " + pages + ".");
+                    sender.sendMessage(UiColors.WARNING + "Choose a page between 1 and " + pages + ".");
                     return;
                 }
-                var rows = this.getPage(players, ChatColor.GOLD + "Benders online · " + players.size(), page, false);
+                var rows = this.getPage(players, UiColors.TITLE + "Benders online" + UiColors.DOT + UiColors.TEXT + players.size(), page, false);
                 ChatUtil.sendBrandingMessage(sender, rows.getFirst());
                 sender.sendMessage(rows.get(1));
+                ChatUtil.sectionBreak(sender);
                 for (String row : rows.subList(2, rows.size())) {
                     String target = ChatColor.stripColor(row).split(" ", 2)[0];
                     var components = new net.md_5.bungee.api.chat.ComponentBuilder().appendLegacy(row).create();
@@ -187,48 +190,45 @@ public class WhoCommand extends BendingCommand {
 	 */
 	private void whoPlayer(final CommandSender sender, OfflinePlayer player) {
 		if (!player.isOnline() && !player.hasPlayedBefore()) {
-			ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.playerUnknown.replace("{target}", player.getName()));
+			ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.playerUnknown.replace("{target}", player.getName()));
 			return;
 		}
         if (!visible(sender, player.getPlayer())) {
-            ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.playerUnknown.replace("{target}", player.getName()));
+            ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.playerUnknown.replace("{target}", player.getName()));
             return;
         }
 		BendingPlayer.getOrLoadOfflineAsync(player).whenComplete((bPlayer, error) -> {
 			if (!canReply(sender)) return;
 			if (error != null || bPlayer == null) {
-				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.databaseOverload);
+				ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.databaseOverload);
 				return;
 			}
 			Bukkit.getScheduler().runTaskLater(ProjectSevenHavens.plugin, () -> {
 				if (!canReply(sender) || !currentProfile(sender, bPlayer)) return;
 				Player online = Bukkit.getPlayer(player.getUniqueId());
 				if (!visible(sender, online)) {
-					ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.playerUnknown.replace("{target}", player.getName()));
+					ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.playerUnknown.replace("{target}", player.getName()));
 					return;
 				}
 				boolean offline = online == null;
 				if (offline) {
-					ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.playerOffline.replace("{target}", player.getName()));
+					ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.playerOffline.replace("{target}", player.getName()));
 				}
 				if (!(bPlayer instanceof BendingPlayer)) { //Uncache after 30s
 					bPlayer.uncacheAfter(30_000);
 				}
 
-				String heading = player.getName() + (offline ? ChatColor.RESET + " (Offline)" : " (Online)");
+				String heading = UiColors.TITLE + player.getName() + (offline ? UiColors.MUTED + " (Offline)" : UiColors.POSITIVE + " (Online)");
 				Boolean enabled = bPlayer.getSavedBendingEnabled();
 				if (enabled != null) {
-					heading += " · " + (enabled
+					heading += UiColors.DOT + UiColors.state(enabled) + (enabled
 							? ConfigManager.languageConfig.get().getString("Commands.Who.BendingOn", "Bending on")
 							: ConfigManager.languageConfig.get().getString("Commands.Who.BendingOff", "Bending off"));
 				}
 				sender.sendMessage(heading);
+				ChatUtil.sectionBreak(sender);
 				if (bPlayer.hasElement(Element.AIR)) {
-					if (bPlayer.isElementToggled(Element.AIR)) {
-						sender.sendMessage(Element.AIR.getColor() + "- Airbender" + this.getTime(Element.AIR, bPlayer));
-					} else {
-						sender.sendMessage(Element.AIR.getColor() + "" + ChatColor.STRIKETHROUGH + "- Airbender" + this.getTime(Element.AIR, bPlayer));
-					}
+					sender.sendMessage(elementLine(Element.AIR, bPlayer));
 
 					if (bPlayer.canUseFlight()) {
 						sender.sendMessage(Element.FLIGHT.getColor() + this.canFly + this.getTime(Element.FLIGHT, bPlayer));
@@ -236,19 +236,18 @@ public class WhoCommand extends BendingCommand {
 					if (bPlayer.canUseSpiritualProjection()) {
 						sender.sendMessage(Element.SPIRITUAL.getColor() + this.canUseSpiritualProjection + this.getTime(Element.SPIRITUAL, bPlayer));
 					}
+					if (bPlayer.hasElement(Element.SOUND)) {
+						sender.sendMessage(elementSpaces + elementLine(Element.SOUND, bPlayer));
+					}
 					for (final SubElement se : Element.getAddonSubElements(Element.AIR)) {
 						if (bPlayer.canUseSubElement(se)) {
-							sender.sendMessage(se.getColor() + "    Can " + (!se.getType().equals(ElementType.NO_SUFFIX) ? "" : "use ") + se.getName() + se.getType().getBend() + this.getTime(se, bPlayer));
+							sender.sendMessage(se.getColor() + this.elementSpaces + se.getIcon() + " Can " + (!se.getType().equals(ElementType.NO_SUFFIX) ? "" : "use ") + se.getName() + se.getType().getBend() + this.getTime(se, bPlayer));
 						}
 					}
 				}
 
 				if (bPlayer.hasElement(Element.WATER)) {
-					if (bPlayer.isElementToggled(Element.WATER)) {
-						sender.sendMessage(Element.WATER.getColor() + "- Waterbender" + this.getTime(Element.WATER, bPlayer));
-					} else {
-						sender.sendMessage(Element.WATER.getColor() + "" + ChatColor.STRIKETHROUGH + "- Waterbender" + this.getTime(Element.WATER, bPlayer));
-					}
+					sender.sendMessage(elementLine(Element.WATER, bPlayer));
 
 					if (bPlayer.canPlantbend()) {
 						sender.sendMessage(Element.PLANT.getColor() + this.canPlantbend + this.getTime(Element.PLANT, bPlayer));
@@ -268,17 +267,13 @@ public class WhoCommand extends BendingCommand {
 					}
 					for (final SubElement se : Element.getAddonSubElements(Element.WATER)) {
 						if (bPlayer.canUseSubElement(se)) {
-							sender.sendMessage(se.getColor() + "    Can " + (!se.getType().equals(ElementType.NO_SUFFIX) ? "" : "use ") + se.getName() + se.getType().getBend() + this.getTime(se, bPlayer));
+							sender.sendMessage(se.getColor() + this.elementSpaces + se.getIcon() + " Can " + (!se.getType().equals(ElementType.NO_SUFFIX) ? "" : "use ") + se.getName() + se.getType().getBend() + this.getTime(se, bPlayer));
 						}
 					}
 				}
 
 				if (bPlayer.hasElement(Element.EARTH)) {
-					if (bPlayer.isElementToggled(Element.EARTH)) {
-						sender.sendMessage(Element.EARTH.getColor() + "- Earthbender" + this.getTime(Element.EARTH, bPlayer));
-					} else {
-						sender.sendMessage(Element.EARTH.getColor() + "" + ChatColor.STRIKETHROUGH + "- Earthbender" + this.getTime(Element.EARTH, bPlayer));
-					}
+					sender.sendMessage(elementLine(Element.EARTH, bPlayer));
 
 					if (bPlayer.canMetalbend()) {
 						sender.sendMessage(Element.METAL.getColor() + this.canMetalbend + this.getTime(Element.METAL, bPlayer));
@@ -291,17 +286,13 @@ public class WhoCommand extends BendingCommand {
 					}
 					for (final SubElement se : Element.getAddonSubElements(Element.EARTH)) {
 						if (bPlayer.canUseSubElement(se)) {
-							sender.sendMessage(se.getColor() + "    Can " + (!se.getType().equals(ElementType.NO_SUFFIX) ? "" : "use ") + se.getName() + se.getType().getBend() + this.getTime(se, bPlayer));
+							sender.sendMessage(se.getColor() + this.elementSpaces + se.getIcon() + " Can " + (!se.getType().equals(ElementType.NO_SUFFIX) ? "" : "use ") + se.getName() + se.getType().getBend() + this.getTime(se, bPlayer));
 						}
 					}
 				}
 
 				if (bPlayer.hasElement(Element.FIRE)) {
-					if (bPlayer.isElementToggled(Element.FIRE)) {
-						sender.sendMessage(Element.FIRE.getColor() + "- Firebender" + this.getTime(Element.FIRE, bPlayer));
-					} else {
-						sender.sendMessage(Element.FIRE.getColor() + "" + ChatColor.STRIKETHROUGH + "- Firebender" + this.getTime(Element.FIRE, bPlayer));
-					}
+					sender.sendMessage(elementLine(Element.FIRE, bPlayer));
 
 					if (bPlayer.canCombustionbend()) {
 						sender.sendMessage(Element.COMBUSTION.getColor() + this.canCombustionbend + this.getTime(Element.COMBUSTION, bPlayer));
@@ -314,32 +305,37 @@ public class WhoCommand extends BendingCommand {
 					}
 					for (final SubElement se : Element.getAddonSubElements(Element.FIRE)) {
 						if (bPlayer.canUseSubElement(se)) {
-							sender.sendMessage(se.getColor() + "    Can " + (!se.getType().equals(ElementType.NO_SUFFIX) ? "" : "use ") + se.getName() + se.getType().getBend() + this.getTime(se, bPlayer));
+							sender.sendMessage(se.getColor() + this.elementSpaces + se.getIcon() + " Can " + (!se.getType().equals(ElementType.NO_SUFFIX) ? "" : "use ") + se.getName() + se.getType().getBend() + this.getTime(se, bPlayer));
 						}
 					}
 				}
 
 				if (bPlayer.hasElement(Element.CHI)) {
-					if (bPlayer.isElementToggled(Element.CHI)) {
-						sender.sendMessage(Element.CHI.getColor() + "- Chiblocker" + this.getTime(Element.CHI, bPlayer));
-					} else {
-						sender.sendMessage(Element.CHI.getColor() + "" + ChatColor.STRIKETHROUGH + "- Chiblocker" + this.getTime(Element.CHI, bPlayer));
+					sender.sendMessage(elementLine(Element.CHI, bPlayer));
+					if (bPlayer.hasElement(Element.DAGGERS)) {
+						sender.sendMessage(elementSpaces + elementLine(Element.DAGGERS, bPlayer));
 					}
 
 					for (final SubElement se : Element.getAddonSubElements(Element.CHI)) {
 						if (bPlayer.canUseSubElement(se)) {
-							sender.sendMessage(se.getColor() + "    Can " + (!se.getType().equals(ElementType.NO_SUFFIX) ? "" : "use ") + se.getName() + se.getType().getBend() + this.getTime(se, bPlayer));
+							sender.sendMessage(se.getColor() + this.elementSpaces + se.getIcon() + " Can " + (!se.getType().equals(ElementType.NO_SUFFIX) ? "" : "use ") + se.getName() + se.getType().getBend() + this.getTime(se, bPlayer));
 						}
 					}
 				}
 
+				// Avatar is permission-based and absent from the stored elements list.
+				if (bPlayer.hasElement(Element.ENERGY)) {
+					sender.sendMessage(Element.AVATAR.getColor() + Element.AVATAR.getDisplayName());
+					sender.sendMessage(elementSpaces + elementLine(Element.ENERGY, bPlayer));
+				}
+
 				for (final Element element : Element.getAddonElements()) {
 					if (bPlayer.hasElement(element)) {
-						sender.sendMessage(element.getColor() + "" + (bPlayer.isElementToggled(element) ? "" : ChatColor.STRIKETHROUGH) + "- " + element.getName() + (element.getType() != null ? element.getType().getBender() : "") + this.getTime(element, bPlayer));
+						sender.sendMessage(elementLine(element, bPlayer));
 
 						for (final SubElement subelement : Element.getSubElements(element)) {
 							if (bPlayer.canUseSubElement(subelement)) {
-								sender.sendMessage(subelement.getColor() + "    Can " + (!subelement.getType().equals(ElementType.NO_SUFFIX) ? "" : "use ") + subelement.getName() + subelement.getType().getBend() + this.getTime(subelement, bPlayer));
+								sender.sendMessage(subelement.getColor() + this.elementSpaces + subelement.getIcon() + " Can " + (!subelement.getType().equals(ElementType.NO_SUFFIX) ? "" : "use ") + subelement.getName() + subelement.getType().getBend() + this.getTime(subelement, bPlayer));
 							}
 						}
 					}
@@ -352,24 +348,30 @@ public class WhoCommand extends BendingCommand {
 						.collect(Collectors.toSet());
 
 				if (!blockedSubs.isEmpty()) {
-					sender.sendMessage(ChatColor.DARK_GRAY + this.subelementsWithoutParentElements);
+					sender.sendMessage(UiColors.WARNING + this.subelementsWithoutParentElements);
 					for (SubElement sub : blockedSubs) {
-						sender.sendMessage(sub.getColor() + " - " + sub.getName() + this.getTime(sub, bPlayer));
+						sender.sendMessage(sub.getColor() + " - " + sub.getDisplayName() + this.getTime(sub, bPlayer));
 					}
 				}
 
-				sender.sendMessage("Abilities: ");
+				if (!bPlayer.getElements().isEmpty() || bPlayer.hasElement(Element.ENERGY) || !blockedSubs.isEmpty()) ChatUtil.sectionBreak(sender);
+				sender.sendMessage(UiColors.TITLE + "Abilities: ");
 				var binds = bPlayer.savedBinds();
 				for (int i = 1; i <= 9; i++) {
 					final String ability = binds.get(i);
 					final CoreAbility coreAbil = CoreAbility.getAbility(ability);
 					if (coreAbil == null) continue;
 
-					sender.sendMessage(i + " - " + coreAbil.getElement().getColor() + ability);
+					sender.sendMessage(UiColors.TITLE.toString() + i + UiColors.DIVIDER + " - " + coreAbil.getElement().getColor() + coreAbil.getElement().withIcon(ability));
 				}
 
 			}, 1L);
 		});
+	}
+
+	private String elementLine(Element element, OfflineBendingPlayer profile) {
+		String style = profile.isElementToggled(element) ? "" : ChatColor.STRIKETHROUGH.toString();
+		return element.getColor() + style + element.getDisplayName() + element.getType().getBender() + getTime(element, profile);
 	}
 
 	/**
@@ -386,7 +388,7 @@ public class WhoCommand extends BendingCommand {
 		if (element.isAvatarElement() && bPlayer.hasTempElement(Element.AVATAR)) {
 			long time = bPlayer.getTempElements().get(Element.AVATAR) - System.currentTimeMillis();
 			String timeString = TimeUtil.formatTime(time);
-			return " " + ChatColor.DARK_GRAY + "(" + timeString + ")";
+			return " " + UiColors.WARNING + "(" + timeString + ")";
 		}
 
 		if (element instanceof SubElement) {
@@ -394,13 +396,13 @@ public class WhoCommand extends BendingCommand {
 			if (time == -1L) return ""; //The subelement is linked to the parent element, so don't bother adding a time
 
 			String timeString = TimeUtil.formatTime(time - System.currentTimeMillis());
-			return " " + ChatColor.DARK_GRAY + "(" + timeString + ")";
+			return " " + UiColors.WARNING + "(" + timeString + ")";
 		}
 
 		long time = bPlayer.getTempElements().get(element) - System.currentTimeMillis();
 		String timeString = TimeUtil.formatTime(time);
 
-		return " " + ChatColor.DARK_GRAY + "(" + timeString + ")";
+		return " " + UiColors.WARNING + "(" + timeString + ")";
 	}
 
 	@Override

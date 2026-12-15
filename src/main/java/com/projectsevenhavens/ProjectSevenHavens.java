@@ -57,6 +57,7 @@ public class ProjectSevenHavens extends JavaPlugin {
 		}
 		try {
 			new ConfigManager();
+			com.projectsevenhavens.avatar.EnergyLocks.open(this);
 		} catch (IllegalStateException failure) {
 			log.log(java.util.logging.Level.SEVERE, "Unable to initialize the configuration", failure);
 			getServer().getPluginManager().disablePlugin(this);
@@ -90,7 +91,9 @@ public class ProjectSevenHavens extends JavaPlugin {
 		BendingPlayer.DISABLED_WORLDS = new HashSet<>(ConfigManager.ownerSettings().getStringList("Properties.DisabledWorlds"));
 
 		this.getServer().getPluginManager().registerEvents(new com.projectsevenhavens.util.TempEquipmentListener(), this);
-		this.getServer().getPluginManager().registerEvents(new BendingListener(), this);
+		BendingListener.register(this);
+		com.projectsevenhavens.wilds.WildsControls.register(this);
+		this.getServer().getPluginManager().registerEvents(new com.projectsevenhavens.chiblocking.RopeArrow.Hits(), this);
 		this.getServer().getPluginManager().registerEvents(new com.projectsevenhavens.earthbending.TremorEvents(), this);
 		com.projectsevenhavens.command.ElementMenu.start(this);
         SpiritModule.registerListeners();
@@ -138,6 +141,7 @@ public class ProjectSevenHavens extends JavaPlugin {
 		com.projectsevenhavens.ability.util.Stamina.shutdown();
 		if (this.revertChecker != null) this.revertChecker.cancel();
 		GeneralMethods.stopBending();
+		com.projectsevenhavens.avatar.EnergyLocks.close();
 		com.projectsevenhavens.util.LightManager.get().restart();
         com.projectsevenhavens.waterbending.util.WaterSourceVolume.clearRecovered();
 		OfflineBendingPlayer.prepareForShutdown();

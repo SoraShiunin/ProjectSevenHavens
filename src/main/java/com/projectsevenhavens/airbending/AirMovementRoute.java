@@ -8,6 +8,7 @@ import org.bukkit.util.Vector;
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.region.RegionProtection;
+import com.projectsevenhavens.util.ProjectileContact;
 
 /** Checks the width of a movement path without loading chunks. */
 public final class AirMovementRoute {
@@ -42,6 +43,15 @@ public final class AirMovementRoute {
         return target.getWorld() == ability.getPlayer().getWorld() && permitted(ability,
                 target instanceof Player other && other != ability.getPlayer() ? other : null,
                 target.getLocation(), motion);
+    }
+
+    // The gust particles spread by .275 on each axis. Keep the broader self-boost separate.
+    static java.util.Collection<org.bukkit.entity.Entity> gustTargets(Player caster, Location previous, Location at, double range) {
+        Location from = previous == null ? at : previous;
+        double width = ProjectileContact.radius(range, .55);
+        var eligible = GeneralMethods.getEntityFilter();
+        return at.getWorld().getNearbyEntities(BoundingBox.of(from, at).expand(range), entity ->
+                entity == caster || eligible.test(entity) && ProjectileContact.touches(from, at, width, entity.getBoundingBox()));
     }
 
     /** Ordinary gusts share a five-block movement limit. Preserve direction when limiting diagonal motion. */

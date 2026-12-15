@@ -17,6 +17,7 @@ import org.bukkit.util.Vector;
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.AirAbility;
 import com.projectsevenhavens.attribute.Attribute;
+import com.projectsevenhavens.interaction.ElementalPart;
 
 public class AirScooter extends AirAbility {
 
@@ -191,6 +192,7 @@ public class AirScooter extends AirAbility {
 					return;
 				}
 			}
+			if (reactAt(player.getLocation())) return;
 			this.spinScooter();
 		}
 		/*
@@ -364,4 +366,8 @@ public class AirScooter extends AirAbility {
 	public void setCooldown(final long cooldown) {
 		this.cooldown = cooldown;
 	}
+
+    @Override public ElementalPart elementAt(org.bukkit.Location point) {
+        return ElementalPart.WIND;
+    }
 }

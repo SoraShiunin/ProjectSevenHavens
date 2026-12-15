@@ -20,6 +20,7 @@ import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.command.Commands;
 import com.projectsevenhavens.configuration.ConfigManager;
 import com.projectsevenhavens.util.DamageHandler;
+import com.projectsevenhavens.wilds.Wilds;
 
 /** Observes the native movement and wall contact following an air impulse. */
 public final class AirWallImpact extends BukkitRunnable {
@@ -61,6 +62,7 @@ public final class AirWallImpact extends BukkitRunnable {
     private final LivingEntity target;
     private final Vector direction;
     private final int delay;
+    private final boolean scheduled;
     private final int duration;
     private final boolean barriers;
     private final double minimum;
@@ -72,19 +74,26 @@ public final class AirWallImpact extends BukkitRunnable {
     private final long started = CoreAbility.getCurrentTick();
     private long observed = started;
 
-    private AirWallImpact(CoreAbility ability, LivingEntity target, Vector velocity, int delay, String config) {
+    private AirWallImpact(CoreAbility ability, LivingEntity target, Vector velocity, int delay, String config, boolean scheduled) {
         this.ability = ability;
         this.target = target;
         this.direction = horizontal(velocity).normalize();
         this.delay = delay;
+        this.scheduled = scheduled;
         var settings = ConfigManager.getConfig();
-        this.duration = Math.clamp(settings.getInt(config + "WallImpactTicks", ability.getName().equals("AirSweep") ? 600 : 40), delay + 1, 600);
-        this.barriers = settings.getBoolean(config + "WallDamageBarriers", !ability.getName().equals("AirSweep"));
-        this.minimum = Math.clamp(settings.getDouble(config + "WallDamageMinimumDistance", 5), 0, 128);
-        this.cap = Math.clamp(settings.getDouble(config + "WallDamageCap", ability.getName().equals("AirSweep") ? 5 : 90), 0, 90);
-        this.rate = Math.clamp(settings.getDouble(config + "WallDamagePerBlock", 1), 0, 20);
+        boolean longFlight = ability.getName().equals("AirSweep") || returnedGust(ability);
+        this.duration = Math.clamp(settings.getInt(config + "WallImpactTicks", longFlight ? 600 : 40), delay + 1, 600);
+        this.barriers = settings.getBoolean(config + "WallDamageBarriers", !longFlight);
+        this.minimum = Math.clamp(returnedGust(ability) ? Wilds.number(ability, "wall-minimum-distance", 5)
+                : settings.getDouble(config + "WallDamageMinimumDistance", 5), 0, 128);
+        this.cap = Math.clamp(Wilds.number(ability, "wall-damage-cap", longFlight ? 5 : 90), 0, 90);
+        this.rate = Math.clamp(Wilds.number(ability, "wall-damage-per-block", 1), 0, 20);
         this.previous = target.getLocation();
         this.previousVelocity = velocity.clone();
+    }
+
+    private static boolean returnedGust(CoreAbility ability) {
+        return "SwiftStream".equals(ability.getName()) || "AirSlam".equals(ability.getName());
     }
 
     public static boolean allowed(CoreAbility ability, LivingEntity target) {
@@ -108,21 +117,43 @@ public final class AirWallImpact extends BukkitRunnable {
     }
 
     public static void track(CoreAbility ability, LivingEntity target, Vector velocity, int delay) {
+        AirWallImpact impact = register(ability, target, velocity, delay, true);
+        if (impact != null) impact.runTaskTimer(ProjectSevenHavens.plugin, 1, 1);
+    }
+
+    /** AirSlam and SwiftStream own their observations until impact, interruption or timeout. */
+    public static AirWallImpact observe(CoreAbility ability, LivingEntity target, Vector velocity, int delay) {
+        return register(ability, target, velocity, delay, false);
+    }
+
+    private static AirWallImpact register(CoreAbility ability, LivingEntity target, Vector velocity, int delay, boolean scheduled) {
         overwritten(target);
         String config = "Abilities.Air." + ability.getName() + ".";
         var settings = ConfigManager.getConfig();
         if (!settings.getBoolean("Properties.HorizontalCollisionPhysics.Enabled")
-                || !settings.getBoolean(config + "WallDamage", true)
+                || !Wilds.flag(ability, "wall-damage", true)
                 || ability.getPlayer() == target || ACTIVE.size() >= 512
                 || delay < 0 || delay > 40 || !Double.isFinite(velocity.lengthSquared())
                 || target.isInsideVehicle() || target instanceof Player player && voluntarilyMoving(player)
                 || !AirMovementRoute.loaded(target.getLocation())
                 || horizontal(velocity).lengthSquared() < .0025
                 || target.getVelocity().distanceSquared(velocity) > .000001
-                || !allowed(ability, target)) return;
-        var impact = new AirWallImpact(ability, target, velocity, delay, config);
+                || !allowed(ability, target) || !scheduled && !GustContact.movable(ability, target)
+                || !scheduled && ability.isRemoved()) return null;
+        var impact = new AirWallImpact(ability, target, velocity, delay, config, scheduled);
         ACTIVE.put(target.getUniqueId(), impact);
-        impact.runTaskTimer(ProjectSevenHavens.plugin, 1, 1);
+        return impact;
+    }
+
+    /** Advance from the owning ability's progress loop, without a separate Bukkit task. */
+    public boolean advance() {
+        if (ACTIVE.get(target.getUniqueId()) != this) return false;
+        if (ability.isRemoved() || !GustContact.movable(ability, target)) {
+            finish();
+            return false;
+        }
+        run();
+        return ACTIVE.get(target.getUniqueId()) == this;
     }
 
     @Override
@@ -206,8 +237,7 @@ public final class AirWallImpact extends BukkitRunnable {
         return value.clone().setY(0);
     }
 
-    private void finish() {
-        ACTIVE.remove(target.getUniqueId(), this);
-        cancel();
+    public void finish() {
+        if (ACTIVE.remove(target.getUniqueId(), this) && scheduled) cancel();
     }
 }

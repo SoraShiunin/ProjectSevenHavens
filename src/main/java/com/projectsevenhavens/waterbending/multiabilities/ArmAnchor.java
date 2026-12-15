@@ -1,5 +1,7 @@
 package com.projectsevenhavens.waterbending.multiabilities;
 
+import com.projectsevenhavens.waterbending.WaterPace;
+
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.airbending.AirShield;
 import com.projectsevenhavens.util.TempBlock;
@@ -20,6 +22,8 @@ final class ArmAnchor {
 	private final Vector normal;
 	private final double range;
 	private Location hold;
+	private double bestDistance = Double.POSITIVE_INFINITY;
+	private int stalledTicks;
 
 	private ArmAnchor(Block surface, Location point, Vector normal, double range, Location hold) {
 		this.surface = surface;
@@ -96,8 +100,10 @@ final class ArmAnchor {
 		if (!arms.loaded(to) || !loaded(arms, from, to)) return false;
 		Vector delta = to.toVector().subtract(from.toVector());
 		double distance = delta.length();
-		if (distance > .001 && from.getWorld().rayTraceBlocks(from, delta.clone().normalize(), distance,
-				FluidCollisionMode.NEVER, true) != null) return false;
+		if (distance > .001) {
+			var hit = from.getWorld().rayTraceBlocks(from, delta.clone().normalize(), distance, FluidCollisionMode.NEVER, true);
+			if (hit != null && !(to.getBlock().equals(hit.getHitBlock()) && arms.ownsIceTip(to.getBlock()))) return false;
+		}
 		int samples = Math.max(1, (int) Math.ceil(distance * 5));
 		for (int i = 0; i <= samples; i++) {
 			Location cell = from.clone().add(delta.clone().multiply(i / (double) samples));
@@ -122,10 +128,21 @@ final class ArmAnchor {
 		if (!valid(arms, hand)) return false;
 		var player = arms.getPlayer();
 		Vector velocity;
+		boolean reached = false;
 		if (hold == null) {
-			// Even a close anchor gives one last pull before detaching.
-			velocity = point.toVector().subtract(player.getLocation().toVector());
-			if (velocity.lengthSquared() > .75 * .75) velocity.normalize().multiply(.75);
+			// The shoulder swings with yaw. Measure arrival against the player's body instead.
+			Location feet = player.getLocation();
+			velocity = point.toVector().subtract(feet.toVector());
+			double distance = velocity.length();
+			if (distance < .1) return false;
+			if (distance < bestDistance - .05) {
+				bestDistance = distance;
+				stalledTicks = 0;
+			} else if (++stalledTicks >= 8) return false; // A blocked pull must not become Cling.
+			Location body = feet.add(0, Math.clamp(velocity.getY(), 0, player.getHeight()), 0);
+			reached = body.distanceSquared(point) <= 1.5 * 1.5;
+			double pull = WaterPace.UTILITY.scale(.75);
+			if (distance > pull) velocity.multiply(pull / distance);
 		} else {
 			if (arms.moving) return true;
 			var movement = new Vector();
@@ -146,15 +163,17 @@ final class ArmAnchor {
 			if (jump) movement.setY(1);
 			movement.subtract(normal.clone().multiply(movement.dot(normal)));
 			double speed = WaterArms.getConfig().getDouble("Abilities.Water.WaterArms.Whip.Cling.Speed", .2);
-			Location next = hold.clone().add(movement.multiply(Double.isFinite(speed) ? Math.clamp(speed, 0, .5) : .2));
+			Location next = hold.clone().add(movement.multiply(WaterPace.UTILITY.scale(Double.isFinite(speed) ? Math.clamp(speed, 0, .5) : .2)));
 			if (next.clone().add(0, 1.2, 0).distanceSquared(point) <= range * range) hold = next;
 			velocity = hold.toVector().subtract(player.getLocation().toVector());
-			if (velocity.lengthSquared() > .16) velocity.normalize().multiply(.4);
+			double follow = WaterPace.UTILITY.scale(.4);
+			if (velocity.lengthSquared() > follow * follow) velocity.normalize().multiply(follow);
 		}
 		if (!GeneralMethods.trySetVelocity(arms, player, velocity, (target, actual) ->
 				target == player && valid(arms, hand) && arms.allowedMovement(player, actual))) return false;
 		arms.moving = true;
 		player.setFallDistance(0);
-		return hold != null || arms.shoulder(hand).distanceSquared(point) >= 1.8 * 1.8;
+		// Even a close anchor gives one last pull before detaching.
+		return !reached;
 	}
 }

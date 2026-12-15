@@ -5,6 +5,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Random;
 
+import com.projectsevenhavens.interaction.ElementalPart;
 import com.projectsevenhavens.region.RegionProtection;
 import org.bukkit.Effect;
 import org.bukkit.Location;
@@ -13,7 +14,6 @@ import org.bukkit.block.Block;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
-import org.bukkit.util.BoundingBox;
 import org.bukkit.util.Vector;
 
 import com.projectsevenhavens.GeneralMethods;
@@ -44,6 +44,7 @@ public class AirSuction extends AirAbility {
 	private double pushFactorForOthers;
 	private Random random;
 	private Location location;
+	private Location previous;
 	private Location origin;
 	private Vector direction;
 	private boolean canAffectSelf;
@@ -167,6 +168,7 @@ public class AirSuction extends AirAbility {
             }
             if (next.getWorld().rayTraceBlocks(this.location, direction, speedFactor / samples,
                     org.bukkit.FluidCollisionMode.NEVER, true) != null) { remove(); return; }
+            if (reactAt(next, direction)) { remove(); return; }
             this.location = next;
         }
     }
@@ -193,11 +195,10 @@ public class AirSuction extends AirAbility {
 				return;
 			}
 
-			final BoundingBox contact = BoundingBox.of(this.location, this.radius, this.radius, this.radius);
 			int visited = 0;
-			for (final Entity entity : this.location.getWorld().getNearbyEntities(this.location, this.radius, this.radius, this.radius)) {
+			for (final Entity entity : AirMovementRoute.gustTargets(player, previous, location, radius)) {
 				if (++visited > 128) break;
-				if (!(entity == this.player || eligibleTarget(entity)) || !contact.overlaps(entity.getBoundingBox())) continue;
+				if (entity != player && !eligibleTarget(entity)) continue;
 				if (GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation()) || ((entity instanceof Player) && Commands.invincible.contains(((Player) entity).getName()))) {
 					continue;
 				}
@@ -243,6 +244,7 @@ public class AirSuction extends AirAbility {
 				breakBreathbendingHold(entity);
 			}
 
+			previous = location;
 			this.advanceLocation();
 		} else {
 			if (bPlayer == null || player.isDead() || !player.isOnline()) {
@@ -435,6 +437,7 @@ public class AirSuction extends AirAbility {
 
 	public void setLocation(final Location location) {
 		this.location = location;
+		previous = null;
 	}
 
 	public void setCooldown(final long cooldown) {
@@ -453,4 +456,8 @@ public class AirSuction extends AirAbility {
 		return getConfig().getDouble("Abilities.Air.AirSuction.SelectRange");
 	}
 
+
+    @Override public ElementalPart elementAt(org.bukkit.Location point) {
+        return isProgressing() ? ElementalPart.AIR_SHOT : ElementalPart.NONE;
+    }
 }

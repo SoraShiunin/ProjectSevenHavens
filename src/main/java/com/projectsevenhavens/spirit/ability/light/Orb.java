@@ -1,5 +1,7 @@
 package com.projectsevenhavens.spirit.ability.light;
 
+import com.projectsevenhavens.spirit.utilities.SpiritPalette;
+
 import com.projectsevenhavens.board.BendingBoardManager;
 
 import com.projectsevenhavens.airbending.AirShield;
@@ -21,6 +23,7 @@ import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 
 import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.interaction.ExplosionDebris;
 
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.util.DamageHandler;
@@ -54,7 +57,7 @@ public class Orb extends LightAbility {
     private long duration;
     private long warmUpTime, plantedAt;
 
-    private boolean closing;
+    private boolean closing, shattered;
 
     public static void bindingChanged(Player player, int slotOneBased, String replacement) {
         Orb cast = getAbility(player, Orb.class);
@@ -199,9 +202,16 @@ public class Orb extends LightAbility {
                         || Shelter.blocksAttack(this, living.getBoundingBox().getCenter().toLocation(living.getWorld()))
                         || !hit.add(living.getUniqueId())) continue;
                 if (damage > 0 && !DamageHandler.damageEntityConfirmed(living, damage, this)) continue;
-                if (!validHit(living, radius)) continue;
-                if (blindDuration > 0) living.addPotionEffect(new PotionEffect(PotionEffectType.BLINDNESS, blindDuration, potionAmp));
-                if (nauseaDuration > 0 && validHit(living, radius)) living.addPotionEffect(new PotionEffect(PotionEffectType.NAUSEA, nauseaDuration, potionAmp));
+                boolean applied = damage > 0;
+                if (validHit(living, radius)) {
+                    if (blindDuration > 0) applied |= living.addPotionEffect(new PotionEffect(PotionEffectType.BLINDNESS, blindDuration, potionAmp));
+                    if (nauseaDuration > 0 && validHit(living, radius)) applied |= living.addPotionEffect(new PotionEffect(PotionEffectType.NAUSEA, nauseaDuration, potionAmp));
+                }
+                // One shatter for the entire expanding orb, even when it hits several targets.
+                if (applied && !shattered && !closing && !isRemoved()) {
+                    shattered = true;
+                    ExplosionDebris.burst(this, targetLoc, SpiritPalette.LIGHT.accent);
+                }
             }
             for (int i = 0; i < 32; i++) {
                 double y = 1 - 2 * (i + .5) / 32, angle = i * 2.3999632297, r = Math.sqrt(1-y*y);
@@ -274,7 +284,7 @@ public class Orb extends LightAbility {
                 pieces.hide(i);
                 continue;
             }
-            var piece = pieces.place(i, at, i == 0 ? org.bukkit.Material.SEA_LANTERN : org.bukkit.Material.PEARLESCENT_FROGLIGHT);
+            var piece = pieces.place(i, at, i == 0 ? SpiritPalette.LIGHT.core : SpiritPalette.LIGHT.accent);
             if (piece == null) continue;
             float size = (float)(i == 0 ? .18 + charge*.16 : .14*Math.max(0,1-Math.max(0,burstAge+1)/16.0));
             var rotation = burstAge < 0

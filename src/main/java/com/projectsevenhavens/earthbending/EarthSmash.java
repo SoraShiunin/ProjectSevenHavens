@@ -22,10 +22,17 @@ import org.bukkit.util.Vector;
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.EarthAbility;
+import com.projectsevenhavens.ability.util.CastTiming;
+import com.projectsevenhavens.ability.util.ChargeParticles;
+import com.projectsevenhavens.airbending.AirShield;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.command.Commands;
+import com.projectsevenhavens.interaction.ContactFields;
+import com.projectsevenhavens.interaction.ElementalPart;
+import com.projectsevenhavens.interaction.ExplosionDebris;
 import com.projectsevenhavens.util.ClickType;
 import com.projectsevenhavens.util.DamageHandler;
+import com.projectsevenhavens.util.DynamicSources;
 import com.projectsevenhavens.util.TempBlock;
 
 public class EarthSmash extends EarthAbility {
@@ -99,6 +106,7 @@ public class EarthSmash extends EarthAbility {
 	private ArrayList<BlockRepresenter> currentBlocks;
 	private ArrayList<TempBlock> affectedBlocks;
     private final List<TempBlock> excavated = new ArrayList<>();
+    private boolean liftedSource;
 
 	public EarthSmash(final Player player, final ClickType type) {
 		super(player);
@@ -143,6 +151,7 @@ public class EarthSmash extends EarthAbility {
 				if (smash.state == State.GRABBED && smash.player == player) {
 					if (!com.projectsevenhavens.ability.util.Stamina.spendForAction(smash, "Throw")) return;
 					smash.state = State.SHOT;
+					smash.delay = smash.getRunningTicks() * 50L;
 					smash.destination = GeneralMethods.pointAhead(player, smash.shootRange);
 					smash.location.getWorld().playEffect(smash.location, Effect.GHAST_SHOOT, 0, 10);
 				}
@@ -211,7 +220,7 @@ public class EarthSmash extends EarthAbility {
 		if (this.state == State.START && this.progressCounter > 1) {
 			if (requestedLift || !this.player.isSneaking()) {
 				if (this.getRunningTicks() * 50L >= this.chargeTime) {
-					this.origin = this.getEarthSourceBlock(this.selectRange);
+					this.origin = EarthAim.resolve(this, selectRange, 24, this::canLiftNearby);
 					if (this.origin == null) {
 						this.remove();
 						return;
@@ -227,10 +236,11 @@ public class EarthSmash extends EarthAbility {
 					this.remove();
 					return;
 				}
-			} else if (this.getRunningTicks() * 50L > this.chargeTime) {
-				final Location tempLoc = GeneralMethods.pointAhead(this.player, 1.2);
-				tempLoc.add(0, 0.3, 0);
-				tempLoc.getWorld().spawnParticle(Particle.SMOKE, tempLoc, 4, 0.3, 0.1, 0.3, 0, null, true);
+			} else {
+				long age = getRunningTicks();
+				ChargeParticles.gather(GeneralMethods.pointAhead(player, 1.2).subtract(0, .35, 0),
+						age, CastTiming.ticksFromMillis(chargeTime), age * 50L >= chargeTime, 5,
+						at -> at.getWorld().spawnParticle(Particle.SMOKE, at, 1, .01, .01, .01, 0, null, true));
 			}
 		} else if (this.state == State.LIFTING) {
 			if (animationCounter == 0 || getRunningTicks() * 50L - this.delay >= this.liftAnimationInterval) {
@@ -260,14 +270,17 @@ public class EarthSmash extends EarthAbility {
 			}
 		} else if (this.state == State.SHOT) {
 			if (getRunningTicks() * 50L - this.delay >= this.shootAnimationInterval) {
-				this.delay = getRunningTicks() * 50L;
+				// Carry the fraction of a tick instead of rounding every 67 ms step up to 100 ms.
+				long now = getRunningTicks() * 50L;
+				this.delay = shootAnimationInterval > 0 ? Math.max(now - 49, delay + shootAnimationInterval) : now;
 				if (GeneralMethods.isRegionProtectedFromBuild(this, this.location)) {
 					this.remove();
 					return;
 				}
 
 				this.revert();
-				this.location.add(GeneralMethods.getDirection(this.location, this.destination).normalize().multiply(1));
+				Vector motion = GeneralMethods.getDirection(this.location, this.destination).normalize();
+				this.location.add(motion);
 				if (this.location.distanceSquared(this.destination) < 4) {
 					this.remove();
 					return;
@@ -293,21 +306,23 @@ public class EarthSmash extends EarthAbility {
                     if (!cell.isPassable() || cell.isLiquid()) obstructed.add(piece);
                 }
                 if (obstructed.size() > maxBlocksToPassThrough) {
-                    remove();
+                    stopOnObstruction(obstructed, motion);
                     return;
                 }
                 currentBlocks.removeAll(obstructed);
                 if (currentBlocks.isEmpty()) {
-                    remove();
+                    stopOnObstruction(obstructed, motion);
                     return;
                 }
+				if (ContactFields.intercept(this, location, elementAt(location), motion)) { remove(); return; }
 				this.shootingCollisionDetection();
                 if (clash != null) {
                     if (!isRemoved() && canClashWith(clash) && currentBlocks.stream()
                             .map(this::shotPieceCell).anyMatch(cell -> loadedShotCell(cell.getLocation())
                                     && !GeneralMethods.isRegionProtectedFromBuild(this, cell.getLocation())
                                     && clash.occupiesBoulderCell(cell))) {
-                        clash.remove();
+                        breakAgainst(clash);
+                        return;
                     }
                     if (!isRemoved()) remove();
                     return;
@@ -418,6 +433,42 @@ public class EarthSmash extends EarthAbility {
 		return next;
 	}
 
+	private record Quarry(java.util.Map<Block, EarthLayers.SnowCover> covers,
+			java.util.Map<Block, EarthLayers.Source> selected) {}
+
+	private boolean canLiftNearby(Block center) {
+		var feet = player.getLocation();
+		// Inferred boulders must not take the caster's footing.
+		return (Math.abs(center.getX() - feet.getBlockX()) > 1 || Math.abs(center.getZ() - feet.getBlockZ()) > 1)
+				&& quarry(center) != null;
+	}
+
+	/** Plan the same footprint and vertical clearance for search and for the actual lift. */
+	private Quarry quarry(Block center) {
+		if (!eligibleSource(center) || center.getY() <= center.getWorld().getMinHeight()
+				|| center.getY() + 4 >= center.getWorld().getMaxHeight()) return null;
+		var covers = new java.util.LinkedHashMap<Block, EarthLayers.SnowCover>();
+		var selected = new java.util.LinkedHashMap<Block, EarthLayers.Source>();
+		for (int x = -1; x <= 1; x++) for (int y = -1; y <= 0; y++) for (int z = -1; z <= 1; z++) {
+			Location at = center.getLocation().add(x, y, z);
+			if (!EarthAim.loaded(at) || GeneralMethods.isRegionProtectedFromBuild(this, at)) return null;
+			Block block = at.getBlock();
+			if (!eligibleSource(block)) continue;
+			var cover = EarthLayers.snowOver(this, block);
+			if (cover == null) return null;
+			covers.put(block, cover);
+			selected.put(block, new EarthLayers.Source(block));
+		}
+		if (selected.size() < requiredBendableBlocks || !selected.containsKey(center)) return null;
+		for (int y = 1; y <= 4; y++) {
+			Block above = center.getRelative(0, y, 0);
+			if (!EarthAim.loaded(above.getLocation()) || (y == 1 ? !EarthLayers.openSurface(this, above) : !above.isPassable())
+					|| above.isLiquid() || TempBlock.isTempBlock(above)
+					|| GeneralMethods.isRegionProtectedFromBuild(this, above.getLocation())) return null;
+		}
+		return isRemoved() ? null : new Quarry(covers, selected);
+	}
+
 	/**
 	 * Begins animating the EarthSmash from the ground. The lift animation
 	 * consists of 3 steps, and each one has to design the shape in the ground
@@ -431,40 +482,10 @@ public class EarthSmash extends EarthAbility {
 			this.location.add(0, 1, 0);
 			// Remove the blocks underneath the rising smash.
 			if (this.animationCounter == 0) {
-				// Check all of the blocks and make sure that they can be removed AND make sure there is enough dirt.
-				int totalBendableBlocks = 0;
-				var covers = new java.util.LinkedHashMap<Block, EarthLayers.SnowCover>();
-				for (int x = -1; x <= 1; x++) {
-					for (int y = -2; y <= -1; y++) {
-						for (int z = -1; z <= 1; z++) {
-							final Block block = this.location.clone().add(x, y, z).getBlock();
-							if (!EarthAim.loaded(block.getLocation()) || GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())) {
-								this.remove();
-								return;
-							}
-							if (eligibleSource(block)) {
-								var cover = EarthLayers.snowOver(this, block);
-								if (cover == null) { remove(); return; }
-								covers.put(block, cover);
-								totalBendableBlocks++;
-							}
-						}
-					}
-				}
-				if (totalBendableBlocks < this.requiredBendableBlocks) {
-					this.remove();
-					return;
-				}
-				// Make sure there is a clear path upward otherwise remove.
-				for (int y = 0; y <= 3; y++) {
-					final Block tempBlock = this.location.clone().add(0, y, 0).getBlock();
-					if (!EarthAim.loaded(tempBlock.getLocation()) || (y == 0 ? !EarthLayers.openSurface(this, tempBlock) : !tempBlock.isPassable())
-							|| tempBlock.isLiquid() || TempBlock.isTempBlock(tempBlock)
-                            || GeneralMethods.isRegionProtectedFromBuild(this, tempBlock.getLocation())) {
-						this.remove();
-						return;
-					}
-				}
+				Quarry plan = quarry(origin);
+				if (plan == null) { remove(); return; }
+				var covers = plan.covers();
+				var selected = plan.selected();
 				if (!com.projectsevenhavens.ability.util.Stamina.spend(this, false)) {
 					remove();
 					return;
@@ -473,7 +494,8 @@ public class EarthSmash extends EarthAbility {
 				if (isRemoved() || state != State.LIFTING || location.getWorld() != player.getWorld()) return;
 				// Clear each captured layer before taking its support, including off-centre pieces.
 				for (var entry : covers.entrySet()) {
-					if (!eligibleSource(entry.getKey()) || !entry.getValue().borrow(this, excavated)) { remove(); return; }
+					if (!eligibleSource(entry.getKey()) || !selected.get(entry.getKey()).matches(entry.getKey())
+							|| !entry.getValue().borrow(this, excavated)) { remove(); return; }
 				}
 
 				// Design what this EarthSmash looks like by using BlockRepresenters.
@@ -497,7 +519,7 @@ public class EarthSmash extends EarthAbility {
 					for (int z = -1; z <= 1; z++) {
 						if ((Math.abs(x) + Math.abs(z)) % 2 == 1) {
 							final Block block = this.location.clone().add(x, -2, z).getBlock();
-							if (covers.containsKey(block) && (!eligibleSource(block) || !EarthLayers.place(this, block, Material.AIR.createBlockData(), excavated))) {
+							if (covers.containsKey(block) && (!eligibleSource(block) || !selected.get(block).take(this, block, excavated))) {
 								remove();
 								return;
 							}
@@ -505,13 +527,15 @@ public class EarthSmash extends EarthAbility {
 
 						// Remove the first level of dirt.
 						final Block block = this.location.clone().add(x, -1, z).getBlock();
-						if (covers.containsKey(block) && (!eligibleSource(block) || !EarthLayers.place(this, block, Material.AIR.createBlockData(), excavated))) {
+						if (covers.containsKey(block) && (!eligibleSource(block) || !selected.get(block).take(this, block, excavated))) {
 							remove();
 							return;
 						}
 					}
 				}
 
+				liftedSource = true;
+				DynamicSources.remember(this, origin, selected.get(origin).data().getMaterial());
 				/*
 				 * We needed to calculate all of the blocks based on the
 				 * location being 1 above the initial bending block, however we
@@ -542,7 +566,7 @@ public class EarthSmash extends EarthAbility {
 	 */
     private boolean eligibleSource(Block block) {
         return EarthAim.loaded(block.getLocation()) && block.getType().isSolid() && !block.isLiquid()
-                && !isWater(block.getBlockData()) && !TempBlock.isTempBlock(block)
+                && !isWater(block.getBlockData()) && (EarthColumnGuard.unclaimed(block) || EarthLayers.settledSource(block))
                 && !(block.getState() instanceof org.bukkit.block.TileState)
                 && !GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation()) && isEarthbendable(block);
     }
@@ -566,6 +590,30 @@ public class EarthSmash extends EarthAbility {
         final TempBlock lease = TempBlock.get(cell);
         return lease != null && lease.getAbility().orElse(null) == this
                 && affectedBlocks.contains(lease) && lease.isExposed();
+    }
+
+    Material debrisMaterial() {
+        return currentBlocks.isEmpty() ? Material.STONE : currentBlocks.getFirst().getType();
+    }
+
+    private void stopOnObstruction(List<BlockRepresenter> blocked, Vector motion) {
+        // A liquid can end a shot as well. Only a solid impact breaks the boulder into chips.
+        BlockRepresenter impact = blocked.stream().filter(piece -> shotPieceCell(piece).getType().isSolid())
+                .findFirst().orElse(null);
+        Location at = location.clone();
+        if (!at.getBlock().isPassable()) at.subtract(motion);
+        boolean burst = impact != null && !isRemoved() && !AirShield.blocksAttack(this, at);
+        remove();
+        if (burst) ExplosionDebris.burst(this, at, impact.getType());
+    }
+
+    private void breakAgainst(EarthSmash other) {
+        Location at = location.clone().add(other.location).multiply(.5);
+        Material material = debrisMaterial();
+        boolean burst = state == State.SHOT && !isRemoved() && !AirShield.blocksAttack(this, at);
+        other.remove();
+        if (!isRemoved()) remove();
+        if (burst) ExplosionDebris.burst(this, at, material);
     }
 
     private boolean canClashWith(final EarthSmash other) {
@@ -704,7 +752,8 @@ public class EarthSmash extends EarthAbility {
 		super.remove();
 		this.state = State.REMOVED;
         this.revert();
-        EarthLayers.rollback(excavated);
+        if (liftedSource) EarthLayers.recoverSources(excavated);
+        else EarthLayers.rollback(excavated);
 	}
 
 	/**
@@ -806,8 +855,11 @@ public class EarthSmash extends EarthAbility {
 	 */
 	public void shootingCollisionDetection() {
 		final List<Entity> entities = GeneralMethods.getEntitiesAroundPoint(this.location, this.hitRadius);
+		if (entities.isEmpty()) return;
+		var pieces = currentBlocks.stream().map(this::shotPieceCell).map(org.bukkit.util.BoundingBox::of).toList();
 		for (final Entity entity : entities) {
 			if (entity instanceof LivingEntity && entity != this.player && !this.affectedEntities.contains(entity)) {
+                if (pieces.stream().noneMatch(entity.getBoundingBox()::overlaps)) continue;
                 if (!mayAffect(entity) || com.projectsevenhavens.airbending.AirShield.blocksAttack(
                         this, entity.getLocation().add(0, entity.getHeight() / 2, 0))) continue;
 				this.affectedEntities.add(entity);
@@ -835,8 +887,7 @@ public class EarthSmash extends EarthAbility {
 	public void smashToSmashCollisionDetection() {
 		for (final EarthSmash smash : getAbilities(EarthSmash.class)) {
 			if (canClashWith(smash)) {
-				smash.remove();
-				this.remove();
+				breakAgainst(smash);
 				return;
 			}
 		}
@@ -1189,6 +1240,12 @@ public class EarthSmash extends EarthAbility {
 
 	public void setFlightDetectionRadius(final double flightDetectionRadius) {
 		this.flightDetectionRadius = flightDetectionRadius;
+	}
+
+	@Override public ElementalPart elementAt(Location point) {
+		return ElementalPart.earth(Material.STONE, state == State.SHOT
+				? ElementalPart.State.LAUNCHED
+				: ElementalPart.State.HELD);
 	}
 
 	public State getState() {

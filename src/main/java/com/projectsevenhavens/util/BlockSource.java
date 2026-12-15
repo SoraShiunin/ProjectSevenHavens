@@ -21,6 +21,11 @@ import com.projectsevenhavens.ability.EarthAbility;
 import com.projectsevenhavens.ability.ElementalAbility;
 import com.projectsevenhavens.ability.WaterAbility;
 import com.projectsevenhavens.configuration.ConfigManager;
+import com.projectsevenhavens.ability.util.MultiAbilityManager;
+import com.projectsevenhavens.earthbending.EarthBlast;
+import com.projectsevenhavens.earthbending.Pull;
+import com.projectsevenhavens.earthbending.Push;
+import com.projectsevenhavens.interaction.ElementalPart;
 
 /**
  * BlockSource is a class that handles water and earth bending sources. When a
@@ -47,35 +52,59 @@ public class BlockSource {
 	private record Selection(Block block, long tick) {}
 	private static final HashMap<java.util.UUID, Selection> MINING = new HashMap<>();
 
-	/** Only gestures that can actually pick up a source own the mining click. */
+	/** Reserve a mining click only for a valid selection or the caster steering a moving block. */
 	public static boolean selectsOnPunch(Player player, Block block) {
 		BendingPlayer profile = BendingPlayer.getBendingPlayer(player);
 		if (profile == null || block == null || !profile.canBendInWorld() || !profile.isToggled()
 				|| com.projectsevenhavens.command.Commands.isToggledForAll || player.isDead()
 				|| player.getGameMode() == org.bukkit.GameMode.SPECTATOR) return false;
 		CoreAbility bound = profile.getBoundAbility();
-		if (bound == null || bound instanceof com.projectsevenhavens.ability.AddonAbility) return false;
+		if (bound == null || bound instanceof com.projectsevenhavens.ability.AddonAbility
+				|| MultiAbilityManager.hasMultiAbilityBound(player)) return false;
 		double earthRange = bound instanceof EarthAbility ? groundPunchRange(bound, profile) : 0;
 		boolean water = bound instanceof WaterAbility && switch (bound.getName()) {
+			case "PlantControl" -> !profile.isOnCooldown(bound) && profile.canPlantbend()
+					&& ElementalAbility.isPlantSource(block.getType()) && !CoreAbility.hasAbility(player, bound.getClass());
+			case "IceBridge" -> !profile.isOnCooldown(bound) && profile.canIcebend()
+					&& com.projectsevenhavens.waterbending.util.WaterSourceVolume.reusableIce(block.getType());
+			case "Stream", "Whip" -> player.isSneaking() && !profile.isOnCooldown(bound)
+					&& !CoreAbility.hasAbility(player, bound.getClass());
 			case "WaterManipulation" -> !profile.isOnCooldown(bound)
 					&& !CoreAbility.hasAbility(player, com.projectsevenhavens.waterbending.WaterManipulation.class);
 			case "WaterArms", "HealingWaters", "Surge", "Torrent", "IceSpike", "OctopusForm", "WaterSpout" -> true;
 			default -> false;
 		};
-		if (!(earthRange > 0) && !water) return false;
+		if (!(earthRange > 0) && !water) {
+			if (!(bound instanceof EarthBlast)) return false;
+			var layer = TempBlock.get(block);
+			if (layer == null || !(layer.getAbility().orElse(null) instanceof EarthBlast shot)
+					|| shot.getPlayer() != player || !shot.isProgressing() || shot.isRemoved()
+					|| layer.surface().state() != ElementalPart.State.LAUNCHED) return false;
+		}
 		if (!profile.isElementToggled(bound.getElement()) || !profile.canCurrentlyBendWithWeapons()
 				|| com.projectsevenhavens.BendingListener.spiritInputReserved(player, bound.getName())
 				|| !permitted(player, block)) return false;
 		if (earthRange > 0) {
 			Block ground = earthGround(player, block, earthRange);
-			if (ground == null || ground.equals(block) || ground.isLiquid()
+			if (bound instanceof Push) {
+				if (CoreAbility.hasAbility(player, Push.class) || !block.equals(aimed(player, earthRange))
+						|| !Push.canSelect(player, ground)) return false;
+			} else if (bound instanceof Pull) {
+				if (!block.equals(aimed(player, earthRange)) || !Pull.canSelect(player, ground)) return false;
+			} else if ("EarthFold".equals(bound.getName())) {
+				if (ground == null || ground.getY() >= player.getLocation().getBlockY() || ground.isLiquid()
+						|| !block.equals(aimed(player, earthRange)) || !EarthAbility.isEarthbendable(player, bound.getName(), ground)) return false;
+			} else if ("Shatter".equals(bound.getName())) {
+				var layer = TempBlock.get(block);
+				if (layer == null || !layer.surface().solidEarth() || !block.equals(aimed(player, earthRange))) return false;
+			} else if (ground == null || ground.equals(block) || ground.isLiquid()
 					|| !EarthAbility.isEarthbendable(player, bound.getName(), ground)) return false;
-		} else if (!WaterAbility.isSource(player, block)) return false;
+		} else if (water && !WaterAbility.isSource(player, block)) return false;
 		return profile.canBindPreview(bound) && BendingPlayer.getBendingPlayer(player) == profile
 				&& profile.getBoundAbility() == bound;
 	}
 
-	// Only terrain punches reserve a fragile outline. A projectile launch or a sneak selection never owns mining.
+	// Reserve the outline only for punches that select terrain, including Push's immediate throw.
 	private static double groundPunchRange(CoreAbility bound, BendingPlayer profile) {
 		if (profile.isOnCooldown(bound)) return 0;
 		var config = ConfigManager.getConfig();
@@ -87,6 +116,10 @@ public class BlockSource {
 			case "EarthTunnel" -> profile.isOnCooldown("EarthTunnel Burst") ? 0
 					: Math.clamp(config.getDouble("Abilities.Earth.EarthTunnel.Range"), 1, 8);
 			case "LavaFlow" -> config.getDouble("Abilities.Earth.LavaFlow.ClickRange");
+			case "Push" -> Math.clamp(config.getDouble("Abilities.Earth.Push.SelectRange", 6), 1, 12);
+			case "Pull" -> Math.clamp(config.getDouble("Abilities.Earth.Pull.SelectRange", 14), 1, 24);
+			case "EarthFold" -> profile.getPlayer().isSneaking() ? Math.clamp(config.getDouble("Abilities.Earth.EarthFold.SelectRange", 6), 2, 16) : 0;
+			case "Shatter" -> Math.clamp(config.getDouble("Abilities.Earth.Shatter.Range", 8), 1, 16);
 			default -> 0;
 		};
 	}
@@ -100,13 +133,21 @@ public class BlockSource {
 		return choice != null && choice.tick() == CoreAbility.getCurrentTick() && choice.block().equals(block);
 	}
 
+	public static void slotChanged(Player player, int newSlot) {
+		playerSources.remove(player);
+		MINING.remove(player.getUniqueId());
+		DynamicSources.slotChanged(player, newSlot);
+	}
+
 	public static void forget(Player player) {
 		playerSources.remove(player);
+		DynamicSources.forget(player);
 		MINING.remove(player.getUniqueId());
 	}
 
 	public static void clear() {
 		playerSources.clear();
+		DynamicSources.clear();
 		MINING.clear();
 	}
 
@@ -118,14 +159,51 @@ public class BlockSource {
 
 	/** Stop at the first outline or fluid. A ray never enters a missing chunk, even at a diagonal corner. */
 	public static Block aimed(Player player, double range) {
-		return aimed(GeneralMethods.getBendingEye(player), range);
-	}
-
-	private static Block aimed(Location eye, double range) {
+		Location eye = GeneralMethods.getBendingEye(player);
 		if (!Double.isFinite(range) || range <= 0 || !loaded(eye)) return null;
 		Vector look = eye.getDirection();
 		double reach = loadedReach(eye, look, Math.min(range, 128));
-		return firstBlock(eye, look, reach, FluidCollisionMode.ALWAYS, false, null);
+		return firstBlock(eye, look, reach, Ray.SELECTION, layer -> movingWater(player, layer));
+	}
+
+	// Ignore only the caster's own moving water. Other bends, ordinary rivers and walls still stop aim.
+	private static boolean movingWater(Player player, TempBlock layer) {
+		var part = layer.surface();
+		return (part == ElementalPart.LIQUID_GUARD
+				|| part == ElementalPart.WATER_SHOT || part == ElementalPart.WATER_SCREEN)
+				&& layer.getAbility().map(cast -> cast.getPlayer() == player).orElse(false);
+	}
+
+	// Orbiting guards and pickup streams resolve their own fire contacts. Let their
+	// event, permissions and interaction settings decide what happens to the shot.
+	private static boolean liquidGuard(TempBlock layer) {
+		if (layer == null) return false;
+		var surface = layer.surface();
+		return surface == ElementalPart.LIQUID_GUARD || surface == ElementalPart.WATER_SCREEN;
+	}
+
+	public static boolean liquidStopsFire(Block cell) {
+		return cell.isLiquid() && !liquidGuard(TempBlock.get(cell));
+	}
+
+	/** Sweep a previously load-checked projectile step, preserving obstacles behind a guard. */
+	public static Block fireObstacle(Location origin, Vector unit, double distance) {
+		return firstBlock(origin, unit, distance, Ray.FIRE, BlockSource::liquidGuard);
+	}
+
+	private static Predicate<TempBlock> throughOwnedWater(Player player, Predicate<TempBlock> ignored) {
+		return layer -> movingWater(player, layer) || ignored != null && ignored.test(layer);
+	}
+
+	/** Clear distance for an aimed, non-physical effect. The ray only visits already loaded chunks. */
+	public static double openReach(Location eye, Vector direction, double range) {
+		if (!Double.isFinite(range) || range <= 0 || !loaded(eye)
+				|| !Double.isFinite(direction.lengthSquared()) || direction.lengthSquared() < .000001) return 0;
+		Vector unit = direction.clone().normalize();
+		double reach = loadedReach(eye, unit, Math.min(128, range));
+		if (reach == 0) return 0;
+		var hit = eye.getWorld().rayTraceBlocks(eye, unit, reach, FluidCollisionMode.NEVER, true);
+		return hit == null ? reach : Math.max(0, eye.toVector().distance(hit.getHitPosition()) - .001);
 	}
 
 	private static double loadedReach(Location eye, Vector direction, double range) {
@@ -143,18 +221,35 @@ public class BlockSource {
 		return reach;
 	}
 
-	// Continue from the far face of a matching temporary cell. Use the same Bukkit ray for
-	// the next hit so a slab, plant, natural fluid or another player's cast can still stop it.
-	private static Block firstBlock(Location eye, Vector unit, double reach, FluidCollisionMode fluids,
-			boolean passable, Predicate<TempBlock> ignored) {
+	private enum Ray {
+		SELECTION(FluidCollisionMode.ALWAYS, false), PROJECTILE(FluidCollisionMode.ALWAYS, false),
+		FIRE(FluidCollisionMode.ALWAYS, true), SIGHT(FluidCollisionMode.NEVER, true);
+
+		final FluidCollisionMode fluids;
+		final boolean ignorePassable;
+
+		Ray(FluidCollisionMode fluids, boolean ignorePassable) {
+			this.fluids = fluids;
+			this.ignorePassable = ignorePassable;
+		}
+	}
+
+	// Continue from the far face of a skipped cell, preserving the next solid shape or fluid.
+	private static Block firstBlock(Location eye, Vector unit, double reach, Ray ray, Predicate<TempBlock> ignored) {
 		for (double start = 0; start < reach;) {
 			Location origin = start == 0 ? eye : eye.clone().add(unit.clone().multiply(start));
-			var hit = eye.getWorld().rayTraceBlocks(origin, unit, reach - start, fluids, passable);
+			var hit = eye.getWorld().rayTraceBlocks(origin, unit, reach - start, ray.fluids, ray.ignorePassable);
 			if (hit == null || hit.getHitBlock() == null) return null;
 			Block cell = hit.getHitBlock();
-			if (ignored == null) return cell;
-			TempBlock layer = TempBlock.get(cell);
-			if (layer == null || !layer.isExposed() || !ignored.test(layer)) return cell;
+			// A plant outline can select the soil. Using that same outline as a projectile's
+			// destination can end the shot exactly where the block finishes lifting.
+			boolean soft = ray == Ray.PROJECTILE && groundCover(cell.getType())
+					&& cell.isPassable() && !ElementalAbility.isWater(cell.getBlockData());
+			if (!soft) {
+				if (ignored == null) return cell;
+				TempBlock layer = TempBlock.get(cell);
+				if (layer == null || !layer.isExposed() || !ignored.test(layer)) return cell;
+			}
 			double exit = Math.min(exitDistance(eye.getX(), cell.getX(), unit.getX()),
 					Math.min(exitDistance(eye.getY(), cell.getY(), unit.getY()), exitDistance(eye.getZ(), cell.getZ(), unit.getZ())));
 			if (!Double.isFinite(exit) || exit < start - 1e-6) return cell;
@@ -172,13 +267,18 @@ public class BlockSource {
 	public static Location projectileBlockAim(Player player, double range, Predicate<TempBlock> ignored) {
 		Location eye = GeneralMethods.getBendingEye(player);
 		if (!Double.isFinite(range) || range <= 0 || !loaded(eye)) return null;
-		return blockAim(eye, eye.getDirection(), Math.min(128, range), ignored);
+		return blockAim(eye, eye.getDirection(), Math.min(128, range), throughOwnedWater(player, ignored));
 	}
 
 	private static Location blockAim(Location eye, Vector look, double reach, Predicate<TempBlock> ignored) {
 		double distance = loadedReach(eye, look, reach);
-		Block block = firstBlock(eye, look, distance, FluidCollisionMode.ALWAYS, false, ignored);
+		Block block = firstBlock(eye, look, distance, Ray.PROJECTILE, ignored);
 		return block == null ? eye.clone().add(look.clone().multiply(distance)) : block.getLocation().add(.5, .5, .5);
+	}
+
+	/** WaterManipulation and direct EarthBlast advance by at most one block per frame. */
+	public static boolean projectileFrame(long tick, long previous, long intervalMillis) {
+		return tick - previous >= Math.max(1L, (long) Math.ceil(intervalMillis / 50d));
 	}
 
 	/** Aim from the caster's eyes, even when the stream or shard originates off axis. */
@@ -200,17 +300,23 @@ public class BlockSource {
 			final double distance = hit.getHitPosition().distance(eye.toVector());
 			if (clearAim(eye, look, distance, ignored)) return living.getLocation().add(0, living.getHeight() * height, 0);
 		}
-		return blockAim(eye, look, reach, ignored);
+		return blockAim(eye, look, reach, throughOwnedWater(player, ignored));
 	}
 
 	public static boolean clearAim(Location eye, Vector look, double distance, Predicate<TempBlock> ignored) {
 		if (!Double.isFinite(distance) || distance < 0 || distance > 128 || !loaded(eye)
 				|| loadedReach(eye, look, distance) < distance) return false;
-		return distance < .001 || firstBlock(eye, look, distance, FluidCollisionMode.NEVER, true, ignored) == null;
+		return distance < .001 || firstBlock(eye, look, distance, Ray.SIGHT, ignored) == null;
 	}
 
 	public static Block earthTarget(Player player, double range) {
 		return earthGround(player, aimed(player, range), range);
+	}
+
+	/** Soft, non-crop ground cover shared by earth targeting and temporary walkways. */
+	public static boolean groundCover(Material type) {
+		return type == Material.SHORT_GRASS || type == Material.TALL_GRASS || type == Material.FERN
+				|| type == Material.LARGE_FERN || type == Material.DEAD_BUSH || org.bukkit.Tag.FLOWERS.isTagged(type);
 	}
 
 	/** Resolve the first outline vertically. Never trace through an obstruction or turn crops into open air. */
@@ -218,8 +324,7 @@ public class BlockSource {
 		if (hit == null || hit.getWorld() != player.getWorld() || !loaded(hit.getLocation())
 				|| !Double.isFinite(range) || range <= 0) return null;
 		Material type = hit.getType();
-		if (type != Material.SNOW && type != Material.SHORT_GRASS && type != Material.TALL_GRASS && type != Material.FERN
-				&& type != Material.LARGE_FERN && type != Material.DEAD_BUSH && !org.bukkit.Tag.FLOWERS.isTagged(type)) {
+		if (type != Material.SNOW && !groundCover(type)) {
 			return snowAboveAllowed(player, hit) ? hit : null;
 		}
 		if (!clearCover(player, hit) || hit.getType() != type) return null;
@@ -234,7 +339,8 @@ public class BlockSource {
 		if (root.getY() <= root.getWorld().getMinHeight()) return null;
 		Block ground = root.getRelative(BlockFace.DOWN);
 		if (!permittedEarthPosition(player, ground, range) || ground.isLiquid() || ElementalAbility.isWater(ground.getBlockData())
-				|| TempBlock.hasRecoveryRecord(ground) || TempBlock.isTempBlock(ground) || TempBlock.owns(ground)) return null;
+				|| !com.projectsevenhavens.earthbending.EarthLayers.settledSource(ground)
+						&& (TempBlock.hasRecoveryRecord(ground) || TempBlock.isTempBlock(ground) || TempBlock.owns(ground))) return null;
 		return ground;
 	}
 
@@ -244,7 +350,8 @@ public class BlockSource {
 		if (ground.getY() + 1 >= ground.getWorld().getMaxHeight()) return true;
 		Block cover = ground.getRelative(BlockFace.UP);
 		return cover.getType() != Material.SNOW || clearCover(player, cover) && cover.getType() == Material.SNOW
-				&& !TempBlock.isTempBlock(ground) && !TempBlock.hasRecoveryRecord(ground)
+				&& (com.projectsevenhavens.earthbending.EarthLayers.settledSource(ground)
+						|| !TempBlock.isTempBlock(ground) && !TempBlock.hasRecoveryRecord(ground))
 				&& !ground.isLiquid() && !ElementalAbility.isWater(ground.getBlockData());
 	}
 
@@ -279,12 +386,12 @@ public class BlockSource {
 		}
 
 		if (!(coreAbil instanceof WaterAbility) && !(coreAbil instanceof EarthAbility)) return;
+		// A new gesture replaces only that gesture. A punch can still use a deliberate
+		// sneak mark on this bind, but a missed first mark cannot revive an earlier one.
+		var marks = playerSources.get(player);
+		if (marks != null) for (var gestures : marks.values()) gestures.remove(clickType);
 		Block block = aimed(player, MAX_RANGE);
-		if (coreAbil instanceof EarthAbility && block != null) {
-			// An empty ray can recall a previous gesture. An actual barrier or refused cover cannot.
-			putSource(player, null, BlockSourceType.EARTH, clickType);
-			block = earthGround(player, block, MAX_RANGE);
-		}
+		if (coreAbil instanceof EarthAbility && block != null) block = earthGround(player, block, MAX_RANGE);
 		if (!permitted(player, block)) return;
 		if (coreAbil instanceof WaterAbility && WaterAbility.isSource(player, block)) {
 			if (ElementalAbility.isPlantSource(block.getType())) putSource(player, block, BlockSourceType.PLANT, clickType);
@@ -343,7 +450,8 @@ public class BlockSource {
 		} else if (!playerSources.get(player).get(sourceType).containsKey(clickType)) {
 			return null;
 		}
-		return playerSources.get(player).get(sourceType).get(clickType);
+		var selection = playerSources.get(player).get(sourceType).get(clickType);
+		return selection != null && selection.current(player) ? selection : null;
 	}
 
 	/**
@@ -376,7 +484,9 @@ public class BlockSource {
 	public static Block getSourceBlock(final Player player, final double range, final BlockSourceType sourceType, final ClickType clickType) {
 		final BlockSourceInformation info = getValidBlockSourceInformation(player, range, sourceType, clickType);
 		if (info != null) {
-			if (TempBlock.isTempBlock(info.getBlock()) && !WaterAbility.isBendableWaterTempBlock(info.getBlock()) && !EarthAbility.isBendableEarthTempBlock(info.getBlock())) {
+			if (TempBlock.isTempBlock(info.getBlock()) && !WaterAbility.isBendableWaterTempBlock(info.getBlock())
+						&& !EarthAbility.isBendableEarthTempBlock(info.getBlock())
+						&& !(sourceType == BlockSourceType.EARTH && com.projectsevenhavens.earthbending.EarthLayers.settledSource(info.getBlock()))) {
 				return null;
 			}
 			return info.getBlock();
@@ -539,15 +649,19 @@ public class BlockSource {
 			final Block remembered = getSourceBlock(player, range, BlockSourceType.EARTH, clickType);
 			if (remembered != null || !allowNearbySubstitute) return remembered;
 			final BlockSourceInformation info = getBlockSourceInformation(player, BlockSourceType.EARTH, clickType);
-			if (info == null || !permittedEarthPosition(player, info.getBlock(), range)) return null;
-			source = EarthAbility.getNearbyEarthBlock(info.getBlock().getLocation(), 3, 1);
+			if (info == null || !EarthAbility.isEarthRevertOn() || !permittedEarthPosition(player, info.getBlock(), range)
+					|| !snowAboveAllowed(player, info.getBlock())) return null;
+			return DynamicSources.nearEarth(player, info.getBlock(), range, cell -> validEarthSource(player, cell, range));
 		}
-		// Live and substitute cells must pass the same checks as a remembered EARTH source.
-		if (!permittedEarthPosition(player, source, range) || !snowAboveAllowed(player, source) || EarthAbility.isLavabendable(player, source)
-				|| !EarthAbility.isEarthbendable(player, source)
-				|| TempBlock.isTempBlock(source) && !EarthAbility.isBendableEarthTempBlock(source)
-				|| !TempBlock.isTempBlock(source) && TempBlock.hasRecoveryRecord(source)) return null;
-		return source;
+		return validEarthSource(player, source, range) ? source : null;
+	}
+
+	private static boolean validEarthSource(Player player, Block cell, double range) {
+		if (!permittedEarthPosition(player, cell, range) || !snowAboveAllowed(player, cell)
+				|| EarthAbility.isLavabendable(player, cell) || !EarthAbility.isEarthbendable(player, cell)) return false;
+		return TempBlock.isTempBlock(cell)
+				? EarthAbility.isBendableEarthTempBlock(cell) || com.projectsevenhavens.earthbending.EarthLayers.settledSource(cell)
+				: !TempBlock.hasRecoveryRecord(cell);
 	}
 
 	private static boolean permittedEarthPosition(Player player, Block block, double range) {
@@ -623,11 +737,7 @@ public class BlockSource {
 			return false;
 		} else if (info.getSourceType() == BlockSourceType.PLANT && (!ElementalAbility.isPlantSource(info.getBlock().getType()) || !WaterAbility.isSource(info.getPlayer(), info.getBlock()))) {
 			return false;
-		} else if (info.getSourceType() == BlockSourceType.EARTH && (!snowAboveAllowed(info.getPlayer(), info.getBlock())
-				|| !EarthAbility.isEarthbendable(info.getPlayer(), info.getBlock())
-				|| EarthAbility.isLavabendable(info.getPlayer(), info.getBlock())
-				|| TempBlock.isTempBlock(info.getBlock()) && !EarthAbility.isBendableEarthTempBlock(info.getBlock())
-				|| !TempBlock.isTempBlock(info.getBlock()) && TempBlock.hasRecoveryRecord(info.getBlock()))) {
+		} else if (info.getSourceType() == BlockSourceType.EARTH && !validEarthSource(info.getPlayer(), info.getBlock(), range)) {
 			return false;
 		} else if (info.getSourceType() == BlockSourceType.METAL && (!ElementalAbility.isMetal(info.getBlock()) || !EarthAbility.isEarthbendable(info.getPlayer(), info.getBlock()))) {
 			return false;

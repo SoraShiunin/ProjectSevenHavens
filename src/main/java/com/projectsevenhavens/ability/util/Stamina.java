@@ -1,10 +1,13 @@
 package com.projectsevenhavens.ability.util;
 
+import com.projectsevenhavens.util.UiColors;
+
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 
 import org.bukkit.Bukkit;
+import org.bukkit.boss.BarColor;
 import org.bukkit.NamespacedKey;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.entity.Player;
@@ -12,7 +15,10 @@ import org.bukkit.persistence.PersistentDataType;
 
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.PassiveAbility;
+import com.projectsevenhavens.chiblocking.passive.TrainedBody;
 import com.projectsevenhavens.configuration.ConfigManager;
+import com.projectsevenhavens.firebending.passive.FieryRage;
+import com.projectsevenhavens.spirit.ability.dark.HuntStance;
 
 public final class Stamina {
     private static final Map<UUID, State> STATES = new HashMap<>();
@@ -103,16 +109,38 @@ public final class Stamina {
         if (!visible) return;
         for (Player player : Bukkit.getOnlinePlayers()) {
             if (!wantsBar(player)) continue;
-            var bar = bars.computeIfAbsent(player.getUniqueId(), id -> Bukkit.createBossBar("", org.bukkit.boss.BarColor.GREEN, org.bukkit.boss.BarStyle.SOLID));
+            var bar = bars.computeIfAbsent(player.getUniqueId(), id -> Bukkit.createBossBar("", BarColor.GREEN, org.bukkit.boss.BarStyle.SOLID));
             if (!bar.getPlayers().contains(player)) bar.addPlayer(player);
             double current = remaining(player);
             double target = current / maximum();
             double delta = target - bar.getProgress();
             bar.setProgress(target == 0 || Math.abs(delta) < .001 ? target : bar.getProgress() + delta * .4);
-            String title = "Stamina: " + (int)Math.ceil(current) + " / " + (int)Math.ceil(maximum());
-            if (exhausted(player)) title += String.format(java.util.Locale.ROOT, " · Exhausted %.1fs", (STATES.get(player.getUniqueId()).exhaustedUntil - tick) / 20.0);
+            boolean tired = exhausted(player);
+            BarColor color = meterColor(target, tired);
+            if (bar.getColor() != color) bar.setColor(color);
+            String title = UiColors.TEXT + "Stamina: " + meterText(color) + (int)Math.ceil(current)
+                    + UiColors.DIVIDER + " / " + UiColors.MUTED + (int)Math.ceil(maximum());
+            if (tired) title += UiColors.DOT + UiColors.NEGATIVE + String.format(java.util.Locale.ROOT,
+                    "Exhausted %.1fs", (STATES.get(player.getUniqueId()).exhaustedUntil - tick) / 20.0);
             if (!title.equals(bar.getTitle())) bar.setTitle(title);
         }
+    }
+
+    private static BarColor meterColor(double fraction, boolean exhausted) {
+        if (exhausted || fraction <= .2) return BarColor.RED;
+        return fraction <= .5 ? BarColor.YELLOW : BarColor.GREEN;
+    }
+
+    private static net.md_5.bungee.api.ChatColor meterText(BarColor color) {
+        return switch (color) {
+            case RED -> UiColors.NEGATIVE;
+            case YELLOW -> UiColors.WARNING;
+            default -> UiColors.POSITIVE;
+        };
+    }
+
+    public static net.md_5.bungee.api.ChatColor displayColor(Player player) {
+        return meterText(meterColor(remaining(player) / maximum(), exhausted(player)));
     }
 
     private Stamina() {}
@@ -150,8 +178,26 @@ public final class Stamina {
         return remaining(player) + 1e-9 >= cost;
     }
 
+    /** Base prices for help. They use the same live settings as spend, without pricing perks or bypass. */
+    public static double activationCost(CoreAbility ability) {
+        return amount("Abilities." + ability.getName() + ".Activation");
+    }
+
+    public static double sustainCost(CoreAbility ability) {
+        return amount("Abilities." + ability.getName() + ".PerSecond");
+    }
+
     public static boolean spend(CoreAbility ability, boolean sustaining) {
         return spend(ability, sustaining ? "PerSecond" : "Activation", sustaining ? 0.05 : 1);
+    }
+
+    /** A mode or a secondary action with its own configured, possibly fractional price. */
+    public static boolean spendAmount(CoreAbility ability, double cost) {
+        if (ability == null || !Double.isFinite(cost) || cost < 0 || !Bukkit.isPrimaryThread()) return false;
+        Player player = ability.getPlayer();
+        if (player == null || !player.isOnline() || player.isDead()) return false;
+        return !enabled() || ability instanceof PassiveAbility || ability.isHiddenAbility()
+                || player.hasPermission(BYPASS_PERMISSION) || spend(player, cost);
     }
 
     public static boolean spendForAction(CoreAbility ability, String action) {
@@ -193,7 +239,7 @@ public final class Stamina {
                 player.setAllowFlight(false);
             }
         }
-        player.sendMessage(ConfigManager.languageConfig.get().getString("Stamina.Exhausted", "Not enough stamina."));
+        player.sendMessage(UiColors.NEGATIVE + ConfigManager.languageConfig.get().getString("Stamina.Exhausted", "Not enough stamina."));
     }
 
     private static boolean spend(Player player, double cost) {
@@ -270,8 +316,12 @@ public final class Stamina {
             if (state.remaining <= 1e-9 && state.exhaustedUntil == 0 && !player.isDead()
                     && !player.hasPermission(BYPASS_PERMISSION)) exhaust(player, state);
             if (player.isSprinting()) state.recoverAt = Math.max(state.recoverAt, tick + delay);
-            if (tick >= state.recoverAt && tick >= state.exhaustedUntil && !player.isDead()) {
-                state.remaining = Math.min(maximum, state.remaining + regeneration * com.projectsevenhavens.spirit.ability.dark.HuntStance.activeRegenerationMultiplier(player));
+            if (!player.isDead() && state.remaining < maximum && regeneration > 0) {
+                boolean ready = tick >= state.recoverAt && tick >= state.exhaustedUntil;
+                // Rage replaces normal recovery. Never shorten either deadline or stack the Chi bonus.
+                double rate = FieryRage.recovery(player, ready).orElseGet(() ->
+                        ready ? TrainedBody.multiplier(player) * HuntStance.activeRegenerationMultiplier(player) : 0);
+                state.remaining = Math.min(maximum, state.remaining + regeneration * rate);
             }
             if (state.remaining > 1e-9 && tick >= state.exhaustedUntil) state.exhaustedUntil = 0;
             if (state.remaining >= maximum && tick >= state.exhaustedUntil && tick >= state.recoverAt) {

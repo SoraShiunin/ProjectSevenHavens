@@ -1,6 +1,6 @@
 package com.projectsevenhavens.configuration;
 
-import com.projectsevenhavens.Element;
+import com.projectsevenhavens.interaction.Reaction;
 import com.projectsevenhavens.waterbending.util.WaterSourceVolume;
 import net.md_5.bungee.api.ChatColor;
 import org.bukkit.Bukkit;
@@ -19,6 +19,25 @@ import java.util.List;
 import java.util.Map;
 
 public class ConfigManager {
+
+	/** Public self-loads are restricted to these names. Each list follows hotbar slots 1 through 9. */
+	public static final Map<String, List<String>> STARTER_PRESETS = Map.of(
+			"default_air", List.of("AirBlast", "AirSwipe", "AirSuction", "AirShield", "AirBurst",
+					"Crosswind", "AirStep", "AirScooter", "AirSpout"),
+			"default_water", List.of("WaterManipulation", "Torrent", "Surge", "WaterRing", "OctopusForm",
+					"WaterArms", "WaterSpout", "WaterBubble", "Purify"),
+			"default_earth", List.of("EarthBlast", "RaiseEarth", "Push", "Pull", "EarthArmor",
+					"EarthGrab", "EarthSurf", "Catapult", "Collapse"),
+			"default_fire", List.of("FireBlast", "FireShots", "FireBreath", "FireShield", "FireBurst",
+					"Backdraft", "FireJet", "HeatControl", "WallOfFire"),
+			"default_chi", List.of("RapidPunch", "QuickStrike", "SwiftKick", "Paralyze", "Smokescreen",
+					"RopeArrow", "HighJump", "AcrobatStance", "WarriorStance"),
+			"default_spirit", List.of("SpiritStruck", "EnergyScreech", "SpiritTether", "Vortex", "Swap",
+					"Vanish", "Agility2", "Float2", "SelfScale"),
+			"default_light", List.of("Lumen", "LightAgility", "LightBeam", "LightBarrier", "Alleviate",
+					"LightTether", "Shelter", "LightForm", "LightShot"),
+			"default_dark", List.of("Strike", "DarkAgility", "DarkBeam", "Shackle", "Sap",
+					"DarkTether", "Onslaught", "Shadow", "Intoxicate"));
 
 	public static Config presetConfig;
 	public static Config defaultConfig;
@@ -52,6 +71,7 @@ public class ConfigManager {
 		var plugin = com.projectsevenhavens.ProjectSevenHavens.plugin;
 		try {
 			var template = BundledDefaults.load("server-owner");
+			Reaction.defaults(template);
 			var settings = new Config(defaultConfig, "ServerOverrides").get();
 			for (String key : settings.getKeys(true)) {
 				if (settings.isConfigurationSection(key) && template.isConfigurationSection(key)) continue;
@@ -102,6 +122,11 @@ public class ConfigManager {
 			}
 			defaultConfig.get().set(version, 1);
 		}
+		if (defaultConfig.get().getInt("ConfigVersion.BloodCosts", 0) < 1) {
+			upgradeStock(settings, "Abilities.Bloodbending.AddTarget", 24.0, 120.0);
+			upgradeStock(settings, "Abilities.Bloodbending.PerSecond", 16.0, 80.0);
+			defaultConfig.get().set("ConfigVersion.BloodCosts", 1);
+		}
 		settings.setDefaults(current);
 		staminaConfig.save();
 	}
@@ -123,6 +148,12 @@ public class ConfigManager {
 			abilities.add("AvatarState");
 
 			config.addDefault("Example", abilities);
+			config.addDefault("darkspiritcorrupt", STARTER_PRESETS.get("default_dark"));
+			config.addDefault("lightspiritpurify", STARTER_PRESETS.get("default_light"));
+			var existing = config.getKeys(false);
+			for (String key : STARTER_PRESETS.keySet().stream().sorted().toList()) {
+				if (existing.stream().noneMatch(key::equalsIgnoreCase)) config.addDefault(key, STARTER_PRESETS.get(key));
+			}
 
 			presetConfig.save();
 		} else if (type == ConfigType.LANGUAGE) {
@@ -130,31 +161,43 @@ public class ConfigManager {
 
 			config.addDefault("Chat.Enable", !hasChatPlugin());
 			config.addDefault("Chat.Format", "<name>: <message>");
-			config.addDefault("Chat.Colors.Avatar", ChatColor.DARK_PURPLE.getName());
-			config.addDefault("Chat.Colors.Air", ChatColor.GRAY.getName());
-			config.addDefault("Chat.Colors.AirSub", ChatColor.DARK_GRAY.getName());
-			config.addDefault("Chat.Colors.Spiritual", "#cab0ff");
-			config.addDefault("Chat.Colors.Flight", "#dbf5ff");
-			config.addDefault("Chat.Colors.Water", ChatColor.AQUA.getName());
-			config.addDefault("Chat.Colors.WaterSub", ChatColor.DARK_AQUA.getName());
-			config.addDefault("Chat.Colors.Blood", "#a30010");
-			config.addDefault("Chat.Colors.Ice", "#99f5ff");
-			config.addDefault("Chat.Colors.Plant", "#008048");
-			config.addDefault("Chat.Colors.Healing", "#36d2e3");
-			config.addDefault("Chat.Colors.Earth", ChatColor.GREEN.getName());
-			config.addDefault("Chat.Colors.EarthSub", ChatColor.DARK_GREEN.getName());
-			config.addDefault("Chat.Colors.Lava", "#c73800");
-			config.addDefault("Chat.Colors.Metal", "#c7c5c5");
-			config.addDefault("Chat.Colors.Sand", "#ffdc82");
-			config.addDefault("Chat.Colors.Fire", ChatColor.RED.getName());
-			config.addDefault("Chat.Colors.FireSub", ChatColor.DARK_RED.getName());
-			config.addDefault("Chat.Colors.BlueFire", "#1ac5fd");
-			config.addDefault("Chat.Colors.Combustion", "#690213");
-			config.addDefault("Chat.Colors.Lightning", "#820d0d");
-			config.addDefault("Chat.Colors.Chi", ChatColor.GOLD.getName());
-			config.addDefault("Chat.Colors.ChiSub", ChatColor.YELLOW.getName());
+			textDefault(config, "Chat.Colors.Avatar", ChatColor.DARK_PURPLE.getName(), "#ED9DFF");
+			config.addDefault("Chat.Colors.Energy", "#FFCAEF");
+			config.addDefault("Chat.Colors.Global", "#E4DFCF");
+			textDefault(config, "Chat.Colors.Air", ChatColor.GRAY.getName(), "#DCEAFF");
+			textDefault(config, "Chat.Colors.AirSub", ChatColor.DARK_GRAY.getName(), "#AEBFDB");
+			textDefault(config, "Chat.Colors.Spiritual", "#cab0ff", "#C6B3FF");
+			textDefault(config, "Chat.Colors.Flight", "#dbf5ff", "#C2F3FF");
+			config.addDefault("Chat.Colors.Sound", "#99E4EA");
+			textDefault(config, "Chat.Colors.Water", ChatColor.AQUA.getName(), "#69B4FF");
+			textDefault(config, "Chat.Colors.WaterSub", ChatColor.DARK_AQUA.getName(), "#9DCEFF");
+			textDefault(config, "Chat.Colors.Blood", "#a30010", "#FF728D");
+			textDefault(config, "Chat.Colors.Ice", "#99f5ff", "#A4F5FF");
+			textDefault(config, "Chat.Colors.Plant", "#008048", "#70ED99");
+			textDefault(config, "Chat.Colors.Healing", "#36d2e3", "#5DE2CA");
+			textDefault(config, "Chat.Colors.Earth", ChatColor.GREEN.getName(), "#B5DF71");
+			textDefault(config, "Chat.Colors.EarthSub", ChatColor.DARK_GREEN.getName(), "#D3EAA0");
+			textDefault(config, "Chat.Colors.Lava", "#c73800", "#FF9865");
+			textDefault(config, "Chat.Colors.Metal", "#c7c5c5", "#C2D3E5");
+			textDefault(config, "Chat.Colors.Sand", "#ffdc82", "#FFE19A");
+			textDefault(config, "Chat.Colors.Fire", ChatColor.RED.getName(), "#FF795F");
+			textDefault(config, "Chat.Colors.FireSub", ChatColor.DARK_RED.getName(), "#FFAD85");
+			textDefault(config, "Chat.Colors.BlueFire", "#1ac5fd", "#54DBFF");
+			textDefault(config, "Chat.Colors.Combustion", "#690213", "#FF9A97");
+			textDefault(config, "Chat.Colors.Lightning", "#820d0d", "#FFE66F");
+			textDefault(config, "Chat.Colors.Chi", ChatColor.GOLD.getName(), "#FFBB67");
+			textDefault(config, "Chat.Colors.ChiSub", ChatColor.YELLOW.getName(), "#FFDA93");
+			config.addDefault("Chat.Colors.Daggers", "#FFCFAD");
+			textDefault(config, "Chat.Colors.Spirit", "dark_aqua", "#8FAEFF");
+			textDefault(config, "Chat.Colors.SpiritSub", "DARK_PURPLE", "#CBB1FF");
+			textDefault(config, "Chat.Colors.LightSpirit", "aqua", "#FFF2A5");
+			textDefault(config, "Chat.Colors.LightSpiritSub", "WHITE", "#FFF6D6");
+			textDefault(config, "Chat.Colors.DarkSpirit", "blue", "#BC9BFF");
+			textDefault(config, "Chat.Colors.DarkSpiritSub", "DARK_GRAY", "#CEB6E9");
+			textDefault(config, "Chat.Colors.Primal", "light_purple", "#FF9ADD");
+			textDefault(config, "Chat.Colors.PrimalSub", "LIGHT_PURPLE", "#FFC0E9");
 			config.addDefault("Chat.Branding.JoinMessage.Enabled", true);
-			config.addDefault("Chat.Branding.Color", ChatColor.GOLD.getName());
+			textDefault(config, "Chat.Branding.Color", ChatColor.GOLD.getName(), "#FFD477");
 			config.addDefault("Chat.Branding.Borders.TopBorder", "");
 			config.addDefault("Chat.Branding.Borders.BottomBorder", "");
 			config.addDefault("Chat.Branding.ChatPrefix.Prefix", "");
@@ -171,23 +214,30 @@ public class ConfigManager {
 			config.addDefault("Chat.Prefixes.Avatar", "[Avatar]");
 			config.addDefault("Chat.Prefixes.Nonbender", "[Nonbender]");
 
-			config.addDefault("Board.Title", "&lAbilities");
+			textDefault(config, "Board.Title", "&lAbilities", "&#FFD477&lAbilities");
 			config.addDefault("Stamina.Exhausted", "Not enough stamina.");
-			config.addDefault("Board.Region", "&bRegion &7· &f{status}");
-            config.addDefault("Board.RegionProtected", "Protected");
-            config.addDefault("Board.RegionOpen", "Open");
-            config.addDefault("Board.Stamina", "&bStamina &f{current}&7/&f{maximum}");
+			textDefault(config, "Board.Region", "&bRegion &7· &f{status}", "&#B2BFD2Region &#919FBA· {status}");
+			textDefault(config, "Board.RegionProtected", "Protected", "&#FF8989Protected");
+			textDefault(config, "Board.RegionOpen", "Open", "&#7CE9B0Open");
+			textDefault(config, "Board.Stamina", "&bStamina &f{current}&7/&f{maximum}", "&#B2BFD2Stamina &#7CE9B0{current}&#919FBA/&#F2F5FC{maximum}");
 			config.addDefault("Board.Prefix.Text", "> ");
-			config.addDefault("Board.Prefix.SelectedColor", ChatColor.WHITE.getName());
-			config.addDefault("Board.Prefix.NonSelectedColor", ChatColor.DARK_GRAY.getName());
-			config.addDefault("Board.EmptySlot", "&8-- Slot {slot_number} --");
-			config.addDefault("Board.MiscSeparator", "  ----------");
+			textDefault(config, "Board.Prefix.SelectedColor", ChatColor.WHITE.getName(), "#FFD477");
+			textDefault(config, "Board.Prefix.NonSelectedColor", ChatColor.DARK_GRAY.getName(), "#B2BFD2");
+			textDefault(config, "Board.EmptySlot", "&8-- Slot {slot_number} --", "&#919FBA-- Slot {slot_number} --");
+			textDefault(config, "Board.MiscSeparator", "  ----------", "&#919FBA  ----------");
 
-			if (!config.contains("Board.Extras")) {
-				config.addDefault("Board.Extras.RaiseEarthWall", Element.EARTH.getColor().getName());
-				config.addDefault("Board.Extras.SurgeWave", Element.WATER.getColor().getName());
-				config.addDefault("Board.Extras.SpoutHop", Element.WATER.getColor().getName());
-				config.addDefault("Board.Extras.IceSpikeField", Element.ICE.getColor().getName());
+			boolean newExtras = !config.contains("Board.Extras");
+			if (newExtras || config.contains("Board.Extras.RaiseEarthWall", true)) {
+				textDefault(config, "Board.Extras.RaiseEarthWall", "green", config.getString("Chat.Colors.Earth"));
+			}
+			if (newExtras || config.contains("Board.Extras.SurgeWave", true)) {
+				textDefault(config, "Board.Extras.SurgeWave", "aqua", config.getString("Chat.Colors.Water"));
+			}
+			if (newExtras || config.contains("Board.Extras.SpoutHop", true)) {
+				textDefault(config, "Board.Extras.SpoutHop", "aqua", config.getString("Chat.Colors.Water"));
+			}
+			if (newExtras || config.contains("Board.Extras.IceSpikeField", true)) {
+				textDefault(config, "Board.Extras.IceSpikeField", "#99f5ff", config.getString("Chat.Colors.Ice"));
 			}
 
 			config.addDefault("Extras.Water.NightMessage", "Your waterbending has become empowered due to the moon rising.");
@@ -240,6 +290,8 @@ public class ConfigManager {
 
 			refreshStockHelp(config, "Commands.Toggle.Description", "This command will toggle a player's own bending on or off. If toggled off, all abilities should stop working until it is toggled back on. Logging off will automatically toggle your Bending back on. If you run the command /bending toggle all, Bending will be turned off for all players and cannot be turned back on until the command is run again.",
 					"Use /b toggle to turn your bending on or off. Your choice survives reconnects. With permission, /b toggle all changes bending for everyone.");
+			refreshStockHelp(config, "Commands.Toggle.Description", "Use /b toggle to turn your bending on or off. Your choice survives reconnects. With permission, /b toggle all changes bending for everyone.",
+					"Use /b toggle for yourself. It survives reconnects. Only operators can use /b toggle all to switch bending for everyone on the server.");
 			config.addDefault("Commands.Toggle.ToggledOn", "You have turned your bending back on.");
 			config.addDefault("Commands.Toggle.ToggledOff", "Your bending has been toggled off. You will not be able to use most abilities until you toggle it back.");
 			config.addDefault("Commands.Toggle.ToggledPassivesOn", "You have turned your passives back on.");
@@ -261,7 +313,8 @@ public class ConfigManager {
 			config.addDefault("Commands.Toggle.Other.WrongElement", "{target} doesn't have that element.");
 			config.addDefault("Commands.Toggle.Reminder", "Reminder, you toggled your bending before signing off. Enable it again with /bending toggle.");
 
-			config.addDefault("Commands.Remove.Description", "This command will remove the element of the targeted [Player]. The player will be able to re-pick their element after this command is run on them, assuming their bending was not permaremoved.");
+			refreshStockHelp(config, "Commands.Remove.Description", "This command will remove the element of the targeted [Player]. The player will be able to re-pick their element after this command is run on them, assuming their bending was not permaremoved.",
+					"Use /b remove all for your own permanent elements. A player name alone removes all their permanent elements. Use /b remove <player> all to make the target explicit.");
 			config.addDefault("Commands.Remove.Other.RemovedAllElements", "Your bending has been removed by {sender}.");
 			config.addDefault("Commands.Remove.Other.RemovedAllElementsConfirm", "You've removed {target}'s bending.");
 			config.addDefault("Commands.Remove.Other.RemovedElement", "Your {element} has been removed by {sender}.");
@@ -275,10 +328,12 @@ public class ConfigManager {
 			config.addDefault("Commands.Remove.Other.NoElements", "{target} has no elements to remove!");
 			config.addDefault("Commands.Remove.Other.NoElementsWithTemps", "{target} has no elements to remove, but they have temporary elements! Either specify the temp element to remove or use /b temp remove <player> all");
 
-			config.addDefault("Commands.Reload.Description", "This command will reload the bending config files.");
+			refreshStockHelp(config, "Commands.Reload.Description", "This command will reload the bending config files.",
+					"Reload the bending settings. Some upgrades only take effect when the server restarts.");
 			config.addDefault("Commands.Reload.SuccessfullyReloaded", "Bending Config reloaded!");
 
-			config.addDefault("Commands.Preset.Description", "Use /b preset to list saved binds, /b preset save <name> to save them, /b preset load <name> to equip them, and /b preset remove <name> to delete a preset.");
+			refreshStockHelp(config, "Commands.Preset.Description", "Use /b preset to list saved binds, /b preset save <name> to save them, /b preset load <name> to equip them, and /b preset remove <name> to delete a preset.",
+					"Use /b preset save <name>, load <name> or remove <name> for saved hotbars. Use export <name> to share one and import <code> to save a shared hotbar. Viewing another player's list needs separate permission.");
             refreshStockHelp(config, "Commands.Status.Description", "Show stamina, active abilities, and remaining cooldowns.", "Show bending status, stamina and cooldowns. Use /b status feedback to toggle cast hints for this session.");
             config.addDefault("Commands.Status.Active", "{active} active");
             config.addDefault("Commands.Status.Stamina", "Stamina {current}/{maximum} · {active}");
@@ -319,7 +374,8 @@ public class ConfigManager {
 			config.addDefault("Commands.Preset.HoverCommand", "Click to copy the command to import your preset to your clipboard!");
 			config.addDefault("Commands.Preset.HoverCode", "Copy code to clipboard;\n Code: {code}");
 
-			config.addDefault("Commands.Cooldown.Description", "Set, reset or view a cooldown for a player");
+			refreshStockHelp(config, "Commands.Cooldown.Description", "Set, reset or view a cooldown for a player",
+					"View a player's timers or set a named timer, for example /b cooldown set Alex AirBlast 30s. Use /b cooldown reset Alex all to clear every timer.");
 			config.addDefault("Commands.Cooldown.InvalidPlayer", "That player has not played before!");
 			config.addDefault("Commands.Cooldown.InvalidCooldown", "Could not find an existing cooldown with the name '{cooldown}'!");
 			config.addDefault("Commands.Cooldown.InvalidTime", "Could not parse {value} as a valid time! ");
@@ -337,9 +393,11 @@ public class ConfigManager {
 			config.addDefault("Commands.Stats.InvalidSearchType", "Invalid search type.");
 			config.addDefault("Commands.Stats.InvalidStatistic", "Invalid statistic.");
 			config.addDefault("Commands.Stats.InvalidPlayer", "Player '%player%' not found.");
-			config.addDefault("Commands.Stats.Description", "This command manages statistics. View your own, another player's statistics along with the server leaderboard.");
+			refreshStockHelp(config, "Commands.Stats.Description", "This command manages statistics. View your own, another player's statistics along with the server leaderboard.",
+					"Use an exact online player name for get or a page number for leaderboard. Choose PlayerKills, PlayerDamage, TotalKills or TotalDamage.");
 
-			config.addDefault("Commands.PermaRemove.Description", "This command will permanently remove the bending of the targeted <Player>. Once removed, a player may only receive bending again if this command is run on them again. This command is typically reserved for administrators.");
+			refreshStockHelp(config, "Commands.PermaRemove.Description", "This command will permanently remove the bending of the targeted <Player>. Once removed, a player may only receive bending again if this command is run on them again. This command is typically reserved for administrators.",
+					"Leave the player out to target yourself. The first use removes permanent elements and suspends bending. The second lifts the suspension without restoring those elements or lost binds.");
 			config.addDefault("Commands.PermaRemove.InvalidPlayer", "That player could not be found.");
 			config.addDefault("Commands.PermaRemove.Restored", "Your bending has been restored.");
 			config.addDefault("Commands.PermaRemove.RestoredConfirm", "You have restored the bending of {target}.");
@@ -362,7 +420,7 @@ public class ConfigManager {
 			config.addDefault("Abilities.Earth.Combo.EarthDomeOthers.Description", "Send an earth dome along the ground toward an eligible target.");
 			config.addDefault("Commands.Help.Usage", "Usage: ");
 			config.addDefault("Commands.Help.EnableQuickBind", true);
-			config.addDefault("Commands.Help.BindStart", "Bind: &7&l◀");
+			textDefault(config, "Commands.Help.BindStart", "Bind: &7&l◀", "Bind: &#919FBA&l◀");
 			config.addDefault("Commands.Help.SlotFormat", " {element_color}{slot} ");
 			config.addDefault("Commands.Help.BindSeparator", "&7|");
 			config.addDefault("Commands.Help.BindEnd", "&7&l▶");
@@ -370,6 +428,8 @@ public class ConfigManager {
 
 			refreshStockHelp(config, "Commands.Display.Description", "This command will show you all of the elements you have bound if you do not specify an element. If you do specify an element (Air, Water, Earth, Fire, or Chi), it will show you all of the available abilities of that element installed on the server.",
 					"Browse abilities by element with /b display. Use /b display binds to see your own slots.");
+			refreshStockHelp(config, "Commands.Display.Description", "Browse abilities by element with /b display. Use /b display binds to see your own slots.",
+					"Use /b display binds for your hotbar. With /b list access, /b display remembers your page and filters. Otherwise use /b display <element> for a basic list.");
 			config.addDefault("Commands.Display.NoCombosAvailable", "There are no {element} combos available.");
 			config.addDefault("Commands.Display.NoPassivesAvailable", "There are no {element} passives available.");
 			config.addDefault("Commands.Display.NoAbilitiesAvailable", "There are no {element} abilities on this server.");
@@ -399,7 +459,8 @@ public class ConfigManager {
 			config.addDefault("Commands.Board.StaminaOn", "Stamina bar preference enabled.");
 			config.addDefault("Commands.Board.StaminaOff", "Stamina bar hidden.");
 
-			config.addDefault("Commands.Copy.Description", "This command will allow the user to copy the binds of another player either for himself or assign them to <Player> if specified.");
+			refreshStockHelp(config, "Commands.Copy.Description", "This command will allow the user to copy the binds of another player either for himself or assign them to <Player> if specified.",
+					"Replace the destination hotbar with the usable bindings of another player. An empty source clears the hotbar.");
 			config.addDefault("Commands.Copy.PlayerNotFound", "Couldn't find player.");
 			config.addDefault("Commands.Copy.SuccessfullyCopied", "Your binds have been set to match {target}'s!");
 			config.addDefault("Commands.Copy.FailedToBindAll", "Some moves were not bound due to insufficient permissions.");
@@ -414,7 +475,8 @@ public class ConfigManager {
 			config.addDefault("Commands.Clear.ClearedSlot", "You have cleared slot #{slot}.");
 			config.addDefault("Commands.Clear.AlreadyEmpty", "That slot is already empty.");
 
-			config.addDefault("Commands.Choose.Description", "This command will allow the user to choose a single element for themselves or <Player> if specified. This command can only be used once per player unless they have permission to rechoose their element.");
+			refreshStockHelp(config, "Commands.Choose.Description", "This command will allow the user to choose a single element for themselves or <Player> if specified. This command can only be used once per player unless they have permission to rechoose their element.",
+					"Open /elements to review your choice. Your first /b choose <element> is immediate. Review replacements before losing elements or incompatible binds.");
 			config.addDefault("Commands.Choose.InvalidElement", "That is not a valid element.");
 			config.addDefault("Commands.Choose.Menu.Title", "Choose your element");
 			config.addDefault("Commands.Choose.Menu.ConfirmTitle", "Confirm element change");
@@ -433,11 +495,7 @@ public class ConfigManager {
 			config.addDefault("Commands.Choose.Other.SuccessfullyChosenCFW", "{target} is now a {element}.");
 			config.addDefault("Commands.Choose.Other.SuccessfullyChosenAE", "{target} is now an {element}.");
 
-			config.addDefault("Commands.Check.Description", "Shows the installed ProjectSevenHavens version.");
-			config.addDefault("Commands.Check.NewVersionAvailable", "There's a new version of ProjectSevenHavens available!");
-			config.addDefault("Commands.Check.CurrentVersion", "Current Version: {version}");
-			config.addDefault("Commands.Check.LatestVersion", "Latest Version: {version}");
-			config.addDefault("Commands.Check.UpToDate", "You have the latest version of ProjectSevenHavens.");
+			config.set("Commands.Check", null);
 
 			config.addDefault("Commands.Bind.Description", "This command will bind an ability to the slot you specify (if you specify one), or the slot currently selected in your hotbar (If you do not specify a Slot #).");
 			config.addDefault("Commands.Bind.AbilityDoesntExist", "{ability} is not a valid ability.");
@@ -450,7 +508,8 @@ public class ConfigManager {
 			config.addDefault("Commands.Bind.Unbindable", "{ability} cannot be bound!");
 			config.addDefault("Commands.Bind.CantEditBinds", "You can't edit your binds right now!");
 
-			config.addDefault("Commands.Add.Description", "This command will allow the user to add an element to the targeted <Player>, or themselves if the target is not specified. This command is typically reserved for server administrators.");
+			refreshStockHelp(config, "Commands.Add.Description", "This command will allow the user to add an element to the targeted <Player>, or themselves if the target is not specified. This command is typically reserved for server administrators.",
+					"Add one element immediately. Avatar adds Air, Earth, Fire and Water. All includes every permitted element. Review the recipient and list before confirming either group.");
 			config.addDefault("Commands.Add.SuccessfullyAddedCFW", "You are now also a {element}.");
 			config.addDefault("Commands.Add.SuccessfullyAddedAE", "You are now also an {element}.");
 			config.addDefault("Commands.Add.SuccessfullyAddedAll", "You now also have: ");
@@ -466,35 +525,37 @@ public class ConfigManager {
 			config.addDefault("Commands.Add.Other.AlreadyHasSubElement", "{target} already has that subelement!");
 			config.addDefault("Commands.Add.Other.AlreadyHasAllElements", "{target} already has all elements!");
 
-			config.addDefault("Commands.Temp.Description.Main", "This command will allow the user to add/modify temporary elements to the targeted <Player>. This command is typically reserved for server administrators.");
+			refreshStockHelp(config, "Commands.Temp.Description.Main", "This command will allow the user to add/modify temporary elements to the targeted <Player>. This command is typically reserved for server administrators.",
+					"Use add for new temporary access. Extend and reduce change existing timers only. Use remove to end a grant.");
 			config.addDefault("Commands.Temp.Description.Add", "Adds a temporary element to the specified <Player>. Cannot give elements to players that already have them.");
-			config.addDefault("Commands.Temp.Description.Extend", "Extends a temporary element for the specified <Player> by the specified amount of <Time>. If the player does not have the element, they will be given it.");
+			refreshStockHelp(config, "Commands.Temp.Description.Extend", "Extends a temporary element for the specified <Player> by the specified amount of <Time>. If the player does not have the element, they will be given it.",
+					"Extend a current temporary grant. Use /b temp add for new access. Linked subelements follow their parent timer.");
 			config.addDefault("Commands.Temp.Description.Reduce", "Reduces the time until the specified temporary element expires. If the time exceeds the expiry, it will be removed.");
 			config.addDefault("Commands.Temp.Description.Remove", "Removes temporary elements from the specified <Player>. Can specify \"all\" to remove all temp elements.");
 			config.addDefault("Commands.Temp.PlayerNotFound", "That player could not be found.");
 			config.addDefault("Commands.Temp.InvalidElement", "You must specify a valid element.");
 			config.addDefault("Commands.Temp.InvalidTime", "{time} is not a valid time period. Valid times are things like 60s, 30m, 4h, 2d");
-			config.addDefault("Commands.Temp.Expired", "Your {element}{bending} &ehas expired.");
-			config.addDefault("Commands.Temp.ExpiredOffline", "Your {element}{bending} &eexpired while you were offline.");
+			textDefault(config, "Commands.Temp.Expired", "Your {element}{bending} &ehas expired.", "Your {element}{bending} &#F2F5FChas expired.");
+			textDefault(config, "Commands.Temp.ExpiredOffline", "Your {element}{bending} &eexpired while you were offline.", "Your {element}{bending} &#F2F5FCexpired while you were offline.");
 			config.addDefault("Commands.Temp.ExpiredAvatar", "Your Avatar elements have expired.");
 			config.addDefault("Commands.Temp.ExpiredAvatarOffline", "Your Avatar elements expired while you were offline.");
-			config.addDefault("Commands.Temp.Add.Success", "You have been given {element}{bending} &efor &c{time}&e.");
-			config.addDefault("Commands.Temp.Add.SuccessAvatar", "You are now the {element} for &c{time}&e.");
-			config.addDefault("Commands.Temp.Add.SuccessOther", "{target} has been given {element}{bending} &efor &c{time}&e.");
-			config.addDefault("Commands.Temp.Add.SuccessAvatarOther", "{target} is now an {element} for &c{time}&e.");
+			textDefault(config, "Commands.Temp.Add.Success", "You have been given {element}{bending} &efor &c{time}&e.", "You have been given {element}{bending} &#F2F5FCfor &#FFB86B{time}&#F2F5FC.");
+			textDefault(config, "Commands.Temp.Add.SuccessAvatar", "You are now the {element} for &c{time}&e.", "You are now the {element} for &#FFB86B{time}&#F2F5FC.");
+			textDefault(config, "Commands.Temp.Add.SuccessOther", "{target} has been given {element}{bending} &efor &c{time}&e.", "{target} has been given {element}{bending} &#F2F5FCfor &#FFB86B{time}&#F2F5FC.");
+			textDefault(config, "Commands.Temp.Add.SuccessAvatarOther", "{target} is now an {element} for &c{time}&e.", "{target} is now an {element} for &#FFB86B{time}&#F2F5FC.");
 			config.addDefault("Commands.Temp.AlreadyHasElement", "{target} already has that element!");
 			config.addDefault("Commands.Temp.AlreadyHasSubElement", "{target} already has that subelement!");
 			config.addDefault("Commands.Temp.AlreadyHasTempElement", "{target} already has that element temporarily! Extend the time with /b temp extend <player> <element> <time>");
 			config.addDefault("Commands.Temp.AlreadyHasTempSubElement", "{target} already has that subelement temporarily! Extend the time with /b temp extend <player> <element> <time>");
-			config.addDefault("Commands.Temp.Extend.SuccessOther", "{target}'s {element}{bending} &ehas been extended and will now expire in &c{time}&e.");
-			config.addDefault("Commands.Temp.Extend.Success", "Your {element} &ehas been extended and will now expire in &c{time}&e.");
-			config.addDefault("Commands.Temp.Reduce.SuccessOther", "{target}'s {element} &eexpiry time has been reduced and will now expire in &c{time}&e.");
-			config.addDefault("Commands.Temp.Reduce.Success", "Your {element}&e's expiry time has been reduced and will now expire in &c{time}&e.");
-			config.addDefault("Commands.Temp.Reduce.SuccessOtherRemove", "{target}'s {element}{bending} &ehas been removed due to the reduce time exceeding the expiry.");
-			config.addDefault("Commands.Temp.Reduce.SuccessRemove", "Your {element}{bending}&e's expiry time has been reduced and has now expired.");
-			config.addDefault("Commands.Temp.Remove.SuccessOther", "{target}'s {element}{bending} &ehas been removed.");
-			config.addDefault("Commands.Temp.Remove.Success", "Your {element}{bending} &ehas been removed.");
-			config.addDefault("Commands.Temp.Remove.ElementNotFound", "{target} does not have {element} &ctemporarily.");
+			textDefault(config, "Commands.Temp.Extend.SuccessOther", "{target}'s {element}{bending} &ehas been extended and will now expire in &c{time}&e.", "{target}'s {element}{bending} &#F2F5FChas been extended and will now expire in &#FFB86B{time}&#F2F5FC.");
+			textDefault(config, "Commands.Temp.Extend.Success", "Your {element} &ehas been extended and will now expire in &c{time}&e.", "Your {element} &#F2F5FChas been extended and will now expire in &#FFB86B{time}&#F2F5FC.");
+			textDefault(config, "Commands.Temp.Reduce.SuccessOther", "{target}'s {element} &eexpiry time has been reduced and will now expire in &c{time}&e.", "{target}'s {element} &#F2F5FCexpiry time has been reduced and will now expire in &#FFB86B{time}&#F2F5FC.");
+			textDefault(config, "Commands.Temp.Reduce.Success", "Your {element}&e's expiry time has been reduced and will now expire in &c{time}&e.", "Your {element}&#F2F5FC's expiry time has been reduced and will now expire in &#FFB86B{time}&#F2F5FC.");
+			textDefault(config, "Commands.Temp.Reduce.SuccessOtherRemove", "{target}'s {element}{bending} &ehas been removed due to the reduce time exceeding the expiry.", "{target}'s {element}{bending} &#F2F5FChas been removed due to the reduce time exceeding the expiry.");
+			textDefault(config, "Commands.Temp.Reduce.SuccessRemove", "Your {element}{bending}&e's expiry time has been reduced and has now expired.", "Your {element}{bending}&#F2F5FC's expiry time has been reduced and has now expired.");
+			textDefault(config, "Commands.Temp.Remove.SuccessOther", "{target}'s {element}{bending} &ehas been removed.", "{target}'s {element}{bending} &#F2F5FChas been removed.");
+			textDefault(config, "Commands.Temp.Remove.Success", "Your {element}{bending} &ehas been removed.", "Your {element}{bending} &#F2F5FChas been removed.");
+			textDefault(config, "Commands.Temp.Remove.ElementNotFound", "{target} does not have {element} &ctemporarily.", "{target} does not have {element} &#FFB86Btemporarily.");
 			config.addDefault("Commands.Temp.Remove.NoElements", "{target} does not have any temporary elements.");
 			config.addDefault("Commands.Temp.Remove.SuccessAll", "Your temporary elements has been removed.");
 
@@ -564,10 +625,18 @@ public class ConfigManager {
 			config.addDefault("Abilities.Water.Bloodbending.DeathMessage", "{victim} was destroyed by {attacker}'s {ability}");
 			config.addDefault("Abilities.Water.Bloodbending.HorizontalVelocityDeath", "{victim} experienced a fatal collision from {attacker}'s {ability}");
 			config.addDefault("Abilities.Water.Bloodbending.ActionBarMessage", "* Bloodbent *");
-			config.addDefault("Abilities.Water.HealingWaters.Description", "HealingWaters is an advanced waterbender skill that allows the player to heal themselves or others from the damage they've taken. If healing another player, you must continue to look at them to channel the ability.");
+			refreshStockHelp(config, "Abilities.Water.HealingWaters.Description", "HealingWaters is an advanced waterbender skill that allows the player to heal themselves or others from the damage they've taken. If healing another player, you must continue to look at them to channel the ability.",
+					"Channel water to heal yourself or someone else. Keep looking at the person you want to heal.");
 			config.addDefault("Abilities.Water.HealingWaters.Instructions", "Hold sneak near water or with a water bottle to channel healing. Punch toward a recipient to heal them, or punch away to heal yourself.");
-			config.addDefault("Abilities.Water.FrostBreath.Description", "FrostBreath is an ability that lets the user to icebend through their lungs. Breathe out a cold air to freeze your enemies!");
-			config.addDefault("Abilities.Water.FrostBreath.Instructions", "Hold sneak and look at your target to freeze them.");
+			refreshStockHelp(config, "Abilities.Water.HealingWaters.Instructions", "Hold sneak near water or with a water bottle to channel healing. Punch toward a recipient to heal them, or punch away to heal yourself.",
+					"Aim at a source and hold sneak to channel healing, or use a carried water bottle. After a successful draw, hold sneak to draw nearby water again. Punch toward a recipient to heal them, or away to heal yourself.");
+			refreshStockHelp(config, "Abilities.Water.HealingWaters.Instructions",
+					"Aim at a source and hold sneak to channel healing, or use a carried water bottle. After a successful draw, hold sneak to draw nearby water again. Punch toward a recipient to heal them, or away to heal yourself.",
+					"Aim at a source and hold sneak until the water arrives and your charge finishes. A bottle supplies water on the spot. After a successful draw, hold sneak to draw nearby water again. Punch toward someone to heal them or away to heal yourself.");
+			refreshStockHelp(config, "Abilities.Water.FrostBreath.Description", "FrostBreath is an ability that lets the user to icebend through their lungs. Breathe out a cold air to freeze your enemies!",
+					"Breathe a short cone of frost. Ice around an enemy's feet holds them for about a second without trapping them inside solid blocks.");
+			refreshStockHelp(config, "Abilities.Water.FrostBreath.Instructions", "Hold sneak and look at your target to freeze them.",
+					"Hold sneak for 1.5 seconds and aim. The burst fires automatically. Release early to cancel.");
 			config.addDefault("Abilities.Water.IceBlast.Description", "IceBlast is a powerful ability that deals damage to entities it comes into contact with. Because IceBlast's travel time is pretty quick, it's incredibly useful for finishing off low health targets.");
 			refreshStockHelp(config, "Abilities.Water.IceBlast.Instructions", "Tap sneak while looking at ice or snow, then punch to launch. Punch again while it is flying to steer it toward your aim.",
 					"Tap sneak at ice or snow to preview a shot. Punch to launch and punch again to steer. Recovery starts when the shot ends.");
@@ -581,19 +650,28 @@ public class ConfigManager {
 //			config.addDefault("Abilities.Water.PlantTether.Description", "PlantTether is unique ability that creates a vine from some plant source to either constrict and draw in an enemy, or pull the user.");
 //			config.addDefault("Abilities.Water.PlantTether.Instructions", "Tap sneak while looking at a plant source. Then tap sneak again at the source to pull yourself towards it. Or, tap sneak at a target entity to have them pulled towards the plant source.");
 //			config.addDefault("Abilities.Water.PlantTether.DeathMessage", "{victim} was constricted by {attacker}'s {ability}");
-			config.addDefault("Abilities.Water.OctopusForm.Description", "OctopusForm is one of the most advanced abilities in a waterbender's arsenal. It has the possibility of doing high damage to anyone it comes into contact with.");
+			refreshStockHelp(config, "Abilities.Water.OctopusForm.Description", "OctopusForm is one of the most advanced abilities in a waterbender's arsenal. It has the possibility of doing high damage to anyone it comes into contact with.",
+					"Draw water into a ring of tentacles that strike nearby targets.");
 			refreshStockHelp(config, "Abilities.Water.OctopusForm.Instructions", "Left click a water source and then hold sneak to form a set of water tentacles. This ability will channel as long as you are holding sneak. Additionally, if you left click this ability will whip targets you're facing dealing damage and knockback, if they're in range.",
 					"Left-click a source and hold sneak to form tentacles. Plantbending needs " + WaterSourceVolume.RING_UNITS + " nearby plant blocks. Keep holding sneak and left-click to whip a target.");
 		refreshStockHelp(config, "Abilities.Water.OctopusForm.Instructions",
 				"Left-click a source and hold sneak to form tentacles. Plantbending needs " + WaterSourceVolume.RING_UNITS + " nearby plant blocks. Keep holding sneak and left-click to whip a target.",
 				"Left-click a source and hold sneak to form tentacles. One ice block is reusable. Plantbending needs " + WaterSourceVolume.RING_UNITS + " nearby plant blocks. Keep holding sneak and left-click to whip a target.");
+		refreshStockHelp(config, "Abilities.Water.OctopusForm.Instructions",
+				"Left-click a source and hold sneak to form tentacles. One ice block is reusable. Plantbending needs " + WaterSourceVolume.RING_UNITS + " nearby plant blocks. Keep holding sneak and left-click to whip a target.",
+				"Left-click a source and hold sneak as the water travels to you. One ice block is reusable. Plantbending needs " + WaterSourceVolume.RING_UNITS + " nearby plant blocks. Once the tentacles form, keep holding sneak and left-click to whip a target.");
 			config.addDefault("Abilities.Water.OctopusForm.DeathMessage", "{victim} was slapped to death by {attacker}'s {ability}");
 			refreshStockHelp(config, "Abilities.Water.PhaseChange.Description", "PhaseChange is one of the most useful utility moves that a waterbender possess. This ability is better used when fighting, allowing you to create a platform on water that you can fight on and being territorial by manipulating your environment. It's also useful for travelling across seas.", "Temporarily freeze eligible water, including the sides of a water bubble, or thaw eligible ice and snow.");
 			refreshStockHelp(config, "Abilities.Water.PhaseChange.Instructions", "\n" + "(Melt) To melt ice, hold sneak while looking at an ice block." + "\n" + "(Freeze) To freeze water and turn it into ice, simply left click at water. This ice will stay so long as you are in range, otherwise it will revert back to water. This only freezes the top layer of ice.", "Left-click at water to freeze nearby eligible blocks. The area and depth follow server settings, and the ice reverts outside control range. Hold sneak while aiming at ice or snow to thaw it in expanding layers. Left-click during a WaterSpout wave to turn it into IceWave if that combo is available.");
-			config.addDefault("Abilities.Water.Surge.Description", "Surge offers great utility and is one of the most important defence abilities for waterbender's. It can be used to push entities back, used to push yourself in a direction, trap entities and protect yourself with a shield.");
+			refreshStockHelp(config, "Abilities.Water.Surge.Description", "Surge offers great utility and is one of the most important defence abilities for waterbender's. It can be used to push entities back, used to push yourself in a direction, trap entities and protect yourself with a shield.",
+					"Pull water into a movable shield or launch a wave straight from the source.");
 			refreshStockHelp(config, "Abilities.Water.Surge.Instructions", "\n" + "(Shield) Left click on a water source and then hold sneak while looking up to create a water shield that will move wherever you look. Additionally, you can left click to turn this shield into ice. If you let go of sneak at any point, this ability will cancel." + "\n" + "(Surge) Tap sneak at a water source and click in a direction to fire a surge of water that will knock entities back. Additionally, if you tap sneak again before the surge reaches an entity, when it hits them it will encase them in ice.",
 					"Left-click a source, then hold sneak to form a shield. Aim to move it and left-click to freeze or thaw it. Release sneak to drop it. For a wave, tap sneak at a source, then left-click to launch. Tap sneak again to freeze targets on impact.");
-			config.addDefault("Abilities.Water.Torrent.Description", "Torrent is one of the strongest moves in a waterbender's arsenal. It has the potential to do immense damage and to be comboed with other abilities to perform a deal a large damage burst. Torrent is fundamental for waterbender's. ");
+			refreshStockHelp(config, "Abilities.Water.Surge.Instructions",
+					"Left-click a source, then hold sneak to form a shield. Aim to move it and left-click to freeze or thaw it. Release sneak to drop it. For a wave, tap sneak at a source, then left-click to launch. Tap sneak again to freeze targets on impact.",
+					"Left-click a source and hold sneak until the water gathers into a shield. Aim to move it and left-click to freeze or thaw it. Release sneak to drop it. For a wave, tap sneak at a source, then left-click to launch straight from it. Tap sneak again to freeze targets on impact.");
+			refreshStockHelp(config, "Abilities.Water.Torrent.Description", "Torrent is one of the strongest moves in a waterbender's arsenal. It has the potential to do immense damage and to be comboed with other abilities to perform a deal a large damage burst. Torrent is fundamental for waterbender's. ",
+					"Draw a ring of water to attack or push others back. Fire or cold can interrupt the incoming stream before it costs you stamina.");
 			refreshStockHelp(config, "Abilities.Water.Torrent.Instructions", "\n" + "(Torrent) Left click at a water source and hold sneak to form the torrent. Then, left click and the torrent will shoot out, moving in the direction you're looking. If the torrent hits an entity, it can drag them and deal damage. Additionally, if you left click before the torrent hits a surface or entity it will freeze on impact." + "\n" + "(Wave) Left click a water source and hold sneak to form a torrent around you. Then, release sneak to send a wave of water expanding outwards every direction that will push entities back.",
 					"Left-click a source and hold sneak to form a ring. Plantbending needs " + WaterSourceVolume.RING_UNITS + " nearby plant blocks. Left-click to launch, then click again to freeze on impact if you can bend ice. Release sneak with a full ring to send out a wave.");
 		refreshStockHelp(config, "Abilities.Water.Torrent.Instructions",
@@ -602,12 +680,18 @@ public class ConfigManager {
 			refreshStockHelp(config, "Abilities.Water.Torrent.Instructions",
 				"Left-click a source and hold sneak to form a ring. One ice block is reusable. Plantbending needs " + WaterSourceVolume.RING_UNITS + " nearby plant blocks. Left-click to launch, then click again to freeze on impact if you can bend ice. Release sneak with a full ring to send out a wave.",
 				"Left-click a source and hold sneak to form a ring. One ice block is reusable. Plantbending needs " + WaterSourceVolume.RING_UNITS + " nearby plant blocks. Keep holding sneak, left-click to throw and look to steer. Click again to freeze on impact if you can bend ice. Release sneak before throwing to send out a wave.");
+			refreshStockHelp(config, "Abilities.Water.Torrent.Instructions",
+					"Left-click a source and hold sneak to form a ring. One ice block is reusable. Plantbending needs " + WaterSourceVolume.RING_UNITS + " nearby plant blocks. Keep holding sneak, left-click to throw and look to steer. Click again to freeze on impact if you can bend ice. Release sneak before throwing to send out a wave.",
+					"Left-click a source and hold sneak until the water forms a ring around you. One ice block is reusable. Plantbending needs " + WaterSourceVolume.RING_UNITS + " nearby plant blocks. Keep holding sneak, left-click to throw and look to steer. Click again to freeze on impact if you can bend ice. Release sneak with a full ring to send out a wave.");
 			config.addDefault("Abilities.Water.Torrent.DeathMessage", "{victim} was washed away by {attacker}'s {ability}");
 			refreshStockHelp(config, "Abilities.Water.WaterArms.Description", "One of the most diverse moves in a Waterbender's arsenal, this move creates tendrils " + "of water from the players arms to emulate their actual arms. It has the potential to do a variety of things that can either do mass amounts of damage, or used for mobility.", "Draw water into two temporary arms and use the new hotbar to pull, punch, grapple, grab, freeze, spear, or cling.");
 			refreshStockHelp(config, "Abilities.Water.WaterArms.Instructions", "To activate this ability, tap sneak at a water source. Additionally, to de-activate this ability, hold sneak and left click." + "\n" + "(Pull) Left click at a target and your arms will expand outwards, pulling entities towards you if they're in range." + "\n" + "(Punch) Left click and one arm will expand outwards, punching anyone it hits and dealing damage." + "\n" + "(Grapple) Left click to send your arms forward, pulling you to whatever surface they land on." + "\n" + "(Grab) Left click to grab an entity that's in range. They will then be controlled and moved in whatever direction you look. Tap sneak to throw the target you are holding." + "\n" + "(Freeze) Left click to rapidly fire ice blasts at a target, damaging the target and giving them slowness." + "\n" + "(Spear) Left click to send an ice spear out, damaging and freezing whoever it hits in ice blocks." + "\n" + "(Cling) Attach to a surface. Tap sneak to detach." + "\n" + "(Ending) Recall your arms and recover intact bottle water.", "Sneak or punch toward a water source to gather water and open the mode hotbar. Select a mode and left-click. Pull draws a target toward you, Punch strikes, Grapple pulls you to a surface, Grab holds and moves an entity, Freeze fires slowing ice, Spear can freeze a victim in ice, and Cling attaches to a surface. Sneak and punch once in Grab to throw. Sneak to detach Cling. Select Ending or sneak and punch twice within 10 ticks to recall the arms. Ending can recover intact bottle water.");
 			refreshStockHelp(config, "Abilities.Water.WaterArms.Instructions", "Tap sneak while aiming at a water source to gather water and open the mode hotbar. Select a mode and left-click: Pull draws a target toward you; Punch strikes; Grapple pulls you to a surface; Grab holds and moves an entity; Freeze fires slowing ice; Spear can freeze a victim in ice; Cling attaches to a surface. Tap sneak in Grab to throw or in Cling to detach. Select Ending, or hold sneak and left-click, to recall the arms; intact bottle water can be recovered.", "Sneak or punch toward a water source to gather water and open the mode hotbar. Select a mode and left-click. Pull draws a target toward you, Punch strikes, Grapple pulls you to a surface, Grab holds and moves an entity, Freeze fires slowing ice, Spear can freeze a victim in ice, and Cling attaches to a surface. Sneak and punch once in Grab to throw. Sneak to detach Cling. Select Ending or sneak and punch twice within 10 ticks to recall the arms. Ending can recover intact bottle water.");
 			refreshStockHelp(config, "Abilities.Water.WaterArms.Instructions", "Sneak or punch toward a water source to gather water and open the mode hotbar. Select a mode and left-click. Pull draws a target toward you, Punch strikes, Grapple pulls you to a surface, Grab holds and moves an entity, Freeze fires slowing ice, Spear can freeze a victim in ice, and Cling attaches to a surface. Sneak and punch once in Grab to throw. Sneak to detach Cling. Select Ending or sneak and punch twice within 10 ticks to recall the arms. Ending can recover intact bottle water.",
 					"Sneak or punch at a source to gather water. Finite terrain is spent on the first pull. Select a mode and left-click. Pull draws a target closer, Punch strikes, Grapple pulls you to a surface and Grab holds a target. Sneak and punch once in Grab to throw. Freeze fires slowing ice. Spear can trap a target in ice. Sneak to release Cling. Select Ending or sneak and punch twice within 10 ticks to recall the arms. Ending can recover intact bottle water.");
+			refreshStockHelp(config, "Abilities.Water.WaterArms.Instructions",
+					"Sneak or punch at a source to gather water. Finite terrain is spent on the first pull. Select a mode and left-click. Pull draws a target closer, Punch strikes, Grapple pulls you to a surface and Grab holds a target. Sneak and punch once in Grab to throw. Freeze fires slowing ice. Spear can trap a target in ice. Sneak to release Cling. Select Ending or sneak and punch twice within 10 ticks to recall the arms. Ending can recover intact bottle water.",
+					"Sneak or punch at a source. You spend stamina and use up plants only when the water arrives. Select a mode and left-click. Pull draws a target closer, Punch strikes, Grapple pulls you to a surface and Grab holds a target. Sneak and punch once in Grab to throw. Freeze fires slowing ice. Spear can trap a target in ice. Sneak to release Cling. Select Ending or sneak and punch twice within 10 ticks to recall the arms. Ending can recover intact bottle water.");
 			config.addDefault("Abilities.Water.WaterArms.SneakMessage", "Active Ability:");
 			config.addDefault("Abilities.Water.WaterArms.Punch.DeathMessage", "{victim} was too slow for {attacker}'s {ability}");
 			config.addDefault("Abilities.Water.WaterArms.Freeze.DeathMessage", "{victim} was frozen by {attacker}'s {ability}");
@@ -625,14 +709,27 @@ public class ConfigManager {
 				"Tap sneak at water, reusable ice or a bendable plant, then left-click to fire. Sneak again during cooldown to prepare your next shot. Left-click steers all your flying streams and fires a ready shot. When idle, left-click a source to prepare or aim at an enemy stream to intercept it.");
 		refreshStockHelp(config, "Abilities.Water.WaterManipulation.Instructions", "Tap sneak at water, reusable ice or a bendable plant, then left-click to fire. Sneak again during cooldown to prepare your next shot. Left-click steers all your flying streams and fires a ready shot. When idle, left-click a source to prepare or aim at an enemy stream to intercept it.",
 				"Tap sneak at water, reusable ice or a bendable plant, then left-click to fire. Sneak during cooldown to prepare your next shot. Left-click steers all your flying streams and fires a ready shot. When idle, left-click to prepare a source or intercept an opposing stream. A bottle also requires a second click to launch.");
+			refreshStockHelp(config, "Abilities.Water.WaterManipulation.Instructions", "Tap sneak at water, reusable ice or a bendable plant, then left-click to fire. Sneak during cooldown to prepare your next shot. Left-click steers all your flying streams and fires a ready shot. When idle, left-click to prepare a source or intercept an opposing stream. A bottle also requires a second click to launch.",
+					"Tap sneak at water, ice or a bendable plant, then aim and left-click to fire. Keep aiming and punch again when ready to draw from the same kind of source. Left-click steers all your flying streams, even during cooldown. When idle, punch to prepare a source or intercept an opposing stream. Bottles need a second click.");
+			refreshStockHelp(config, "Abilities.Water.WaterManipulation.Instructions", "Tap sneak at water, ice or a bendable plant, then aim and left-click to fire. Keep aiming and punch again when ready to draw from the same kind of source. Left-click steers all your flying streams, even during cooldown. When idle, punch to prepare a source or intercept an opposing stream. Bottles need a second click.",
+					"Sneak at a source and punch to fire. Keep aiming and punch again when ready, or tap sneak in open air and punch early. Nearby water, plants, ice, snow and other allowed sources can supply the next shot. Left-click steers all your flying streams, even during cooldown. Punch while idle to intercept. Bottles need a second click.");
 			config.addDefault("Abilities.Water.WaterManipulation.DeathMessage", "{victim} was drowned by {attacker}'s {ability}");
 			refreshStockHelp(config, "Abilities.Water.WaterSpout.Description", "This ability provides a Waterbender with a means of transportation. It's the most useful mobility move that a waterbender possesses and is great for chasing down targets or escaping.", "Ride a vertical water column to gain height or gather a source into a steerable ground wave.");
 			refreshStockHelp(config, "Abilities.Water.WaterSpout.Instructions", "\n" + "(Spout) Left click to activate a spout beneath you and hold spacebar to go higher. If you wish to go lower, simply hold sneak. To disable this ability, left click once again." + "\n" + "(SpoutHop) While WaterSpout is active, hold sneak and left-click to jump forward!" + "\n" + "(Wave) Left click a water source and hold sneak until water has formed around you. Then, release sneak to ride a water wave that transports you in the direction you're looking. To cancel this water wave, left click with WaterSpout.", "Left-click while aiming at a valid water source to select it for Wave. Hold sneak to gather it, then release to ride in the direction you look. If no wave source is selected and a valid water, ice, or snow surface is below you, left-click instead starts a vertical spout. Use jump and sneak to raise and lower it. Left-click again to end the active mode; when Spout Hop is enabled, sneak and left-click to hop off the vertical spout.");
-			config.addDefault("Abilities.Water.Combo.IceBullet.Description", "Using a large cavern of ice, you can punch ice shards at your opponent causing moderate damage. To rapid fire, you must alternate between Left clicking and right clicking with IceBlast.");
+			refreshStockHelp(config, "Abilities.Water.WaterSpout.Instructions",
+					"Left-click while aiming at a valid water source to select it for Wave. Hold sneak to gather it, then release to ride in the direction you look. If no wave source is selected and a valid water, ice, or snow surface is below you, left-click instead starts a vertical spout. Use jump and sneak to raise and lower it. Left-click again to end the active mode; when Spout Hop is enabled, sneak and left-click to hop off the vertical spout.",
+					"Left-click a source for Wave. Hold sneak until the water gathers around you, then release to ride where you look. Without a selected source, left-click over water, ice or snow to raise a vertical spout. Jump to rise and sneak to descend. Left-click to stop either mode. If Spout Hop is enabled, sneak and left-click to hop off the vertical spout.");
+			refreshStockHelp(config, "Abilities.Water.Combo.IceBullet.Description", "Using a large cavern of ice, you can punch ice shards at your opponent causing moderate damage. To rapid fire, you must alternate between Left clicking and right clicking with IceBlast.",
+					"Draw water into an ice chamber and fire shards from inside. A blocked draw leaves your source and stamina intact.");
 			config.addDefault("Abilities.Water.Combo.IceBullet.DeathMessage", "{victim}'s heart was frozen by {attacker}'s {ability}");
 			refreshStockHelp(config, "Abilities.Water.Combo.IceBullet.Instructions", "WaterBubble (Tap Shift) > IceBlast (Hold Shift) > Wait for ice to Form > Then alternate between Left and Right click with IceBlast", "Wait for the ice chamber to form. Alternate left- and right-click with IceBlast to fire ice shards.");
 			refreshStockHelp(config, "Abilities.Water.Combo.IceBullet.Instructions", "Wait for the ice chamber to form. Alternate left- and right-click with IceBlast to fire ice shards.",
 					"Keep holding sneak until the ice chamber forms. Alternate left- and right-click with IceBlast to fire shards. Release sneak to stop.");
+			refreshStockHelp(config, "Abilities.Water.Combo.IceBullet.Instructions", "Keep holding sneak until the ice chamber forms. Alternate left- and right-click with IceBlast to fire shards. Release sneak to stop.",
+					"Aim at a water source for the first chamber. Hold sneak until it forms, then alternate left- and right-click with IceBlast to fire. Release sneak to stop. Repeat the combo for another draw.");
+			refreshStockHelp(config, "Abilities.Water.Combo.IceBullet.Instructions",
+					"Aim at a water source for the first chamber. Hold sneak until it forms, then alternate left- and right-click with IceBlast to fire. Release sneak to stop. Repeat the combo for another draw.",
+					"Aim at a water source for the first chamber. Hold sneak as the water travels to you. Leave room for the ice shell. Once it forms, alternate left- and right-click with IceBlast to fire. Release sneak to stop. Repeat the combo for another draw.");
 			config.addDefault("Abilities.Water.Combo.IceWave.Description", "PhaseChange your WaterWave into an IceWave that freezes and damages enemies.");
 			config.addDefault("Abilities.Water.Combo.IceWave.DeathMessage", "{victim} was frozen solid by {attacker}'s {ability}");
 			refreshStockHelp(config, "Abilities.Water.Combo.IceWave.Instructions", "Create a WaterSpout Wave > PhaseChange (Left Click)", "Release sneak with a charged WaterSpout wave to begin riding, then switch to PhaseChange and left-click while the wave is active.");
@@ -650,8 +747,19 @@ public class ConfigManager {
 			config.addDefault("Abilities.Earth.Collapse.DeathMessage", "{victim} was suffocated by {attacker}'s {ability}");
 			config.addDefault("Abilities.Earth.EarthArmor.Description", "This ability encases the Earthbender in armor, giving them protection. It is a fundamental earthbending technique that's used to survive longer in battles.");
 			config.addDefault("Abilities.Earth.EarthArmor.Instructions", "Tap sneak while looking at an earthbendable block to bring those blocks towards you, forming earth armor. This ability will give you extra hearts and will be removed once those extra hearts are gone. Punch with EarthArmor selected to raise a temporary wall two blocks ahead. Hold sneak and punch to dismiss the armor.");
-			config.addDefault("Abilities.Earth.EarthBlast.Description", "EarthBlast is a basic yet fundamental earthbending ability. It allows you to deal rapid fire damage to your target to finish low health targets off or deal burst damage to them. Although it can be used at long range, it's potential is greater in close ranged combat.");
+			refreshStockHelp(config, "Abilities.Earth.EarthArmor.Instructions", "Tap sneak while looking at an earthbendable block to bring those blocks towards you, forming earth armor. This ability will give you extra hearts and will be removed once those extra hearts are gone. Punch with EarthArmor selected to raise a temporary wall two blocks ahead. Hold sneak and punch to dismiss the armor.",
+					"Tap sneak at a column with two bendable blocks to form armor. Tap sneak into open air after a successful cast to draw another pair nearby. Punch to raise a temporary wall or hold sneak and punch to dismiss the armor.");
+			refreshStockHelp(config, "Abilities.Earth.EarthBlast.Description", "EarthBlast is a basic yet fundamental earthbending ability. It allows you to deal rapid fire damage to your target to finish low health targets off or deal burst damage to them. Although it can be used at long range, it's potential is greater in close ranged combat.",
+					"Lift a block of earth and guide it toward a target for damage and knockback. By default the stone travels one block per tick like WaterManipulation.");
+			refreshStockHelp(config, "Abilities.Earth.EarthBlast.Description", "Lift a block of earth and guide it toward a target for damage and knockback. By default the stone travels one block per tick like WaterManipulation.",
+					"Lift a block of earth and guide it toward a target for damage and knockback. By default the stone travels at five blocks per second.");
 			refreshStockHelp(config, "Abilities.Earth.EarthBlast.Instructions", "Tap sneak at an earthbendable block and then left click in a direction to send an earthblast. Additionally, you can left click again to change the direction of the earthblast. You can also redirect other earthbender's earth blast by left clicking. If the earth blast hits an entity it will deal damage and knockback.", "Tap sneak while aiming at an earthbendable block to prepare it, then left-click to fire. Click again to steer your shot. Tap sneak while aiming at a visible opposing EarthBlast in range to take it over.");
+			refreshStockHelp(config, "Abilities.Earth.EarthBlast.Instructions", "Tap sneak while aiming at an earthbendable block to prepare it, then left-click to fire. Click again to steer your shot. Tap sneak while aiming at a visible opposing EarthBlast in range to take it over.",
+					"Tap sneak to mark an earth block. Aim and left-click to lift and fire it directly. Keep aiming and punch again when ready to draw nearby earth. Punch during cooldown to steer. Sneak at an incoming EarthBlast to intercept it.");
+			refreshStockHelp(config, "Abilities.Earth.EarthBlast.Instructions", "Tap sneak to mark an earth block. Aim and left-click to lift and fire it directly. Keep aiming and punch again when ready to draw nearby earth. Punch during cooldown to steer. Sneak at an incoming EarthBlast to intercept it.",
+					"Tap sneak to mark an earth block. Aim and left-click to launch a full block from that spot. Punch during cooldown to steer, or punch when ready to draw nearby earth. Sneak at an incoming EarthBlast to intercept it.");
+			refreshStockHelp(config, "Abilities.Earth.EarthBlast.Instructions", "Tap sneak to mark an earth block. Aim and left-click to launch a full block from that spot. Punch during cooldown to steer, or punch when ready to draw nearby earth. Sneak at an incoming EarthBlast to intercept it.",
+					"Tap sneak to mark an earth block. Aim and left-click to launch a full block from that spot. Punch during cooldown to steer, or punch when ready to draw nearby earth. Tap sneak in open air and punch to prepare an early follow-up. Sneak at an incoming EarthBlast to intercept it.");
 			config.addDefault("Abilities.Earth.EarthBlast.DeathMessage", "{victim} was shattered by {attacker}'s {ability}");
 			refreshStockHelp(config, "Abilities.Earth.EarthGrab.Description", "EarthGrab is one of the best defence abilities in an earthbender's arsenal. It allows you to trap someone who is running away so that you can catch up to someone. It is also of great utility use to an earthbender. It can be used to drag items, arrows, and crops that are on earthbendable blocks towards you, saving you the time of running to get them.", "Sends a ground-traveling shot that slows enemies by default. Servers can enable the legacy movement trap. The drag mode pulls nearby items and arrows and can harvest eligible crops.");
 			refreshStockHelp(config, "Abilities.Earth.EarthGrab.Instructions", "\n" + "(Grab) To grab an entity, left click in the direction of the target. Your power will be sent through the earth, and then it will reach up and root them in their spot upon contact. The ability can be manually be disabled by sneaking or clicking again on the EarthGrab slot." + "\n" + "(Drag) To drag items towards you, sneak" + "\n(Escaping) To escape, the trap must be destroyed or the user damaged. The trap can be destroyed by damage or the trapped entity right-clicking it a certain number of times. Additionally, forcefully moving the entity with another earth ability destroys the trap.", "Left-click to send a shot along the ground. Hold sneak to draw nearby items and arrows. When the optional movement trap is enabled, a hit can root a target instead.");
@@ -664,12 +772,72 @@ public class ConfigManager {
 			config.addDefault("Abilities.Earth.LavaFlow.DeathMessage", "{victim} was caught by {attacker}'s {ability}");
 			config.addDefault("Abilities.Earth.EarthSmash.Description", "EarthSmash is an advanced earthbending technique that has lots of utility. It can be comboed with abilities such as Shockwave, but also be used for mobility and to produce high damage. EarthSmash is great for escaping when at low health.");
 			refreshStockHelp(config, "Abilities.Earth.EarthSmash.Instructions", "\n" + "(Smash) Hold sneak until particles appear, then release sneak while looking at an earthbendable block which will raise an earth boulder. Then, hold sneak while looking at this boulder to control it. Left click to send the bounder in the direction you're facing, damaging entities and knocking them back." + "\n" + "(Ride) After you have created an earth boulder, hold sneak and right click on the boulder to ride it. You will now ride the boulder in whatever direction you look. Additionally, you can ride the boulder by going on top of it and holding sneak. If you come into contact with an entity while riding the boulder, it will drag them along with you. If you left go of sneak, the ability will cancel.", "Hold sneak to charge. Release while aiming at earth to raise a boulder. Sneak at the boulder to grab it. Punch to throw it or right-click while holding it to ride. Steer along the ground and release sneak to dismount.");
+			refreshStockHelp(config, "Abilities.Earth.EarthSmash.Instructions", "Hold sneak to charge. Release while aiming at earth to raise a boulder. Sneak at the boulder to grab it. Punch to throw it or right-click while holding it to ride. Steer along the ground and release sneak to dismount.",
+					"Hold sneak to charge. Release while aiming at earth to raise a boulder. After a successful lift, release a new charge into open air to use a nearby patch. Sneak at a boulder to grab it. Punch to throw it or right-click to ride. Release sneak to dismount.");
 			config.addDefault("Abilities.Earth.EarthSmash.DeathMessage", "{victim} was crushed by {attacker}'s {ability}");
 			config.addDefault("Abilities.Earth.MetalClips.Description", "MetalClips is an advanced metalbending ability that allows you to take control of a fight. It gives the metalbender the ability to control an entity, create space between them and a player and even added utility.");
 			refreshStockHelp(config, "Abilities.Earth.MetalClips.Instructions", "\n" + "(Clips) This ability requires iron ingots in your inventory. Left click to throw an ingot at an entity, dealing damage to them. This ingot will form into armor, wrapping itself around the entity. Once enough armor pieces are around the entity, you can then control them. To control them, hold sneak while looking at them and then they will be moved in the direction you look. Additionally, you can release sneak to throw them in the direction you're looking." + "\n" + "(Magnet) Hold sneak with this ability to pull iron ingots towards you.",
 					"Left-click to throw an iron ingot. Hold sneak to draw in loose ingots or aim at a wrapped target to move them. Release to throw the target. For Crush, left-click while controlling a fully wrapped target.");
 			config.addDefault("Abilities.Earth.MetalClips.DeathMessage", "{victim} was too slow for {attacker}'s {ability}");
 			config.addDefault("Abilities.Earth.MetalClips.ActionBarMessage", "* MetalClipped *");
+			config.addDefault("Abilities.Earth.Push.Description", "Throw a cluster of earthbendable blocks in the direction you look. The blocks leave a temporary gap in the terrain.");
+			refreshStockHelp(config, "Abilities.Earth.Push.Instructions", "Left-click nearby earth or a settled RaiseEarth pillar to throw blocks along your aim. On flat ground, look straight ahead and left-click the air to lift and throw a row.",
+					"Left-click exposed earth or a settled RaiseEarth pillar to throw a patch forward. On flat ground, punch the air to lift a row. Punch with Push while holding a Pull patch to launch those stones.");
+			refreshStockHelp(config, "Abilities.Earth.Push.Instructions", "Left-click exposed earth or a settled RaiseEarth pillar to throw a patch forward. On flat ground, punch the air to lift a row. Punch with Push while holding a Pull patch to launch those stones.",
+					"Left-click exposed earth or a settled RaiseEarth pillar. You can also tap sneak to mark a row, aim into open space and punch to throw. After a throw, punch into open space for another nearby row. Push can launch stones held by Pull.");
+			config.addDefault("Abilities.Earth.Push.DeathMessage", "{victim} was struck by {attacker}'s {ability}");
+			config.addDefault("Abilities.Earth.Pull.Description", "Pull up to three exposed earth blocks into a hovering group. You can move and change slots while holding them.");
+			refreshStockHelp(config, "Abilities.Earth.Pull.Instructions", "Left-click earth, let it reach you, then select Push and punch to throw. Punch with Pull again to return it.",
+					"Left-click earth, let it reach you, then switch to Push and punch to throw. Punch with Pull to return the blocks. When ready, punch into open space to pull nearby earth again.");
+			refreshStockHelp(config, "Abilities.Earth.Pull.Instructions", "Left-click earth, let it reach you, then switch to Push and punch to throw. Punch with Pull to return the blocks. When ready, punch into open space to pull nearby earth again.",
+					"Left-click earth or tap sneak to mark a row and punch into open space. Switch to Push and punch to throw, or punch with Pull to return the blocks. After a successful pull, punch into open space for another row.");
+			refreshStockHelp(config, "Abilities.Earth.EarthSurf.Description", "Ride a moving crest over continuous bendable ground. Gaps, water and solid obstacles end the ride.",
+					"Ride a moving crest over earth. Climb up to 1.5 blocks at a time with room overhead. Gaps, water and unbendable walls stop the ride.");
+			refreshStockHelp(config, "Abilities.Earth.EarthSurf.Instructions", "Hold sneak on earth and steer with your view. Release to dismount with momentum.",
+					"Hold sneak on earth and steer with your view. Ride straight onto bendable ledges up to 1.5 blocks high. Release to dismount with momentum.");
+			refreshStockHelp(config, "Abilities.Earth.EarthSurf.Instructions",
+					"Hold sneak on earth and steer with your view. Ride straight onto bendable ledges up to 1.5 blocks high. Release to dismount with momentum.",
+					"Sprint on earth and left-click once. You can stop sprinting. Steer with your view and climb ledges up to 1.5 blocks high. Tap sneak to dismount with momentum.");
+			config.addDefault("Abilities.Earth.EarthFold.Description", "Flip a strip of ground into temporary cover and lift those standing on it. Its settled stones can be bent again.");
+			refreshStockHelp(config, "Abilities.Earth.EarthFold.Instructions", "Left-click the ground in front of you. Leave space above the far edge for the wall to rise.",
+					"Hold sneak and left-click the ground in front of you. Leave space above the far edge for the wall to rise.");
+			config.addDefault("Abilities.Earth.Shatter.Description", "Break incoming stone or open a section of a bent structure without hurting anyone.");
+			config.addDefault("Abilities.Earth.Shatter.Instructions", "Left-click toward incoming earth or aim at settled bent cover. Ordinary blocks stay intact.");
+			refreshStockHelp(config, "Abilities.Water.WaterRing.Description", "Four orbiting portions supply both attacks and defense. A block or shot spends one portion. Freezing the ring makes ice shards.",
+					"Four water blocks guard your sides and follow you. Each interception or shot spends one portion. Freeze the ring to make ice shards.");
+			refreshStockHelp(config, "Abilities.Water.WaterRing.Instructions", "Tap sneak on a water source. Left-click to fire, or change slots to keep the ring as protection. Tap sneak again with WaterRing to dismiss it.",
+					"Tap sneak at water or a dense plant patch to raise four water blocks. Punch to launch one. Change slots to keep guarding. Tap sneak with WaterRing again to dismiss.");
+			refreshStockHelp(config, "Abilities.Water.WaterRing.Instructions",
+					"Tap sneak at water or a dense plant patch to raise four water blocks. Punch to launch one. Change slots to keep guarding. Tap sneak with WaterRing again to dismiss.",
+					"Tap sneak at water or a dense plant patch. Wait for water to reach you and form four guards. Punch to launch one. Change slots to keep guarding. Tap sneak with WaterRing again to dismiss.");
+			config.addDefault("Abilities.Water.WaterRing.DeathMessage", "{victim} was struck by {attacker}'s {ability}");
+			config.addDefault("Abilities.Water.IceBridge.Description", "Form a two-block-wide trail that melts behind you. You need icebending and nearby reusable water or ice.");
+			refreshStockHelp(config, "Abilities.Water.IceBridge.Instructions", "Left-click a source or punch near water to start. Walk forward, jump to climb or crouch to descend. The bridge reconnects to nearby water. Punch again to stop.",
+					"Start on solid ground or the water surface. Left-click near water or ice. Walk forward, jump to climb or crouch to descend. The bridge stays level across gaps and climbs at most one block above real support. Punch again to stop.");
+			refreshStockHelp(config, "Abilities.Water.IceBridge.Instructions", "Start on solid ground or the water surface. Left-click near water or ice. Walk forward, jump to climb or crouch to descend. The bridge stays level across gaps and climbs at most one block above real support. Punch again to stop.",
+					"Start on solid ground or the water surface. Left-click reusable water or ice, or tap sneak to mark it first. Walk forward, jump to climb or crouch to descend. The bridge stays level over gaps and climbs at most one block above real support. Punch to stop.");
+			refreshStockHelp(config, "Abilities.Water.IceBridge.Instructions",
+					"Start on solid ground or the water surface. Left-click reusable water or ice, or tap sneak to mark it first. Walk forward, jump to climb or crouch to descend. The bridge stays level over gaps and climbs at most one block above real support. Punch to stop.",
+					"Start on solid ground or the water surface. Left-click reusable water or ice, or tap sneak to mark it first. Wait for water to reach your feet at the start and whenever the source changes. Walk forward, jump to climb or crouch to descend. The bridge stays level over gaps and climbs at most one block above real support. Punch to stop.");
+			config.addDefault("Abilities.Water.PlantControl.Description", "Bend a vine from living vegetation to restrain an opponent or pull yourself toward the plant. Heat breaks the vine.");
+			refreshStockHelp(config, "Abilities.Water.PlantControl.Instructions", "Left-click a plant, then punch toward an opponent or hold sneak to grapple toward the plant. Requires Plantbending.",
+					"Left-click a plant, then punch toward an opponent or hold sneak to grapple toward the plant. When ready, punch at an opponent again to use another nearby plant. Requires Plantbending.");
+			config.addDefault("Abilities.Fire.Backdraft.Description", "Draw in nearby flames and incoming fire attacks, then send the stored heat forward in a burst.");
+			refreshStockHelp(config, "Abilities.Fire.Backdraft.Instructions", "Hold sneak near flames or to catch fire attacks. Aim and release to discharge before the heat fades.",
+					"Hold sneak to absorb nearby flames and incoming fire immediately. Aim and release to fire the burst. If you release early, the burst waits for its brief charge to finish.");
+			config.addDefault("Abilities.Fire.Backdraft.DeathMessage", "{victim} was struck by {attacker}'s {ability}");
+			refreshStockHelp(config, "Abilities.Fire.LightningStream.Description", "Channel a continuous stream of lightning. Water and copper can conduct its pulses. Requires Lightningbending.",
+					"Channel lightning through water or copper. Visible arcs mark connected water. Damage travels in pulses. Requires Lightningbending.");
+			refreshStockHelp(config, "Abilities.Fire.LightningStream.Instructions", "Hold sneak and aim to channel. Release to stop. Watch your stamina and avoid conducting the current back to yourself.",
+					"Hold sneak to charge. When ready, left-click to start the stream. Keep holding sneak and aim to steer. Release to stop. Water and copper can conduct the current back toward you.");
+			refreshStockHelp(config, "Abilities.Fire.LightningStream.Instructions",
+					"Hold sneak to charge. When ready, left-click to start the stream. Keep holding sneak and aim to steer. Release to stop. Water and copper can conduct the current back toward you.",
+					"Hold sneak for 3 seconds, then left-click to start the stream. Keep holding sneak to steer. Release to stop. Water and copper can conduct the current back toward you.");
+			config.addDefault("Abilities.Fire.LightningStream.DeathMessage", "{victim} was struck by {attacker}'s {ability}");
+			config.addDefault("Abilities.Air.AirStep.Description", "Kick off a brief cushion of air for one extra jump per landing.");
+			config.addDefault("Abilities.Air.AirStep.Instructions", "Left-click while airborne. Land on solid ground to regain the step.");
+			config.addDefault("Abilities.Air.Crosswind.Description", "Place a visible current that carries physical projectiles, loose objects and empty vehicles. It leaves living beings and bending effects alone.");
+			config.addDefault("Abilities.Air.Crosswind.Instructions", "Left-click two points to set the start and end. Aim at a surface or into open air. Sneak to cancel an unfinished selection.");
 			config.addDefault("Abilities.Earth.RaiseEarth.Description", "RaiseEarth is a basic yet useful utility move. It has the potential to allow the earthbender to create great escape routes by raising earth underneath them to propel themselves upwards. It also offers synergy with other moves, such as shockwave. RaiseEarth is often used to block incoming abilities.");
 			refreshStockHelp(config, "Abilities.Earth.RaiseEarth.Instructions", "\n" + "(Pillar) To raise a pillar of earth, left click on an earthbendable block." + "\n" + "(Wall) To raise a wall of earth, tap sneak on an earthbendable block.",
 					"Left-click bendable ground for a pillar or tap sneak for a wall. You can aim at the grass, ferns or flowers growing on it.");
@@ -693,13 +861,15 @@ public class ConfigManager {
 			refreshStockHelp(config, "Abilities.Fire.Blaze.Instructions", "Left click to send an arc of fire in the direction you're facing that will burn entities in its path. Additionally, you can tap sneak to send a blaze all around you.",
 					"Left-click for a forward arc or tap sneak for a ring. The first advancing flame spends stamina for the whole cast.");
 			config.addDefault("Abilities.Fire.Blaze.DeathMessage", "{victim} was incinerated by {attacker}'s {ability}");
-			config.addDefault("Abilities.Fire.Combustion.Description", "Combustion is a special firebending technique that's extremely deadly. It allows you to create a powerful blast to deal immense damage to players at long range.");
+			refreshStockHelp(config, "Abilities.Fire.Combustion.Description", "Combustion is a special firebending technique that's extremely deadly. It allows you to create a powerful blast to deal immense damage to players at long range.",
+					"Guide an explosive shot at long range. Watch the bright tip for contact. The rings trace its path.");
 			refreshStockHelp(config, "Abilities.Fire.Combustion.Instructions", "Hold sneak to charge and release to launch. Longer charges allow tighter steering. Taking damage during preparation can cause a misfire.", "Hold sneak to charge and release to launch. Longer charges allow tighter steering, and taking damage during preparation can cause a misfire. The shot primes on contact. A mid-flight left-click primes it only when the server enables manual detonation.");
 			refreshStockHelp(config, "Abilities.Fire.Combustion.Instructions", "Hold sneak to charge and release to launch. Longer charges allow tighter steering, and taking damage during preparation can cause a misfire. The shot primes on contact. A mid-flight left-click primes it only when the server enables manual detonation.",
 					"Hold sneak to charge and release to launch. Switching slots while holding sneak keeps the charge. Longer charges allow tighter steering. Taking damage during preparation can cause a misfire. The shot primes on contact or by left-click if manual detonation is enabled. Recovery starts when the shot ends.");
 			config.addDefault("Abilities.Fire.Combustion.DeathMessage", "{victim} was shot down by {attacker}'s {ability}");
 			config.addDefault("Abilities.Fire.FireBlast.Description", "FireBlast is the most fundamental bending technique of a firebender. It allows the firebender to create mass amounts of fire blasts to constantly keep damaging an entity. It's great for rapid fire successions to deal immense damage.");
-			config.addDefault("Abilities.Fire.FireBlast.Instructions", "\n" + "(Ball) Left click to send out a ball of fire that will deal damage and knockback entities it hits. Additionally, this ability can refuel furnace power if the blast connects with a furnace." + "\n" + "(Blast) Hold sneak until you see particles and then release sneak to send out a powerful fire blast outwards. This deals damage and knocks back anyone it hits, while exploding on impact.");
+			refreshStockHelp(config, "Abilities.Fire.FireBlast.Instructions", "\n" + "(Ball) Left click to send out a ball of fire that will deal damage and knockback entities it hits. Additionally, this ability can refuel furnace power if the blast connects with a furnace." + "\n" + "(Blast) Hold sneak until you see particles and then release sneak to send out a powerful fire blast outwards. This deals damage and knocks back anyone it hits, while exploding on impact.",
+					"Left-click for a fireball. Hold sneak to charge and release for an explosive blast. Keep FireBlast selected and turn your view slightly to guide either shot. An ordinary shot can refuel a furnace.");
 			config.addDefault("Abilities.Fire.FireBlast.DeathMessage", "{victim} was burnt by {attacker}'s {ability}");
 			config.addDefault("Abilities.Fire.FireBurst.Description", "FireBurst is a very powerful firebending ability. " + "FireBurst is an advanced firebending technique that has a large range and the potential to deal immense damage. It's incredibly useful when surrounded by lots of mobs, to damage them all at once.");
 			config.addDefault("Abilities.Fire.FireBurst.Instructions", "Hold sneak until you see particles and then release sneak to send out a sphere of fire expanding outwards, damaging anything it hits. Additionally, you can left click instead of releasing sneak to send the fire burst into one direction only.");
@@ -753,6 +923,9 @@ public class ConfigManager {
 			config.addDefault("Abilities.Chi.HighJump.Description", "HighJump gives the Chiblocker the ability to leap into the air. This ability is used for mobility, and is often used to dodge incoming attacks.");
 			refreshStockHelp(config, "Abilities.Chi.HighJump.Instructions", "Punch to jump, sprint and punch to lunge, or sneak to evade on the ground. Sneak in the air to jump again. All maneuvers share recovery by default.",
 					"Punch to jump, sprint and punch to lunge, or sneak on the ground to evade. After four ticks, sneak in the air for one extra jump. The follow-up has its own stamina cost.");
+			config.addDefault("Abilities.Chi.RopeArrow.Description", "A rope follows a harmless arrow in flight and catches on solid terrain. It releases on contact with a creature or player. Pick up the arrow after you detach.");
+			config.addDefault("Abilities.Chi.RopeArrow.Instructions", "Left-click to throw one arrow. Hold sneak within 20 blocks to reel yourself in, even during flight. Let go to pause. Punch again or switch slots to detach.");
+
 			config.addDefault("Abilities.Chi.Smokescreen.Description", "Smokescreen, if used correctly, can serve as a defensive and offensive ability for Chiblockers. When used, a smoke bomb is fired which will blind anyone within a small radius of the explosion, allowing you to either get away, or move in for the kill.");
 			config.addDefault("Abilities.Chi.Smokescreen.Instructions", "Left click and a smoke bomb will be fired in the direction you're looking.");
 			config.addDefault("Abilities.Chi.WarriorStance.Description", "WarriorStance is an advanced chiblocker technique that gives the chiblocker increased damage but makes them a tad more vulnerable. This ability is useful when finishing off weak targets.");
@@ -781,6 +954,16 @@ public class ConfigManager {
 
 			config.addDefault("Commands.Help.Elements.Avatar", "Avatars are the human embodiment of light and peace created through a connection with the Avatar Spirit. It is considered an Avatar's duty to master the four elements and use that power to keep balance among the four nations as well as act as the bridge between the physical and spiritual worlds.\nEnter /b display Avatar for a list of the available avatar abilities.");
 
+			config.addDefaults(BundledDefaults.loadBundle("language-wilds.yml"));
+			upgradeBundledStock(config, "ConfigVersion.EarthSphere", "Abilities.Earth.Combo.EarthSphere.Instructions",
+					"On EarthFold, hold Sneak and punch level earth. Release Sneak and wait for the wall to settle. Switch to EarthSurf and tap Sneak. Sneak again to exit.");
+			upgradeBundledStock(config, "ConfigVersion.EnergyBeamHelp", "Abilities.Avatar.EnergyBeam.Instructions",
+					"Hold Sneak to fire. Punch to cycle colors for new pulses. Release Sneak to stop.");
+			upgradeBundledStock(config, "ConfigVersion.StreamHelp", "Abilities.Water.Stream.Instructions",
+					"Hold Sneak and punch at water, ice or a bendable plant. Release Sneak to send it, look to steer and hold Sneak to recall it.");
+			upgradeBundledStock(config, "ConfigVersion.TideParcelHelp", "Abilities.Water.TideParcel.Description",
+					"Use water to carry a loose item through the air. Leave an empty bottle to recover borrowed bottle water.");
+			if (config.getInt("ConfigVersion.TextColors") < 1) config.set("ConfigVersion.TextColors", 1);
 			languageConfig.save();
 		} else if (type == ConfigType.DEFAULT) {
 			config = defaultConfig.get();
@@ -955,7 +1138,8 @@ public class ConfigManager {
 			waterTransformableBlocks.add("WET_SPONGE>SPONGE");
 			 */
 
-			config.addDefault("Properties.UpdateChecker", false);
+			config.set("Properties.UpdateChecker", null);
+			config.set("ServerOverrides.Properties.UpdateChecker", null);
 			config.addDefault("Properties.Statistics", true);
 			config.addDefault("Properties.DatabaseCooldowns", true);
 			config.addDefault("Properties.BendingBoard", true);
@@ -978,6 +1162,7 @@ public class ConfigManager {
 			config.addDefault("Properties.IgnoreArmorPercentage.Default", 0.5);
 
 			config.addDefault("Properties.HorizontalCollisionPhysics.Enabled", true);
+			Reaction.defaults(config);
 			config.addDefault("Properties.HorizontalCollisionPhysics.DamageOnBarrierBlock", false);
 			config.addDefault("Properties.HorizontalCollisionPhysics.WallDamageMinimumDistance", 5.0);
 			config.addDefault("Properties.HorizontalCollisionPhysics.WallDamageCap", 5.0);
@@ -1030,9 +1215,10 @@ public class ConfigManager {
 			config.addDefault("Properties.Water.MudSound.Pitch", 1);
 
 			config.addDefault("Properties.Earth.DynamicSourcing", true);
+			config.addDefault("Properties.Terrain.RecoveryTime", 120000);
 			config.addDefault("Properties.Earth.RevertEarthbending", true);
 			config.addDefault("Properties.Earth.SafeRevert", true);
-			config.addDefault("Properties.Earth.RevertCheckTime", 300000);
+			config.addDefault("Properties.Earth.RevertCheckTime", 120000);
 			config.addDefault("Properties.Earth.CanBendWithWeapons", true);
 			config.addDefault("Properties.Earth.EarthBlocks", earthBlocks);
 			config.addDefault("Properties.Earth.MetalBlocks", metalBlocks);
@@ -1121,7 +1307,7 @@ public class ConfigManager {
 			config.addDefault("Abilities.Air.AirBlast.CanOpenDoors", true);
 			config.addDefault("Abilities.Air.AirBlast.CanPressButtons", true);
 			config.addDefault("Abilities.Air.AirBlast.CanCoolLava", true);
-			config.addDefault("Abilities.Air.AirBlast.CoolingTicks", 60);
+			config.addDefault("Abilities.Air.AirBlast.CoolingTicks", 2400);
 
 			config.addDefault("Abilities.Air.AirBurst.Enabled", true);
 			config.addDefault("Abilities.Air.AirBurst.ExpandingWave", true);
@@ -1160,7 +1346,7 @@ public class ConfigManager {
 			config.addDefault("Abilities.Air.AirBreath.SelfPushStrength", 0.2);
 			config.addDefault("Abilities.Air.AirBreath.GrowTime", 0);
 			config.addDefault("Abilities.Air.AirBreath.CanExcavateSuspiciousBlocks", false);
-            config.addDefault("Abilities.Air.AirBreath.TempBlockRevertTime", 10000L);
+            config.addDefault("Abilities.Air.AirBreath.TempBlockRevertTime", 120000);
             config.addDefault("Abilities.Air.AirBreath.KnockBackFallOffRangeFactor", 0.8);
             config.addDefault("Abilities.Air.AirBreath.KnockBackVerticalLift", 0.04);
             config.addDefault("Abilities.Air.AirBreath.ExitBurstFactor", 0.4);
@@ -1340,7 +1526,8 @@ public class ConfigManager {
 			config.addDefault("Abilities.Water.HealingWaters.DynamicLight.KeepAlive", 350);
 
 			config.addDefault("Abilities.Water.FrostBreath.Enabled",true);
-			config.addDefault("Abilities.Water.FrostBreath.BreathDuration",2000);
+			config.addDefault("Abilities.Water.FrostBreath.ChargeTime", 1500);
+			config.addDefault("Abilities.Water.FrostBreath.BreathDuration", 600);
 			config.addDefault("Abilities.Water.FrostBreath.Cooldown",2000);
 			config.addDefault("Abilities.Water.FrostBreath.Range",3);
 			config.addDefault("Abilities.Water.FrostBreath.Particle.ParticleCount",3);
@@ -1349,13 +1536,12 @@ public class ConfigManager {
 			config.addDefault("Abilities.Water.FrostBreath.FrostEffect.Damage",0);
 			config.addDefault("Abilities.Water.FrostBreath.Snow.Enabled",true);
 			config.addDefault("Abilities.Water.FrostBreath.Snow.IntervalTicks",32);
-			config.addDefault("Abilities.Water.FrostBreath.Snow.Lasting",true);
-			config.addDefault("Abilities.Water.FrostBreath.SlowTicks",80);
+			config.addDefault("Abilities.Water.FrostBreath.Snow.Lasting", false);
+			config.addDefault("Abilities.Water.FrostBreath.SlowTicks", 10);
 			config.addDefault("Abilities.Water.FrostBreath.Snow.Bendable",true);
-			config.addDefault("Abilities.Water.FrostBreath.Snow.Duration",10000);
+			config.addDefault("Abilities.Water.FrostBreath.Snow.Duration", 120000);
 			config.addDefault("Abilities.Water.FrostBreath.Ice.Enabled",true);
-			config.addDefault("Abilities.Water.FrostBreath.Ice.BlockDuration",1000);
-			config.addDefault("Abilities.Water.FrostBreath.Ice.Damage",false);
+			config.addDefault("Abilities.Water.FrostBreath.Ice.HoldTicks", 20);
 			config.addDefault("Abilities.Water.FrostBreath.Ice.BreathTimeRequiredToFreeze",0);
 			config.addDefault("Abilities.Water.FrostBreath.DisallowedBiomes",dryBiomes);
 
@@ -1431,7 +1617,7 @@ public class ConfigManager {
 			config.addDefault("Abilities.Water.Surge.Wave.Cooldown", 500);
 			config.addDefault("Abilities.Water.Surge.Wave.Interval", 30);
 			config.addDefault("Abilities.Water.Surge.Wave.SolidifyLava.Enabled", true);
-			config.addDefault("Abilities.Water.Surge.Wave.SolidifyLava.Duration", 36000);
+			config.addDefault("Abilities.Water.Surge.Wave.SolidifyLava.Duration", 120000);
 			config.addDefault("Abilities.Water.Surge.Wall.Range", 5);
 			config.addDefault("Abilities.Water.Surge.Wall.SelectRange", 5);
 			config.addDefault("Abilities.Water.Surge.Wall.Radius", 2);
@@ -1439,8 +1625,8 @@ public class ConfigManager {
 			config.addDefault("Abilities.Water.Surge.Wall.Duration", 0);
 			config.addDefault("Abilities.Water.Surge.Wall.Interval", 30);
 			config.addDefault("Abilities.Water.Surge.Wall.SolidifyLava.Enabled", true);
-			config.addDefault("Abilities.Water.Surge.Wall.SolidifyLava.Duration", 36000);
-			config.addDefault("Abilities.Water.Surge.Wave.IceRevertTime", 60000);
+			config.addDefault("Abilities.Water.Surge.Wall.SolidifyLava.Duration", 120000);
+			config.addDefault("Abilities.Water.Surge.Wave.IceRevertTime", 120000);
 
 			config.addDefault("Abilities.Water.Torrent.HitInterval", 1000);
             config.addDefault("Abilities.Water.Torrent.Enabled", true);
@@ -1459,7 +1645,7 @@ public class ConfigManager {
 			config.addDefault("Abilities.Water.Torrent.Cooldown", 0);
 			config.addDefault("Abilities.Water.Torrent.ChargeTimeout", 0);
 			config.addDefault("Abilities.Water.Torrent.Revert", true);
-			config.addDefault("Abilities.Water.Torrent.RevertTime", 60000);
+			config.addDefault("Abilities.Water.Torrent.RevertTime", 120000);
 			config.addDefault("Abilities.Water.Torrent.Wave.Radius", 12);
 			config.addDefault("Abilities.Water.Torrent.Wave.Knockback", 1.5);
 			config.addDefault("Abilities.Water.Torrent.Wave.Height", 1);
@@ -1467,7 +1653,7 @@ public class ConfigManager {
 			config.addDefault("Abilities.Water.Torrent.Wave.Interval", 30);
 			config.addDefault("Abilities.Water.Torrent.Wave.Cooldown", 0);
 
-			config.addDefault("Abilities.Water.Plantbending.RegrowTime", 180000);
+			config.addDefault("Abilities.Water.Plantbending.RegrowTime", 120000);
 			config.addDefault("Abilities.Water.DriedBlocks.Enabled", true);
 			config.addDefault("Abilities.Water.DriedBlocks.Particles", true);
 
@@ -1605,7 +1791,7 @@ public class ConfigManager {
 //			config.addDefault("Abilities.Water.PlantTether.Damage", 2);
 //			config.addDefault("Abilities.Water.PlantTether.SelectRange", 10);
 
-			config.addDefault("Abilities.Earth.Passive.Duration", 1500);
+			config.addDefault("Abilities.Earth.Passive.Duration", 120000);
 			config.addDefault("Abilities.Earth.Metal.Passive.FerroControl.Range", 5);
 			config.addDefault("Abilities.Earth.Metal.Passive.FerroControl.Cooldown", 200);
 			config.addDefault("Abilities.Earth.Passive.DensityShift.Enabled", true);
@@ -1616,14 +1802,14 @@ public class ConfigManager {
 			config.addDefault("Abilities.Earth.Catapult.StageTimeMult", 5.0);
 			config.addDefault("Abilities.Earth.Catapult.Angle", 140);
 			config.addDefault("Abilities.Earth.Catapult.Speed", 1.0);
-			config.addDefault("Abilities.Earth.Catapult.TerrainRevert", 300000);
+			config.addDefault("Abilities.Earth.Catapult.TerrainRevert", 120000);
 			config.addDefault("Abilities.Earth.Catapult.CancelWithAngle", false);
 
 			config.addDefault("Abilities.Earth.Collapse.Enabled", true);
 			config.addDefault("Abilities.Earth.Collapse.SelectRange", 20);
 			config.addDefault("Abilities.Earth.Collapse.Radius", 7);
 			config.addDefault("Abilities.Earth.Collapse.Speed", 8);
-			config.addDefault("Abilities.Earth.Collapse.Duration", 6000);
+			config.addDefault("Abilities.Earth.Collapse.Duration", 120000);
 			config.addDefault("Abilities.Earth.Collapse.Column.Height", 6);
 			config.addDefault("Abilities.Earth.Collapse.Column.Cooldown", 500);
 			config.addDefault("Abilities.Earth.Collapse.Wall.Height", 2);
@@ -1634,7 +1820,7 @@ public class ConfigManager {
 			config.addDefault("Abilities.Earth.EarthArmor.GoldHearts", 4);
 			config.addDefault("Abilities.Earth.EarthArmor.MetalReduction", .4);
 			config.addDefault("Abilities.Earth.EarthArmor.EarthReduction", .2);
-			config.addDefault("Abilities.Earth.EarthArmor.WallDuration", 3000);
+			config.addDefault("Abilities.Earth.EarthArmor.WallDuration", 120000);
 			config.addDefault("Abilities.Earth.EarthArmor.FormationSpeed", .5);
 			config.addDefault("Abilities.Earth.EarthArmor.WallCooldown", 1500);
 			config.addDefault("Abilities.Earth.EarthArmor.Cooldown", 7000);
@@ -1642,6 +1828,8 @@ public class ConfigManager {
 
 			config.addDefault("Abilities.Earth.EarthBlast.Enabled", true);
 			config.addDefault("Abilities.Earth.EarthBlast.HoveringSource", true);
+			config.addDefault("Abilities.Earth.EarthBlast.DirectLaunch", true);
+			config.addDefault("Abilities.Earth.EarthBlast.MatchWaterSpeed", false);
 			config.addDefault("Abilities.Earth.EarthBlast.BlockDisplays", true);
 			config.addDefault("Abilities.Earth.EarthBlast.MetalDamageMultiplier", 1.25);
 			config.addDefault("Abilities.Earth.EarthBlast.LavaDamageMultiplier", 1.0);
@@ -1649,7 +1837,7 @@ public class ConfigManager {
 			config.addDefault("Abilities.Earth.EarthBlast.CanHitSelf", false);
 			config.addDefault("Abilities.Earth.EarthBlast.SelectRange", 10);
 			config.addDefault("Abilities.Earth.EarthBlast.Range", 30);
-			config.addDefault("Abilities.Earth.EarthBlast.Speed", 10);
+			config.addDefault("Abilities.Earth.EarthBlast.Speed", 5);
 			config.addDefault("Abilities.Earth.EarthBlast.Revert", true);
 			config.addDefault("Abilities.Earth.EarthBlast.Damage", 3.5);
 			config.addDefault("Abilities.Earth.EarthBlast.Push", 0.2);
@@ -1663,7 +1851,7 @@ public class ConfigManager {
 			config.addDefault("Abilities.Earth.EarthDome.Range", 14);
 			config.addDefault("Abilities.Earth.EarthDome.Height", 5);
 			config.addDefault("Abilities.Earth.EarthDome.Speed", 10);
-			config.addDefault("Abilities.Earth.EarthDome.Duration", 6000);
+			config.addDefault("Abilities.Earth.EarthDome.Duration", 120000);
 			config.addDefault("Abilities.Earth.EarthDome.Combination.Self", Arrays.asList("RaiseEarth:RIGHT_CLICK_BLOCK", "Shockwave:RIGHT_CLICK_BLOCK"));
 			config.addDefault("Abilities.Earth.EarthDome.Combination.Others", Arrays.asList("RaiseEarth:RIGHT_CLICK_BLOCK", "Shockwave:LEFT_CLICK"));
 
@@ -1679,7 +1867,7 @@ public class ConfigManager {
 			config.addDefault("Abilities.Earth.EarthGrab.DamageThreshold", 4);
 
 			config.addDefault("Abilities.Earth.EarthTunnel.Enabled", true);
-			config.addDefault("Abilities.Earth.EarthTunnel.RevertCheckTime", 300000);
+			config.addDefault("Abilities.Earth.EarthTunnel.RevertCheckTime", 120000);
 			config.addDefault("Abilities.Earth.EarthTunnel.Cooldown", 0);
 			config.addDefault("Abilities.Earth.EarthTunnel.MaxRadius", 1);
 			config.addDefault("Abilities.Earth.EarthTunnel.Range", 10);
@@ -1718,9 +1906,9 @@ public class ConfigManager {
 			config.addDefault("Abilities.Earth.LavaFlow.ShiftCooldown", 10000);
 			config.addDefault("Abilities.Earth.LavaFlow.ClickLavaCooldown", 2000);
 			config.addDefault("Abilities.Earth.LavaFlow.ClickLandCooldown", 2000);
-			config.addDefault("Abilities.Earth.LavaFlow.ShiftCleanupDelay", 10000);
-			config.addDefault("Abilities.Earth.LavaFlow.ClickLavaCleanupDelay", 15500);
-			config.addDefault("Abilities.Earth.LavaFlow.ClickLandCleanupDelay", 5000);
+			config.addDefault("Abilities.Earth.LavaFlow.ShiftCleanupDelay", 120000);
+			config.addDefault("Abilities.Earth.LavaFlow.ClickLavaCleanupDelay", 120000);
+			config.addDefault("Abilities.Earth.LavaFlow.ClickLandCleanupDelay", 120000);
 			config.addDefault("Abilities.Earth.LavaFlow.ClickRange", 10.0);
 			config.addDefault("Abilities.Earth.LavaFlow.ShiftRadius", 15.0);
 			config.addDefault("Abilities.Earth.LavaFlow.ShiftPlatformRadius", 1.0);
@@ -1757,7 +1945,7 @@ public class ConfigManager {
 			config.addDefault("Abilities.Earth.EarthSmash.Grab.Range", 20);
 			config.addDefault("Abilities.Earth.EarthSmash.Grab.DetectionRadius", 1.5);
 			config.addDefault("Abilities.Earth.EarthSmash.Shoot.Range", 32);
-			config.addDefault("Abilities.Earth.EarthSmash.Shoot.AnimationInterval", 50);
+			config.addDefault("Abilities.Earth.EarthSmash.Shoot.AnimationInterval", 67);
 			config.addDefault("Abilities.Earth.EarthSmash.Shoot.CollisionRadius", 2);
 			config.addDefault("Abilities.Earth.EarthSmash.RequiredBendableBlocks", 8);
 			config.addDefault("Abilities.Earth.EarthSmash.MaxBlocksToPassThrough", 2);
@@ -1769,7 +1957,7 @@ public class ConfigManager {
 			config.addDefault("Abilities.Earth.MetalClips.Cooldown", 3500);
 			config.addDefault("Abilities.Earth.MetalClips.Duration", 3000);
 			config.addDefault("Abilities.Earth.MetalClips.Shoot.Cooldown", 600);
-			config.addDefault("Abilities.Earth.MetalClips.Shoot.Speed", 1.2);
+			config.addDefault("Abilities.Earth.MetalClips.Shoot.Speed", 0.9);
 			config.addDefault("Abilities.Earth.MetalClips.Magnet.Range", 20);
 			config.addDefault("Abilities.Earth.MetalClips.Magnet.Speed", 0.6);
 			config.addDefault("Abilities.Earth.MetalClips.Magnet.Cooldown", 1000);
@@ -1781,9 +1969,11 @@ public class ConfigManager {
 			config.addDefault("Abilities.Earth.MetalClips.ControlSpeed", .6);
 			config.addDefault("Abilities.Earth.MetalClips.ThrowStrength", 1);
 
+			config.addDefault("Abilities.Earth.Push.Enabled", true);
+
 			config.addDefault("Abilities.Earth.RaiseEarth.Enabled", true);
 			config.addDefault("Abilities.Earth.RaiseEarth.Speed", 10);
-			config.addDefault("Abilities.Earth.RaiseEarth.Duration", 6000);
+			config.addDefault("Abilities.Earth.RaiseEarth.Duration", 120000);
 			config.addDefault("Abilities.Earth.RaiseEarth.Column.SelectRange", 20);
 			config.addDefault("Abilities.Earth.RaiseEarth.Column.Height", 8);
 			config.addDefault("Abilities.Earth.RaiseEarth.Column.Cooldown", 1000);
@@ -1819,7 +2009,7 @@ public class ConfigManager {
 			config.addDefault("Abilities.Earth.Tremorsense.Cooldown", 1000);
 			config.addDefault("Abilities.Earth.Tremorsense.StickyRange", 3);
 
-			config.addDefault("Abilities.Earth.EarthPillars.Duration", 300000L);
+			config.addDefault("Abilities.Earth.EarthPillars.Duration", 120000);
             config.addDefault("Abilities.Earth.EarthPillars.Enabled", true);
 			config.addDefault("Abilities.Earth.EarthPillars.BlockDisplays", true);
 			config.addDefault("Abilities.Earth.EarthPillars.MoveTerrain", false);
@@ -1861,13 +2051,13 @@ public class ConfigManager {
 			config.addDefault("Abilities.Fire.Combustion.Push", 0);
 			config.addDefault("Abilities.Fire.Combustion.MisfireDamage", 8.5);
 			config.addDefault("Abilities.Fire.Combustion.Debris", true);
-			config.addDefault("Abilities.Fire.Combustion.RevertTicks", 400);
+			config.addDefault("Abilities.Fire.Combustion.RevertTicks", 2400);
 			config.addDefault("Abilities.Fire.Combustion.BreakBlocks", true);
 			config.addDefault("Abilities.Fire.Combustion.ExplosivePower", 2.0);
 			config.addDefault("Abilities.Fire.Combustion.Damage", 8.5);
 			config.addDefault("Abilities.Fire.Combustion.Radius", 4);
 			config.addDefault("Abilities.Fire.Combustion.Range", 50);
-			config.addDefault("Abilities.Fire.Combustion.Speed", 50);
+			config.addDefault("Abilities.Fire.Combustion.Speed", 31.36);
 
 			config.addDefault("Abilities.Fire.FireBlast.Enabled", true);
 			config.addDefault("Abilities.Fire.FireBlast.Speed", 20);
@@ -1992,7 +2182,7 @@ public class ConfigManager {
 			config.addDefault("Abilities.Fire.Lightning.Enabled", true);
 			config.addDefault("Abilities.Fire.Lightning.Damage", 10.0);
 			config.addDefault("Abilities.Fire.Lightning.Range", 25.0);
-			config.addDefault("Abilities.Fire.Lightning.ChargeTime", 1900);
+			config.addDefault("Abilities.Fire.Lightning.ChargeTime", 2200);
 			config.addDefault("Abilities.Fire.Lightning.Cooldown", 7000);
 			config.addDefault("Abilities.Fire.Lightning.StunChance", 1.0);
 			config.addDefault("Abilities.Fire.Lightning.StunDuration", 20.0);
@@ -2165,6 +2355,18 @@ public class ConfigManager {
 			config.addDefault("Properties.Combo.WindowTicks", 100);
 			applyAbilityDefaults(config, List.of("air-avatar-defaults.yml", "earth-chi-defaults.yml", "fire-defaults.yml", "water-defaults.yml"),
 					"historical-ability-defaults.yml");
+			upgradeTerrainDefaults(config);
+			upgradeEarthAttacks(config);
+			upgradeBundledStock(config, "ConfigVersion.EarthSphere", "Abilities.Earth.EarthSphere.Combination",
+					List.of("EarthFold:SNEAK_DOWN", "EarthFold:LEFT_CLICK", "EarthFold:SNEAK_UP", "EarthSurf:SNEAK_DOWN", "EarthSurf:SNEAK_UP"));
+			upgradeCombustionSpeed(config);
+			if (config.getInt("ConfigVersion.ChargedAttacks", 0) < 1) {
+				upgradeStock(config, "Abilities.Fire.Lightning.ChargeTime", 1900, 2200);
+				upgradeStock(config, "Abilities.Fire.LightningStream.ChargeTime", 300, 3000);
+				upgradeStock(config, "Abilities.Water.FrostBreath.BreathDuration", 2000, 600);
+				upgradeStock(config, "Abilities.Water.FrostBreath.SlowTicks", 80, 10);
+				config.set("ConfigVersion.ChargedAttacks", 1);
+			}
 			// A stock primary migration used to leave two Tornado finishes. Repair only that pair once.
 			if (config.getInt("ConfigVersion.TwisterDefaults", 0) < 1) {
 				if (twister.equals(config.getStringList("Abilities.Air.Twister.Combination"))
@@ -2411,6 +2613,82 @@ public class ConfigManager {
 		return ConfigManager.defaultConfig.get();
 	}
 
+
+	private static void upgradeCombustionSpeed(FileConfiguration config) {
+		String version = "ConfigVersion.CombustionSpeed";
+		int previous = config.getInt(version, 0);
+		if (previous >= 2) return;
+		String path = "Abilities.Fire.Combustion.Speed";
+		Object stock = java.util.Objects.requireNonNull(config.getDefaults().get(path), path);
+		// Once v1 ran, 50 is an explicit owner choice. Unversioned servers may have either stock value.
+		if (previous < 1) upgradeStock(config, path, 50.0, stock);
+		upgradeStock(config, path, 42.5, stock);
+		config.set(version, 2);
+	}
+
+	/** Only migrate the old stock timings once. Later explicit edits, even back to those timings, win. */
+	private static void upgradeEarthAttacks(FileConfiguration config) {
+		String version = "ConfigVersion.EarthAttacks";
+		if (config.getInt(version, 0) >= 1) return;
+		upgradeStock(config, "Abilities.Earth.Push.Speed", 1.2, 0.9);
+		upgradeStock(config, "Abilities.Earth.MetalClips.Shoot.Speed", 1.2, 0.9);
+		upgradeStock(config, "Abilities.Earth.EarthSmash.Shoot.AnimationInterval", 50, 67);
+		config.set(version, 1);
+	}
+
+	private static void upgradeTerrainDefaults(FileConfiguration config) {
+		String version = "ConfigVersion.TerrainRecovery";
+		if (config.getInt(version, 0) >= 1) return;
+		String speed = "Abilities.Earth.EarthBlast.Speed";
+		String match = "Abilities.Earth.EarthBlast.MatchWaterSpeed";
+		if (config.getDouble(speed) == 10 && (!config.contains(match, true) || config.getBoolean(match))) {
+			config.set(match, false);
+			config.set(speed, 5);
+		}
+		upgradeStock(config, "Properties.Earth.RevertCheckTime", 300000, 120000);
+		upgradeStock(config, "Abilities.Air.AirBreath.TempBlockRevertTime", 2000, 120000);
+        upgradeStock(config, "Abilities.Air.AirBlast.CoolingTicks", 60, 2400);
+        upgradeStock(config, "Abilities.Earth.Passive.Duration", 1500, 120000);
+		upgradeStock(config, "Abilities.Earth.EarthFold.Duration", 6000, 120000);
+		upgradeStock(config, "Abilities.Earth.RaiseEarth.Duration", 6000, 120000);
+		upgradeStock(config, "Abilities.Earth.Collapse.Duration", 6000, 120000);
+		upgradeStock(config, "Abilities.Earth.EarthDome.Duration", 6000, 120000);
+		upgradeStock(config, "Abilities.Earth.Catapult.TerrainRevert", 300000, 120000);
+		upgradeStock(config, "Abilities.Earth.EarthArmor.WallDuration", 3000, 120000);
+		upgradeStock(config, "Abilities.Earth.EarthPillars.Duration", 300000, 120000);
+		upgradeStock(config, "Abilities.Earth.EarthTunnel.RevertCheckTime", 300000, 120000);
+		upgradeStock(config, "Abilities.Earth.LavaFlow.ShiftCleanupDelay", 10000, 120000);
+		upgradeStock(config, "Abilities.Earth.LavaFlow.ClickLavaCleanupDelay", 15500, 120000);
+		upgradeStock(config, "Abilities.Earth.LavaFlow.ClickLandCleanupDelay", 5000, 120000);
+		upgradeStock(config, "Abilities.Water.Plantbending.RegrowTime", 180000, 120000);
+		upgradeStock(config, "Abilities.Water.IceBridge.SectionLifetime", 5000, 120000);
+		upgradeStock(config, "Abilities.Water.FrostBreath.Snow.Duration", 10000, 120000);
+		upgradeStock(config, "Abilities.Water.Surge.Wall.SolidifyLava.Duration", 36000, 120000);
+		upgradeStock(config, "Abilities.Water.Surge.Wave.SolidifyLava.Duration", 36000, 120000);
+		upgradeStock(config, "Abilities.Water.Surge.Wave.IceRevertTime", 1800, 120000);
+		upgradeStock(config, "Abilities.Water.Torrent.RevertTime", 600000, 120000);
+		upgradeStock(config, "Abilities.Fire.HeatControl.Melt.RevertTime", 300000, 120000);
+		upgradeStock(config, "Abilities.Fire.HeatControl.Solidify.RevertTime", 12000, 120000);
+		upgradeStock(config, "Abilities.Water.IceBridge.MaxSections", 16, 256);
+		upgradeStock(config, "Abilities.Fire.Combustion.RevertTicks", 400, 2400);
+		upgradeStock(config, "Abilities.Water.FrostBreath.Snow.Lasting", true, false);
+		config.set(version, 1);
+	}
+
+	/** Use the loaded resource as the new value. Each file tracks its own one-time upgrade. */
+	private static void upgradeBundledStock(FileConfiguration config, String version, String path, Object previous) {
+		if (config.getInt(version, 0) >= 1) return;
+		upgradeStock(config, path, previous, java.util.Objects.requireNonNull(config.getDefaults().get(path), path));
+		config.set(version, 1);
+	}
+
+	private static void upgradeStock(FileConfiguration config, String path, Object previous, Object value) {
+		if (!config.contains(path, true)) return;
+		Object actual = config.get(path);
+		if (previous instanceof Number expected && actual instanceof Number current
+				? expected.doubleValue() == current.doubleValue() : previous.equals(actual)) config.set(path, value);
+	}
+
 	private static void applyAbilityDefaults(FileConfiguration config, List<String> files, String historical) {
 		AbilityDefaultMigration.apply(config, files, historical);
 	}
@@ -2475,6 +2753,15 @@ public class ConfigManager {
 		ConfigManager.avatarStateConfig.save();
 	}
     // Refresh generated v1.0 help without overwriting server-owner edits or translations.
+    // Migrate only the original palette once. Later choices can even restore an old stock color.
+    private static void textDefault(FileConfiguration config, String path, String previous, String current) {
+        if (config.getInt("ConfigVersion.TextColors") < 1 && config.contains(path, true)
+                && previous.equals(config.getString(path))) {
+            config.set(path, current);
+        }
+        config.addDefault(path, current);
+    }
+
     private static void refreshStockHelp(FileConfiguration config, String path, String oldDefault, String newDefault) {
         if (config.contains(path, true) && oldDefault.equals(config.get(path))) {
             config.set(path, newDefault);

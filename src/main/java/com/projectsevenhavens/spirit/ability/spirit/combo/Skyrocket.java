@@ -1,9 +1,8 @@
 package com.projectsevenhavens.spirit.ability.spirit.combo;
 
 import java.util.ArrayList;
-import java.util.HashSet;
+import java.util.Comparator;
 import java.util.List;
-import java.util.Set;
 
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -12,10 +11,6 @@ import org.bukkit.Sound;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.TileState;
-import java.util.ArrayDeque;
-import java.util.Comparator;
-import org.bukkit.entity.Entity;
-import org.bukkit.entity.FallingBlock;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.util.Vector;
@@ -24,9 +19,11 @@ import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.ComboAbility;
 import com.projectsevenhavens.ability.EarthAbility;
 import com.projectsevenhavens.ability.util.ComboManager.AbilityInformation;
+import com.projectsevenhavens.interaction.ExplosionDebris;
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.SpiritAbility;
 import com.projectsevenhavens.spirit.utilities.Methods;
+import com.projectsevenhavens.spirit.utilities.SpiritPalette;
 import com.projectsevenhavens.util.ClickType;
 import com.projectsevenhavens.util.DamageHandler;
 import com.projectsevenhavens.util.TempBlock;
@@ -34,7 +31,6 @@ import com.projectsevenhavens.util.TempBlock;
 /** Ports the selected Wilds vertical launch/dive version, not its retired aim-launch variant. */
 public final class Skyrocket extends SpiritAbility implements ComboAbility {
     private static final String PATH = "Abilities.Spirits.Neutral.Combo.Skyrocket.";
-    public static final Set<Entity> fallingBlocks = new HashSet<>();
 
     private final long cooldown;
     private final long restoreTicks;
@@ -43,16 +39,13 @@ public final class Skyrocket extends SpiritAbility implements ComboAbility {
     private final double radius;
     private final World origin;
     private boolean airborne, diving, landed, closing;
-    private long landedAt;
-    private final ArrayDeque<TempBlock> cells = new ArrayDeque<>();
-    private final Set<FallingBlock> pieces = new HashSet<>();
 
     public Skyrocket(Player player) {
         super(player);
         var config = SpiritModule.getConfig();
         cooldown = Math.clamp(config.getLong(PATH + "Cooldown", 3000), 0, 60_000);
         restoreTicks = com.projectsevenhavens.ability.util.CastTiming.ticksFromMillis(
-                Math.clamp(config.getLong(PATH + "RegenTime", 5000), 50, 30_000));
+                Math.clamp(config.getLong(PATH + "RegenTime", 120000), 50, 600_000));
         speed = sane(config.getDouble(PATH + "Speed", 1.5), 2, 1.5);
         damage = sane(config.getDouble(PATH + "Damage", 5), 200, 5);
         radius = sane(config.getDouble(PATH + "Radius", 3), 8, 3);
@@ -114,30 +107,19 @@ public final class Skyrocket extends SpiritAbility implements ComboAbility {
 
     @Override public void progress() {
         long age = getRunningTicks();
-        if (closing || isRemoved()) return;
-        if (!player.isOnline() || player.isDead() || origin != player.getWorld() || (!landed && age > 100)
+        if (closing || isRemoved() || landed) return;
+        if (!player.isOnline() || player.isDead() || origin != player.getWorld() || age > 100
                 || !bPlayer.canBendIgnoreBindsCooldowns(this)) {
             remove();
-            return;
-        }
-        if (landed) {
-            if (age - landedAt >= restoreTicks) { remove(); return; }
-            pieces.removeIf(piece -> {
-                if (piece.isValid() && piece.getWorld() == origin && !GeneralMethods.isRegionProtectedFromBuild(this, piece.getLocation())) return false;
-                fallingBlocks.remove(piece);
-                if (piece.isValid()) piece.remove();
-                return true;
-            });
             return;
         }
         airborne |= !player.isOnGround();
         if (airborne && player.isOnGround()) {
             landed = true;
-            landedAt = age;
             player.setFallDistance(0);
             bPlayer.addCooldown(this);
             if (!isRemoved() && !GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) slam();
-            if (cells.isEmpty() && !isRemoved()) remove();
+            if (!isRemoved()) remove();
             return;
         }
         if (airborne && (diving || age > 12)) {
@@ -173,6 +155,7 @@ public final class Skyrocket extends SpiritAbility implements ComboAbility {
                         && canHit(target)) push(target, flatUnit(relative).multiply(.6).setY(.6));
             }
         }
+        var debris = new ExplosionDebris(this, center, SpiritPalette.SPIRIT.body);
         int changed = 0;
         int bound = (int) Math.ceil(radius);
         for (int x = -bound; x <= bound && changed < 64; x++) {
@@ -190,17 +173,10 @@ public final class Skyrocket extends SpiritAbility implements ComboAbility {
                 Location debrisAt = ground.getLocation().add(.5, 0, .5);
                 var lease = new TempBlock(ground, Material.AIR);
                 if (isRemoved()) { lease.revertBlock(); return; }
-                cells.add(lease);
-                if (!lease.isExposed()) continue;
-                FallingBlock piece = origin.spawnFallingBlock(debrisAt, data);
-                if (isRemoved()) { piece.remove(); return; }
-                pieces.add(piece);
-                piece.setHurtEntities(false);
-                piece.setCancelDrop(true);
-                piece.setDropItem(false);
-                piece.setPersistent(false);
-                piece.setVelocity(flatUnit(debrisAt.toVector().subtract(center.toVector())).multiply(.55).setY(.55));
-                fallingBlocks.add(piece);
+                if (!lease.isExposed()) { lease.revertBlock(); continue; }
+                debris.changed(ground, data);
+                // Debris can disappear long before the crater repairs itself.
+                lease.setRevertTime(restoreTicks * 50L);
                 Methods.spawnParticle(Particle.BLOCK, debrisAt.add(0, 1, 0), 4, .2, .2, .2, 0, data);
                 changed++;
             }
@@ -210,35 +186,22 @@ public final class Skyrocket extends SpiritAbility implements ComboAbility {
             Location puff = center.clone().add(radius * ring * Math.cos(angle), .5 + radius * y, radius * ring * Math.sin(angle));
             origin.spawnParticle(Particle.CLOUD, puff, 1, 0, 0, 0, 0);
         }
-        Methods.spawnParticle(Particle.EXPLOSION, center.add(0, .3, 0), 1, 0, 0, 0, 0);
+        Methods.spawnParticle(Particle.EXPLOSION, center.clone().add(0, .3, 0), 1, 0, 0, 0, 0);
+        debris.emit();
     }
 
     @Override public void remove() {
         if (closing || isRemoved()) return;
         closing = true;
         try {
-            for (FallingBlock piece : pieces) {
-                fallingBlocks.remove(piece);
-                if (piece.isValid()) piece.remove();
-            }
-            pieces.clear();
-            while (!cells.isEmpty()) {
-                TempBlock lease = cells.removeFirst();
-                if (!lease.isReverted() && !lease.forgetIfExternallyChanged()) lease.revertBlock();
-            }
+            if (!landed && isStarted()) bPlayer.addCooldown(this);
         } finally {
-            try {
-                if (!landed && isStarted()) bPlayer.addCooldown(this);
-            } finally {
-                super.remove();
-            }
+            super.remove();
         }
     }
 
     public static void clearDebris() {
         for (Skyrocket sky : List.copyOf(getAbilities(Skyrocket.class))) sky.remove();
-        for (Entity piece : List.copyOf(fallingBlocks)) piece.remove();
-        fallingBlocks.clear();
     }
 
     private Block supportAt(int x, int y, int z) {

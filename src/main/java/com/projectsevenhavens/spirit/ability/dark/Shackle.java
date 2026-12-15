@@ -1,7 +1,8 @@
 package com.projectsevenhavens.spirit.ability.dark;
 
+import com.projectsevenhavens.spirit.utilities.SpiritPalette;
+
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -32,6 +33,7 @@ import com.projectsevenhavens.spirit.ability.api.DarkAbility;
 import com.projectsevenhavens.spirit.ability.light.Shelter;
 import com.projectsevenhavens.spirit.utilities.Methods;
 import com.projectsevenhavens.util.MovementHandler;
+import com.projectsevenhavens.util.ProjectileContact;
 
 /** The registered Wilds OriginalShackle: a through-cover tendril with a short foot restraint. */
 public class Shackle extends DarkAbility {
@@ -130,15 +132,12 @@ public class Shackle extends DarkAbility {
                 || AirShield.blocksAttack(this, previous, location) || Shelter.blocksAttack(this, location)) { remove(); return; }
         drawTether(location, false);
         if (closing) return;
-        blastSpiral(location);
+        double tipRadius = blastSpiral(location);
         if (RESTRAINTS.size() >= 1024) return;
-        double reach = Math.min(4, radius);
-        target = location.getWorld().getNearbyEntities(location, reach, reach, reach,
-                entity -> entity instanceof LivingEntity living && !RESTRAINTS.containsKey(living.getUniqueId())
-                        && eligible(living, living.getLocation()))
-                .stream().map(LivingEntity.class::cast)
-                .min(Comparator.comparingDouble(e -> e.getBoundingBox().getCenter().distanceSquared(location.toVector())))
-                .orElse(null);
+        target = ProjectileContact.between(previous, location, ProjectileContact.radius(radius, tipRadius)).stream()
+                .filter(LivingEntity.class::isInstance).map(LivingEntity.class::cast)
+                .filter(living -> !RESTRAINTS.containsKey(living.getUniqueId()) && eligible(living, living.getLocation()))
+                .findFirst().orElse(null);
         if (target == null || closing) return;
         if (RESTRAINTS.size() >= 1024 || RESTRAINTS.putIfAbsent(target.getUniqueId(), this) != null) {
             target = null;
@@ -251,7 +250,8 @@ public class Shackle extends DarkAbility {
             var link = anchor.getWorld().spawn(anchor, org.bukkit.entity.BlockDisplay.class);
             if (closing) { link.remove(); return; }
             link.setPersistent(false);
-            link.setBlock((i % 2 == 0 ? org.bukkit.Material.OBSIDIAN : org.bukkit.Material.CRYING_OBSIDIAN).createBlockData());
+            link.setBlock(SpiritPalette.DARK.segment(i).createBlockData());
+            link.setBrightness(SpiritPalette.DARK.brightness);
             pool.add(link);
         }
         var link = pool.get(i);
@@ -261,19 +261,20 @@ public class Shackle extends DarkAbility {
                 new org.joml.Quaternionf(), new org.joml.Vector3f(width, width, (float) span.length() + .025f),
                 new org.joml.Quaternionf()));
     }
-    private void blastSpiral(Location location) {
+    private double blastSpiral(Location location) {
+        double outer = 0;
         for (int i = 0; i < 6; i++) {
             currPoint += 360 / 200;
             if (currPoint > 360) {
                 currPoint = 0;
             }
             double angle = currPoint * Math.PI / 180 * Math.cos(Math.PI);
-            double x = 0.04 * (Math.PI * 4 - angle) * Math.cos(angle + i);
-            double z = 0.04 * (Math.PI * 4 - angle) * Math.sin(angle + i);
-            location.add(x, 0.1F, z);
-            player.getWorld().spawnParticle(Particle.WITCH, location, 1, 0, 0, 0, 0);
-            location.subtract(x, 0.1F, z);
+            double size = .04 * (Math.PI * 4 - angle);
+            outer = Math.max(outer, size);
+            var point = location.clone().add(size * Math.cos(angle + i), .1, size * Math.sin(angle + i));
+            player.getWorld().spawnParticle(Particle.WITCH, point, 1, 0, 0, 0, 0);
         }
+        return outer;
     }
     private void holdSpiral(Location location) {
         for (int t = 0; t < 2; t++) {

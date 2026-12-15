@@ -1,6 +1,7 @@
 package com.projectsevenhavens;
 
-import com.google.common.io.Files;
+import com.projectsevenhavens.util.UiColors;
+
 import com.google.common.reflect.ClassPath;
 import com.projectsevenhavens.ability.Ability;
 import com.projectsevenhavens.ability.AddonAbility;
@@ -83,17 +84,13 @@ import org.bukkit.plugin.Plugin;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.util.Vector;
 
-import java.io.File;
-import java.io.FileWriter;
 import java.io.IOException;
-import java.io.PrintWriter;
 import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.text.DateFormat;
 import java.text.SimpleDateFormat;
-import java.time.Instant;
-import java.time.LocalDateTime;
-import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -583,6 +580,10 @@ public class GeneralMethods {
 	 */
 	public static Predicate<Entity> getEntityFilter() {
 		return entity -> !(!entity.isValid() || entity.hasMetadata ("BendingImmunity")
+				|| (entity instanceof org.bukkit.entity.BlockDisplay display
+					&& (display.getScoreboardTags().contains("psh.debris")
+						|| display.getScoreboardTags().contains("psh.beam")
+						|| display.getScoreboardTags().contains("psh_water_intake")))
 				|| (entity instanceof Player player && player.getGameMode() == GameMode.SPECTATOR)
 				|| (entity instanceof ArmorStand stand && stand.isMarker()));
 	}
@@ -1093,12 +1094,18 @@ public class GeneralMethods {
 		final BendingReloadEvent event = new BendingReloadEvent(sender);
 		Bukkit.getServer().getPluginManager().callEvent(event);
 		if (event.isCancelled()) {
-			sender.sendMessage(ChatColor.RED + "Reload event cancelled");
+			sender.sendMessage(UiColors.NEGATIVE + "Reload event cancelled");
 			return;
 		}
 		if (!ConfigManager.preflight()) {
-			sender.sendMessage(ChatColor.RED + "Reload stopped. Correct the configuration errors listed in the console.");
+			sender.sendMessage(UiColors.NEGATIVE + "Reload stopped. Correct the configuration errors listed in the console.");
 			return;
+		}
+		var switches = new java.util.IdentityHashMap<Player, SpiritSwitch.Resume>();
+		for (Player player : Bukkit.getOnlinePlayers()) {
+			BendingPlayer current = BendingPlayer.getBendingPlayer(player);
+			var snapshot = current == null ? null : current.spiritSwitch().snapshot();
+			if (snapshot != null) switches.put(player, snapshot);
 		}
 		stopBending();
 		LightManager.get().restart();
@@ -1114,7 +1121,8 @@ public class GeneralMethods {
 		ConfigManager.staminaConfig.reload();
         com.projectsevenhavens.spirit.SpiritModule.reloadConfig();
 		Arrays.stream(Element.getElements()).forEach(Element::resetColors); //Load colors from config again
-		Arrays.stream(Element.getSubElements()).forEach(Element::resetColors); //Same for subs
+		Element.AVATAR.resetColors();
+		Element.GLOBAL.resetColors();
 		ElementalAbility.clearBendableMaterials(); // Clear and re-cache the material lists on reload.
 		ElementalAbility.setupBendableMaterials();
 		// WaterAbility.setupWaterTransformableBlocks();
@@ -1135,7 +1143,9 @@ public class GeneralMethods {
 		ProjectSevenHavens.collisionInitializer = new CollisionInitializer(ProjectSevenHavens.collisionManager);
 		HandlerList.unregisterAll(plugin); //Unregister all listeners registered by addons and ProjectSevenHavens
 		Bukkit.getPluginManager().registerEvents(new com.projectsevenhavens.util.TempEquipmentListener(), plugin);
-		Bukkit.getPluginManager().registerEvents(new BendingListener(), plugin); //Re-register our listener
+		BendingListener.register(plugin);
+		com.projectsevenhavens.wilds.WildsControls.register(plugin);
+		Bukkit.getPluginManager().registerEvents(new com.projectsevenhavens.chiblocking.RopeArrow.Hits(), plugin);
 		Bukkit.getPluginManager().registerEvents(new com.projectsevenhavens.earthbending.TremorEvents(), plugin);
 		com.projectsevenhavens.command.ElementMenu.start(plugin);
 		CoreAbility.registerAbilities(); //Register all abilities again
@@ -1151,7 +1161,7 @@ public class GeneralMethods {
 
 		if (!DBConnection.isOpen()) {
 			ProjectSevenHavens.log.severe("Unable to enable Project Seven Havens because the database is closed");
-			sender.sendMessage(ChatColor.RED + "Reload failed. Check the database connection in the console.");
+			sender.sendMessage(UiColors.NEGATIVE + "Reload failed. Check the database connection in the console.");
 			return;
 		}
 		OfflineBendingPlayer.resumeLoads();
@@ -1166,12 +1176,18 @@ public class GeneralMethods {
 		for (final Player player : Bukkit.getOnlinePlayers()) {
 			Preset.unloadPreset(player);
 			TempArmor.recover(player);
-			OfflineBendingPlayer.loadAsync(player.getUniqueId(), false);
+			var pending = switches.get(player);
+			var load = OfflineBendingPlayer.loadAsync(player.getUniqueId(), false);
+			if (pending != null) load.thenAccept(profile -> {
+				if (profile instanceof BendingPlayer online && online.getPlayer() == player) {
+					online.spiritSwitch().resume(pending);
+				}
+			});
 			if (ProjectSevenHavens.isStatisticsEnabled()) Manager.getManager(com.projectsevenhavens.util.StatisticsManager.class).load(player.getUniqueId());
 		}
 
 		ProjectSevenHavens.log.info("Reload complete");
-		sender.sendMessage(ChatColor.AQUA + ConfigManager.languageConfig.get().getString("Commands.Reload.SuccessfullyReloaded"));
+		sender.sendMessage(UiColors.POSITIVE + ConfigManager.languageConfig.get().getString("Commands.Reload.SuccessfullyReloaded"));
 	}
 
 	public static void reloadAddonPlugins() {
@@ -1245,20 +1261,6 @@ public class GeneralMethods {
 	}
 
 	public static boolean runDebug() {
-		final File debugFile = new File(plugin.getDataFolder(), "debug.txt");
-		if (debugFile.exists()) {
-			String format = "yyyy-MM-dd-HH-mm-ss";
-			Instant instant = Instant.ofEpochMilli(debugFile.lastModified());
-			LocalDateTime datetime = LocalDateTime.ofInstant(instant, ZoneId.systemDefault());
-			String formatted = datetime.format(DateTimeFormatter.ofPattern(format));
-			try {
-				Files.move(debugFile, new File(debugFile.getParentFile(), "debug_" + formatted + ".txt"));
-			} catch (IOException e) {
-				e.printStackTrace();
-				debugFile.delete();
-			}
-		}
-
 		List<String> f = new ArrayList<>();
 
 		f.add("Project Seven Havens Debug");
@@ -1335,26 +1337,22 @@ public class GeneralMethods {
 			for (final ClassPath.ClassInfo info : ClassPath.from(loader).getTopLevelClasses()) {
 				if (info.getName().startsWith("com.projectsevenhavens.") && !info.getName().contains("hooks")
 						&& !info.getName().startsWith("com.projectsevenhavens.region")
+						&& !info.getName().equals("com.projectsevenhavens.spirit.utilities.SpiritPlaceholder")
 						&& !info.getName().startsWith("com.projectsevenhavens.ProjectSevenHavens")) {
 					try {
 						final Class<?> clazz = info.load();
 						for (final Field field : clazz.getDeclaredFields()) {
-							final String simpleName = clazz.getSimpleName();
-							field.setAccessible(true);
-							try {
-								final Object obj = field.get(null);
-								if (obj instanceof Collection) {
-									Collection<?> coll = ((Collection<?>) obj);
-									if (coll.size() > 0)
-										f.add(simpleName + ": " + field.getName() + " size=" + coll.size());
-								} else if (obj instanceof Map) {
-									Map<?, ?> map = (Map<?, ?>) obj;
-									if (map.size() > 0)
-										f.add(simpleName + ": " + field.getName() + " size=" + map.size());
-								}
-							} catch (final Exception ignored) {}
+							if (!Modifier.isStatic(field.getModifiers()) || !(Collection.class.isAssignableFrom(field.getType())
+									|| Map.class.isAssignableFrom(field.getType())) || !field.trySetAccessible()) continue;
+							Object value = field.get(null);
+							int size = value instanceof Collection<?> items ? items.size()
+									: value instanceof Map<?, ?> map ? map.size() : 0;
+							if (size > 0) f.add(clazz.getSimpleName() + ": " + field.getName() + " size=" + size);
 						}
-					}  catch (Exception ignored) {}
+					} catch (LinkageError | ReflectiveOperationException | RuntimeException unavailable) {
+						// An optional integration may have a superclass or field type that is not installed.
+						f.add("Skipped " + info.getSimpleName() + " (" + unavailable.getClass().getSimpleName() + ")");
+					}
 				}
 			}
 		} catch (final IOException e) {
@@ -1367,28 +1365,17 @@ public class GeneralMethods {
 		f.addAll(Arrays.asList(CoreAbility.getDebugString().split("\\n")));
 
 		try {
-			final File dataFolder = plugin.getDataFolder();
-			if (!dataFolder.exists()) {
-				dataFolder.mkdir();
+			var directory = Files.createDirectories(plugin.getDataFolder().toPath());
+			var report = Files.createTempFile(directory, "debug-", ".tmp");
+			try {
+				Files.write(report, f);
+				Files.move(report, directory.resolve("debug.txt"), StandardCopyOption.REPLACE_EXISTING);
+			} finally {
+				Files.deleteIfExists(report);
 			}
-
-			final File saveTo = new File(plugin.getDataFolder(), "debug.txt");
-			if (saveTo.exists()) {
-				saveTo.delete();
-			}
-			saveTo.createNewFile();
-
-			final FileWriter fw = new FileWriter(saveTo, true);
-			final PrintWriter pw = new PrintWriter(fw);
-			for (String line : f) {
-				pw.println(line);
-			}
-			pw.flush();
-			pw.close();
-
 			return true;
-		} catch (final IOException e) {
-			e.printStackTrace();
+		} catch (IOException | SecurityException error) {
+			plugin.getLogger().warning("Could not save debug.txt (" + error.getClass().getSimpleName() + ").");
 			return false;
 		}
 	}
@@ -1525,6 +1512,9 @@ public class GeneralMethods {
 
 	public static void stopBending() {
 		CoreAbility.removeAll();
+		com.projectsevenhavens.waterbending.util.WaterIntake.clear();
+		com.projectsevenhavens.interaction.ExplosionDebris.clear();
+		com.projectsevenhavens.wilds.WildsControls.clear();
 		com.projectsevenhavens.chiblocking.Smokescreen.clearAll();
 		com.projectsevenhavens.airbending.AirWallImpact.clear();
 		com.projectsevenhavens.firebending.FireBlastCharged.clearExplosions();
@@ -1584,20 +1574,50 @@ public class GeneralMethods {
 		trySetVelocity(ability, entity, vector, null);
 	}
 
+	private record Impulse(Entity affected, Vector velocity) {
+		void apply() {
+			affected.setVelocity(velocity);
+			com.projectsevenhavens.airbending.AirWallImpact.overwritten(affected);
+		}
+	}
+
 	/** Applies the legacy velocity event, with optional validation of the final affected entity and clamped vector. */
 	public static boolean trySetVelocity(Ability ability, Entity entity, Vector vector,
 			java.util.function.BiPredicate<Entity, Vector> allowed) {
+		Impulse next = proposeVelocity(ability, entity, vector);
+		if (next == null || allowed != null && !allowed.test(next.affected(), next.velocity())) return false;
+		next.apply();
+		return true;
+	}
+
+	/** Resolve all lift events before charging for the cast or moving any occupant. */
+	public static boolean tryLiftGroup(Ability ability, Set<Entity> occupants, Vector impulse,
+			java.util.function.BiPredicate<Entity, Vector> allowed, java.util.function.BooleanSupplier commit) {
+		var lifts = new ArrayList<Impulse>(occupants.size());
+		for (Entity occupant : occupants) {
+			Impulse next = proposeVelocity(ability, occupant, impulse.clone());
+			if (next == null || next.affected() != occupant || next.velocity().getY() <= 0) return false;
+			// A later event may mutate a vector retained by a listener.
+			lifts.add(new Impulse(occupant, next.velocity().clone()));
+		}
+		for (Impulse lift : lifts) if (!allowed.test(lift.affected(), lift.velocity())) return false;
+		if (!commit.getAsBoolean()) return false;
+		lifts.forEach(Impulse::apply);
+		return true;
+	}
+
+	private static Impulse proposeVelocity(Ability ability, Entity entity, Vector vector) {
 		final AbilityVelocityAffectEntityEvent event = new AbilityVelocityAffectEntityEvent(ability, entity, vector);
 		Bukkit.getServer().getPluginManager().callEvent(event);
 		if (event.isCancelled()) {
-			return false;
+			return null;
 		}
-		
+
 		Vector velocity = event.getVelocity();
 		if (velocity == null || !Double.isFinite(velocity.lengthSquared())) {
-			return false;
+			return null;
 		}
-		
+
 		if (entity instanceof TNTPrimed) {
 			if (ConfigManager.defaultConfig.get().getBoolean("Properties.BendingAffectFallingSand.TNT")) {
 				velocity.multiply(ConfigManager.defaultConfig.get().getDouble("Properties.BendingAffectFallingSand.TNTStrengthMultiplier"));
@@ -1613,10 +1633,7 @@ public class GeneralMethods {
 		velocity.setY(Math.clamp(velocity.getY(), -4, 4));
 		velocity.setZ(Math.clamp(velocity.getZ(), -4, 4));
 		final Entity affected = event.getAffected();
-		if (affected == null || !Double.isFinite(velocity.lengthSquared()) || allowed != null && !allowed.test(affected, velocity)) return false;
-		affected.setVelocity(velocity);
-		com.projectsevenhavens.airbending.AirWallImpact.overwritten(affected);
-		return true;
+		return affected == null || !Double.isFinite(velocity.lengthSquared()) ? null : new Impulse(affected, velocity);
 	}
 
 	// no longer used, but updated to match the 26.x pattern anyways

@@ -15,6 +15,8 @@ import org.bukkit.util.Vector;
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.util.DamageHandler;
+import com.projectsevenhavens.util.ProjectileContact;
+import com.projectsevenhavens.util.ProjectileVisual;
 
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.DarkAbility;
@@ -30,6 +32,9 @@ public class DarkBlast extends DarkAbility {
     private DarkBlastType type;
     private Location blast, location, origin;
     private Vector direction, vector;
+    private ProjectileVisual core;
+    // The orbiting fragments of the dark core reach half a block from its center.
+    private static final double CORE_RADIUS = .5;
 
     private boolean burst = true, canDamage, controllable, hasReached, homingLaunched;
     @Attribute(Attribute.RADIUS)
@@ -69,8 +74,28 @@ public class DarkBlast extends DarkAbility {
             setFields();
             if (!Double.isFinite(range) || !Double.isFinite(blastRadius) || !Double.isFinite(initialBlastSpeed)
                     || range <= 0 || blastRadius <= 0 || initialBlastSpeed <= 0) return;
-            if (DarkInputs.begin(this, 256)) bPlayer.addCooldown(this);
+            if (DarkInputs.begin(this, 256)) {
+                bPlayer.addCooldown(this);
+                if (!isRemoved()) core = createCore();
+            }
         }
+    }
+
+    private ProjectileVisual createCore() {
+        return ProjectileVisual.create(ProjectileVisual.Shape.DARK,
+                SpiritModule.getConfig().getBoolean("Abilities.Spirits.DarkSpirit.DarkBlast.BlockDisplays", true));
+    }
+
+    private void retireCore() {
+        if (core != null) {
+            core.close();
+            core = null;
+        }
+    }
+
+    @Override public void remove() {
+        retireCore();
+        super.remove();
     }
 
     private void setFields() {
@@ -115,6 +140,7 @@ public class DarkBlast extends DarkAbility {
 
     private void shootDamagingBlast() {
         if (controllable) this.direction = player.getLocation().getDirection();
+        Location previous = location.clone();
         this.blast = Methods.advanceLocationToDirection(direction, location, this.initialBlastSpeed);
 
         if (blocked(blast)) { remove(); return; }
@@ -125,7 +151,7 @@ public class DarkBlast extends DarkAbility {
             return;
         }
 
-        for (Entity target : GeneralMethods.getEntitiesAroundPoint(blast, this.blastRadius)) {
+        for (Entity target : ProjectileContact.between(previous, blast, ProjectileContact.radius(blastRadius, CORE_RADIUS))) {
             if (target instanceof LivingEntity living && DarkInputs.opponent(this, living)) {
                 if (!DamageHandler.damageEntityConfirmed(living, damage, this)) continue;
                 player.getWorld().spawnParticle(Particle.DRAGON_BREATH, target.getLocation().add(0, 1, 0), 10, 0, 0, 0,0,  0.2f);
@@ -133,6 +159,7 @@ public class DarkBlast extends DarkAbility {
                 return;
             }
         }
+        if (core != null && !isRemoved()) core.move(blast, direction);
     }
 
     private boolean blocked(Location point) {
@@ -144,6 +171,7 @@ public class DarkBlast extends DarkAbility {
     private void shootSelectionBlast() {
         if (target == null) {
             if (controllable) this.direction = player.getLocation().getDirection();
+            Location previous = location.clone();
             this.blast = Methods.advanceLocationToDirection(direction, location, this.initialBlastSpeed);
 
             if (blocked(blast)) { remove(); return; }
@@ -154,11 +182,14 @@ public class DarkBlast extends DarkAbility {
                 return;
             }
 
-            for (Entity target : GeneralMethods.getEntitiesAroundPoint(blast, this.blastRadius)) {
+            for (Entity target : ProjectileContact.between(previous, blast, ProjectileContact.radius(blastRadius, CORE_RADIUS))) {
                 if (target instanceof LivingEntity living && DarkInputs.opponent(this, living)) {
-                    this.target = (LivingEntity) target;
+                    this.target = living;
+                    break;
                 }
             }
+            if (target != null) retireCore();
+            else if (core != null && !isRemoved()) core.move(blast, direction);
         } else {
             if (player.getLocation().distance(target.getLocation()) > this.range ||
                     (getRunningTicks() * 50L > selectionDuration && !canDamage)) {
@@ -169,7 +200,9 @@ public class DarkBlast extends DarkAbility {
 
     private void shootHomingBlast() {
         if (!hasReached) {
+            Location previous = location.clone();
             this.blast = Methods.advanceLocationToPoint(vector, location, target.getEyeLocation(), this.finalBlastSpeed);
+            if (!homingLaunched && !isRemoved()) core = createCore();
             homingLaunched = true;
 
             if (blocked(blast)) { remove(); return; }
@@ -183,11 +216,10 @@ public class DarkBlast extends DarkAbility {
                 return;
             }
 
-            for (Entity entity : GeneralMethods.getEntitiesAroundPoint(blast, blastRadius)) {
-                if (target.getUniqueId().equals(entity.getUniqueId())) {
-                    hasReached = true;
-                }
-            }
+            hasReached = ProjectileContact.touches(previous, blast, ProjectileContact.radius(blastRadius, CORE_RADIUS),
+                    target.getBoundingBox());
+            if (hasReached) retireCore();
+            else if (core != null && !isRemoved()) core.move(blast, vector);
         } else {
             this.infectEntity(target);
         }

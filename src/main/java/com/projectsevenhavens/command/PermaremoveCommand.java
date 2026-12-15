@@ -1,10 +1,11 @@
 package com.projectsevenhavens.command;
 
+import com.projectsevenhavens.util.UiColors;
+
 import java.util.ArrayList;
 import java.util.List;
 
 import com.projectsevenhavens.util.ChatUtil;
-import org.bukkit.ChatColor;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 
@@ -65,13 +66,13 @@ public class PermaremoveCommand extends BendingCommand {
 				}
 			} else if (!ElementEdits.change(sender, profile, null, Result.PERMAREMOVE, () -> currentProfile(sender, profile)
 					&& sender.hasPermission("bending.admin.permaremove"))) return;
-			ChatColor color = restoring ? ChatColor.GREEN : ChatColor.RED;
+			var color = UiColors.state(restoring);
 			if (profile instanceof BendingPlayer online) {
 				ChatUtil.sendBrandingMessage(online.getPlayer(), color + (restoring ? restored : removed));
 			}
 			if (!(sender instanceof Player p) || !p.getUniqueId().equals(profile.getUUID())) {
 				ChatUtil.sendBrandingMessage(sender, color + (restoring ? restoredConfirm : removedConfirm)
-						.replace("{target}", ChatColor.DARK_AQUA + profile.getName() + color));
+						.replace("{target}", UiColors.LINK + profile.getName() + color));
 			}
 		});
 	}

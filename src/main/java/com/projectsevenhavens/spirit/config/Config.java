@@ -4,7 +4,6 @@ import org.bukkit.configuration.file.FileConfiguration;
 
 import com.projectsevenhavens.configuration.ConfigManager;
 
-import com.projectsevenhavens.spirit.SpiritElement;
 import com.projectsevenhavens.spirit.SpiritModule;
 
 public class Config {
@@ -23,14 +22,6 @@ public class Config {
         FileConfiguration language = ConfigManager.languageConfig.get();
 
         //Rank configuration
-        language.addDefault("Chat.Colors.Spirit", SpiritElement.NEUTRAL.getDefaultColor().getName());
-        language.addDefault("Chat.Colors.SpiritSub", "DARK_PURPLE");
-        language.addDefault("Chat.Colors.LightSpirit", SpiritElement.LIGHT.getDefaultColor().getName());
-        language.addDefault("Chat.Colors.LightSpiritSub", "WHITE");
-        language.addDefault("Chat.Colors.DarkSpirit", SpiritElement.DARK.getDefaultColor().getName());
-        language.addDefault("Chat.Colors.DarkSpiritSub", "DARK_GRAY");
-        language.addDefault("Chat.Colors.Primal", SpiritElement.PRIMAL.getDefaultColor().getName());
-        language.addDefault("Chat.Colors.PrimalSub", "LIGHT_PURPLE");
         language.addDefault("Chat.Prefixes.Spirit", "[Spirit]");
         language.addDefault("Chat.Prefixes.LightSpirit", "[LightSpirit]");
         language.addDefault("Chat.Prefixes.DarkSpirit", "[DarkSpirit]");
@@ -73,9 +64,6 @@ public class Config {
         refreshStockHelp(config, "Language.Abilities.LightSpirit.LightAgility.Description", "Just like a Spirits Agility, except... the landing is much rougher and you can't really keep it as long.", "Dash where you aim, or steer while soaring with Resistance I. Release sneak to land.");
         config.addDefault("Language.Abilities.LightSpirit.LightAgility.Instructions", "Left-Click: Dash ⏐ Hold shift: Soar");
  
-        config.addDefault("Language.Abilities.LightSpirit.LuminousCorruption.Description", "Speed up and Invert the natural healing component of a creature by touching them. Inflict Hunger and Damage based on saturation levels to a Player . Deals a base amount to creatures. Converts Absorption, Health Boost, Regeneration effects into Wither.");
-        config.addDefault("Language.Abilities.LightSpirit.LuminousCorruption.Instructions", "Punch someone");
-        
         config.addDefault("Language.Abilities.LightSpirit.LightShot.Description", "Spend health (8 by default, leaving at least 2) to launch a light orb. On impact or at maximum range, it grants Regeneration, Resistance, and Health Boost to exposed targets in the blast, including you if nearby.");
         config.addDefault("Language.Abilities.LightSpirit.LightShot.Instructions", "Hold Sneak, then punch to fire.");
         
@@ -102,10 +90,10 @@ public class Config {
 
         refreshStockHelp(config, "Language.Abilities.Spirit.Possess.Description", "Allows the spirit to possess the body of a human. Successful possession will slow the target and damage them, but if the target fights back, they can break possession and harm the possessor", "Send your spirit toward a living target. The target can fight back by punching and can break the link.");
         refreshStockHelp(config, "Language.Abilities.Spirit.Possess.Instructions", "Tap sneak and ram into a player/mob", "Hold sneak to prepare, release to project, then steer with your aim. Sneak again to cancel travel or end the link.");
-        config.addDefault("Language.Abilities.Spirit.Possess.Possessed", "&9** Possessed **");
-        config.addDefault("Language.Abilities.Spirit.Possess.PossessionEnd", "&9** Possession Ended **");
-        config.addDefault("Language.Abilities.Spirit.Possess.PossessionBreak", "&9** Broken Possession **");
-        config.addDefault("Language.Abilities.Spirit.Possess.Durability", "&9Durability: {durability}");
+        refreshStockHelp(config, "Language.Abilities.Spirit.Possess.Possessed", "&9** Possessed **", "&#FFB86B** Possessed **");
+        refreshStockHelp(config, "Language.Abilities.Spirit.Possess.PossessionEnd", "&9** Possession Ended **", "&#7CE9B0** Possession Ended **");
+        refreshStockHelp(config, "Language.Abilities.Spirit.Possess.PossessionBreak", "&9** Broken Possession **", "&#FF8989** Broken Possession **");
+        refreshStockHelp(config, "Language.Abilities.Spirit.Possess.Durability", "&9Durability: {durability}", "&#B2BFD2Durability: {durability}");
         config.addDefault("Language.Abilities.Spirit.Possess.DurabilityChar", "\u2B1B");
         language.addDefault("Abilities.Spirit.Possess.DeathMessage", "{victim} succumbed to {attacker}'s {ability}");
         language.addDefault("Abilities.Spirit.PossessRecoil.DeathMessage", "{victim} failed to possess {attacker}");
@@ -145,9 +133,13 @@ public class Config {
 
         refreshStockHelp(config, "Language.Abilities.Water.Corrupt.Description", "Corrupt an entity by converting them into a dark spirit. This ability is very powerful and can only be used on entities that are weakened. The entity will be converted into a dark spirit, during which they will be able to use dark spirit abilities.", "Transform an eligible weakened hostile creature or, if enabled, switch an eligible Light Spirit player to Dark. If no transformation applies, deal damage and slow surviving targets.");
         refreshStockHelp(config, "Language.Abilities.Water.Corrupt.Instructions", "Aim at a target, hold sneak to charge, then release.", "Aim at a target. Hold Sneak until Ready, keep the same slot and target in sight, then release.");
+        refreshStockHelp(config, "Language.Abilities.Water.Corrupt.Description", "Transform an eligible weakened hostile creature or, if enabled, switch an eligible Light Spirit player to Dark. If no transformation applies, deal damage and slow surviving targets.",
+                "Change a weakened Light Spirit to Dark and equip darkspiritcorrupt until death or logout. The player can use /b spirit keep. Converts eligible mobs. Otherwise, damages and slows the target.");
 
         refreshStockHelp(config, "Language.Abilities.Water.Purify.Description", "Purify an entity by converting them into a light spirit. This ability is very powerful and can only be used on entities that are weakened. The entity will be converted into a light spirit, during which they will be able to use light spirit abilities.", "Transform an eligible weakened hostile creature or, if enabled, switch an eligible Dark Spirit player to Light. If no transformation applies, grant Regeneration, Haste, and Speed to the target.");
         refreshStockHelp(config, "Language.Abilities.Water.Purify.Instructions", "Aim at a target, hold sneak to charge, then release.", "Aim at a target. Hold Sneak until Ready, keep the same slot and target in sight, then release.");
+        refreshStockHelp(config, "Language.Abilities.Water.Purify.Description", "Transform an eligible weakened hostile creature or, if enabled, switch an eligible Dark Spirit player to Light. If no transformation applies, grant Regeneration, Haste, and Speed to the target.",
+                "Change a weakened Dark Spirit to Light and equip lightspiritpurify until death or logout. The player can use /b spirit keep. Converts eligible mobs. Otherwise, grants Regeneration, Haste and Speed.");
 
         refreshStockHelp(config, "Language.Abilities.LightSpirit.Shelter.Description", "A very useful tactic when group battling, a light spirit can temporarily shield a friend or even a foe from incoming enemies. Additionally, they have the options to shield themselves!", "A moving barrier of light pushes and briefly levitates intruders, intercepts approaching arrows, and harms monsters.");
         refreshStockHelp(config, "Language.Abilities.LightSpirit.LightShot.Description", "At the cost of your livelihood. Send out energy to a location, exploding on contact with any being and giving positive effects to anything nearby", "Spend health (8 by default, leaving at least 2) to launch a light orb. On impact or at maximum range, it grants Regeneration, Resistance, and Health Boost to exposed targets in the blast, including you if nearby.");
@@ -389,13 +381,6 @@ public class Config {
         config.addDefault("Abilities.Spirits.Primal.Exchange.Enabled", true);
         config.addDefault("Abilities.Spirits.Primal.Exchange.Cooldown", 1000);
 
-        config.addDefault("Abilities.Spirits.LightSpirit.LuminousCorruption.Enabled", true);
-        config.addDefault("Abilities.Spirits.LightSpirit.LuminousCorruption.Cooldown", 2500);
-        config.addDefault("Abilities.Spirits.LightSpirit.LuminousCorruption.Duration", 8);
-        config.addDefault("Abilities.Spirits.LightSpirit.LuminousCorruption.luminouscorruptionMobDamage", 10);
-        config.addDefault("Abilities.Spirits.LightSpirit.LuminousCorruption.playerDamage", 3);
-        config.addDefault("Abilities.Spirits.LightSpirit.LuminousCorruption.saturationMultiplier", 0.5);
-        
         config.addDefault("Abilities.Spirits.LightSpirit.LightAgility.Enabled", true);
         config.addDefault("Abilities.Spirits.LightSpirit.LightAgility.LightDash.Cooldown", 2000);
         config.addDefault("Abilities.Spirits.LightSpirit.LightAgility.LightDash.Distance", 1);
@@ -558,6 +543,7 @@ public class Config {
         config.addDefault("Abilities.Spirits.LightSpirit.Shelter.Others.BlockArrows", true);
 
         config.addDefault("Abilities.Spirits.LightSpirit.LightShot.Enabled", true);
+        config.addDefault("Abilities.Spirits.LightSpirit.LightShot.BlockDisplays", true);
         config.addDefault("Abilities.Spirits.LightSpirit.LightShot.Cooldown", 4000);
         config.addDefault("Abilities.Spirits.LightSpirit.LightShot.Range", 28);
         config.addDefault("Abilities.Spirits.LightSpirit.LightShot.Radius", 1);
@@ -699,6 +685,7 @@ public class Config {
         config.addDefault("Abilities.Spirits.Neutral.Combo.Phase.Vanish.CooldownMultiplier", 4);
 
         config.addDefault("Abilities.Spirits.DarkSpirit.DarkBlast.Enabled", false);
+        config.addDefault("Abilities.Spirits.DarkSpirit.DarkBlast.BlockDisplays", true);
         config.addDefault("Abilities.Spirits.DarkSpirit.DarkBlast.Cooldown", 0);
         config.addDefault("Abilities.Spirits.DarkSpirit.DarkBlast.Controllable", false);
         config.addDefault("Abilities.Spirits.DarkSpirit.DarkBlast.Damage", 4);
@@ -776,9 +763,13 @@ public class Config {
         referenceDefault(config, "Abilities.Spirits.DarkSpirit.DarkBeam.Duration", 1300, 1150);
         config.addDefault("Abilities.Spirits.DarkSpirit.DarkBeam.Damage", 3);
         config.addDefault("Abilities.Spirits.DarkSpirit.DarkBeam.Range", 30);
-        config.addDefault("Language.Abilities.DarkSpirit.DarkBeam.Description", "By channeling all the stored energy within the bodies of "
-                + "Dark spirits, they are able to release it in the form of a deadly beam!");
+        refreshStockHelp(config, "Language.Abilities.DarkSpirit.DarkBeam.Description", "By channeling all the stored energy within the bodies of "
+                + "Dark spirits, they are able to release it in the form of a deadly beam!",
+                "Bend a violet beam around cover. Hits follow the visible curve until the beam meets a wall.");
         refreshStockHelp(config, "Language.Abilities.DarkSpirit.DarkBeam.Instructions", "To use, hold sneak until purple spell particles appear and left click.", "Hold sneak until purple spell particles appear, then left-click while still sneaking. Release sneak to stop. The charge expires after 10 seconds at normal tick speed by default.");
+        refreshStockHelp(config, "Language.Abilities.DarkSpirit.DarkBeam.Instructions",
+                "Hold sneak until purple spell particles appear, then left-click while still sneaking. Release sneak to stop. The charge expires after 10 seconds at normal tick speed by default.",
+                "Hold sneak until purple spell particles appear, then left-click while still sneaking. Turn to bend the beam around an edge. Your hand leads and the tip follows. Release sneak to stop. The charge expires after 10 seconds by default.");
 
         //Onslaught
         config.addDefault("Abilities.Spirits.DarkSpirit.Onslaught.Enabled", true);
@@ -834,9 +825,13 @@ public class Config {
         config.addDefault("Abilities.Spirits.LightSpirit.LightBeam.Duration", 3000);
         config.addDefault("Abilities.Spirits.LightSpirit.LightBeam.Damage", 2);
         config.addDefault("Abilities.Spirits.LightSpirit.LightBeam.Range", 8);
-        config.addDefault("Language.Abilities.LightSpirit.LightBeam.Description", "By channeling all the stored energy within the bodies of "
-                + "Light spirits, they are able to release it in the form of a bright beam!");
+        refreshStockHelp(config, "Language.Abilities.LightSpirit.LightBeam.Description", "By channeling all the stored energy within the bodies of "
+                + "Light spirits, they are able to release it in the form of a bright beam!",
+                "Bend a golden beam around cover. Hits follow the visible curve until the beam meets a wall.");
         refreshStockHelp(config, "Language.Abilities.LightSpirit.LightBeam.Instructions", "To use, hold sneak until white spell particles appear and left click.", "Hold sneak until white spell particles appear, then left-click while still sneaking. Release sneak to stop. The charge expires after 10 seconds at normal tick speed by default.");
+        refreshStockHelp(config, "Language.Abilities.LightSpirit.LightBeam.Instructions",
+                "Hold sneak until white spell particles appear, then left-click while still sneaking. Release sneak to stop. The charge expires after 10 seconds at normal tick speed by default.",
+                "Hold sneak until white spell particles appear, then left-click while still sneaking. Turn to bend the beam around an edge. Your hand leads and the tip follows. Release sneak to stop. The charge expires after 10 seconds by default.");
 
         //Safeguard
         config.addDefault("Abilities.Spirits.LightSpirit.Safeguard.Enabled", true);
@@ -961,7 +956,7 @@ public class Config {
         //Skyrocket
         config.addDefault("Abilities.Spirits.Neutral.Combo.Skyrocket.Enabled", true);
         config.addDefault("Abilities.Spirits.Neutral.Combo.Skyrocket.Cooldown", 3000);
-        config.addDefault("Abilities.Spirits.Neutral.Combo.Skyrocket.RegenTime", 5000);
+        referenceDefault(config, "Abilities.Spirits.Neutral.Combo.Skyrocket.RegenTime", 5000, 120000, 4);
         config.addDefault("Abilities.Spirits.Neutral.Combo.Skyrocket.Speed", 1.5);
         config.addDefault("Abilities.Spirits.Neutral.Combo.Skyrocket.Damage", 5);
         config.addDefault("Abilities.Spirits.Neutral.Combo.Skyrocket.Radius", 3);
@@ -970,7 +965,7 @@ public class Config {
         refreshStockHelp(config, "Language.Abilities.Spirit.Combo.Skyrocket.Instructions", "Agility (Tap sneak) > Agility (Tap sneak) > Agility (Left click)", "");
 
         ConfigManager.languageConfig.save();
-        if (config.getInt(DEFAULTS_VERSION, 0) < 3) config.set(DEFAULTS_VERSION, 3);
+        if (config.getInt(DEFAULTS_VERSION, 0) < 4) config.set(DEFAULTS_VERSION, 4);
         config.options().copyDefaults(true);
         if (save) SpiritModule.saveConfig();
     }

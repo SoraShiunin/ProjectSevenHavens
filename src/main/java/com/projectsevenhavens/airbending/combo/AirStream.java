@@ -21,7 +21,9 @@ import com.projectsevenhavens.ability.AirAbility;
 import com.projectsevenhavens.ability.ComboAbility;
 import com.projectsevenhavens.ability.util.ComboManager.AbilityInformation;
 import com.projectsevenhavens.attribute.Attribute;
+import com.projectsevenhavens.interaction.ElementalPart;
 import com.projectsevenhavens.util.ClickType;
+import com.projectsevenhavens.util.ProjectileContact;
 
 public class AirStream extends AirAbility implements ComboAbility {
 
@@ -30,6 +32,7 @@ public class AirStream extends AirAbility implements ComboAbility {
 	private long time;
 	private long firstCapture = -1;
 	private boolean closed;
+	private static final double RING_RADIUS = .5;
 	private double captureRadius;
 	private record Ring(Location center, Vector side, Vector up, long born) {}
 	private final java.util.Deque<Ring> rings = new java.util.ArrayDeque<>();
@@ -116,10 +119,12 @@ public class AirStream extends AirAbility implements ComboAbility {
 			remove();
 			return;
 		}
+		if (reactAlong(currentLoc, step)) { remove(); return; }
+		Location from = currentLoc;
 		currentLoc = next;
 
 		affectedEntities.removeIf(entity -> !canCarry(entity));
-		for (Entity entity : currentLoc.getWorld().getNearbyEntities(currentLoc, captureRadius, captureRadius, captureRadius)) {
+		for (Entity entity : ProjectileContact.between(from, currentLoc, ProjectileContact.radius(captureRadius, RING_RADIUS))) {
 			if (affectedEntities.size() >= 64) break;
 			if (canCarry(entity) && !affectedEntities.contains(entity)) {
 				affectedEntities.add(entity);
@@ -186,8 +191,8 @@ public class AirStream extends AirAbility implements ComboAbility {
 			if ((age - ring.born()) % 2 != 0) continue;
 			for (int angle = -180; angle <= 180; angle += 45) {
 				double rad = Math.toRadians(angle);
-				Location point = ring.center().clone().add(ring.side().clone().multiply(.5 * Math.cos(rad)))
-						.add(ring.up().clone().multiply(.5 * Math.sin(rad)));
+				Location point = ring.center().clone().add(ring.side().clone().multiply(RING_RADIUS * Math.cos(rad)))
+						.add(ring.up().clone().multiply(RING_RADIUS * Math.sin(rad)));
 				if (allowedCarryPoint(point)) playAirbendingParticles(point, 1, 0F, 0F, 0F);
 			}
 		}
@@ -361,4 +366,8 @@ public class AirStream extends AirAbility implements ComboAbility {
 	public void setCooldown(final long cooldown) {
 		this.cooldown = cooldown;
 	}
+
+    @Override public ElementalPart elementAt(org.bukkit.Location point) {
+        return ElementalPart.WIND;
+    }
 }

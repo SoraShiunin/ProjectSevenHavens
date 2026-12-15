@@ -177,5 +177,5 @@ public final class Lumen extends LightAbility {
     @Override public boolean isIgniteAbility() { return false; }
     @Override public boolean isEnabled() { return SpiritModule.getConfig().getBoolean(PATH + "Enabled", true); }
     @Override public String getDescription() { return "Disrupt a nearby creature's vitality. Against players, drain their saturation to boost damage. A landed hit converts regeneration, extra health, and absorption into brief Wither."; }
-    @Override public String getInstructions() { return "Punch a nearby target."; }
+    @Override public String getInstructions() { return "Punch a nearby target. For RadiantCorruption, punch twice with Lumen, then tap Sneak."; }
 }

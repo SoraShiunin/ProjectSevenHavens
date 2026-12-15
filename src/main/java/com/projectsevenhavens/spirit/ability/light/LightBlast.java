@@ -17,6 +17,7 @@ import org.bukkit.util.Vector;
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.util.DamageHandler;
+import com.projectsevenhavens.util.ProjectileContact;
 
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.LightAbility;
@@ -31,6 +32,8 @@ public class LightBlast extends LightAbility {
     private LivingEntity target;
     private LightBlastType type;
     private Location location, origin;
+    // The core particles spread by .2 on each axis, with lighter motes beyond.
+    private static final double CORE_RADIUS = .4;
     private Vector direction;
     private boolean burst = true, canHeal, controllable;
     @Attribute(Attribute.DAMAGE)
@@ -144,26 +147,28 @@ public class LightBlast extends LightAbility {
             Location next = location.clone().add(motion);
             if (origin.distanceSquared(next) > range * range || !AirMovementRoute.clear(this, location, motion, .04)
                     || next.getBlock().isLiquid() || AirShield.blocksAttack(this, location, next)) { remove(); return; }
+            Location previous = location;
             location = next;
             if (canHeal) {
-                if (contact(target)) { healEntity(); return; }
-            } else if (contactNearby()) return;
+                if (contact(previous, target)) { healEntity(); return; }
+            } else if (contactNearby(previous)) return;
         }
         if (canHeal) player.getWorld().spawnParticle(Particle.DUST, location, 2, .1, .1, .1, 0, pink);
         else genericBlast(location, type == LightBlastType.SHIFT);
     }
 
-    private boolean contact(LivingEntity victim) {
-        if (!validTarget(victim)) return false;
+    private boolean contact(Location previous, LivingEntity victim) {
+        if (!validTarget(victim) || !ProjectileContact.touches(previous, location,
+                ProjectileContact.radius(blastRadius, CORE_RADIUS), victim.getBoundingBox())) return false;
         Vector delta = victim.getBoundingBox().getCenter().subtract(location.toVector());
-        return delta.lengthSquared() <= blastRadius * blastRadius && AirMovementRoute.clear(this, location, delta, .04);
+        return AirMovementRoute.clear(this, location, delta, .04);
     }
 
-    private boolean contactNearby() {
+    private boolean contactNearby(Location previous) {
         boolean hit = false;
-        double radius = Math.min(16, blastRadius);
-        for (Entity entity : location.getWorld().getNearbyEntities(location, radius, radius, radius)) {
-            if (!(entity instanceof LivingEntity living) || !contact(living)) continue;
+        double radius = ProjectileContact.radius(blastRadius, CORE_RADIUS);
+        for (Entity entity : ProjectileContact.between(previous, location, radius)) {
+            if (!(entity instanceof LivingEntity living) || !contact(previous, living)) continue;
             if (type == LightBlastType.SHIFT) {
                 target = living;
                 return true;
@@ -178,7 +183,7 @@ public class LightBlast extends LightAbility {
     }
 
     private void healEntity() {
-        if (selected() && contact(target)) {
+        if (selected() && contact(location, target)) {
             target.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION,
                     20 * Math.clamp(potionDuration, 1, 3600), Math.clamp(potionPower, 0, 254), false, true, false));
             if (cooldown > 0) bPlayer.addCooldown(this);

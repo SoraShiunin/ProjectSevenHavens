@@ -1,5 +1,9 @@
 package com.projectsevenhavens.waterbending.ice;
 
+import com.projectsevenhavens.util.ProjectileContact;
+
+import com.projectsevenhavens.waterbending.WaterPace;
+
 import com.projectsevenhavens.board.BendingBoardManager;
 
 import java.util.ArrayList;
@@ -8,6 +12,7 @@ import java.util.Map;
 import java.util.Random;
 
 import com.projectsevenhavens.attribute.markers.DayNightFactor;
+import com.projectsevenhavens.interaction.ElementalPart;
 import com.projectsevenhavens.region.RegionProtection;
 import org.bukkit.FluidCollisionMode;
 import org.bukkit.GameMode;
@@ -54,6 +59,7 @@ public class IceSpikePillar extends IceAbility {
 	@Attribute(Attribute.DURATION) @DayNightFactor
 	private long duration;
 	private long interval;
+	private final WaterPace.Cadence cadence = new WaterPace.Cadence();
 	@Attribute("Slow" + Attribute.COOLDOWN) @DayNightFactor(invert = true)
 	private long slowCooldown;
 	@Attribute(Attribute.DAMAGE) @DayNightFactor
@@ -266,7 +272,7 @@ public class IceSpikePillar extends IceAbility {
 			return;
 		}
 		long now = getCurrentTick() * 50L;
-		if (now - time < interval) return;
+		if (!cadence.due(getCurrentTick(), interval, WaterPace.ATTACK)) return;
 		time = now;
 		if (!retracting && progress < height) {
 			risePillar();
@@ -293,7 +299,8 @@ public class IceSpikePillar extends IceAbility {
 		}
 
 		Location base = affectedBlock.getLocation();
-		for (Entity en : base.getWorld().getNearbyEntities(base, 1.4, 1.4, 1.4)) {
+		if (reactAt(base.clone().add(.5, .5, .5))) return false;
+		for (Entity en : ProjectileContact.inBlock(affectedBlock, .5)) {
 			if (isRemoved()) return false;
 			if (en instanceof LivingEntity living && !damaged.contains(living) && canAimAt(living)) affect(living);
 		}
@@ -306,7 +313,8 @@ public class IceSpikePillar extends IceAbility {
         }
         obstructedSteps = 0;
         if (isRemoved() || !this.canPlacePillarCell(affectedBlock)) return false;
-        final TempBlock b = new TempBlock(affectedBlock, Material.ICE.createBlockData(), this).setCanSuffocate(false);
+        final TempBlock b = new TempBlock(affectedBlock, Material.ICE.createBlockData(), this).setCanSuffocate(false)
+            .surface(ElementalPart.ICE, null);
 		if (isRemoved() || !b.isExposed()) {
 			WaterSourceVolume.releaseLayer(b);
 			retracting = true;
@@ -534,4 +542,8 @@ public class IceSpikePillar extends IceAbility {
 		return this.base_block;
 	}
 
+
+    @Override public ElementalPart elementAt(org.bukkit.Location point) {
+        return ElementalPart.FROST;
+    }
 }

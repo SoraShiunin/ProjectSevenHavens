@@ -1,5 +1,7 @@
 package com.projectsevenhavens.command;
 
+import com.projectsevenhavens.util.UiColors;
+
 import java.io.File;
 import java.util.Arrays;
 import java.util.List;
@@ -8,7 +10,6 @@ import com.projectsevenhavens.ProjectSevenHavens;
 import net.md_5.bungee.api.chat.BaseComponent;
 import net.md_5.bungee.api.chat.ClickEvent;
 import net.md_5.bungee.api.chat.TextComponent;
-import org.bukkit.ChatColor;
 import org.bukkit.command.CommandSender;
 
 import com.projectsevenhavens.GeneralMethods;
@@ -32,12 +33,15 @@ public class DebugCommand extends BendingCommand {
 			return;
 		}
 
-		GeneralMethods.runDebug();
+		if (!GeneralMethods.runDebug()) {
+			sender.sendMessage(UiColors.NEGATIVE + "Could not save debug.txt. Check the server log and folder permissions.");
+			return;
+		}
 		final File debugFile = new File(ProjectSevenHavens.plugin.getDataFolder(), "debug.txt");
 		TextComponent message = new TextComponent("");
 		ClickEvent click = new ClickEvent(ClickEvent.Action.COPY_TO_CLIPBOARD, debugFile.getAbsolutePath());
 		message.setClickEvent(click);
-		List<BaseComponent> comps = Arrays.asList(TextComponent.fromLegacyText(ChatColor.GREEN + ConfigManager.languageConfig.get().getString("Commands.Debug.SuccessfullyExported")));
+		List<BaseComponent> comps = Arrays.asList(TextComponent.fromLegacyText(UiColors.POSITIVE + ConfigManager.languageConfig.get().getString("Commands.Debug.SuccessfullyExported")));
 		comps.forEach(c -> c.setClickEvent(click));
 		message.setExtra(comps);
 		sender.spigot().sendMessage(message);

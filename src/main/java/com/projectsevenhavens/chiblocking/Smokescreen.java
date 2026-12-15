@@ -1,5 +1,7 @@
 package com.projectsevenhavens.chiblocking;
 
+import com.projectsevenhavens.util.ProjectileContact;
+
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -11,6 +13,7 @@ import org.bukkit.entity.Snowball;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 
+import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.ChiAbility;
 import com.projectsevenhavens.attribute.Attribute;
 
@@ -61,24 +64,33 @@ public class Smokescreen extends ChiAbility {
 		}
 	}
 
-	public static void playEffect(final Location loc) {
-		int z = -2;
-		int x = -2;
-		final int y = 0;
+	public void impact(Location center) {
+		if (center.getWorld() != castWorld || !Double.isFinite(radius) || radius <= 0) return;
+		playEffect(center, radius);
+		com.projectsevenhavens.interaction.ExplosionDebris.burst(this, center, org.bukkit.Material.GRAY_CONCRETE);
+		for (Entity hit : GeneralMethods.getEntitiesAroundPoint(center, radius)) {
+			if (!(hit instanceof Player) || hit.getWorld() != castWorld) continue;
+			if (ProjectileContact.overlapsSphere(center, radius, hit.getBoundingBox())) applyBlindness(hit);
+		}
+	}
 
-		for (int i = 0; i < 125; i++) {
-			final Location newLoc = new Location(loc.getWorld(), loc.getX() + x, loc.getY() + y, loc.getZ() + z);
-			for (int direction = 0; direction < 8; direction++) {
-				newLoc.getWorld().spawnParticle(Particle.SMOKE, newLoc, 4, 0.5, 0.5, 0.5, 0, null, true);
-			}
-			if (z == 2) {
-				z = -2;
-			}
-			if (x == 2) {
-				x = -2;
-				z++;
-			}
-			x++;
+	public static void playEffect(final Location loc) {
+		playEffect(loc, getConfig().getDouble("Abilities.Chi.Smokescreen.Radius", 4));
+	}
+
+	private static void playEffect(Location center, double radius) {
+		if (!Double.isFinite(radius) || radius <= 0) return;
+		// One dense cloud and a bounded spiral of smaller puffs outline the actual impact sphere.
+		int points = Math.clamp((int) Math.ceil(radius * 12), 12, 72);
+		double spread = radius * .34;
+		center.getWorld().spawnParticle(Particle.SMOKE, center, points * 5, spread, spread, spread, 0, null, true);
+		double puff = radius * .065;
+		for (int i = 0; i < points; i++) {
+			double y = 1 - 2 * (i + .5) / points;
+			double angle = i * 2.399963229728653;
+			double ring = Math.sqrt(1 - y * y);
+			var at = center.clone().add(radius * ring * Math.cos(angle), radius * y, radius * ring * Math.sin(angle));
+			center.getWorld().spawnParticle(Particle.SMOKE, at, 4, puff, puff, puff, 0, null, true);
 		}
 	}
 

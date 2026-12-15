@@ -4,13 +4,12 @@ import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.LightAbility;
 import org.bukkit.Location;
-import org.bukkit.Material;
-import org.bukkit.entity.BlockDisplay;
-import org.bukkit.entity.Display;
+import org.bukkit.Color;
+import org.bukkit.entity.TextDisplay;
+import com.projectsevenhavens.spirit.utilities.SpiritPalette;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.potion.PotionEffectTypeCategory;
-import org.joml.Vector3f;
 
 public final class LightDome extends LightAbility {
     private static final String PATH = "Abilities.Spirits.LightSpirit.LightDome.";
@@ -18,7 +17,8 @@ public final class LightDome extends LightAbility {
     private static final double BASE_RADIUS = .12;
     private final int castSlot;
     private Location center;
-    private BlockDisplay display;
+    private final TextDisplay[] faces = new TextDisplay[6];
+    private static final int OPACITY = 36;
     private boolean closing;
     private double radius = BASE_RADIUS;
     private double releaseRadius;
@@ -49,12 +49,25 @@ public final class LightDome extends LightAbility {
         }
         if (!isStarted() || isRemoved()) return;
         if (!ownsDome() || !allowed(center)) { remove(); return; }
-        display = center.getWorld().spawn(center, BlockDisplay.class, entity -> {
-            entity.setBlock(Material.WHITE_STAINED_GLASS.createBlockData());
-            entity.setPersistent(false);
-            entity.setBrightness(new Display.Brightness(15, 15));
-        });
-        if (isRemoved()) { display.remove(); display = null; return; }
+        // A BlockDisplay has no alpha channel. Six blank, fixed text backgrounds
+        // tint the actual cleanse boundary without a glass texture or an opaque wall.
+        for (int i = 0; i < faces.length; i++) {
+            TextDisplay face = center.getWorld().spawn(center, TextDisplay.class, entity -> {
+                entity.setText(" ");
+                entity.setDefaultBackground(false);
+                entity.setBackgroundColor(tint(OPACITY));
+                entity.setPersistent(false);
+                entity.setGravity(false);
+                entity.setShadowed(false);
+                entity.setShadowRadius(0);
+                entity.setInvulnerable(true);
+                entity.setBrightness(SpiritPalette.LIGHT.brightness);
+                entity.setTeleportDuration(1);
+                entity.setInterpolationDuration(1);
+            });
+            if (isRemoved() || !face.isValid()) { face.remove(); remove(); return; }
+            faces[i] = face;
+        }
         draw();
     }
 
@@ -98,7 +111,7 @@ public final class LightDome extends LightAbility {
     }
 
     @Override public void progress() {
-        if (display == null || !display.isValid() || !player.isOnline() || player.isDead()
+        if (closing || !player.isOnline() || player.isDead()
                 || !ownsDome() || !allowed(center) || getRunningTicks() >= 2400
                 || !bPlayer.canBendIgnoreBindsCooldowns(this)) {
             remove();
@@ -115,8 +128,8 @@ public final class LightDome extends LightAbility {
                 return;
             }
             radius = releaseRadius * (1 - smooth(fade / (double) RELEASE_TICKS));
-            int brightness = Math.max(0, 15 - fade * 15 / RELEASE_TICKS);
-            display.setBrightness(new Display.Brightness(brightness, brightness));
+            Color tint = tint(Math.max(1, OPACITY * (RELEASE_TICKS - fade) / RELEASE_TICKS));
+            for (TextDisplay face : faces) if (face != null) face.setBackgroundColor(tint);
         } else {
             center = domeCenter();
             radius = BASE_RADIUS + (maximum - BASE_RADIUS) * smooth(age / (double) growth);
@@ -132,7 +145,7 @@ public final class LightDome extends LightAbility {
                 }
             }
         }
-        if (isRemoved() || display == null) return;
+        if (isRemoved() || closing) return;
         draw();
         if (!closing && radius >= .5 && (released < 0 ? age % 8 == 0 : (age - released + 1) % 4 == 0)) {
             double edge = Math.max(0, radius - .12);
@@ -169,13 +182,31 @@ public final class LightDome extends LightAbility {
         }
     }
 
+    private static Color tint(int alpha) {
+        return Color.fromARGB(alpha, SpiritPalette.LIGHT.color.getRed(),
+                SpiritPalette.LIGHT.color.getGreen(), SpiritPalette.LIGHT.color.getBlue());
+    }
+
     private void draw() {
         float r = (float) Math.max(.001, radius);
-        if (!display.teleport(center) || isRemoved() || display == null) { remove(); return; }
-        var transform = display.getTransformation();
-        transform.getTranslation().set(-r, -r, -r);
-        transform.getScale().set(new Vector3f(2 * r));
-        display.setTransformation(transform);
+        // A space plus the background border occupies 6 x 10 font pixels at 40 px/block.
+        // Anchor all six planes at the center, so drawing never loads a neighboring chunk.
+        for (int i = 0; i < faces.length; i++) {
+            TextDisplay face = faces[i];
+            if (face == null || !face.isValid() || !face.teleport(center) || closing || !face.isValid()
+                    || face.getWorld() != center.getWorld() || face.getLocation().distanceSquared(center) > .01) {
+                remove();
+                return;
+            }
+            var transform = face.getTransformation();
+            var rotation = transform.getLeftRotation();
+            if (i < 4) rotation.rotationY((float) (Math.PI * .5 * i));
+            else rotation.rotationX((float) (i == 4 ? Math.PI * .5 : -Math.PI * .5));
+            rotation.transform(transform.getTranslation().set(0, -r, r));
+            transform.getScale().set(80 * r / 6, 8 * r, 1);
+            face.setInterpolationDelay(0);
+            face.setTransformation(transform);
+        }
     }
 
     private static double smooth(double value) {
@@ -187,9 +218,9 @@ public final class LightDome extends LightAbility {
         if (closing) return;
         closing = true;
         try {
-            if (display != null) {
-                display.remove();
-                display = null;
+            for (int i = 0; i < faces.length; i++) {
+                if (faces[i] != null) faces[i].remove();
+                faces[i] = null;
             }
             if (isStarted() && released < 0 && bPlayer != null) bPlayer.addCooldown(this);
         } finally {

@@ -16,6 +16,8 @@ import com.projectsevenhavens.ProjectSevenHavens;
 import com.projectsevenhavens.ability.util.Stamina;
 import com.projectsevenhavens.ability.MetalAbility;
 import com.projectsevenhavens.attribute.Attribute;
+import com.projectsevenhavens.earthbending.OrePull;
+import com.projectsevenhavens.interaction.PermanentTerrain;
 import com.projectsevenhavens.region.RegionProtection;
 import com.projectsevenhavens.util.DamageHandler;
 import com.projectsevenhavens.util.TempBlock;
@@ -83,7 +85,25 @@ public class Extraction extends MetalAbility {
 		this.start(false);
 	}
 
+	/** OrePull shares the same crash-safe debit and inventory fence as Extraction. */
+	public static boolean pullOre(OrePull cast, PermanentTerrain.Cell edit,
+			ItemStack reward, java.util.function.BooleanSupplier valid) {
+		Player player = cast.getPlayer();
+		if (journal == null || !journal.ready(player) || !journal.available(edit.block())
+				|| planReward(player, reward) == null) return false;
+		return PermanentTerrain.authorizeOre(cast, edit, valid, () -> {
+			// A protection listener may have filled the last free slot.
+			ItemStack[] contents = planReward(player, reward);
+			return contents != null && journal.ore(player, edit.block(), edit.after().getMaterial(), contents,
+					() -> Stamina.spend(cast, false));
+		});
+	}
+
 	private ItemStack[] planReward(ItemStack reward) {
+		return planReward(player, reward);
+	}
+
+	private static ItemStack[] planReward(Player player, ItemStack reward) {
         var inventory = player.getInventory();
         ItemStack[] contents = inventory.getStorageContents();
         int remaining = reward.getAmount();

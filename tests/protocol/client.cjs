@@ -10,7 +10,7 @@ const PROTOCOL = 777;
 const play = {
   acceptTeleport: 0, attack: 1, command: 7, chunks: 11, tickEnd: 13, configAck: 16,
   cookie: 21, keepAlive: 28, positionRotation: 31, rotation: 32,
-  input: 43, loaded: 44, pong: 45, punch: 46, resourcePack: 50, slot: 54,
+  playerAction: 41, playerCommand: 42, input: 43, loaded: 44, pong: 45, punch: 46, resourcePack: 50, slot: 54,
 };
 function entityId(id) {
   if (!Number.isInteger(id) || id < 0 || id > 0x7fffffff) throw Error('Invalid entity ID');
@@ -52,6 +52,7 @@ class Client extends EventEmitter {
     this.reason = null;
     this.keepAlives = 0;
     this.bars = new Map();
+    this.displays = this.listenerCount('blockDisplay') ? new Map() : null;
     const socket = this.socket = net.createConnection({
       host: HOST, localAddress: HOST, family: 4, port: this.port,
     });
@@ -184,21 +185,46 @@ class Client extends EventEmitter {
       }
     }
     switch (id) {
+      case 1: case 35: case 54: case 55: case 78: case 128:
+        if (this.displays) this.displayPacket(id, r);
+        return;
+      case 8: { // Single block update. The packed position uses 26, 26 and 12 signed bits.
+        if (!this.listenerCount('block')) return;
+        const p = r.take(8).readBigInt64BE();
+        return this.emit('block', { x: Number(p >> 38n), z: Number(BigInt.asIntN(26, p >> 12n)),
+          y: Number(BigInt.asIntN(12, p)), state: r.vi() });
+      }
+      case 86: { // A tick with several changes in one section uses a single packet.
+        if (!this.listenerCount('block')) return;
+        const p = r.take(8).readBigInt64BE();
+        const x = Number(p >> 42n) * 16, z = Number(BigInt.asIntN(22, p >> 20n)) * 16;
+        const y = Number(BigInt.asIntN(20, p)) * 16;
+        const count = r.vi();
+        if (count < 0 || count > 4096) throw Error('Invalid section update count');
+        for (let i = 0; i < count; i++) {
+          // The local 26.3 state registry and 12 position bits fit in five bytes.
+          const entry = r.vi();
+          this.emit('block', { x: x + ((entry >>> 8) & 15), y: y + (entry & 15),
+            z: z + ((entry >>> 4) & 15), state: entry >>> 12 });
+        }
+        return;
+      }
       case 9: return this.boss(r);
       case 11: return this.send(play.chunks, float(5));
-      case 48: { // Level particles in protocol 777. DUST carries RGB and size. CRIT has no options.
+      case 48: { // Local 26.3 ParticleTypes registration order: CLOUD 11, CRIT 13, DUST 21.
         const particle = r.vi();
         if (particle === 21 && this.listenerCount('dust')) {
           const rgb = r.int() & 0xffffff, size = r.float();
           r.take(2);
           return this.emit('dust', { rgb, size, point: [r.double(), r.double(), r.double()] });
         }
-        if (particle !== 13 || !this.listenerCount('crit')) return;
+        const type = particle === 11 ? 'cloud' : particle === 13 ? 'crit' : null;
+        if (!type || !this.listenerCount(type)) return;
         r.take(2);
         const point = [r.double(), r.double(), r.double()];
         const spread = [r.float(), r.float(), r.float()];
-        r.take(12);
-        return this.emit('crit', { point, spread, count: r.vi() });
+        const speed = [r.float(), r.float(), r.float()];
+        return this.emit(type, { point, spread, speed, count: r.vi() });
       }
       case 119: { // Positional sound. A registered event is encoded with its numeric ID plus one.
         if (!this.listenerCount('sound')) return;
@@ -243,6 +269,56 @@ class Client extends EventEmitter {
       case 120: this.send(play.configAck); this.configure(); return;
       default: return;
     }
+  }
+
+  // 26.3 GameProtocols. Only the projectile probe follows block displays.
+  displayPacket(id, r) {
+    if (id === 78) {
+      const count = r.vi();
+      if (count < 0 || count > 65536) throw Error('Invalid entity removal count');
+      for (let i = 0; i < count; i++) {
+        const entity = r.vi();
+        if (this.displays.delete(entity)) this.emit('blockDisplay', entity, 'remove');
+      }
+      return;
+    }
+    const entity = r.vi();
+    const point = () => [r.double(), r.double(), r.double()];
+    if (id === 1) {
+      r.take(16); // UUID, then the local EntityTypes registry ID.
+      if (r.vi() !== 15) return;
+      const origin = point();
+      this.displays.set(entity, origin);
+      return this.emit('blockDisplay', entity, 'spawn', origin);
+    }
+    let position = this.displays.get(entity);
+    if (!position) return;
+    if (id === 128) {
+      const to = point();
+      r.take(32); // Three velocity doubles, yaw, pitch.
+      const flags = r.int();
+      position = to.map((value, i) => value + (flags & (1 << i) ? position[i] : 0));
+    } else {
+      // Absolute PositionPath uses a type ID. VecDelta packs its step count
+      // above the on-ground bit. Zero means one linear move without a tick offset.
+      const absolute = id === 35;
+      const steps = absolute ? (r.vi() === 0 ? 0 : r.vi()) : r.vi() >>> 1;
+      if (steps < 0 || steps > 128) throw Error('Invalid display path length');
+      for (let i = 0; i < (steps || 1); i++) {
+        if (absolute) {
+          position = point();
+          if (steps) r.vi();
+        } else {
+          if (steps) r.vi();
+          position = position.map(base => {
+            const delta = r.take(2).readInt16BE();
+            return delta === 0 ? base : (Math.round(base * 4096) + delta) / 4096;
+          });
+        }
+      }
+    }
+    this.displays.set(entity, position);
+    this.emit('blockDisplay', entity, 'move', position);
   }
 
   boss(r) {
@@ -300,7 +376,23 @@ class Client extends EventEmitter {
     this.action(play.input, byte(bits));
     this.buttons = bits;
   }
+  sprint(down) {
+    this.input({ forward: down, sprint: down });
+    this.action(play.playerCommand, entityId(this.entityId), vi(down ? 1 : 2), vi(0));
+  }
   sneak(down = true) { this.input({ shift: down }); }
+  tapBlock(x, y, z, face) {
+    // A block in mining reach uses a player action instead of an air punch.
+    // Send only a tap, with the 26.3 START and ABORT ordinals, never a completion.
+    if (![x, y, z, face].every(Number.isInteger) || face < 0 || face > 5
+        || Math.abs(x) > 30_000_000 || Math.abs(z) > 30_000_000 || y < -64 || y >= 320)
+      throw Error('Invalid terrain fixture');
+    const pos = Buffer.alloc(8);
+    pos.writeBigUInt64BE(BigInt(x & 0x3ffffff) << 38n | BigInt(z & 0x3ffffff) << 12n | BigInt(y & 0xfff));
+    this.blockSequence = (this.blockSequence || 0) + 1;
+    this.action(play.playerAction, vi(0), pos, byte(face), vi(this.blockSequence));
+    this.action(play.playerAction, vi(2), pos, byte(face), vi(0));
+  }
   punch() { this.action(play.punch); }
   attack(id) {
     if (id === this.entityId) throw Error('Cannot target self');

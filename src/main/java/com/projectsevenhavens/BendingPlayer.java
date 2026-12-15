@@ -1,5 +1,7 @@
 package com.projectsevenhavens;
 
+import com.projectsevenhavens.util.UiColors;
+
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
@@ -38,6 +40,10 @@ import com.projectsevenhavens.Element.MultiSubElement;
 import com.projectsevenhavens.ability.AvatarAbility;
 import com.projectsevenhavens.ability.ChiAbility;
 import com.projectsevenhavens.ability.CoreAbility;
+import com.projectsevenhavens.avatar.EnergyLocks;
+import com.projectsevenhavens.firebending.passive.FieryRage;
+import com.projectsevenhavens.waterbending.BloodInputs;
+import com.projectsevenhavens.wilds.Wilds;
 import com.projectsevenhavens.ability.util.ComboManager;
 import com.projectsevenhavens.ability.util.MultiAbilityManager;
 import com.projectsevenhavens.ability.util.PassiveManager;
@@ -58,6 +64,14 @@ import org.jetbrains.annotations.NotNull;
  * player.
  */
 public class BendingPlayer extends OfflineBendingPlayer {
+	private final SpiritSwitch spiritSwitch = new SpiritSwitch(this);
+
+	public SpiritSwitch spiritSwitch() { return spiritSwitch; }
+
+	@Override
+	public java.util.List<Element> getElements() {
+		return spiritSwitch != null && spiritSwitch.active() ? spiritSwitch.elements() : super.getElements();
+	}
 
 	protected static Map<JavaPlugin, CanBendHook> BEND_HOOKS = new HashMap<>();
 	protected static Map<JavaPlugin, CanBindHook> BIND_HOOKS = new HashMap<>();
@@ -158,7 +172,9 @@ public class BendingPlayer extends OfflineBendingPlayer {
 	}
 
 	private boolean canBend(final CoreAbility ability, final boolean ignoreBinds, final boolean ignoreCooldowns) {
-		if (ability == null || isPermaRemoved() || com.projectsevenhavens.ability.util.Stamina.exhausted(player)
+		if (ability == null || isPermaRemoved() || EnergyLocks.isLocked(player.getUniqueId())
+				|| !Wilds.permits(player, ability) || BloodInputs.held(player)
+				|| com.projectsevenhavens.ability.util.Stamina.exhausted(player)
 				|| com.projectsevenhavens.spirit.utilities.PrimalConnectionLease.controlsCaster(player)
 				&& !(ignoreBinds && ignoreCooldowns
 					&& com.projectsevenhavens.spirit.utilities.PrimalConnectionLease.mayMaintain(player, ability))) {
@@ -253,9 +269,10 @@ public class BendingPlayer extends OfflineBendingPlayer {
 
 	/** Check whether a passive could be enabled without altering its saved individual preference. */
 	public boolean canBendPassiveIgnoringPreference(final CoreAbility ability) {
-        if (isPermaRemoved()) return false;
+        if (isPermaRemoved() || EnergyLocks.isLocked(player.getUniqueId())) return false;
         if (com.projectsevenhavens.spirit.utilities.PrimalConnectionLease.controlsCaster(player)) return false;
-		if (ability instanceof com.projectsevenhavens.ability.PassiveAbility && com.projectsevenhavens.ability.util.Stamina.enabled() && com.projectsevenhavens.ability.util.Stamina.exhausted(player)) return false;
+		if (ability instanceof com.projectsevenhavens.ability.PassiveAbility && !(ability instanceof FieryRage)
+				&& com.projectsevenhavens.ability.util.Stamina.exhausted(player)) return false;
 		if (ability == null || !this.isPassiveToggled(ability.getElement()) || !this.isToggledPassives()) {
 			return false; // If the passive is disabled.
 		}
@@ -297,8 +314,9 @@ public class BendingPlayer extends OfflineBendingPlayer {
 	}
 
 	public boolean canUsePassive(final CoreAbility ability) {
-        if (isPermaRemoved()) return false;
-		if (ability instanceof com.projectsevenhavens.ability.PassiveAbility && com.projectsevenhavens.ability.util.Stamina.enabled() && com.projectsevenhavens.ability.util.Stamina.exhausted(player)) return false;
+        if (isPermaRemoved() || EnergyLocks.isLocked(player.getUniqueId()) || BloodInputs.held(player)) return false;
+		if (ability instanceof com.projectsevenhavens.ability.PassiveAbility && !(ability instanceof FieryRage)
+				&& com.projectsevenhavens.ability.util.Stamina.exhausted(player)) return false;
 		if (ability != null && !individualPassiveEnabled(ability)) return false;
 		if (ability == null || !ability.isEnabled()) {
 			return false;
@@ -338,7 +356,7 @@ public class BendingPlayer extends OfflineBendingPlayer {
 	 * Check if the {@link BendingPlayer} can bend in the world they are in
 	 */
 	public boolean canBendInWorld() {
-		return !DISABLED_WORLDS.contains(this.player.getWorld().getName());
+		return !EnergyLocks.isLocked(player.getUniqueId()) && !DISABLED_WORLDS.contains(this.player.getWorld().getName());
 	}
 
 	/**
@@ -361,7 +379,7 @@ public class BendingPlayer extends OfflineBendingPlayer {
 	}
 
 	private boolean canBind(CoreAbility ability, boolean allowAdmission) {
-        if (ability == null || isPermaRemoved()) return false;
+        if (ability == null || isPermaRemoved() || !Wilds.permits(player, ability)) return false;
 		//Loop through all hooks and test them
 		for (JavaPlugin plugin : BIND_HOOKS.keySet()) {
 			CanBindHook hook = BIND_HOOKS.get(plugin);
@@ -859,14 +877,14 @@ public class BendingPlayer extends OfflineBendingPlayer {
 
 	private void sendExpired(Element element, String template) {
 		if (template == null || template.isBlank()) return;
-		ChatUtil.sendBrandingMessage(player, ChatUtil.color(ChatColor.YELLOW + template
-				.replace("{element}", element.getColor() + element.getName())
+		ChatUtil.sendBrandingMessage(player, ChatUtil.color(UiColors.WARNING + template
+				.replace("{element}", element.toString())
 				.replace("{bending}", element.getType().getBending())
 				.replace("{bender}", element.getType().getBender())
 				.replace("{bend}", element.getType().getBend())));
 	}
 
-	public void removeUnusableAbilities() {
+	void stopUnusableCasts() {
 		if (!ownsProfile()) return;
 		// Editing element access must never end an unrelated running cast on cooldown.
 		for (CoreAbility prototype : java.util.List.copyOf(CoreAbility.getAbilities())) {
@@ -880,6 +898,11 @@ public class BendingPlayer extends OfflineBendingPlayer {
 			}
 		}
 
+	}
+
+	public void removeUnusableAbilities() {
+		stopUnusableCasts();
+		if (!ownsProfile()) return;
 		final HashMap<Integer, String> slots = savedBinds();
 		final HashMap<Integer, String> finalAbilities = new HashMap<>();
 		for (final int i : slots.keySet()) {
@@ -896,7 +919,7 @@ public class BendingPlayer extends OfflineBendingPlayer {
 			// A missing addon may own another stored slot. Never erase it just because
 			// a different move lost permission during automatic cleanup.
 			for (int slot : slots.keySet()) {
-				if (slot >= 1 && slot <= 9 && !finalAbilities.containsKey(slot) && !current.containsKey(slot)) {
+				if (!spiritSwitch.active() && slot >= 1 && slot <= 9 && !finalAbilities.containsKey(slot) && !current.containsKey(slot)) {
 					com.projectsevenhavens.storage.DBConnection.sql.modifyQuery(
 							"UPDATE psh_players SET slot" + slot + " = ? WHERE uuid = ?", "null", uuid.toString());
 				}
@@ -911,7 +934,7 @@ public class BendingPlayer extends OfflineBendingPlayer {
 	protected void postLoad() {
 		restoreTogglePreferences();
 		if (!this.toggled) {
-			ChatUtil.sendBrandingMessage(this.player, ChatColor.YELLOW + ConfigManager.languageConfig.get().getString("Commands.Toggle.Reminder", "Bending is disabled. Use /b toggle to enable it."));
+			ChatUtil.sendBrandingMessage(this.player, UiColors.WARNING + ConfigManager.languageConfig.get().getString("Commands.Toggle.Reminder", "Bending is disabled. Use /b toggle to enable it."));
 		}
 
 		Preset.loadPresets(this.player);
@@ -986,11 +1009,19 @@ public class BendingPlayer extends OfflineBendingPlayer {
 	}
 
 	private void restoreSubelements() {
+		// Older profiles can already have siblings such as Flight. Offer only the new
+		// branches once in that case, using the existing permission and event checks.
+		var data = player.getPersistentDataContainer();
+		var marker = new org.bukkit.NamespacedKey(ProjectSevenHavens.plugin, "sound_and_daggers");
+		var type = org.bukkit.persistence.PersistentDataType.BYTE;
+		boolean upgrade = !data.has(marker, type);
+		Set<SubElement> additions = upgrade ? Set.of(Element.SOUND, Element.DAGGERS) : Set.of();
 		boolean save = false;
 		for (Element element : java.util.List.copyOf(this.elements)) {
-			long currentSubs = this.subelements.stream().filter(sub -> sub.getParentElement() == element).count();
-			if (currentSubs > 0) continue;
+			boolean hasChildren = this.subelements.stream().anyMatch(sub -> sub.getParentElement() == element);
+			if (hasChildren && !upgrade) continue;
 			for (SubElement sub : Element.getSubElements(element)) {
+				if (subelements.contains(sub) || hasChildren && !additions.contains(sub)) continue;
 				if (this.hasSubElementPermission(sub)) {
                     var grant = new PlayerChangeSubElementEvent(null, player, sub, PlayerChangeSubElementEvent.Result.ADD);
                     if (!grantEvent(sub, grant) || !hasSubElementPermission(sub)) continue;
@@ -1010,8 +1041,10 @@ public class BendingPlayer extends OfflineBendingPlayer {
 			if (entry.getValue() <= System.currentTimeMillis()) continue;
 			for (Element parent : Element.getAllElements()) {
 				if (entry.getKey() == Element.AVATAR ? !parent.isAvatarElement() : parent != entry.getKey()) continue;
-				if (tempSubElements.keySet().stream().anyMatch(child -> child.childOf(parent))) continue;
+				boolean hasChildren = tempSubElements.keySet().stream().anyMatch(child -> child.childOf(parent));
+				if (hasChildren && !upgrade) continue;
 				for (SubElement sub : Element.getSubElements(parent)) {
+					if (hasChildren && !additions.contains(sub)) continue;
 					if (!hasSubElementPermission(sub) || hasSubElement(sub)) continue;
 					var event = new PlayerChangeSubElementEvent(null, player, sub, PlayerChangeSubElementEvent.Result.TEMP_PARENT_ADD);
 					if (!grantEvent(sub, event) || !hasSubElementPermission(sub)) continue;
@@ -1020,5 +1053,6 @@ public class BendingPlayer extends OfflineBendingPlayer {
 				}
 			}
 		}
+		if (upgrade && ownsProfile() && !isPermaRemoved()) data.set(marker, type, (byte) 1);
 	}
 }

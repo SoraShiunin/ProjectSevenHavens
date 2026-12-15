@@ -19,6 +19,8 @@ import com.projectsevenhavens.airbending.AirSpout;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.attribute.markers.DayNightFactor;
 import com.projectsevenhavens.firebending.util.FireDamageTimer;
+import com.projectsevenhavens.interaction.ElementalPart;
+import com.projectsevenhavens.interaction.TerrainReactions;
 
 /** Hidden FireJet child adapted from the owner-maintained Avatar Wilds FireSki. */
 public final class FireSki extends FireAbility {
@@ -159,6 +161,7 @@ public final class FireSki extends FireAbility {
         if (getConfig().getBoolean("Properties.Fire.PlaySound"))
             flightWorld.playSound(feet, org.bukkit.Sound.BLOCK_FIRE_AMBIENT, .35F, 1F);
         handJets();
+        if (reactAt(feet)) return;
         if (ignite && fireTicks > 0) igniteBelow(feet);
     }
 
@@ -189,6 +192,8 @@ public final class FireSki extends FireAbility {
 
     private void igniteBelow(Location feet) {
         Location center = feet.clone().add(0, -1, 0);
+        if (isIce(center.getBlock()) && FireBlast.hasLoadedPath(feet, center))
+            TerrainReactions.thaw(this, center.getBlock());
         for (var entity : flightWorld.getNearbyEntities(center, 2, 2, 2)) {
             if (!isFlying()) return;
             if (!(entity instanceof LivingEntity target) || !canAffectTarget(this, target)
@@ -216,4 +221,8 @@ public final class FireSki extends FireAbility {
     @Override public boolean isHiddenAbility() { return true; }
     @Override public boolean isHarmlessAbility() { return false; }
     @Override public boolean isSneakAbility() { return false; }
+
+    @Override public ElementalPart elementAt(org.bukkit.Location point) {
+        return ElementalPart.FLAME;
+    }
 }

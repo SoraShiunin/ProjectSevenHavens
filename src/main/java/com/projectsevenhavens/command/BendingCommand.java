@@ -1,5 +1,7 @@
 package com.projectsevenhavens.command;
 
+import com.projectsevenhavens.util.UiColors;
+
 import java.text.NumberFormat;
 import java.text.ParsePosition;
 import java.util.ArrayList;
@@ -16,7 +18,6 @@ import com.projectsevenhavens.OfflineBendingPlayer;
 import com.projectsevenhavens.ProjectSevenHavens;
 import com.projectsevenhavens.util.ChatUtil;
 import org.bukkit.Bukkit;
-import org.bukkit.ChatColor;
 import org.bukkit.OfflinePlayer;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
@@ -62,8 +63,8 @@ public abstract class BendingCommand implements SubCommand {
 		this.description = description;
 		this.aliases = aliases;
 
-		this.noPermissionMessage = ChatColor.RED + ConfigManager.languageConfig.get().getString("Commands.NoPermission");
-		this.mustBePlayerMessage = ChatColor.RED + ConfigManager.languageConfig.get().getString("Commands.MustBePlayer");
+		this.noPermissionMessage = UiColors.NEGATIVE + ConfigManager.languageConfig.get().getString("Commands.NoPermission");
+		this.mustBePlayerMessage = UiColors.NEGATIVE + ConfigManager.languageConfig.get().getString("Commands.MustBePlayer");
 
 		instances.put(name, this);
 	}
@@ -106,10 +107,10 @@ public abstract class BendingCommand implements SubCommand {
 
 	@Override
 	public void help(final CommandSender sender, final boolean description) {
-		String message = ConfigManager.languageConfig.get().getString("Commands.ProperUsage").replace("{command}", ChatColor.DARK_AQUA + this.properUse);
-		sender.sendMessage(ChatColor.GOLD + message);
+		String message = ConfigManager.languageConfig.get().getString("Commands.ProperUsage").replace("{command}", UiColors.command(getName()) + this.properUse);
+		sender.sendMessage(UiColors.TITLE + message);
 		if (description) {
-			sender.sendMessage(ChatColor.YELLOW + this.description);
+			sender.sendMessage(UiColors.TEXT + this.description);
 		}
 	}
 
@@ -256,7 +257,7 @@ public abstract class BendingCommand implements SubCommand {
 
 		int pages = entries.isEmpty() ? 1 : (entries.size() - 1) / 8 + 1;
 		page = Math.clamp(page, 1, pages);
-		strings.add(ChatColor.DARK_GRAY + "- [" + ChatColor.GRAY + page + "/" + pages + ChatColor.DARK_GRAY + "]");
+		strings.add(UiColors.DIVIDER + "- [" + UiColors.TITLE + page + "/" + pages + UiColors.DIVIDER + "]");
 		strings.add(title);
 		int first = (page - 1) * 8;
 		for (int i = first; i < entries.size() && i - first < 8; i++) {
@@ -322,7 +323,7 @@ public abstract class BendingCommand implements SubCommand {
 			if (instances.get(name) != this || database != com.projectsevenhavens.storage.DBConnection.sql
 					|| sender instanceof Player p && !p.isOnline()) return;
 			if (failure != null || !currentProfile(sender, profile)) {
-				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + notFound);
+				ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + notFound);
 				return;
 			}
 			apply.accept(profile);

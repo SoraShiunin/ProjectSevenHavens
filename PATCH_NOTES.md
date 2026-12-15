@@ -1,0 +1,120 @@
+# ProjectSevenHavens patch notes
+
+**Version 1.1 · 15 December 2026 · Spigot 26.3**
+
+Changes since [v1.0, released 12 December 2026](https://github.com/SoraShiunin/ProjectSevenHavens/releases/tag/v1.0).
+
+Pull stones out of a raised wall and throw them back. Freeze a WaterRing and fire the ice. Bend a beam around the edge of a pillar.
+
+This update adds **109 moves, combos and passives**, **13 configurable interactions** and **eight starter hotbars**.
+
+[New abilities](#new-abilities) · [Sources and terrain](#sources-and-terrain) · [Combat and balance](#combat-and-balance) · [Spirits](#spirits) · [Visuals](#hit-detection-and-visuals) · [Commands](#commands-and-menus) · [Server owners](#for-server-owners)
+
+## New abilities
+
+### 13 moves to try
+
+Use `/b help <move>` for controls and `/b bind <move> <slot>` to equip a move. Punch means left-click.
+
+| Element | What you can do |
+| --- | --- |
+| Earth | **Pull** up to three exposed blocks toward you. While they hover, aim and punch with **Push** to launch them. Push also works directly on ordinary earth or a settled RaiseEarth wall. A volley hits each target once. |
+| Earth | Sprint and left-click once to ride **EarthSurf**. Steer with your view, climb bendable ledges up to 1½ blocks high and tap Sneak to dismount. |
+| Earth | Hold Sneak and left-click to turn a strip of ground into an **EarthFold** wall. **Shatter** opens bent cover or breaks incoming earth while leaving ordinary buildings intact. |
+| Water | Tap Sneak at a source to form **WaterRing**. Each of its four water blocks can intercept a shot. Punch to launch one. Use PhaseChange to freeze the remaining portions, then switch back to throw ice. |
+| Ice | Left-click water or ice from the bank or surface to start **IceBridge**. Jump forward to climb one block above the last real ground or water. The bridge stays level across gaps. Crouch and move forward to descend. |
+| Plant | Punch a plant with **PlantControl**. Aim and punch again to restrain a target or hold Sneak to pull yourself to the plant. Fire can sever the vine. |
+| Fire | Hold Sneak with **Backdraft** to absorb nearby flames and incoming fire attacks immediately. Release to send the stored heat back. |
+| Lightning | Hold Sneak for three seconds with **LightningStream**, then left-click to fire. Keep holding to steer. Release to stop. |
+| Air | Left-click in midair with **AirStep** for one extra jump before landing. Punch twice with **Crosswind** to direct arrows, thrown potions, primed TNT and other loose objects. Players and mobs stay put. |
+| Chi | Carry an arrow and punch with **RopeArrow** to throw it. Hold Sneak to reel yourself in, even while the arrow is flying. Punch again or switch slots to detach. |
+
+### 96 more abilities
+
+These include **20 combos, 11 passives and five moves with temporary hotbars**. Explore three new branches in `/elements` — **Sound** for Air, **Daggers** for Chi and **Energy** for Avatar.
+
+- **EarthSphere** — Stand on bendable ground. Hold Sneak on EarthSurf, switch to EarthArmor and release to roll inside a stone shell.
+- **FlashFreeze** — Launch WaterManipulation, switch to PhaseChange and press Sneak before the shot lands.
+- **Fishing** — Hold Sneak while aiming at still water. Punch when a wild fish arrives to lift it out alive.
+- **EnergyBeam** — Hold Sneak to fire. Punch to send a new color down the beam. Blue damages, green heals and orange ignites.
+
+<details>
+<summary>Explore all 96 abilities by element</summary>
+
+| Element | Count | Abilities |
+| --- | ---: | --- |
+| [Air](docs/ability-guide.md#air) | 15 | AirBlade, AirGlide, AirKick, DeflectStance, GaleGust, Meditate, QuietStep, AirSlam, AirSpin, Tailwind, SwiftStream, SonicBlast, SpiritScout, Taming, WhistleCall |
+| [Water](docs/ability-guide.md#water) | 22 | CurrentSkiff, Fishing, Hydrojet, Stream, TideParcel, WaterAffinity, Whip, WaterControl, Whirlpool, LandCorruption, LandPurity, FlashFreeze, IceClaws, IceWalk, IceWall, ShapeIce, PlantWhip, Reshape, Sprout, BloodControl, BloodRip, Siphon |
+| [Earth](docs/ability-guide.md#earth) | 23 | Bulldoze, Dig, EarthMole, EarthKick, EarthLaunch, EarthLine, EarthShard, Crevice, EarthSphere, Toss, OrePull, Repressure, ShapeEarth, SandDome, SandSurge, MetalGloves, MetalStrips, Shrapnel, QuickWeld, Fissure, LavaDisc, LavaFlux, LavaThrow |
+| [Fire](docs/ability-guide.md#fire) | 18 | ChiReading, FireComet, FlameWelding, HeatRelay, InnerWarmth, Jets, FieryCalm, FieryRage, Evaporate, FireWave, FlameBreath, FlameRush, RagingFire, TurboJet, ChargeBolt, Electrify, JetsCombustion, SuperHeat |
+| [Chi](docs/ability-guide.md#chi) | 13 | Backstab, Bola, Jab, NinjaStance, QuickHands, FlyingKick, WeakeningJab, DaggerThrow, Camouflage, Dodging, KyoshiArts, TrainedBody, WeaponProspector |
+| [Avatar](docs/ability-guide.md#avatar) | 5 | ElementSphere, EnergyBeam, SpiritAvatar, EnergySeal, EnergySever |
+
+</details>
+
+See the [ability guide](docs/ability-guide.md) for every input, cost and combo recipe.
+
+## Sources and terrain
+
+- **Pick the first source yourself.** After a successful draw, [compatible Earth and Water moves](docs/elemental-interactions.md#repeat-draws) can find another nearby source while you keep aiming at your target. Stay on the same slot. Switching slots clears the selection.
+- **EarthBlast** leaves the block in place when you tap Sneak to mark it. Punch to lift and launch a full block. It moves one cell every four ticks. You spend stamina on launch.
+- **WaterManipulation** can start at a river and use plants, ice, snow or other nearby sources for later shots. You still need the right subelements.
+- **Steer or fire again.** With either move, punch during cooldown to steer and punch once ready to launch again. To queue the next shot, tap Sneak in open air and punch during the last 0.6 seconds of cooldown.
+- **Watch the water travel.** Torrent, OctopusForm, WaterArms and other moves that draw water toward you now pull a short stream of real water blocks from the source. Fire or cold can interrupt it. If the water never arrives, you keep the source and stamina and avoid the cooldown.
+- **Most temporary terrain changes last about two minutes.** Push leaves gaps in a RaiseEarth wall after the thrown blocks land. Cancelling an unthrown Pull returns the blocks immediately. Moving shots and brief restraints still clear on their own timers.
+
+Open `/b help interactions` to see which of the [13 reactions](docs/elemental-interactions.md#server-settings) are active. Water cools lava, heat melts bridge tiles and strong gusts put out flames. Electricity can travel through connected water, ice, copper and lightning rods. You can also carry EarthSurf speed into a launch.
+
+## Combat and balance
+
+These figures use the default settings.
+
+| Move | What changed |
+| --- | --- |
+| Water and its subelements | Movement, utility and defense run 15% slower. Attacks run 20% slower in total. |
+| Earth attacks | EarthBlast drops from 10 to 5 blocks per second. MetalClips, EarthGrab, Shockwave and thrown EarthSmash boulders also travel more slowly. |
+| Bloodbending | Adding a target now costs 120 stamina, up from 24. Holding costs 80 per second, up from 16. |
+| FrostBreath | Hold Sneak for 1.5 seconds to fire automatically. Release early to cancel for free. Ice pins the target’s feet for one second. The cooldown lasts two seconds. |
+| Lightning | Base charge time rises from 1.9 to 2.2 seconds. LightningStream uses the same charging arcs and branching water effects. |
+| FireBlast | Keep the move selected and turn to guide a regular or charged shot slightly, up to 8° over its flight. |
+| Combustion | The shot slows from 2.6 to about 1.67 blocks per tick. A braided trail follows the curve through the particle rings. |
+
+## Spirits
+
+- **Corrupt and Purify are temporary by default.** Corrupt turns Light Spirits into Dark Spirits. Purify does the reverse. You receive a matching hotbar. Death, logout or the opposite conversion restores your previous Spirit and binds. Only you can make the switch permanent with `/b spirit keep`.
+- Customize the replacement hotbar with `/b preset save darkspiritcorrupt` or `/b preset save lightspiritpurify`. If your preset is missing or unusable, the server supplies one.
+- **LightBarrier** lasts 14 seconds. The first barrier starts a shared 21-second cooldown within four blocks. Players nearby lose unfinished charges without spending stamina. Barriers cast farther apart can still overlap.
+- **LightForm** shows modes and recovery on the scoreboard. Gold clusters are busy. An ivory cluster is ready as soon as it returns to its place in orbit.
+- **RadiantCorruption** now uses **Lumen**. Punch twice with Lumen, then tap Sneak. Affected hotbars and saved presets switch to Lumen automatically.
+
+## Hit detection and visuals
+
+- Fixed hits on targets beside the visible path of EarthBlast, IceBlast, WaterManipulation and other projectiles. Explosions still deal damage across an area.
+- **LightBeam, DarkBeam and EnergyBeam** curve smoothly as you turn. The tip follows your hand about a quarter-second later. Hits, cover and beam clashes follow the visible curve.
+- **Explosions** fling chunks of the blocks they remove. Pieces tumble outward at different angles, fall and match the surrounding light. Hits on intact terrain scatter tiny chips. The fragments fade without placing blocks or dropping items.
+- Spirit effects use teal for neutral, ivory and gold for Light, and obsidian and violet for Dark. Shelter, Alleviate, LightShot and Spirit charge effects use temporary block models.
+- IceBullet, LightShot and DarkBlast have redesigned projectile models. WallRun kicks up chips from the wall you’re running on. SandDome shows only dust while charging.
+- Fixed lingering AirSweep trails and launch problems where shots could hit their own source immediately.
+- WaterArms releases a stalled grapple. Icebenders see frozen tips when they select Freeze or Spear. WaterRing stays steady while you stand still.
+
+## Commands and menus
+
+- Element icons, clearer colors and spacing separate menu headings, selected tabs, ability names and clickable actions.
+- Open `/b preset` and hover over a starter to preview all nine slots. Save your binds with `/b preset save mine` before loading a starter such as `/b preset load default_water`.
+- Choose from `default_air`, `default_water`, `default_earth`, `default_fire`, `default_chi`, `default_spirit`, `default_light` and `default_dark`. Starters use no personal save slots.
+- `/b preset load` looks up a saved name. Use `/b preset import <code>` for shared codes. A personal save takes priority over a starter with the same name.
+- `/b remove all` removes all your permanent elements. To clear only your hotbar, use `/b clear`.
+- Paint colors moved from `/paintcolor` to `/b paintcolor`. Try `/b paintcolor #8FC8F5`.
+- Removed the update checker and `/b check`. Use `/b version` to check your installed version. The optional join message now reads “Thanks for using ProjectSevenHavens for Bending”.
+
+## For server owners
+
+- **Permanent terrain edits** include ShapeEarth, ShapeIce, Repressure, Reshape and harvesting with OrePull or FlameWelding. Use Undo before leaving a shaping hotbar. Its history ends when you exit.
+- **Operator access** is required for LandCorruption, LandPurity and EnergySever. EnergySeal disables bending for 60 seconds. EnergySever lasts until an operator or the console runs `/b energy restore <player>`. Both locks survive logout and restart.
+- **Commands** — `/b toggle all` requires operator status and `bending.command.toggle.all`. Review `/b add all`, `/b add avatar` and changes to another player’s element with `/b choose` before confirming within 30 seconds. Use `/b temp add` in place of `tempadd` or `addtemp`.
+- **Permissions** — The new branches use `bending.air.soundbending`, `bending.chi.daggers` and `bending.avatar.energybending`. The five Avatar moves require `bending.avatar`. Viewing another player’s presets also requires `bending.command.preset.list.other`.
+- **Configuration** — All 13 interaction rules are enabled by default under `Properties.Interactions` in `config.yml`. `Properties.Earth.DynamicSourcing` and `Properties.Water.DynamicSourcing` control repeat draws. Edit the starter and conversion hotbars in `presets.yml`. Upgrades refresh matching old defaults and preserve custom values.
+
+**Existing limitation** — [Pending plant and dried-block regrowth](docs/november18-parity.md#boundaries) can still be lost on shutdown.
+
+See the [server settings guide](docs/maintainer-guide.md#server-configuration) for migration details, permissions and preset rules.

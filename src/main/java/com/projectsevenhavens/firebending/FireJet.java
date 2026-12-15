@@ -12,6 +12,7 @@ import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.FireAbility;
 import com.projectsevenhavens.airbending.AirSpout;
 import com.projectsevenhavens.attribute.Attribute;
+import com.projectsevenhavens.interaction.ElementalPart;
 
 public class FireJet extends FireAbility {
 
@@ -228,6 +229,7 @@ public class FireJet extends FireAbility {
 		}
 		player.setFallDistance(0);
 		Location at = player.getLocation();
+		if (reactAt(at)) return;
 		if (ticks++ % 8 == 0) playFirebendingSound(at);
 		playFirebendingParticles(at, 10, .3, .3, .3);
 		emitFirebendingLight(at);
@@ -355,4 +357,8 @@ public class FireJet extends FireAbility {
 		this.cooldown = cooldown;
 	}
 
+
+    @Override public ElementalPart elementAt(org.bukkit.Location point) {
+        return ElementalPart.FLAME;
+    }
 }

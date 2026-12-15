@@ -7,7 +7,13 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 import com.projectsevenhavens.attribute.markers.DayNightFactor;
+import com.projectsevenhavens.interaction.CastChecks;
+import com.projectsevenhavens.interaction.ElementalPart;
+import com.projectsevenhavens.interaction.ExplosionDebris;
+import com.projectsevenhavens.interaction.TerrainReactions;
+import com.projectsevenhavens.util.BlockSource;
 import com.projectsevenhavens.region.RegionProtection;
+import com.projectsevenhavens.util.ProjectileContact;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import com.projectsevenhavens.util.TempBlock;
@@ -24,7 +30,9 @@ import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.Element.SubElement;
 import com.projectsevenhavens.ability.AirAbility;
 import com.projectsevenhavens.ability.FireAbility;
+import com.projectsevenhavens.ability.LightningAbility;
 import com.projectsevenhavens.ability.util.Collision;
+import com.projectsevenhavens.airbending.AirShield;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.board.BendingBoardManager;
 import com.projectsevenhavens.command.Commands;
@@ -64,6 +72,7 @@ public class FireBlast extends FireAbility {
 	private Location location;
 	private Location origin;
 	private Vector direction;
+	private Steering steering;
 	private List<Block> safeBlocks;
 	private Map<Block, TempBlock> drying = new LinkedHashMap<>();
 	private BurstGroup group;
@@ -148,6 +157,7 @@ public class FireBlast extends FireAbility {
 		this.location = eye.clone();
 		this.origin = eye.clone();
 		this.direction = eye.getDirection().normalize();
+		steering = new Steering();
 		// Sweep the opening offset on the first tick, before any target behind it can be hit.
 
 		this.start();
@@ -188,6 +198,22 @@ public class FireBlast extends FireAbility {
 		if (!isRemoved() && this.random.nextInt(4) == 0) playFirebendingSound(this.location);
 	}
 
+	/** Direct casts can follow small corrections. Spend a finite angle so sweeping the view cannot orbit a shot. */
+	static final class Steering {
+		private double remaining = Math.toRadians(8);
+
+		Vector step(Player caster, Vector heading) {
+			if (remaining <= 0) return heading;
+			Vector look = GeneralMethods.getBendingEye(caster).getDirection();
+			double alignment = heading.dot(look);
+			if (!(alignment > 0 && alignment < 1 - 1e-10)) return heading;
+			double turn = Math.min(remaining, Math.min(Math.toRadians(.75), Math.acos(alignment)));
+			remaining -= turn;
+			Vector sideways = look.subtract(heading.clone().multiply(alignment)).normalize();
+			return heading.clone().multiply(Math.cos(turn)).add(sideways.multiply(Math.sin(turn))).normalize();
+		}
+	}
+
 	private void sweep(java.util.Collection<Entity> candidates, double distance) {
 		int steps = Math.max(1, (int) Math.ceil(distance / .2));
 		Vector step = direction.clone().multiply(distance / steps);
@@ -196,24 +222,39 @@ public class FireBlast extends FireAbility {
 			Location next = location.clone().add(step);
 			if (!hasLoadedPath(location, next)
 					|| next.distanceSquared(origin) > range * range || RegionProtection.isRegionProtected(this, next)
-					|| com.projectsevenhavens.airbending.AirShield.blocksAttack(this, next) || FireShield.isWithinShield(next, player)) {
+					|| AirShield.blocksAttack(this, next) || FireShield.isWithinShield(next, player)) {
 				remove();
 				return;
 			}
-			var ray = location.getWorld().rayTraceBlocks(location, direction, step.length(), FluidCollisionMode.ALWAYS, true);
-			Block contact = ray == null ? next.getBlock() : ray.getHitBlock();
-			if (contact != null && !contact.equals(previousCell) && !checkLocation(contact)) return;
+			Block contact = BlockSource.fireObstacle(location, direction, step.length());
+			if (contact == null) contact = next.getBlock();
+			if (contact != null && !contact.equals(previousCell) && !checkLocation(contact, next)) return;
 			if (isRemoved()) return;
+			if (reactAt(next, direction)) { remove(); return; }
 			previousCell = contact;
+			Location from = location;
 			location = next;
-			checkTargets(candidates);
+			checkTargets(candidates, from);
 			if (isRemoved()) return;
 		}
 	}
 
 	public boolean checkLocation(Block block) {
-		if (!loaded(block.getLocation()) || immersed(block) || RegionProtection.isRegionProtected(this, block.getLocation())) {
+		return checkLocation(block, null);
+	}
+
+	private boolean checkLocation(Block block, Location next) {
+		if (!loaded(block.getLocation()) || RegionProtection.isRegionProtected(this, block.getLocation())) {
 			this.remove();
+			return false;
+		}
+		if (immersed(block)) {
+			if (block.isLiquid() && !BlockSource.liquidStopsFire(block)) return true;
+			remove();
+			return false;
+		}
+		if (isIce(block) && TerrainReactions.thaw(this, block)) {
+			remove();
 			return false;
 		}
 		dryProjectileBlock(block, location, drying);
@@ -240,11 +281,39 @@ public class FireBlast extends FireAbility {
 			} else if (block.getType() == Material.WET_SPONGE) {
 				dryContactedBlock(block, this.location, this);
 			}
+			if (next != null && showParticles && !isFireBurst && group == null && !drying.containsKey(block)) {
+				wallImpact(this, block, location, next);
+			}
 			this.remove();
 			return false;
 		}
 		return true;
 	}
+
+	/** Cosmetic only. A stopped shot must actually cross a solid face, even on partial blocks. */
+	public static void wallImpact(FireAbility cast, Block block, Location from, Location to) {
+		if (!CastChecks.active(cast) || from.getWorld() != block.getWorld() || !CastChecks.permitted(cast, block.getLocation())
+				|| !hasLoadedPath(from, to) || !block.getType().isSolid() || block.isPassable()
+				|| immersed(from.getBlock()) || immersed(block) || isIce(block) || isSnow(block) || isPlant(block)
+				|| block.getType() == Material.WET_SPONGE || TempBlock.isTempBlock(block)
+				|| block.getState() instanceof org.bukkit.block.TileState) return;
+		Vector step = to.toVector().subtract(from.toVector());
+		double distance = step.length();
+		if (distance < .000001) return;
+		// Include a step that ends exactly on the leading face of this cell.
+		var hit = block.rayTrace(from, step.normalize(), distance + .000001, FluidCollisionMode.NEVER);
+		if (hit == null) return;
+		Location face = hit.getHitPosition().toLocation(from.getWorld());
+		if (AirShield.blocksAttack(cast, from, face)) return;
+		for (FireShield shield : getAbilities(FireShield.class)) {
+			if (shield.getPlayer() != cast.getPlayer() && shield.intercepts(cast, face)) return;
+		}
+		if (!CastChecks.active(cast)) return;
+		Material accent = cast instanceof LightningAbility ? Material.LIGHT_BLUE_CONCRETE_POWDER
+				: cast.getFireType() == Material.SOUL_FIRE ? Material.SEA_LANTERN : Material.MAGMA_BLOCK;
+		ExplosionDebris.burst(cast, face, accent);
+	}
+
 	/** Check the live furnace and its inventory again after protection hooks, including smokers and blast furnaces. */
 	private void heatFurnace(Block block, Furnace furnace) {
 		String ability = isFireBurst ? "FireBurst" : "FireBlast";
@@ -293,26 +362,29 @@ public class FireBlast extends FireAbility {
 				|| entity instanceof org.bukkit.entity.Vehicle && entity.getPassengers().isEmpty();
 	}
 
-	private void checkTargets(java.util.Collection<Entity> candidates) {
+	private void checkTargets(java.util.Collection<Entity> candidates, Location from) {
         if (com.projectsevenhavens.airbending.AirShield.blocksAttack(this, location) || FireShield.isWithinShield(location, player)) {
             remove();
             return;
         }
 		Entity closest = null;
 		double nearestDistance = Double.POSITIVE_INFINITY;
-		var contact = org.bukkit.util.BoundingBox.of(location.toVector(), collisionRadius, collisionRadius, collisionRadius);
+		// Burst flames grow in flight. Two particle spreads cover the visible core of each ray.
+		double extent = ProjectileContact.radius(collisionRadius, Math.max(.125, 2 * flameRadius));
         for (Entity entity : candidates) {
-			if (!contact.overlaps(entity.getBoundingBox())) continue;
+			double entry = ProjectileContact.entryDistanceSquared(from, location, extent, entity.getBoundingBox());
+			if (!Double.isFinite(entry) || entry > nearestDistance
+					|| entry == nearestDistance && closest != null && entity.getEntityId() >= closest.getEntityId()) continue;
 			if (entity instanceof LivingEntity living ? !loaded(living.getLocation()) || !canAffectTarget(this, living)
 					: !movableContact(entity)) continue;
 			Vector center = entity.getBoundingBox().getCenter();
 			Vector delta = center.subtract(location.toVector());
 			double distance = delta.lengthSquared();
 			if (!hasLoadedPath(location, location.clone().add(delta))) continue;
-			if (distance >= nearestDistance || distance > .0001 && location.getWorld().rayTraceBlocks(location,
+			if (distance > .0001 && location.getWorld().rayTraceBlocks(location,
 					delta.clone().normalize(), Math.sqrt(distance), FluidCollisionMode.NEVER, true) != null) continue;
 			closest = entity;
-			nearestDistance = distance;
+			nearestDistance = entry;
 		}
 		if (closest == null || isRemoved()) return;
 		if (!(closest instanceof LivingEntity nearest)) {
@@ -321,16 +393,18 @@ public class FireBlast extends FireAbility {
 			lastObjectPush = getCurrentTick();
 			GeneralMethods.trySetVelocity(this, object, direction.clone().multiply(Math.min(5, knockback)),
 					(affected, velocity) -> affected == object && !isRemoved() && movableContact(object)
-							&& contact.overlaps(object.getBoundingBox())
+							&& ProjectileContact.touches(from, location, extent, object.getBoundingBox())
 							&& com.projectsevenhavens.airbending.AirMovementRoute.permitsImpulse(this, object, velocity));
 			return;
 		}
+		// A wide blast can overlap the body before its centerline reaches an attached material.
+		if (reactAt(nearest.getBoundingBox().getCenter().toLocation(location.getWorld()), direction)) { remove(); return; }
 		double before = nearest.getHealth() + nearest.getAbsorptionAmount();
 		DamageHandler.damageEntity(nearest, damage, this);
 		if (before > nearest.getHealth() + nearest.getAbsorptionAmount()) {
 			if (isRemoved()) return;
 			if (!loaded(nearest.getLocation()) || nearest.getWorld() != location.getWorld()
-					|| !contact.overlaps(nearest.getBoundingBox()) || !canAffectTarget(this, nearest)) {
+					|| !ProjectileContact.touches(from, location, extent, nearest.getBoundingBox()) || !canAffectTarget(this, nearest)) {
 				remove();
 				return;
 			}
@@ -338,11 +412,11 @@ public class FireBlast extends FireAbility {
 			final LivingEntity target = nearest;
 			GeneralMethods.trySetVelocity(this, target, impulse, (affected, applied) -> {
 				return affected == target && !isRemoved() && target.getWorld() == location.getWorld()
-						&& canAffectTarget(this, target) && contact.overlaps(target.getBoundingBox())
+						&& canAffectTarget(this, target) && ProjectileContact.touches(from, location, extent, target.getBoundingBox())
 						&& com.projectsevenhavens.airbending.AirMovementRoute.permitsImpulse(this, target, applied);
 			});
 			if (isRemoved()) return;
-			if (target.getWorld() != location.getWorld() || !contact.overlaps(target.getBoundingBox())
+			if (target.getWorld() != location.getWorld() || !ProjectileContact.touches(from, location, extent, target.getBoundingBox())
 					|| !canAffectTarget(this, target)) { remove(); return; }
 			AirAbility.breakBreathbendingHold(nearest);
 			if (fireTicks > 0) {
@@ -429,10 +503,12 @@ public class FireBlast extends FireAbility {
 		}
 
 		boolean opening = !isFireBurst && ticks == 1;
+		if (!opening && !isFireBurst && steering != null && "FireBlast".equalsIgnoreCase(bPlayer.getBoundAbilityName()))
+			direction = steering.step(player, direction);
 		double scanRadius = collisionRadius + speedFactor + (opening ? 1 : 0);
 		var candidates = location.getWorld().getNearbyEntities(location, scanRadius, scanRadius, scanRadius);
 		if (opening) sweep(candidates, 1);
-		else checkTargets(candidates);
+		else checkTargets(candidates, location);
 		if (isRemoved()) return;
 		this.advanceLocation(candidates);
 	}
@@ -619,6 +695,7 @@ public class FireBlast extends FireAbility {
 	}
 
 	public void setDirection(final Vector direction) {
+		steering = null; // Respect explicit redirections by other abilities.
 		this.direction = direction;
 	}
 
@@ -646,4 +723,8 @@ public class FireBlast extends FireAbility {
 		this.isFireBurst = isFireBurst;
 	}
 
+
+    @Override public ElementalPart elementAt(org.bukkit.Location point) {
+        return ElementalPart.FIRE_SHOT;
+    }
 }

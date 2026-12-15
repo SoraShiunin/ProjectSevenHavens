@@ -2,6 +2,7 @@ package com.projectsevenhavens.waterbending.multiabilities;
 
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.CoreAbility;
+import com.projectsevenhavens.interaction.ElementalPart;
 import com.projectsevenhavens.util.TempBlock;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -10,6 +11,7 @@ import org.bukkit.block.data.BlockData;
 import org.bukkit.util.BoundingBox;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -19,6 +21,10 @@ final class ArmFrame {
 	private final Map<Block, BlockData> next = new HashMap<>();
 
 	void line(WaterArms owner, CoreAbility source, Location from, Location to, Material type) {
+		line(owner, source, from, to, type, null);
+	}
+
+	void line(WaterArms owner, CoreAbility source, Location from, Location to, Material type, List<Block> cells) {
 		var delta = to.toVector().subtract(from.toVector());
 		int steps = Math.clamp((int) Math.ceil(delta.length() * 2), 1, 128);
 		var data = type.createBlockData();
@@ -27,6 +33,7 @@ final class ArmFrame {
 			if (!owner.loaded(at) || GeneralMethods.isRegionProtectedFromBuild(source, at)
 					|| owner.isRemoved() || source.isRemoved()) break;
 			Block block = at.getBlock();
+			if (type == Material.WATER && source == owner && !next.containsKey(block) && source.reactAt(at)) break;
 			// A passable plant or existing water occupies only its own cell. Leave
 			// it intact and continue the visible line on the other side.
 			if (!block.isEmpty() && !contains(block)) {
@@ -34,6 +41,7 @@ final class ArmFrame {
 				break;
 			}
 			add(owner, block, data);
+			if (cells != null && next.containsKey(block) && (cells.isEmpty() || !cells.getLast().equals(block))) cells.add(block);
 		}
 	}
 
@@ -41,6 +49,22 @@ final class ArmFrame {
 		var feet = owner.getPlayer().getLocation();
 		if (next.size() < 128 && !BoundingBox.of(block).overlaps(BoundingBox.of(feet, .35, 0, .35).expand(0, 0, 0, 0, 1.9, 0)))
 			next.put(block, data);
+	}
+
+	// Cap only a cell reached by this arm. Never freeze terrain or a living occupant.
+	void freezeTip(Block block) {
+		BlockData water = next.get(block);
+		if (water == null || water.getMaterial() != Material.WATER) return;
+		var ice = Material.ICE.createBlockData();
+		if (!TempBlock.occupied(block, ice)) next.put(block, ice);
+	}
+
+	void thawTips() {
+		for (Block block : Set.copyOf(held.keySet())) {
+			TempBlock layer = held.get(block);
+			if (layer != null && layer.getBlockData().getMaterial() == Material.ICE && held.remove(block, layer))
+				layer.revertBlock();
+		}
 	}
 
 	void flush(WaterArms owner, CoreAbility source) {
@@ -60,6 +84,7 @@ final class ArmFrame {
 					|| GeneralMethods.isRegionProtectedFromBuild(source, block.getLocation())
 					|| !block.isEmpty() || TempBlock.isTempBlock(block) || source.isRemoved() || owner.isRemoved()) continue;
 			TempBlock layer = new TempBlock(block, entry.getValue(), source).setCanSuffocate(false);
+			if (entry.getValue().getMaterial() == Material.ICE) layer.surface(ElementalPart.ICE, null);
 			if (source.isRemoved() || owner.isRemoved() || !layer.isExposed()) layer.revertBlock();
 			else held.put(block, layer);
 		}

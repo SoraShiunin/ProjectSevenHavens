@@ -41,13 +41,15 @@ import com.projectsevenhavens.ability.util.Stamina;
 import com.projectsevenhavens.airbending.AirShield;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.attribute.markers.DayNightFactor;
+import com.projectsevenhavens.firebending.FireBlast;
 import com.projectsevenhavens.firebending.FireJet;
 import com.projectsevenhavens.region.RegionProtection;
+import com.projectsevenhavens.util.ProjectileContact;
 import com.projectsevenhavens.util.ChatUtil;
 import com.projectsevenhavens.util.DamageHandler;
 import com.projectsevenhavens.util.FootRestraint;
 
-public class Lightning extends LightningAbility {
+public class Lightning extends LightningAbility implements Conduction.Receiver {
 
 	public enum State {
 		START, STRIKE, MAINBOLT, CHAIN
@@ -97,7 +99,6 @@ public class Lightning extends LightningAbility {
 	private double stunDuration;
 	@Attribute("MaxArcAngle")
 	private double maxArcAngle;
-	private double particleRotation;
 	@Attribute(Attribute.COOLDOWN) @DayNightFactor(invert = true)
 	private long cooldown;
 	private State state;
@@ -108,10 +109,10 @@ public class Lightning extends LightningAbility {
 	private ArrayList<BukkitRunnable> tasks;
 	private ArrayList<Location> locations;
 	private static final double TRAVEL_SPEED = 1.5;
+	static final double ARC_RADIUS = .3;
 	private static final int MAX_ARCS = 32;
 	private static final int MAX_SAMPLES = 4096;
 	private static final int VISUAL_FRAMES = 6;
-	private static final int ROD_TICKS = 8;
 	// A 1.25-block center-to-center radius includes only these faces, in x/y/z scan order.
 	private static final List<BlockFace> ROD_NEIGHBORS = List.of(BlockFace.WEST, BlockFace.DOWN,
 			BlockFace.NORTH, BlockFace.SOUTH, BlockFace.UP, BlockFace.EAST);
@@ -125,6 +126,7 @@ public class Lightning extends LightningAbility {
 	private boolean committed;
 	private boolean recoveryStarted;
 	private final World castWorld;
+	private Arc mainArc;
 	private int queuedArcs;
 	private int bodyChains;
 
@@ -172,6 +174,7 @@ public class Lightning extends LightningAbility {
 		this.chargeCreeper = getConfig().getBoolean("Abilities.Fire.Lightning.ChargeCreeper");
 		this.chainLightningRods = getConfig().getBoolean("Abilities.Fire.Lightning.ChainLightningRods");
 		this.start(false);
+		if (isStarted() && !isRemoved()) Conduction.listen(player, this);
 	}
 
 	/**
@@ -219,15 +222,15 @@ public class Lightning extends LightningAbility {
 				&& victim.getGameMode() != org.bukkit.GameMode.SPECTATOR);
 	}
 
-	boolean allowed(Location at) {
+	@Override public boolean allowed(Location at) {
 		var world = at.getWorld();
-		return world != null && world == this.castWorld && world == player.getWorld() && at.getY() >= world.getMinHeight() && at.getY() < world.getMaxHeight()
+		return !isRemoved() && world != null && world == this.castWorld && world == player.getWorld() && world.getWorldBorder().isInside(at) && at.getY() >= world.getMinHeight() && at.getY() < world.getMaxHeight()
 				&& world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4)
 				&& !RegionProtection.isRegionProtected(this, at);
 	}
 
 	private boolean canTravel(Block block) {
-		return isIce(block) ? arcOnIce : block.isPassable() || block.isLiquid();
+		return isIce(block) ? Conduction.wet(block, arcOnIce) : block.isPassable() || block.isLiquid();
 	}
 
 	private boolean commit() {
@@ -235,7 +238,7 @@ public class Lightning extends LightningAbility {
 		return committed;
 	}
 
-	private boolean receive(Location at) {
+	@Override public boolean receive(Location at) {
 		if (!canReleaseCharge() || !player.isSneaking() || !allowed(at)) return false;
 		final Location eye = GeneralMethods.getBendingEye(player);
 		if (!allowed(player.getLocation()) || !allowed(eye) || eye.distanceSquared(at) > 2.5 * 2.5
@@ -333,20 +336,7 @@ public class Lightning extends LightningAbility {
 			return;
 		}
 		charged |= isReady(age);
-		Location at;
-		if (charged) {
-			at = GeneralMethods.pointAhead(player, 1.2).add(0, .3, 0);
-		} else {
-			double horizontal = particleRotation * Math.PI / 20;
-			double vertical = particleRotation * Math.PI / 50;
-			at = player.getLocation().add(Math.cos(horizontal), 1 + Math.cos(vertical), Math.sin(horizontal));
-			particleRotation++;
-		}
-		if (allowed(at)) {
-			visual.spark(at, getCurrentTick());
-			emitFirebendingLight(at);
-			if (ThreadLocalRandom.current().nextDouble() < .2) playLightningbendingChargingSound(at);
-		}
+		visual.charge(charged, getCurrentTick());
 	}
 
 	private void beginRecovery() {
@@ -415,6 +405,7 @@ public class Lightning extends LightningAbility {
 		if (length < .01 || length > 128) return;
 
 		Arc arc = new Arc(from, to);
+		if (queuedArcs == 0) mainArc = arc;
 		arc.conductor = conductor;
 		queuedArcs++;
 		Vector delta = to.toVector().subtract(from.toVector());
@@ -491,7 +482,7 @@ public class Lightning extends LightningAbility {
 				}
 				sample.arc().points.add(at);
 				locations.add(at);
-				contact(sample);
+				contact(sample, previousContact == null ? at : previousContact);
 			}
 		}
 		strokeEnds.forEach((arc, end) -> {
@@ -501,21 +492,24 @@ public class Lightning extends LightningAbility {
 		samples.removeIf(sample -> sample.arc().cancelled || now >= sample.due() + VISUAL_FRAMES);
 	}
 
-	private void contact(Sample sample) {
+	private void contact(Sample sample, Location from) {
 		Location at = sample.at();
 		Block block = at.getBlock();
-		if (redirect(at)) {
+		if (Conduction.redirect(this, at)) {
 			for (Sample other : samples) other.arc().cancel();
 			return;
 		}
 		if (!(canTravel(block) || isCopper(block) || isLightningRod(block))) {
 			if (selfHitClose && player.getLocation().distanceSquared(at) < 9) hitSelf();
+			if (sample.arc() == mainArc && !sample.arc().cancelled && !hitWater && !hitCopper) {
+				FireBlast.wallImpact(this, block, from, at);
+			}
 			sample.arc().cancel();
 			return;
 		}
 		if (isLightningRod(block)) {
-			powerRods(block);
-			if (rodIsGrounded(block)) {
+			Conduction.power(this, block, chainLightningRods, rods);
+			if (Conduction.grounded(block)) {
 				sample.arc().cancel();
 				return;
 			}
@@ -525,7 +519,7 @@ public class Lightning extends LightningAbility {
 				return;
 			}
 		}
-		if ((!hitWater && isWater(block) || arcOnIce && isIce(block)) && visitedWater.add(block)) {
+		if (!hitWater && Conduction.wet(block, arcOnIce) && visitedWater.add(block)) {
 			hitWater = true;
 			hitIce |= isIce(block);
 			branchThroughWater(at);
@@ -538,10 +532,10 @@ public class Lightning extends LightningAbility {
 			return;
 		}
 
-		for (Entity entity : at.getWorld().getNearbyEntities(at, 2.5, 2.5, 2.5)) {
+		// A nearby opponent must touch a rendered arc. Water and body chains create their own arcs.
+		for (Entity entity : ProjectileContact.between(from, at, ARC_RADIUS)) {
 			if (isRemoved() || player.getWorld() != castWorld) return;
 			if (!(entity instanceof LivingEntity target) || !opponent(target)
-					|| target.getBoundingBox().getCenter().distanceSquared(at.toVector()) > 2.5 * 2.5
 					|| affectedEntities.contains(target) || !struck.add(target.getUniqueId())) continue;
 			affectedEntities.add(target);
 			if (damageTarget(target)) {
@@ -557,15 +551,6 @@ public class Lightning extends LightningAbility {
 				&& player.getLocation().distanceSquared(at) <= 2.5 * 2.5) hitSelf();
 	}
 
-	private boolean redirect(Location at) {
-		return at.getWorld().getNearbyEntities(at, 2.5, 2.5, 2.5).stream()
-				.filter(entity -> entity instanceof Player candidate && !candidate.equals(player) && candidate.isSneaking())
-				.map(Player.class::cast)
-				.sorted(Comparator.comparingDouble(candidate -> candidate.getEyeLocation().distanceSquared(at)))
-				.flatMap(candidate -> getAbilities(candidate, Lightning.class).stream())
-				.anyMatch(receiver -> receiver.receive(at));
-	}
-
 	private void hitSelf() {
 		if (!struck.add(player.getUniqueId())) return;
 		affectedEntities.add(player);
@@ -573,12 +558,10 @@ public class Lightning extends LightningAbility {
 	}
 
 	private void branchThroughWater(Location hit) {
-		ThreadLocalRandom random = ThreadLocalRandom.current();
-		for (int index = 0; index < Math.clamp(waterArcs, 0, 12) && queuedArcs < MAX_ARCS; index++) {
-			Location from = hit.clone().add((random.nextDouble() - .5) * 2, 0, (random.nextDouble() - .5) * 2);
-			Location to = from.clone().add((random.nextDouble() - .5) * waterArcRange,
-					random.nextDouble() - .7, (random.nextDouble() - .5) * waterArcRange);
-			queueArc(from, to, getCurrentTick() + 1, null, 3);
+		int budget = Math.min(MAX_ARCS - queuedArcs, Math.clamp(waterArcs, 0, 12) * 4);
+		for (var edge : Conduction.connected(this, hit.getBlock(), arcOnIce, waterArcRange, budget)) {
+			visitedWater.add(edge.to());
+			queueArc(edge.start(), edge.end(), getCurrentTick() + 1, null, 3);
 		}
 	}
 
@@ -594,7 +577,8 @@ public class Lightning extends LightningAbility {
 				.min(Comparator.comparingDouble(entity -> entity.getLocation().distanceSquared(hit))).orElse(null);
 		if (next != null) {
 			bodyChains++;
-			queueArc(hit.add(0, 1, 0), next.getLocation().add(0, 1, 0), getCurrentTick() + 2, null, 0);
+			queueArc(target.getBoundingBox().getCenter().toLocation(hit.getWorld()),
+					next.getBoundingBox().getCenter().toLocation(hit.getWorld()), getCurrentTick() + 2, null, 0);
 		}
 	}
 
@@ -602,78 +586,14 @@ public class Lightning extends LightningAbility {
 		int maximum = Math.clamp(maxCopperArcs, 0, 12);
 		if (visitedConductors.size() >= maximum || !visitedConductors.add(start)) return;
 		state = State.CHAIN;
-		double radius = Math.clamp(conductivityRange, 0, 16);
-		int extent = (int) Math.ceil(radius);
-		List<Block> candidates = new ArrayList<>();
-		for (int x = -extent; x <= extent; x++) {
-			for (int z = -extent; z <= extent; z++) {
-				if (!start.getWorld().isChunkLoaded((start.getX() + x) >> 4, (start.getZ() + z) >> 4)) continue;
-				for (int y = -extent; y <= extent; y++) {
-					if (x * x + y * y + z * z > radius * radius || start.getY() + y < start.getWorld().getMinHeight()
-							|| start.getY() + y >= start.getWorld().getMaxHeight()) continue;
-					Block next = start.getRelative(x, y, z);
-					if ((isLightningRod(next) || arcOnCopper && isCopper(next)) && !visitedConductors.contains(next)
-							&& allowed(center(next))) candidates.add(next);
-				}
-			}
-		}
-		candidates.sort(Comparator.comparingInt((Block target) -> isLightningRod(target) ? 0 : 1)
-				.thenComparingDouble(target -> center(start).distanceSquared(center(target))));
-		for (Block candidate : candidates) {
-			Location from = start.getLocation().add(.5, .65, .5);
-			Location to = candidate.getLocation().add(.5, .8, .5);
-			if (clearConductorRoute(start, candidate, from, to)) {
-				queueArc(from, to, getCurrentTick() + 1, candidate, 3);
-				return;
-			}
-		}
-	}
-
-	private boolean clearConductorRoute(Block start, Block end, Location from, Location to) {
-		Vector segment = to.toVector().subtract(from.toVector());
-		int steps = (int) Math.ceil(segment.length() / .2);
-		for (int index = 1; index < steps; index++) {
-			Location at = from.clone().add(segment.clone().multiply((double) index / steps));
-			if (!allowed(at)) return false;
-			Block block = at.getBlock();
-			if (!block.equals(start) && !block.equals(end) && !canTravel(block)) return false;
-		}
-		return true;
-	}
-
-	private void powerRods(Block block) {
-		for (int index = 0; index < (chainLightningRods ? 64 : 1); index++) {
-			if (isRemoved() || block.getY() - index < castWorld.getMinHeight()) return;
-			Block next = block.getRelative(0, -index, 0);
-			Location center = center(next);
-			if (!allowed(center) || !isLightningRod(next)) return;
-			if (!rods.containsKey(next) && LightningRodPulses.acquire(this, next)) {
-				if (isRemoved()) {
-					LightningRodPulses.release(this, next);
-					return;
-				}
-				rods.put(next, getCurrentTick() + ROD_TICKS);
-				next.getWorld().spawnParticle(Particle.ELECTRIC_SPARK, center, 6, .125, .125, .125, .05);
-			}
-		}
-	}
-
-	private boolean rodIsGrounded(Block block) {
-		for (int index = 1; index <= 64 && block.getY() - index >= block.getWorld().getMinHeight(); index++) {
-			Block down = block.getRelative(0, -index, 0);
-			if (!isLightningRod(down)) return GeneralMethods.isSolid(down);
-		}
-		return true;
+		Block next = Conduction.next(this, start, visitedConductors, arcOnCopper, arcOnIce, conductivityRange);
+		if (next != null) queueArc(start.getLocation().add(.5,.65,.5), next.getLocation().add(.5,.8,.5),
+				getCurrentTick() + 1, next, 3);
 	}
 
 	private void retireEffects() {
 		long now = getCurrentTick();
-		for (Map.Entry<Block, Long> entry : List.copyOf(rods.entrySet())) {
-			if (entry.getValue() <= now || !allowed(center(entry.getKey()))) {
-				rods.remove(entry.getKey());
-				LightningRodPulses.release(this, entry.getKey());
-			}
-		}
+		Conduction.retire(this, rods, false);
 		holds.removeIf(effect -> {
 			LivingEntity target = effect.target();
 			if (effect.expires() > now && (target.equals(player) || opponent(target)) && effect.hold().progress()) {
@@ -690,11 +610,11 @@ public class Lightning extends LightningAbility {
 	}
 
 	private boolean isCopper(Block block) {
-		return block.getType().name().contains("COPPER");
+		return Conduction.copper(block);
 	}
 
 	private boolean isLightningRod(Block block) {
-		return block.getType() == Material.LIGHTNING_ROD;
+		return Conduction.rod(block);
 	}
 
 	private static Location center(Block block) {
@@ -768,8 +688,8 @@ public class Lightning extends LightningAbility {
 		samples.clear();
 		arcs.clear();
 		locations.clear();
-		for (Block rod : List.copyOf(rods.keySet())) LightningRodPulses.release(this, rod);
-		rods.clear();
+		Conduction.forget(player, this);
+		Conduction.retire(this, rods, true);
 		for (TimedHold hold : holds) hold.hold().close();
 		holds.clear();
 		visual.close();
@@ -993,7 +913,7 @@ public class Lightning extends LightningAbility {
 				cancel();
 				return;
 			}
-			if (count++ == 0) contact(new Sample(arc, location, getCurrentTick()));
+			if (count++ == 0) contact(new Sample(arc, location, getCurrentTick()), location);
 			playLightningbendingParticle(location, 0F, 0F, 0F);
 		}
 
@@ -1258,11 +1178,11 @@ public class Lightning extends LightningAbility {
 	}
 
 	public double getParticleRotation() {
-		return this.particleRotation;
+		return visual.rotation();
 	}
 
 	public void setParticleRotation(final double particleRotation) {
-		this.particleRotation = particleRotation;
+		visual.rotation(particleRotation);
 	}
 
 	public State getState() {

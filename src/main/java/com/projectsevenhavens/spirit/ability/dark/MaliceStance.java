@@ -1,5 +1,7 @@
 package com.projectsevenhavens.spirit.ability.dark;
 
+import com.projectsevenhavens.spirit.utilities.SpiritPalette;
+
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Particle;
@@ -20,7 +22,6 @@ import com.projectsevenhavens.spirit.ability.api.DarkAbility;
 /** Native adaptation of the Wilds MaliceStance entry and its cast-owned DarkFragments leak. */
 public final class MaliceStance extends DarkAbility implements StanceAbility {
     private static final String PATH = "Abilities.Spirits.DarkSpirit.MaliceStance.";
-    private static final Material[] MATERIALS = {Material.OBSIDIAN, Material.CRYING_OBSIDIAN};
     private double range;
     private Fragment[] fragments = new Fragment[0];
     private int age;
@@ -100,9 +101,10 @@ public final class MaliceStance extends DarkAbility implements StanceAbility {
             at.setYaw(0);
             at.setPitch(0);
             if (fragment.display == null) {
-                final Material material = MATERIALS[i % MATERIALS.length];
+                final Material material = SpiritPalette.DARK.segment(i);
                 fragment.display = at.getWorld().spawn(at, BlockDisplay.class, visual -> {
                     visual.setBlock(material.createBlockData());
+                    visual.setBrightness(SpiritPalette.DARK.brightness);
                     visual.setPersistent(false);
                     visual.setInvulnerable(true);
                     visual.setGravity(false);

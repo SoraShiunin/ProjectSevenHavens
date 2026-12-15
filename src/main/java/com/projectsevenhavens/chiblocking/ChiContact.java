@@ -49,13 +49,13 @@ public final class ChiContact {
 	}
 
 	public static void punchAir(Player player, CoreAbility ability, PlayerSwingEvent swing, PlayerInteractEvent origin) {
-		if (!(ability instanceof QuickStrike || ability instanceof RapidPunch || ability instanceof SwiftKick)
+		if (!(ability instanceof QuickStrike || ability instanceof RapidPunch || ability instanceof SwiftKick || ability instanceof Backstab)
 				|| ability instanceof SwiftKick && player.isOnGround() || CoreAbility.hasAbility(player, RapidPunch.class)) return;
 		BendingPlayer profile = BendingPlayer.getBendingPlayer(player);
 		if (profile == null || profile.getPlayer() != player || !profile.canBend(ability)) return;
-		double range = CoreAbility.getConfig().getDouble("Abilities.Chi." + ability.getName() + ".Range", 3);
-		// SwiftKick's active definition uses a literal contact reach.
-		if (!(ability instanceof SwiftKick)) range = AvatarState.referenceValue(profile, "Range", range);
+		double range = CoreAbility.getConfig().getDouble("Abilities.Chi." + ability.getName() + ".Range", ability instanceof Backstab ? 5 : 3);
+		// SwiftKick and Backstab use literal contact reach.
+		if (!(ability instanceof SwiftKick || ability instanceof Backstab)) range = AvatarState.referenceValue(profile, "Range", range);
 		LivingEntity target = aimed(player, Math.clamp(range, 0, 8), victim -> victim.isValid() && !victim.isDead()
 				&& (!(victim instanceof Player other) || player.canSee(other)));
 		if (target == null) return;
@@ -89,7 +89,8 @@ public final class ChiContact {
 	}
 
 	private static void strike(Player player, CoreAbility ability, LivingEntity target) {
-		if (ability instanceof QuickStrike) new QuickStrike(player, target);
+		if (ability instanceof Backstab) new Backstab(player, target, false);
+		else if (ability instanceof QuickStrike) new QuickStrike(player, target);
 		else if (ability instanceof SwiftKick) new SwiftKick(player, target);
 		else new RapidPunch(player, target);
 	}
@@ -131,7 +132,7 @@ public final class ChiContact {
 		return selected;
 	}
 
-	private static boolean visible(Location eye, Vector point) {
+	static boolean visible(Location eye, Vector point) {
 		// A centre ray can graze a wall even when the strike's narrow path is obstructed.
 		final Vector delta = point.clone().subtract(eye.toVector());
 		final int steps = (int) Math.ceil(delta.length() / .2);
@@ -157,7 +158,8 @@ public final class ChiContact {
 	}
 
 	private static final List<Class<? extends CoreAbility>> HELD = List.of(QuickStrike.class,
-			RapidPunch.class, Paralyze.class, Immobilize.class, AcrobatStance.class, WarriorStance.class);
+			RapidPunch.class, Paralyze.class, Immobilize.class, AcrobatStance.class, WarriorStance.class,
+			Backstab.class, Jab.class, NinjaStance.class, FlyingKick.class, WeakeningJab.class);
 
 	/** Normal bind edits are announced before the one-based slot map changes. */
 	public static void bindingChanged(Player player, int slot, String replacement) {
@@ -168,7 +170,10 @@ public final class ChiContact {
 
 	public static void bindingChanged(Player player, int slot, String old, String replacement) {
 		if (old == null || old.equalsIgnoreCase(replacement)) return;
-		if (slot == player.getInventory().getHeldItemSlot() + 1) discardAim(player);
+		if (slot == player.getInventory().getHeldItemSlot() + 1) {
+			discardAim(player);
+			if ("RopeArrow".equalsIgnoreCase(old)) RopeArrow.release(player);
+		}
 		for (var type : HELD) {
 			for (CoreAbility active : List.copyOf(CoreAbility.getAbilities(player, type))) {
 				if (old.equalsIgnoreCase(active.getName())) active.remove();
@@ -178,6 +183,7 @@ public final class ChiContact {
 
 	public static void leave(Player player) {
 		discardAim(player);
+		RopeArrow.release(player);
 		for (var type : HELD) {
 			for (CoreAbility active : List.copyOf(CoreAbility.getAbilities(player, type))) active.remove();
 		}

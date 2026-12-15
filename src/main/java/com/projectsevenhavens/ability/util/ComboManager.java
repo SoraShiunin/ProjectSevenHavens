@@ -26,6 +26,12 @@ import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.airbending.combo.AirStream;
 import com.projectsevenhavens.airbending.combo.Twister;
 import com.projectsevenhavens.chiblocking.combo.Immobilize;
+import com.projectsevenhavens.chiblocking.WeakeningJab;
+import com.projectsevenhavens.earthbending.Crevice;
+import com.projectsevenhavens.waterbending.blood.Siphon;
+import com.projectsevenhavens.waterbending.ice.IceWalk;
+import com.projectsevenhavens.waterbending.util.WaterSourceVolume;
+import com.projectsevenhavens.wilds.Wilds;
 import com.projectsevenhavens.command.Commands;
 import com.projectsevenhavens.earthbending.combo.EarthDomeOthers;
 import com.projectsevenhavens.spirit.ability.dark.combo.Overtake;
@@ -103,6 +109,11 @@ public class ComboManager {
 		return record(player, type, clicked);
 	}
 
+	/** Keep the accepted entity for a contact finisher, including a target off the aim ray. */
+	public static boolean use(Player player, ClickType type, Block clicked, Entity victim) {
+		return record(player, type, clicked, null, victim);
+	}
+
 	public static boolean punch(Player player, Entity victim) {
 		return record(player, victim == null ? ClickType.LEFT_CLICK : ClickType.LEFT_CLICK_ENTITY, null, null, victim);
 	}
@@ -149,6 +160,12 @@ public class ComboManager {
 		final String abilityName = bPlayer.getBoundAbilityName();
 		if (abilityName == null || abilityName.isBlank()) return false;
 		final String overlay = MultiAbilityManager.getBoundMultiAbility(player);
+		// Editing controls and sphere modes are private to the overlay, even if a label
+		// like Stream or Earth also resolves to an ordinary ability.
+		if (overlay != null && switch (overlay) {
+			case "ShapeEarth", "ShapeIce", "Reshape", "BloodControl", "ElementSphere" -> true;
+			default -> false;
+		}) return false;
 		final CoreAbility owner = CoreAbility.getAbility(overlay == null ? abilityName : overlay);
 		if (!allowsGesture(player, bPlayer, owner)) return false;
 		if (overlay == null && owner instanceof ComboAbility) {
@@ -161,7 +178,10 @@ public class ComboManager {
 			if (last != null && last == tick) return false;
 		}
 
-		final AbilityInformation info = new AbilityInformation(abilityName, type, System.currentTimeMillis());
+		// Flight has different labels while flying. Its double-tap gesture belongs to the parent.
+		String gesture = "Flight".equals(overlay) && (type == ClickType.SHIFT_UP || type == ClickType.SHIFT_DOWN)
+				? overlay : abilityName;
+		final AbilityInformation info = new AbilityInformation(gesture, type, System.currentTimeMillis());
 		if (clicked != null && type == ClickType.RIGHT_CLICK_BLOCK && player.getWorld() == clicked.getWorld()
 				&& clicked.getWorld().isChunkLoaded(clicked.getX() >> 4, clicked.getZ() >> 4)) {
 			info.use = new BlockUse(clicked, clicked.getBlockData());
@@ -247,14 +267,22 @@ public class ComboManager {
 
 	private static boolean validUses(Player player, ComboAbilityInfo combo, ArrayList<AbilityInformation> inputs,
 			java.util.List<AbilityInformation> recipe) {
-		if (!(combo.getComboType() instanceof EarthDomeSelf || combo.getComboType() instanceof EarthDomeOthers)) return true;
+		Object kind = combo.getComboType();
+		boolean ice = kind instanceof IceWalk;
+		boolean crevice = kind instanceof Crevice;
+		if (!ice && !crevice && !(kind instanceof EarthDomeSelf || kind instanceof EarthDomeOthers)) return true;
 		int first = inputs.size() - recipe.size();
 		for (int i = 0; i < recipe.size(); i++) {
-			if (recipe.get(i).getClickType() != ClickType.RIGHT_CLICK_BLOCK) continue;
+			ClickType click = recipe.get(i).getClickType();
+			if (click != ClickType.RIGHT_CLICK_BLOCK && !((ice || crevice) && click == ClickType.RIGHT_CLICK)) continue;
+			if (ice && i < recipe.size() - 1 && !Wilds.flag((IceWalk)kind, "block-use-all", true)) continue;
 			if (first + i >= inputs.size()) return false;
 			AbilityInformation step = inputs.get(first + i);
 			if (step.use == null || !step.use.valid(player, step.getAbilityName())
 					|| RegionProtection.isRegionProtected(player, step.use.block().getLocation(), combo.getName())) return false;
+			if (ice && Wilds.flag((IceWalk)kind, "block-use-ice", true)
+					&& !WaterSourceVolume.reusableIce(step.use.block().getType())) return false;
+			if (crevice && !com.projectsevenhavens.ability.EarthAbility.isEarthbendable(player, combo.getName(), step.use.block())) return false;
 		}
 		return true;
 	}
@@ -295,6 +323,10 @@ public class ComboManager {
 		Object instance;
 		if (kind instanceof Immobilize && victim != null) {
 			instance = new Immobilize(player, victim);
+		} else if (kind instanceof WeakeningJab && victim != null) {
+			instance = new WeakeningJab(player, victim);
+		} else if (kind instanceof Siphon && victim != null) {
+			instance = new Siphon(player, victim);
 		} else if (kind instanceof ComboAbility combo) {
 			instance = combo.createNewComboInstance(player);
 		} else if (kind instanceof Class<?> clazz) {

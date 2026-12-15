@@ -1,7 +1,12 @@
 package com.projectsevenhavens.command;
 
+import com.projectsevenhavens.util.UiColors;
+
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.WeakHashMap;
 import java.util.function.BooleanSupplier;
 
 import org.bukkit.Bukkit;
@@ -21,17 +26,47 @@ final class ElementEdits {
 
     static final List<Element> AVATAR = List.of(Element.AIR, Element.EARTH, Element.FIRE, Element.WATER);
 
+    /** One pending chat review per sender and command. Reject changed recipients, grants or hotbars. */
+    static final class Reviews {
+        static final String FLAG = "--confirm";
+        private record Change(String command, UUID target, List<Element> requested, List<Element> existing,
+                              List<SubElement> children, Map<Integer, String> binds) {}
+        private record Pending(Change change, long created) {}
+        private final Map<CommandSender, Pending> pending = new WeakHashMap<>();
+
+        boolean confirmed(CommandSender sender, OfflineBendingPlayer profile, String command,
+                          List<Element> requested, boolean confirming, String summary) {
+            var change = new Change(command, profile.getUUID(), List.copyOf(requested), profile.savedElements(),
+                    List.copyOf(profile.getSubElements()), profile.savedBinds());
+            var previous = pending.remove(sender);
+            long now = System.nanoTime();
+            if (confirming && previous != null && previous.change().equals(change)
+                    && now - previous.created() < 30_000_000_000L) return true;
+            pending.put(sender, new Pending(change, now));
+            sender.sendMessage(UiColors.WARNING + summary);
+            String confirmation = command + " " + FLAG;
+            var link = new net.md_5.bungee.api.chat.TextComponent("Confirm within 30 seconds with " + confirmation);
+            link.setColor(UiColors.LINK);
+            link.setClickEvent(new net.md_5.bungee.api.chat.ClickEvent(
+                    net.md_5.bungee.api.chat.ClickEvent.Action.SUGGEST_COMMAND, confirmation));
+            sender.spigot().sendMessage(link);
+            return false;
+        }
+    }
+
     static boolean change(CommandSender sender, OfflineBendingPlayer profile, Element element,
                           PlayerChangeElementEvent.Result action, BooleanSupplier permitted) {
         if (element == Element.GLOBAL || !permitted.getAsBoolean()) return false;
         final boolean revoke = action == PlayerChangeElementEvent.Result.PERMAREMOVE;
         final boolean remove = action == PlayerChangeElementEvent.Result.REMOVE || revoke;
         if (profile.isPermaRemoved() && !remove) return false;
-        final List<Element> previous = List.copyOf(profile.getElements());
+        final List<Element> previous = profile.savedElements();
+        final List<Element> view = profile.getElements();
         final List<SubElement> previousSubs = List.copyOf(profile.getSubElements());
         final boolean removed = profile.isPermaRemoved();
-        BooleanSupplier current = () -> permitted.getAsBoolean() && profile.isPermaRemoved() == removed
-                && previous.equals(profile.getElements()) && previousSubs.equals(profile.getSubElements());
+        BooleanSupplier current = () -> permitted.getAsBoolean()
+                && profile.isPermaRemoved() == removed && view == profile.getElements()
+                && previous.equals(profile.savedElements()) && previousSubs.equals(profile.getSubElements());
         final var parentEvent = element instanceof SubElement child
                 ? new PlayerChangeSubElementEvent(sender, profile.getPlayer(), child, PlayerChangeSubElementEvent.Result.valueOf(action.name()))
                 : new PlayerChangeElementEvent(sender, profile.getPlayer(), element, action);
@@ -72,6 +107,12 @@ final class ElementEdits {
             }
         }
         if (!current.getAsBoolean()) return false;
+        // A veto must leave the temporary bar in place. Apply a successful edit to the underlying profile.
+        if (profile instanceof BendingPlayer active && active.spiritSwitch().active()) {
+            active.spiritSwitch().restore();
+            if (!permitted.getAsBoolean() || active.spiritSwitch().active() || profile.isPermaRemoved() != removed
+                    || !previous.equals(profile.getElements()) || !previousSubs.equals(profile.getSubElements())) return false;
+        }
         if (revoke) {
             profile.revokePermanentBending();
         } else {

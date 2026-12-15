@@ -1,5 +1,7 @@
 package com.projectsevenhavens.firebending.lightning;
 
+import com.projectsevenhavens.ability.LightningAbility;
+
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -20,11 +22,11 @@ final class LightningRodPulses {
 	private static final int MAX_PULSES = 512;
 	private static final Map<Block, Pulse> PULSES = new HashMap<>();
 
-	private record Pulse(BlockData original, BlockData powered, Set<Lightning> owners) {}
+	private record Pulse(BlockData original, BlockData powered, Set<LightningAbility> owners) {}
 
 	private LightningRodPulses() {}
 
-	static boolean acquire(Lightning owner, Block block) {
+	static boolean acquire(LightningAbility owner, Block block) {
 		if (!loaded(block) || TempBlock.isTempBlock(block) || !owner.allowed(center(block))) return false;
 		BlockData current = block.getBlockData();
 		if (!(current instanceof LightningRod rod)) return false;
@@ -51,7 +53,7 @@ final class LightningRodPulses {
 		return true;
 	}
 
-	static void release(Lightning owner, Block block) {
+	static void release(LightningAbility owner, Block block) {
 		Pulse pulse = PULSES.get(block);
 		if (pulse != null && pulse.owners().remove(owner) && pulse.owners().isEmpty()) finish(block, pulse);
 	}

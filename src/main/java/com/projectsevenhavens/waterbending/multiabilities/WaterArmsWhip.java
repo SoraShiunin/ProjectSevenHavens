@@ -1,13 +1,22 @@
 package com.projectsevenhavens.waterbending.multiabilities;
 
+import com.projectsevenhavens.util.ProjectileContact;
+
+import com.projectsevenhavens.util.UiColors;
+
+import com.projectsevenhavens.waterbending.WaterPace;
+
 import com.projectsevenhavens.board.BendingBoardManager;
 
 
 import java.util.HashMap;
+import java.util.List;
 
 import com.projectsevenhavens.Element;
+import com.projectsevenhavens.interaction.ElementalPart;
 import com.projectsevenhavens.util.ActionBar;
 import org.bukkit.Location;
+import org.bukkit.block.Block;
 import org.bukkit.Material;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
@@ -59,6 +68,7 @@ public class WaterArmsWhip extends WaterAbility {
 	private int punchLengthNight;
 	private int punchLengthFullMoon;
 	private int activeLength;
+	private final WaterPace.Cadence cadence = new WaterPace.Cadence();
 	@Attribute("WhipSpeed")
 	private int whipSpeed;
 	@Attribute("GrabDuration")
@@ -185,8 +195,9 @@ public class WaterArmsWhip extends WaterAbility {
 			}
 			return;
 		}
-		if (!reverting && activeLength < whipLength) activeLength = Math.min(whipLength, activeLength + whipSpeed);
-		else if (activeLength > initLength) activeLength = Math.max(initLength, activeLength - whipSpeed);
+		int step = cadence.budget(whipSpeed, ability == Whip.GRAPPLE ? WaterPace.UTILITY : WaterPace.ATTACK);
+		if (!reverting && activeLength < whipLength) activeLength = Math.min(whipLength, activeLength + step);
+		else if (activeLength > initLength) activeLength = Math.max(initLength, activeLength - step);
 		else {
 			remove();
 			return;
@@ -243,7 +254,6 @@ public class WaterArmsWhip extends WaterAbility {
 			remove();
 			return;
 		}
-		touched.clear();
 		end = root;
 		Vector direction = grapple == null ? GeneralMethods.getBendingEye(player).getDirection()
 				: grapple.point().toVector().subtract(root.toVector());
@@ -284,10 +294,8 @@ public class WaterArmsWhip extends WaterAbility {
 				remove();
 				return;
 			}
-			Location previous = end;
+			if (reactAt(next) || !ownsArm()) return;
 			end = next;
-			if (!grappling) performAction(previous, next, root);
-			if (grabbed || !ownsArm()) return;
 		}
 		if (grapple != null && end.distanceSquared(grapple.point()) < 1e-6) {
 			grappled = waterArms.latchGrapple(arm, grapple);
@@ -302,21 +310,27 @@ public class WaterArmsWhip extends WaterAbility {
                 && point.getWorld().isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4);
     }
 
-	private void performAction(Location previous, Location location, Location root) {
-		Vector segment = location.toVector().subtract(previous.toVector());
-		var box = org.bukkit.util.BoundingBox.of(previous, location).expand(2);
-		for (Entity entity : location.getWorld().getNearbyEntities(box)) {
+	void contactArm(ArmFrame frame, List<Block> cells) {
+		if (ability == Whip.GRAPPLE || grabbed || end == null || !ownsArm()
+				|| !player.hasPermission("bending.ability.WaterArms." + ability.name())) return;
+		touched.clear();
+		Location root = waterArms.shoulder(arm);
+		for (Block cell : List.copyOf(cells)) {
+			if (grabbed || !ownsArm()) return;
+			if (frame.contains(cell) && cell.getType() == Material.WATER) performAction(cell, root);
+		}
+	}
+
+	private void performAction(Block cell, Location root) {
+		Location location = cell.getLocation().add(.5, .5, .5);
+		for (Entity entity : ProjectileContact.inBlock(cell, .5)) {
 			if (!(entity instanceof LivingEntity target) || touched.contains(target.getUniqueId()) || !legalTarget(target)) continue;
 			Location center = target.getBoundingBox().getCenter().toLocation(target.getWorld());
-			double fraction = segment.lengthSquared() < 1e-8 ? 0 : Math.clamp(center.toVector().subtract(previous.toVector()).dot(segment)
-					/ segment.lengthSquared(), 0, 1);
-			double radius = 2 + target.getWidth() / 2;
-			if (previous.clone().add(segment.clone().multiply(fraction)).distanceSquared(center) > radius * radius
-					|| GeneralMethods.isRegionProtectedFromBuild(this, center) || !ArmAnchor.clear(waterArms, location, center)
+			if (GeneralMethods.isRegionProtectedFromBuild(this, center) || !ArmAnchor.clear(waterArms, location, center)
 					|| !ownsArm()) continue;
 			touched.add(target.getUniqueId());
 			switch (ability) {
-				case PULL -> move(target, root.toVector().subtract(target.getLocation().toVector()).multiply(pullMultiplier));
+				case PULL -> move(target, root.toVector().subtract(target.getLocation().toVector()).multiply(WaterPace.ATTACK.scale(pullMultiplier)));
 				case PUNCH -> {
 					if (DamageHandler.damageEntityConfirmed(target, punchDamage, this)) {
 						hasDamaged = true;
@@ -352,7 +366,7 @@ public class WaterArmsWhip extends WaterAbility {
 			grabHold = eye.clone().add(eye.getDirection().multiply(grabDistance));
 		}
 		Vector pull = grabHold.toVector().subtract(grabbedEntity.getBoundingBox().getCenter());
-		if (move(grabbedEntity, pull.lengthSquared() > .25 ? pull.normalize().multiply(.65) : new Vector())
+		if (move(grabbedEntity, pull.lengthSquared() > .25 ? pull.normalize().multiply(WaterPace.ATTACK.scale(.65)) : new Vector())
 				&& canKeepGrab()) grabbedEntity.setFallDistance(0);
 	}
 
@@ -363,7 +377,7 @@ public class WaterArmsWhip extends WaterAbility {
         LivingEntity target = whip.grabbedEntity;
         boolean eligible = whip.canKeepGrab();
         whip.releaseGrab();
-        if (eligible) whip.move(target, GeneralMethods.getBendingEye(player).getDirection().multiply(1.2));
+        if (eligible) whip.move(target, GeneralMethods.getBendingEye(player).getDirection().multiply(WaterPace.ATTACK.scale(1.2)));
         whip.remove();
     }
 	public static void checkValidEntities() {
@@ -382,9 +396,9 @@ public class WaterArmsWhip extends WaterAbility {
 		if (committed && waterArms.hasFormedFreezeArms() && player.isOnline()) {
 			if (hasDamaged) {
 				waterArms.setMaxPunches(Math.max(0, waterArms.getMaxPunches() - 1));
-				ActionBar.sendActionBar(Element.WATER.getSubColor() + "Punches Left: " + waterArms.getMaxPunches(), player);
+				ActionBar.sendActionBar(Element.WATER.getColor() + "Punches Left: " + UiColors.TITLE + waterArms.getMaxPunches(), player);
 			} else {
-				ActionBar.sendActionBar(Element.WATER.getSubColor() + "Uses Left: " + waterArms.getMaxUses(), player);
+				ActionBar.sendActionBar(Element.WATER.getColor() + "Uses Left: " + UiColors.TITLE + waterArms.getMaxUses(), player);
 			}
 		}
 		super.remove();
@@ -648,4 +662,8 @@ public class WaterArmsWhip extends WaterAbility {
 		return GRABBED_ENTITIES;
 	}
 
+
+    @Override public ElementalPart elementAt(org.bukkit.Location point) {
+        return ElementalPart.WATER;
+    }
 }

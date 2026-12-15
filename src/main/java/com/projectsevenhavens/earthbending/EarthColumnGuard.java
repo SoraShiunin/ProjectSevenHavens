@@ -19,6 +19,15 @@ import com.projectsevenhavens.util.TempBlock;
 final class EarthColumnGuard {
     private EarthColumnGuard() {}
 
+    /** A placement ray owns its target. Only an empty ray can request a fresh column. */
+    static Block target(EarthAbility owner, double range, int height, boolean up) {
+        Block target = EarthAim.resolve(owner, range, 96, cell -> {
+            if (up) return canShift(owner, cell, BlockFace.UP, risingDepth(owner, cell, height));
+            return canCollapse(owner, cell, collapseDepth(owner, cell, Math.clamp(height, 0, 16)));
+        });
+        return target != null && !target.isLiquid() && canCaptureDrySource(owner, target) ? target : null;
+    }
+
     static boolean canReadRisingCell(EarthAbility ability, Block cell) {
         return canReadDryCell(ability, cell) && unclaimed(cell);
     }
@@ -35,7 +44,9 @@ final class EarthColumnGuard {
     }
 
     static boolean canCaptureDrySource(EarthAbility ability, Block cell) {
-        return canReadDryCell(ability, cell) && unclaimed(cell) && ability.isEarthbendable(cell);
+        return canReadDryCell(ability, cell)
+                && (unclaimed(cell) || EarthAbility.isEarthRevertOn() && EarthLayers.settledSource(cell))
+                && ability.isEarthbendable(cell);
     }
 
     static boolean unclaimed(Block cell) {

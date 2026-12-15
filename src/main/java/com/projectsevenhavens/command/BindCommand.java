@@ -1,12 +1,13 @@
 package com.projectsevenhavens.command;
 
+import com.projectsevenhavens.util.UiColors;
+
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
 import com.projectsevenhavens.util.ChatUtil;
-import org.bukkit.ChatColor;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 
@@ -55,11 +56,11 @@ public class BindCommand extends BendingCommand {
 
 		final CoreAbility coreAbil = CoreAbility.getAbility(args.get(0));
 		if (coreAbil == null || !coreAbil.isEnabled()) {
-			ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.abilityDoesntExist.replace("{ability}", args.get(0)));
+			ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.abilityDoesntExist.replace("{ability}", args.get(0)));
 			return;
 		} else if (coreAbil instanceof PassiveAbility || coreAbil.isHiddenAbility()
 				|| coreAbil instanceof ComboAbility && !ComboManager.canDebugBind((Player) sender, coreAbil)) {
-			ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.unbindable.replace("{ability}", args.get(0)));
+			ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.unbindable.replace("{ability}", args.get(0)));
 			return;
 		}
 
@@ -73,7 +74,7 @@ public class BindCommand extends BendingCommand {
 			try {
 				this.bind(sender, args.get(0), Integer.parseInt(args.get(1)));
 			} catch (final NumberFormatException ex) {
-				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.wrongNumber);
+				ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.wrongNumber);
 			}
 		}
 	}
@@ -82,36 +83,36 @@ public class BindCommand extends BendingCommand {
 		if (!(sender instanceof Player)) {
 			return;
 		} else if (slot < 1 || slot > 9) {
-			ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.wrongNumber);
+			ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.wrongNumber);
 			return;
 		}
 
 		final BendingPlayer bPlayer = BendingPlayer.getBendingPlayer((Player) sender);
 		final CoreAbility coreAbil = CoreAbility.getAbility(ability);
 		if (bPlayer == null) {
-			ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.loadingInfo);
+			ChatUtil.sendBrandingMessage(sender, UiColors.WARNING + this.loadingInfo);
 			return;
 		} else if (Preset.editingMode((Player) sender)) {
-			ChatUtil.sendBrandingMessage(sender, ChatColor.RED + ConfigManager.languageConfig.get().getString("Commands.Bind.CantEditBinds"));
+			ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + ConfigManager.languageConfig.get().getString("Commands.Bind.CantEditBinds"));
 			return;
 		} else if (coreAbil == null || !bPlayer.canBind(coreAbil)) {
 			if (coreAbil != null && coreAbil.getElement() != Element.AVATAR && !bPlayer.hasElement(coreAbil.getElement())) {
 				if (coreAbil.getElement() instanceof SubElement) {
 					final SubElement sub = (SubElement) coreAbil.getElement();
 					if (!bPlayer.hasElement(sub.getParentElement())) {
-						ChatUtil.sendBrandingMessage(sender, ChatColor.RED + ("AEIOUaeiou".indexOf(sub.getParentElement().getName().charAt(0)) > -1 ? this.noElementAE : this.noElement).replace("{element}", sub.getParentElement().getName() + sub.getParentElement().getType().getBender()));
+						ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + ("AEIOUaeiou".indexOf(sub.getParentElement().getName().charAt(0)) > -1 ? this.noElementAE : this.noElement).replace("{element}", sub.getParentElement().getDisplayName() + sub.getParentElement().getType().getBender()));
 					} else {
-						ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.noSubElement.replace("{subelement}", coreAbil.getElement().getName() + coreAbil.getElement().getType().getBending()));
+						ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.noSubElement.replace("{subelement}", coreAbil.getElement().getName() + coreAbil.getElement().getType().getBending()));
 					}
 				} else {
-					ChatUtil.sendBrandingMessage(sender, ChatColor.RED + ("AEIOUaeiou".indexOf(coreAbil.getElement().getName().charAt(0)) > -1 ? this.noElementAE : this.noElement).replace("{element}", coreAbil.getElement().getName() + coreAbil.getElement().getType().getBender()));
+					ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + ("AEIOUaeiou".indexOf(coreAbil.getElement().getName().charAt(0)) > -1 ? this.noElementAE : this.noElement).replace("{element}", coreAbil.getElement().getDisplayName() + coreAbil.getElement().getType().getBender()));
 				}
 			} else {
-				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + super.noPermissionMessage);
+				ChatUtil.sendBrandingMessage(sender, super.noPermissionMessage);
 			}
 			return;
 		} else if (!bPlayer.isElementToggled(coreAbil.getElement())) {
-			ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.toggledElementOff);
+			ChatUtil.sendBrandingMessage(sender, UiColors.WARNING + this.toggledElementOff);
 		}
 
 		bPlayer.bindAbility(ability, slot);

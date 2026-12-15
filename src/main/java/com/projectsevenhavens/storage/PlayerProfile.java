@@ -17,6 +17,11 @@ public record PlayerProfile(String elements, String subelements, boolean removed
         this(elements, subelements, removed, slots, cooldowns, temporary, null);
     }
 
+    /** Resolve retired names at the saved-slot boundary, without registering aliases or rewriting player data. */
+    public static String savedAbilityName(String name) {
+        return "LuminousCorruption".equalsIgnoreCase(name) ? "Lumen" : name;
+    }
+
     public static PlayerProfile read(Connection db, UUID uuid, String name, boolean includeCooldowns) throws SQLException {
         String id = uuid.toString();
         String previous;
@@ -39,7 +44,7 @@ public record PlayerProfile(String elements, String subelements, boolean removed
                     if (!row.wasNull()) bendingEnabled = enabled;
                 }
                 for (int i = 1; exists && i <= 9; i++) {
-                    String move = row.getString("slot" + i);
+                    String move = savedAbilityName(row.getString("slot" + i));
                     if (move != null && !move.isBlank() && !"null".equalsIgnoreCase(move)) slots.put(i, move);
                 }
             }

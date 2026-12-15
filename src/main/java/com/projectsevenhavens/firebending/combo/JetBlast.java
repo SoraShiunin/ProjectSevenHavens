@@ -7,6 +7,7 @@ import com.projectsevenhavens.ability.util.ComboUtil;
 import com.projectsevenhavens.attribute.markers.DayNightFactor;
 import com.projectsevenhavens.configuration.ConfigManager;
 import org.bukkit.Location;
+import org.bukkit.Material;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
 import org.bukkit.entity.Player;
@@ -16,6 +17,8 @@ import com.projectsevenhavens.ability.FireAbility;
 import com.projectsevenhavens.ability.util.ComboManager.AbilityInformation;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.firebending.FireJet;
+import com.projectsevenhavens.interaction.ElementalPart;
+import com.projectsevenhavens.interaction.ExplosionDebris;
 
 public class JetBlast extends FireAbility implements ComboAbility {
 
@@ -51,8 +54,10 @@ public class JetBlast extends FireAbility implements ComboAbility {
 
 	private void playExplosion() {
 		final float spread = 0F;
-		this.player.getWorld().spawnParticle(Particle.EXPLOSION, this.player.getLocation().add(0, .4, 0), 1, spread, spread, spread, 0, null, true);
+		final Location center = this.player.getLocation().add(0, .4, 0);
+		this.player.getWorld().spawnParticle(Particle.EXPLOSION, center, 1, spread, spread, spread, 0, null, true);
 		this.player.getWorld().playSound(this.player.getLocation(), Sound.ENTITY_GENERIC_EXPLODE, 1, 0.5F);
+		ExplosionDebris.burst(this, center, getFireType() == Material.SOUL_FIRE ? Material.SEA_LANTERN : Material.OCHRE_FROGLIGHT);
 	}
 
 	@Override
@@ -78,6 +83,8 @@ public class JetBlast extends FireAbility implements ComboAbility {
 		if (isRemoved() || fireJet == null || !fireJet.hasCombo(this)) return;
 		final Location feet = this.player.getLocation();
 		final Location tail = feet.clone().subtract(this.player.getEyeLocation().getDirection().multiply(0.5)).add(0, 0.5, 0);
+		if (com.projectsevenhavens.airbending.AirMovementRoute.clear(this, feet,
+		        tail.toVector().subtract(feet.toVector()), .05) && reactAt(tail)) return;
 		playFirebendingParticles(tail, 8, 0.25, 0.25, 0.25);
 	}
 
@@ -115,4 +122,8 @@ public class JetBlast extends FireAbility implements ComboAbility {
 	public boolean isHarmlessAbility() {
 		return false;
 	}
+
+    @Override public ElementalPart elementAt(org.bukkit.Location point) {
+        return ElementalPart.FLAME;
+    }
 }

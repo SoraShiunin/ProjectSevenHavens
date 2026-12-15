@@ -1,16 +1,21 @@
 package com.projectsevenhavens.spirit.ability.spirit;
 
+import com.projectsevenhavens.util.UiColors;
+
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.util.MultiAbilityManager;
 import com.projectsevenhavens.ability.util.Stamina;
 import com.projectsevenhavens.airbending.AirMovementRoute;
 import com.projectsevenhavens.board.BendingBoardManager;
+import com.projectsevenhavens.interaction.ExplosionDebris;
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.SpiritAbility;
 import com.projectsevenhavens.spirit.utilities.Methods;
 import com.projectsevenhavens.spirit.utilities.SpiritFormAttributes;
+import com.projectsevenhavens.spirit.utilities.SpiritPalette;
 import com.projectsevenhavens.spirit.utilities.SpiritSizeLeases;
 import com.projectsevenhavens.util.ActionBar;
+import com.projectsevenhavens.spirit.SpiritElement;
 import com.projectsevenhavens.util.DamageHandler;
 
 import org.bukkit.Location;
@@ -64,7 +69,11 @@ public final class SelfScale extends SpiritAbility {
         attributes = new SpiritFormAttributes(player);
         player.getInventory().setHeldItemSlot(0);
         BendingBoardManager.updateModeSlots(player);
-        ActionBar.sendActionBar("SelfScale | 1 Huge • 2 Jump • 3 Break • 4 Synergize • 5 EnergyRelease • 6 Tiny • 7 Exit", player);
+        var controls = new java.util.StringJoiner(UiColors.DIVIDER + " • ");
+        for (int slot = 0; slot < 7; slot++) {
+            controls.add(UiColors.TITLE.toString() + (slot + 1) + " " + UiColors.TEXT + modeName(slot));
+        }
+        ActionBar.sendActionBar(getElement().getColor() + getName() + UiColors.DIVIDER + " | " + controls, player);
     }
 
     private boolean allowed(Location at) {
@@ -110,7 +119,7 @@ public final class SelfScale extends SpiritAbility {
     /** The seventh action is Exit. Slots eight and nine never expose ordinary bindings. */
     public static boolean modeSlot(Player player, int slot) {
         if (!ownsModeInput(player)) return com.projectsevenhavens.spirit.ability.light.LightForm.modeSlot(player, slot);
-        if (slot >= 0 && slot < 7) ActionBar.sendActionBar("SelfScale · " + modeName(slot), player);
+        if (slot >= 0 && slot < 7) ActionBar.sendActionBar(UiColors.hint(SpiritElement.NEUTRAL.getColor(), "SelfScale", UiColors.TITLE, modeName(slot)), player);
         return true;
     }
 
@@ -153,7 +162,7 @@ public final class SelfScale extends SpiritAbility {
         if (closing || isRemoved()) return;
         if (exitRequested) {
             if (body.restoreBody()) remove();
-            else if (tick % 20 == 0) ActionBar.sendActionBar("SelfScale: move into open space to restore your size.", player);
+            else if (tick % 20 == 0) ActionBar.sendActionBar(getElement().getColor() + "SelfScale: " + UiColors.WARNING + "move into open space to restore your size.", player);
             return;
         }
         if (beamAt >= 0) {
@@ -208,7 +217,7 @@ public final class SelfScale extends SpiritAbility {
                 }
             }
         } else chargeAt = -1;
-        if (tick % 20 == 0) ActionBar.sendActionBar("SelfScale: " + mode + "  " + Math.round(body.factor() * 100) + "%", player);
+        if (tick % 20 == 0) ActionBar.sendActionBar(getElement().getColor() + "SelfScale: " + UiColors.TEXT + mode + "  " + UiColors.TITLE + Math.round(body.factor() * 100) + "%", player);
     }
 
     private void changeHealth(boolean wanted) {
@@ -222,7 +231,7 @@ public final class SelfScale extends SpiritAbility {
         if (!allowed(center)) return;
         Vector aim = horizontal(GeneralMethods.getBendingEye(player).getDirection());
         int scanned = 0;
-        for (var candidate : origin.getNearbyEntities(center, radius, radius, radius)) {
+        for (var candidate : origin.getNearbyEntities(center, radius, radius, radius, LivingEntity.class::isInstance)) {
             if (++scanned > 128) break;
             if (!(candidate instanceof LivingEntity target) || !hostile(target)) continue;
             Vector offset = target.getBoundingBox().getCenter().subtract(center.toVector());
@@ -243,6 +252,7 @@ public final class SelfScale extends SpiritAbility {
             if ((!forward || offset.dot(aim) > .4) && allowed(spot)) Methods.spawnParticle(Particle.END_ROD, spot, 1, .1, .1, .1, 0);
         }
         origin.playSound(center, Sound.ENTITY_GENERIC_EXPLODE, .7f, .7f);
+        if (live()) ExplosionDebris.burst(this, center, SpiritPalette.SPIRIT.body);
     }
 
     private void beam(long tick) {
@@ -260,14 +270,15 @@ public final class SelfScale extends SpiritAbility {
         range = end.distance(eye);
         if ((tick - beamAt) % 10 != 0 || range < EPS) return;
         int scanned = 0;
-        for (var candidate : origin.getNearbyEntities(org.bukkit.util.BoundingBox.of(eye, end).expand(.3))) {
+        for (var candidate : origin.getNearbyEntities(org.bukkit.util.BoundingBox.of(eye, end).expand(.3), LivingEntity.class::isInstance)) {
             if (++scanned > 128) break;
             if (!(candidate instanceof LivingEntity target) || !hostile(target)) continue;
             var hit = target.getBoundingBox().clone().expand(.3).rayTrace(eye.toVector(), aim, range);
             if (hit != null && allowed(hit.getHitPosition().toLocation(origin))
                     && AirMovementRoute.clear(this, eye, target.getBoundingBox().getCenter().subtract(eye.toVector()), .1)) {
                 double damage = number("BeamDamage", 1, 0, 200) * beamGrowth;
-                if (damage > 0) DamageHandler.damageEntity(target, damage, this);
+                if (damage > 0 && DamageHandler.damageEntityConfirmed(target, damage, this) && live())
+                    ExplosionDebris.burst(this, hit.getHitPosition().toLocation(origin), SpiritPalette.SPIRIT.accent);
             }
         }
     }

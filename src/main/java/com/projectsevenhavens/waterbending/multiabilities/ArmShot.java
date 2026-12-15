@@ -1,5 +1,9 @@
 package com.projectsevenhavens.waterbending.multiabilities;
 
+import com.projectsevenhavens.util.ProjectileContact;
+
+import com.projectsevenhavens.waterbending.WaterPace;
+
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.airbending.AirShield;
@@ -35,7 +39,7 @@ final class ArmShot {
 		double speed = WaterArms.getConfig().getDouble(key + ".Speed", 2);
 		double radius = WaterArms.getConfig().getDouble(key + ".HitRadius", defaultRadius);
 		this.speed = Double.isFinite(speed) ? Math.clamp(speed, .1, 16) : 2;
-		this.radius = Double.isFinite(radius) ? Math.clamp(radius, 0, 8) : defaultRadius;
+		this.radius = ProjectileContact.radius(radius, .5);
 	}
 
 	private boolean active(Location point) {
@@ -48,9 +52,10 @@ final class ArmShot {
 		if (!active(from) || !Double.isFinite(remaining) || remaining <= 0
 				|| !Double.isFinite(direction.lengthSquared()) || GeneralMethods.isRegionProtectedFromBuild(shot, player.getLocation()))
 			return new Step(from, null, false, true);
-		double step = Math.min(remaining, speed);
+		double step = Math.min(remaining, WaterPace.ATTACK.scale(speed));
 		Location finish = from.clone().add(direction.clone().multiply(step));
-		BoundingBox bounds = BoundingBox.of(from, finish).expand(Math.max(.001, radius));
+		// The head is a grid-aligned block. Its center can be half a cell off the aiming ray.
+		BoundingBox bounds = BoundingBox.of(from, finish).expand(.5 + radius);
 		var candidates = from.getWorld().getNearbyEntities(bounds, entity -> entity != player && entity instanceof LivingEntity);
 		Location previous = from;
 		int count = (int) Math.ceil(step / .2);
@@ -60,6 +65,7 @@ final class ArmShot {
 				return new Step(previous, null, false, true);
 			if (from.getWorld().rayTraceBlocks(previous, direction, step / count, FluidCollisionMode.NEVER, true) != null)
 				return new Step(previous, null, true, false);
+			if (shot.reactAt(next, direction)) return new Step(previous, null, false, true);
 			LivingEntity nearest = null;
 			double distance = Double.POSITIVE_INFINITY;
 			for (var candidate : candidates) {
@@ -98,10 +104,12 @@ final class ArmShot {
 		if (target == player || target instanceof ArmorStand || !target.isValid() || target.isDead() || target.isInvulnerable()
 				|| target.getWorld() != point.getWorld() || target.hasMetadata("BendingImmunity")) return false;
 		BoundingBox box = target.getBoundingBox();
+		Location center = point.getBlock().getLocation().add(.5, .5, .5);
+		if (!ProjectileContact.touches(center, center, radius, box)) return false;
 		Location closest = new Location(point.getWorld(), Math.clamp(point.getX(), box.getMinX(), box.getMaxX()),
 				Math.clamp(point.getY(), box.getMinY(), box.getMaxY()), Math.clamp(point.getZ(), box.getMinZ(), box.getMaxZ()));
 		double distance = point.distance(closest);
-		if (distance > radius || !active(point) || !active(closest) || !active(target.getLocation())
+		if (!active(point) || !active(closest) || !active(target.getLocation())
 				|| GeneralMethods.isRegionProtectedFromBuild(shot, player.getLocation())
 				|| BendingBoardManager.isTeammate(player, target)) return false;
 		if (target instanceof Player other && (!other.isOnline() || !player.canSee(other) || !point.getWorld().getPVP()

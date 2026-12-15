@@ -12,6 +12,7 @@ import com.projectsevenhavens.Element;
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.PassiveAbility;
 import com.projectsevenhavens.ability.util.MultiAbilityManager;
+import com.projectsevenhavens.airbending.ScoutInputs;
 import com.projectsevenhavens.region.RegionProtection;
 import com.projectsevenhavens.spirit.SpiritElement;
 import com.projectsevenhavens.spirit.SpiritModule;
@@ -151,6 +152,8 @@ public final class PrimalConnectionLease implements AutoCloseable {
             if (!tick()) return false;
         }
         active = true;
+        com.projectsevenhavens.avatar.SpiritAvatar.onLink(target);
+        if (closed) return false;
         world.playSound(target.getLocation(), Sound.BLOCK_PORTAL_TRAVEL, .2f, 1.5f);
         return !closed;
     }
@@ -198,17 +201,20 @@ public final class PrimalConnectionLease implements AutoCloseable {
     public static boolean controlsCaster(Player caster) {
         if (caster == null) return false;
         var lease = OWNERS.get(caster.getUniqueId());
-        return lease != null && lease.caster == caster && !lease.closed || PrimalFollow.pending(caster);
+        return lease != null && lease.caster == caster && !lease.closed || PrimalFollow.pending(caster)
+                || ScoutInputs.restricted(caster);
     }
 
-    /** The spectator exception applies only to the same live automatic cast's own maintenance. */
+    /** A spectator exception applies only to the exact live cast that owns the transition. */
     public static boolean mayFollow(Player caster, CoreAbility ability) {
+        if (ScoutInputs.maintaining(caster, ability)) return true;
         var lease = OWNERS.get(caster.getUniqueId());
         return lease != null && lease.caster == caster && lease.source == ability
                 && !lease.closed && !lease.passenger && !lease.entering && lease.returnState != null;
     }
 
     public static boolean mayMaintain(Player caster, CoreAbility ability) {
+        if (ScoutInputs.maintaining(caster, ability)) return true;
         var lease = OWNERS.get(caster.getUniqueId());
         return lease != null && lease.caster == caster && !lease.closed && (lease.source == ability
                 || !lease.active && !lease.passenger && ability instanceof TetherAbility tether && tether.trackedBy(caster));
@@ -337,7 +343,7 @@ public final class PrimalConnectionLease implements AutoCloseable {
     }
 
     public static boolean internalMode(PlayerGameModeChangeEvent event) {
-        return PrimalFollow.internal(event.getPlayer(), event.getNewGameMode());
+        return PrimalFollow.internal(event.getPlayer(), event.getNewGameMode()) || ScoutInputs.internalMode(event);
     }
 
     /** Reject spectator-menu travel and redirection of a checked follow teleport before it happens. */

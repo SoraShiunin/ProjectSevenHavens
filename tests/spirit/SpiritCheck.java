@@ -3,6 +3,7 @@ package checks;
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.Element;
 import com.projectsevenhavens.ability.CoreAbility;
+import com.projectsevenhavens.ability.util.ComboManager;
 import com.projectsevenhavens.ability.util.Stamina;
 import com.projectsevenhavens.board.BendingBoardManager;
 import com.projectsevenhavens.event.AbilityDamageEntityEvent;
@@ -10,12 +11,21 @@ import com.projectsevenhavens.event.AbilityStartEvent;
 import com.projectsevenhavens.event.PlayerCooldownChangeEvent;
 import com.projectsevenhavens.region.RegionProtection;
 import com.projectsevenhavens.spirit.SpiritElement;
+import com.projectsevenhavens.spirit.ability.api.SpiritBeam;
 import com.projectsevenhavens.spirit.ability.api.TetherAbility;
+import com.projectsevenhavens.spirit.ability.dark.DarkBeam;
+import com.projectsevenhavens.spirit.ability.dark.DarkBeamCharge;
 import com.projectsevenhavens.spirit.ability.dark.Intoxicate;
 import com.projectsevenhavens.spirit.ability.dark.Sap;
 import com.projectsevenhavens.spirit.ability.dark.Shackle;
+import com.projectsevenhavens.spirit.ability.light.Alleviate;
 import com.projectsevenhavens.spirit.ability.light.EnergyTransfer;
+import com.projectsevenhavens.spirit.ability.light.Enlightenment;
+import com.projectsevenhavens.spirit.ability.light.LightBeam;
+import com.projectsevenhavens.spirit.ability.light.LightBeamCharge;
 import com.projectsevenhavens.spirit.ability.light.LightForm;
+import com.projectsevenhavens.spirit.ability.light.LightBarrier;
+import com.projectsevenhavens.object.Preset;
 import com.projectsevenhavens.spirit.ability.light.Shelter;
 import com.projectsevenhavens.spirit.ability.primal.PrimalLink;
 import com.projectsevenhavens.spirit.ability.primal.PrimalLink2;
@@ -27,7 +37,9 @@ import com.projectsevenhavens.spirit.ability.spirit.combo.TrueConnections;
 import com.projectsevenhavens.spirit.ability.water.SpiritConversion;
 import com.projectsevenhavens.spirit.listeners.Abilities;
 import com.projectsevenhavens.spirit.utilities.PrimalConnectionLease;
+import com.projectsevenhavens.spirit.utilities.SpiritPalette;
 import com.projectsevenhavens.spirit.utilities.SpiritSummons;
+import com.projectsevenhavens.util.ClickType;
 import java.util.*;
 import java.util.logging.Level;
 import org.bukkit.*;
@@ -48,6 +60,8 @@ import org.bukkit.permissions.PermissionAttachment;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.potion.PotionEffectType;
 import org.bukkit.scheduler.BukkitTask;
+import org.bukkit.util.Vector;
+import org.joml.Vector3f;
 
 /** Run once on a disposable two-client loopback world with stock PSH and PvP enabled. */
 public final class SpiritCheck extends JavaPlugin implements Listener {
@@ -69,12 +83,14 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
     private boolean interruptCalling, interruptChannels;
     private double donorBefore, recipientBefore;
     private int clock, end, denials, vetoes, hits;
+    private int pursuitTicks, secondHits;
     private String phase = "setup";
     private boolean started, restorePvp;
     private org.bukkit.scoreboard.Team party;
     private double protectedHealth;
     private boolean trackingTether;
     private Player vetoFollow;
+    private Player preparingTriple;
     private double tetherBefore, tetherAfter, tetherHeld;
     private final List<Long> tetherCharges = new ArrayList<>();
 
@@ -110,8 +126,26 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
 
     private void tick() {
         try {
-            check(++clock <= 1400 && local(one) && local(two) && Bukkit.getOnlinePlayers().size() == 2, "timeout or player change");
-            if (clock < steps.element().at()) return;
+            check(++clock <= 1710 && local(one) && local(two) && Bukkit.getOnlinePlayers().size() == 2, "timeout or player change");
+            if (clock - pursuitTicks < steps.element().at()) return;
+            if ("Calling hit".equals(steps.element().name())) {
+                phase = "Calling hit";
+                // Validate both portals at the original deadline, even when native Vex pursuit takes longer.
+                var active = vexes();
+                check(active.size() == 6 && displays(Material.WARPED_STEM) == 32, "overlap lost a portal");
+                boolean hit = hits > 0 && original.getHealth() < 10;
+                if (pursuitTicks % 5 == 0 || hit) {
+                    long focused = active.stream().filter(e -> Calling.forSummon(e) == calling
+                            && e instanceof Mob mob && mob.getTarget() == original).count();
+                    getLogger().info("SPIRIT_PURSUIT tick=" + clock + " extra=" + pursuitTicks
+                            + " firstHits=" + hits + " secondHits=" + secondHits
+                            + " hp=" + original.getHealth() + " focused=" + focused);
+                }
+                if (!hit && pursuitTicks < 60 && original.isValid() && !original.isDead()) {
+                    pursuitTicks++;
+                    return;
+                }
+            }
             Step step = steps.remove();
             phase = step.name();
             step.action().run();
@@ -142,8 +176,9 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
             saved.add(new Saved(p, bp, p.getLocation(), p.getInventory().getHeldItemSlot(), p.getHealth(),
                     List.copyOf(bp.getElements()), new HashMap<>(bp.getAbilities()), p.isSneaking(), permissions));
             permissions.setPermission("bending.stamina.bypass", false);
-            for (String name : List.of("Purify","Corrupt","SpiritTether","LightTether","DarkTether","PrimalLink","PrimalLink2",
-                    "Calling","EnergyTransfer","Sap","EnergyScreech","Shelter","Shackle","Intoxicate"))
+            for (String name : List.of("Purify","Corrupt","LightBarrier","Strike","DarkAgility","Lumen","SpiritTether","LightTether","DarkTether","PrimalLink","PrimalLink2",
+                    "Calling","EnergyTransfer","Sap","EnergyScreech","Shelter","Shackle","Intoxicate",
+                    "Alleviate","Enlightenment","LightBeam","LightBeamCharge","DarkBeam","DarkBeamCharge"))
                 permissions.setPermission("bending.ability." + name, true);
             for (Element e : List.of(Element.WATER, SpiritElement.NEUTRAL, SpiritElement.LIGHT, SpiritElement.DARK, SpiritElement.PRIMAL))
                 bp.addElement(e);
@@ -214,6 +249,52 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
             vetoes++;
         }
         if (event.getAbility() == calling && event.getEntity() == original) hits++;
+        if (event.getAbility() == secondCalling && event.getEntity() == original) secondHits++;
+        if (event.getAbility() == activeBeam && event.getEntity() == original) beamHits++;
+    }
+
+    private void radiantRecipe() {
+        var combo = ComboManager.getComboAbilities().get("RadiantCorruption");
+        check(CoreAbility.getAbility("LuminousCorruption") == null, "retired LuminousCorruption still registered");
+        check(combo != null && combo.getAbilities().stream().allMatch(step -> "Lumen".equals(step.getAbilityName()))
+                && combo.getAbilities().stream().map(step -> step.getClickType()).toList()
+                .equals(List.of(ClickType.LEFT_CLICK, ClickType.LEFT_CLICK, ClickType.SHIFT_DOWN, ClickType.SHIFT_UP)),
+                "RadiantCorruption should use two Lumen punches and a Lumen sneak tap");
+    }
+
+    private List<BlockDisplay> renderParts(CoreAbility cast, SpiritPalette palette) {
+        var world = home.getWorld();
+        var existing = new HashSet<>(world.getEntitiesByClass(BlockDisplay.class));
+        cast.progress();
+        var parts = world.getEntitiesByClass(BlockDisplay.class).stream()
+                .filter(d -> d.isValid() && !existing.contains(d)).toList();
+        var materials = Set.of(palette.core, palette.body, palette.accent);
+        check(!cast.isRemoved() && parts.size() >= 2 && parts.stream().allMatch(d -> !d.isPersistent()
+                && materials.contains(d.getBlock().getMaterial()) && d.getBrightness() != null
+                && d.getBrightness().getBlockLight() == palette.brightness.getBlockLight()),
+                cast.getName() + " missing, persistent or wrong-palette displays, count=" + parts.size());
+        return parts;
+    }
+
+    private void cancelCharge(String name, Class<? extends CoreAbility> type, SpiritPalette palette) {
+        var bp = bind(one, name, 8);
+        double health = one.getHealth();
+        try {
+            if (type == Alleviate.class) one.setHealth(health - 2);
+            one.setSneaking(true);
+            Abilities.sneak(one, bp);
+            var cast = CoreAbility.getAbility(one, type);
+            check(cast != null && cast.isStarted(), name + " did not start");
+            var parts = renderParts(cast, palette);
+            one.setSneaking(false);
+            cast.progress();
+            check(cast.isRemoved() && parts.stream().noneMatch(Entity::isValid), name + " leaked on early release");
+        } finally {
+            var active = CoreAbility.getAbility(one, type);
+            if (active != null) active.remove();
+            one.setSneaking(false);
+            if (type == Alleviate.class) one.setHealth(health);
+        }
     }
 
     private void immediateShelter() {
@@ -224,6 +305,7 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
             var shield = new Shelter(one, Shelter.ShelterType.SHIFT);
             check(shield.isStarted() && !shield.isRemoved() && !Shelter.blocksAttack(shield, one.getEyeLocation(), false),
                     "Shelter blocked its own caster or failed to start");
+            var shell = renderParts(shield, SpiritPalette.LIGHT);
             check(two.teleport(home.clone().add(.8, 0, 0)), "nearby caster positioning");
             aim(two, one);
             var bp = bind(two, "Shackle", 4);
@@ -245,6 +327,8 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
                     && !one.hasPotionEffect(PotionEffectType.WITHER), "blocked pulse charged, hit or closed the channel");
             one.setSneaking(false);
             check(!Shelter.blocksAttack(pulse, one.getEyeLocation(), false), "released Shelter still intercepted");
+            if (!shield.isRemoved()) shield.progress();
+            check(shield.isRemoved() && shell.stream().noneMatch(Entity::isValid), "Shelter leaked after release");
             pulse.remove();
             check(!bp.isOnCooldown("Intoxicate"), "blocked first pulse started recovery");
         } finally {
@@ -262,7 +346,7 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
         after(12, name + " acquire slot " + slot, () -> {
             original = purify ? mob(Husk.class) : mob(Chicken.class);
             if (fallback && purify) original.getEquipment().setHelmet(new ItemStack(Material.IRON_HELMET));
-            if (fallback && !purify) original.addScoreboardTag("audit-preserve");
+            if (fallback && !purify) check(original.addScoreboardTag("audit-preserve"), "failed to tag chicken");
             var bp = bind(one, name, slot);
             one.setSneaking(true);
             aim(one, original);
@@ -281,20 +365,28 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
             Abilities.sneak(one, bp);
             check(CoreAbility.hasAbility(one, CoreAbility.getAbility(name).getClass()), "no active " + name);
         });
-        after(124, name + (fallback ? " fallback " : " replacement ") + slot, () -> {
+        after(purify ? 145 : 154, name + (fallback ? " fallback " : " replacement ") + slot, () -> {
             var bp = BendingPlayer.getBendingPlayer(one);
             double before = Stamina.remaining(one), health = original.getHealth();
             check(original.isValid() && !bp.isOnCooldown(name), "premature commit");
             converted = null;
             expecting = purify ? EntityType.CHICKEN : EntityType.HUSK;
-            if (fallback && !purify) veto = original;
+            if (fallback && !purify) {
+                check(original.getScoreboardTags().contains("audit-preserve"), "chicken lost tag before release");
+                veto = original;
+            }
             try { up(one); } finally { expecting = null; veto = null; }
             double paid = before - Stamina.remaining(one);
             check(bp.isOnCooldown(name) && Math.abs(paid - (purify ? 24 : 32)) < 1e-6,
                     "wrong commit payment " + paid + " or missing cooldown");
             check(!CoreAbility.hasAbility(one, CoreAbility.getAbility(name).getClass()), "gesture still active");
             if (fallback) {
-                check(converted == null && original.isValid(), "lost protected original");
+                getLogger().info("SPIRIT_FALLBACK " + name + " converted=" + (converted != null)
+                        + " valid=" + original.isValid() + " dead=" + original.isDead()
+                        + " before=" + health + " after=" + original.getHealth() + " vetoes=" + vetoes
+                        + " tagged=" + original.getScoreboardTags().contains("audit-preserve"));
+                check(converted == null, "unexpected replacement of protected original");
+                check(original.isValid(), "lost protected original");
                 if (purify) check(original.getEquipment().getHelmet() != null
                         && original.getEquipment().getHelmet().getType() == Material.IRON_HELMET
                         && original.hasPotionEffect(PotionEffectType.SPEED), "lost armor or missing Purify buff");
@@ -366,8 +458,10 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
 
     private void links(Player caster, Player host, boolean passenger) {
         String mode = passenger ? "PrimalLink2" : "PrimalLink";
+        int[] lastResistance = {0};
         after(18, mode + " positioning", () -> {
             check(caster.teleport(home) && host.teleport(site), "position participants");
+            preparingTriple = caster;
             caster.setHealth(20);
             host.setHealth(20);
             caster.setSneaking(false);
@@ -413,14 +507,32 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
             });
         }
         after(3, mode + " triple", () -> {
+            getLogger().info("SPIRIT_TRIPLE tick=" + clock + " follow=" + CoreAbility.hasAbility(caster, PrimalLink.class)
+                    + " controls=" + PrimalConnectionLease.controlsCaster(caster)
+                    + " received=" + PrimalConnectionLease.received(host) + " mode=" + caster.getGameMode()
+                    + " triple=" + TetherAbility.tripleTargets(caster).contains(host)
+                    + " cords=" + java.util.Arrays.stream(CORDS).filter(n -> TetherAbility.sourceOf(n, host) != null).toList());
             check(TetherAbility.tripleTargets(caster).contains(host), "triple missing");
             verifyLoan(host);
             check(TrueConnections.awakened(host), "missing awakened presentation");
             var resistance = host.getPotionEffect(PotionEffectType.RESISTANCE);
             check(resistance != null && resistance.getAmplifier() == 0 && resistance.getDuration() > 20
                     && resistance.getDuration() <= 60, "missing tether resistance lease");
-            check(displays(Material.ORANGE_CONCRETE) > 0 && displays(Material.CRYING_OBSIDIAN) > 0,
-                    "missing joined LightTether or dark cord palette");
+            lastResistance[0] = resistance.getDuration();
+            check(displays(Material.OCHRE_FROGLIGHT) > 0 && displays(Material.CRYING_OBSIDIAN) > 0
+                    && displays(Material.WARPED_STEM) > 0, "missing gold LightTether, dark or neutral cord");
+            for (var cord : cords()) {
+                Material material = cord.getBlock().getMaterial();
+                int expectedColor = switch (material) {
+                    case OCHRE_FROGLIGHT, PEARLESCENT_FROGLIGHT -> 0xffdf8a;
+                    case CRYING_OBSIDIAN, OBSIDIAN, AMETHYST_BLOCK -> 0x7d4bd2;
+                    case WARPED_STEM, PRISMARINE_BRICKS, LIGHT_BLUE_CONCRETE -> 0x4bafff;
+                    default -> throw new AssertionError("unexpected tether material " + material);
+                };
+                check(cord.getGlowColorOverride()!=null && cord.getGlowColorOverride().asRGB()==expectedColor,
+                        "wrong glow for " + material);
+            }
+            preparingTriple = null;
             if (passenger) {
                 var ceiling = site.clone().add(0, 3, 0).getBlock();
                 check(ceiling.getType().isAir(), "expected clear passenger space");
@@ -467,13 +579,16 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
             check(PrimalConnectionLease.controlsCaster(caster) && PrimalConnectionLease.received(host), "missing connection");
             for (String name : CORDS) check(!CoreAbility.hasAbility(caster, CoreAbility.getAbility(name).getClass()),
                     mode + " kept an active " + name);
-            check(!host.hasPotionEffect(PotionEffectType.RESISTANCE), mode + " retained tether resistance");
+            var remaining = host.getPotionEffect(PotionEffectType.RESISTANCE);
+            check(remaining == null || remaining.getAmplifier() == 0 && remaining.getDuration() > 0
+                    && remaining.getDuration() < lastResistance[0], mode + " refreshed tether resistance");
+            lastResistance[0] = remaining == null ? 0 : remaining.getDuration();
             check(!TrueConnections.lendsElement(host, CoreAbility.getAbility("AirBlast")), "loan leaked into a Primal link");
             check(!TrueConnections.awakened(host), "ordinary glow remained during merge");
             if (passenger) {
                 check(CoreAbility.hasAbility(caster,PrimalLink2.class) && caster.getVehicle() == host
                         && host.getPassengers().contains(caster) && !PrimalLink2.awaiting(host), "missing accepted ride");
-                check(BendingPlayer.getBendingPlayer(caster).isOnCooldown(mode), "link cooldown");
+                check(!BendingPlayer.getBendingPlayer(caster).isOnCooldown(mode), "passenger cooldown before exit");
                 var swap = new org.bukkit.event.player.PlayerSwapHandItemsEvent(caster,
                         caster.getInventory().getItemInOffHand(), caster.getInventory().getItemInMainHand());
                 Bukkit.getPluginManager().callEvent(swap);
@@ -488,11 +603,16 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
                     && caster.getVehicle() == null && !host.getPassengers().contains(caster), "stuck lease");
             check(!PrimalLink2.awaiting(host) && !PrimalLink2.awaiting(caster), "stale offer");
             for (String name : CORDS) check(TetherAbility.sourceOf(name,host) == null, "leftover " + name);
-            check(!host.hasPotionEffect(PotionEffectType.RESISTANCE), "resistance survived the last link");
-            check(displays(Material.ORANGE_CONCRETE) == 0 && displays(Material.CRYING_OBSIDIAN) == 0,
+            if (passenger) check(BendingPlayer.getBendingPlayer(caster).isOnCooldown(mode), "no cooldown after exit");
+            var remaining = host.getPotionEffect(PotionEffectType.RESISTANCE);
+            check(remaining == null || remaining.getAmplifier() == 0 && remaining.getDuration() > 0
+                    && remaining.getDuration() < lastResistance[0], "detached tether refreshed resistance");
+            check(cords().isEmpty() && displays(Material.OCHRE_FROGLIGHT) == 0 && displays(Material.CRYING_OBSIDIAN) == 0,
                     "tether displays survived detach");
             check(!BendingPlayer.getBendingPlayer(host).canBind(CoreAbility.getAbility("AirBlast")), "borrowed air survived detach");
         });
+        after(55, mode + " resistance expiry", () ->
+                check(!host.hasPotionEffect(PotionEffectType.RESISTANCE), "resistance survived 60 ticks after link"));
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -591,6 +711,15 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void interruptStart(AbilityStartEvent event) {
+        // Isolate only automatic follow while the fixture inspects the three original tethers.
+        if (preparingTriple != null && event.getAbility().getClass() == PrimalLink.class
+                && event.getAbility().getPlayer() == preparingTriple) {
+            event.setCancelled(true);
+            return;
+        }
+        if (event.getAbility() instanceof PrimalLink link)
+            getLogger().info("SPIRIT_LINK_START tick=" + clock + " mode=" + link.getName()
+                    + " tripleCount=" + TetherAbility.tripleTargets(link.getPlayer()).size());
         if (interruptCalling && event.getAbility() instanceof Calling cast && cast.getPlayer() == one) one.setHealth(3);
         if (!interruptChannels) return;
         if (event.getAbility() instanceof Sap sap && sap.getPlayer() == two) two.setFoodLevel(12);
@@ -625,6 +754,13 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
 
     private void plan() {
         after(20, "fixture", this::setup);
+        after(1, "Lumen-only RadiantCorruption recipe", this::radiantRecipe);
+        after(1, "Spirit charge displays and cancellation", () -> {
+            cancelCharge("LightBeam", LightBeamCharge.class, SpiritPalette.LIGHT);
+            cancelCharge("DarkBeam", DarkBeamCharge.class, SpiritPalette.DARK);
+            cancelCharge("Enlightenment", Enlightenment.class, SpiritPalette.LIGHT);
+            cancelCharge("Alleviate", Alleviate.class, SpiritPalette.LIGHT);
+        });
         after(1, "immediate Shelter contact and release", this::immediateShelter);
         conversion(true,1,false);
         conversion(false,9,false);
@@ -650,6 +786,7 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
         });
         after(4,"Calling accepted swing", () -> {
             original = mob(Cow.class);
+            check(original.teleport(home.clone().add(0, 0, 6)), "position Calling target for native pursuit");
             var bp = bind(one,"Calling",2);
             one.setSneaking(true);
             aim(one, original);
@@ -713,7 +850,409 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
         links(one,two,false);
         links(two,one,true);
         retarget();
-        after(3, "form board labels, toggles, timers and restoration", this::boardForms);
+        after(3, "form board labels, toggles and timers", this::boardForms);
+        after(4, "LightForm cannot reuse returning Shower clusters", () -> {
+            var bp = BendingPlayer.getBendingPlayer(two);
+            clusters(2, 2);
+            formPunch(1);
+            toggled(1, false);
+            check(bp.isOnCooldown("LightFormFragment0") && !boardSlot(1).contains("Fragment"),
+                    "fragment recovery confused with a mode cooldown");
+            formPunch(2);
+            toggled(2, true);
+            formPunch(3);
+            toggled(3, false);
+        });
+        after(5, "LightForm reuses both returned clusters before the old timer", () -> {
+            var bp = BendingPlayer.getBendingPlayer(two);
+            clusters(2, 2);
+            check(!bp.isOnCooldown("LightFormFragment0") && !bp.isOnCooldown("LightFormFragment1"),
+                    "returned Shower clusters still cooling down");
+            Location forward = site.clone();
+            forward.setYaw(0);
+            forward.setPitch(0);
+            check(two.teleport(forward), "aim past the platform");
+            formPunch(6);
+            Location down = forward.clone();
+            down.setPitch(90);
+            check(two.teleport(down), "aim at the floor");
+            formPunch(6);
+            check(bp.isOnCooldown("LightFormFragment0") && bp.isOnCooldown("LightFormFragment1"), "failed to launch both shots");
+            // Expiring a timer alone cannot recall the distant shot.
+            bp.removeCooldown("LightFormFragment0");
+            formPunch(3);
+            toggled(3, false);
+        });
+        after(8, "LightForm close hit returns before distant shot and restores the board", this::clusterReturn);
+        after(2, "translucent light boundary and cleanup", this::lightBoundary);
+        barrierAndSwitch();
+        wallBeam(LightBeam.class, SpiritPalette.LIGHT, 22);
+        wallBeam(DarkBeam.class, SpiritPalette.DARK, 42);
+        beamClash();
+    }
+
+    private List<BlockDisplay> tagged(String tag) {
+        return home.getWorld().getEntitiesByClass(BlockDisplay.class).stream()
+                .filter(d -> d.isValid() && d.getScoreboardTags().contains(tag)).toList();
+    }
+
+    // Sample the rendered faces, not just the entity anchors. Separate straight rods can have
+    // spiralling anchors and still leave a gap between every pair of consecutive spans.
+    private static Vector face(BlockDisplay part, int z) {
+        var transform = part.getTransformation();
+        var offset = new Vector3f(.5f, .5f, z).rotate(transform.getRightRotation()).mul(transform.getScale())
+                .rotate(transform.getLeftRotation()).add(transform.getTranslation());
+        return part.getLocation().toVector().add(new Vector(offset.x(), offset.y(), offset.z()));
+    }
+
+    private List<BlockDisplay> strand(List<BlockDisplay> parts, Material color) {
+        // The entire south-to-east arc advances along this diagonal, including its end spans.
+        return parts.stream().filter(d -> d.getBlock().getMaterial() == color)
+                .sorted(Comparator.comparingDouble(d -> face(d, 0).dot(new Vector(1, 0, 1)))).toList();
+    }
+
+    private Vector wovenBeam(CoreAbility cast, SpiritPalette palette, Vector aim, boolean straight) {
+        var origin = one.getEyeLocation().toVector();
+        var end = cast.getLocation().toVector();
+        var parts = tagged("psh.beam");
+        var colors = List.of(palette.core, palette.body, palette.accent);
+        check(!cast.isRemoved() && parts.stream().allMatch(d -> !d.isPersistent()
+                && d.getTeleportDuration() == 0 && d.getInterpolationDuration() == 0
+                && colors.contains(d.getBlock().getMaterial()) && d.getBrightness() != null
+                && d.getBrightness().getSkyLight() == palette.brightness.getSkyLight()
+                && d.getBrightness().getBlockLight() == palette.brightness.getBlockLight()),
+                "wrong beam materials, lighting, interpolation or lifetime");
+        var core = strand(parts, palette.core);
+        Vector body = null;
+        for (var color : colors) {
+            var strand = color == palette.core ? core : strand(parts, color);
+            check(strand.size() >= 3 && strand.size() == core.size(),
+                    "missing " + color + " spans, count=" + strand.size());
+            Vector previous = null, first = null, lastOffset = null;
+            double winding = 0;
+            for (int i = 0; i < strand.size(); i++) {
+                var span = strand.get(i);
+                var start = face(span, 0);
+                var tip = face(span, 1);
+                var head = face(core.get(i), 1);
+                var axis = head.clone().subtract(face(core.get(i), 0)).normalize();
+                check((previous == null ? start.distance(origin) < 1 : start.distance(previous) < .08)
+                        && tip.dot(axis) > start.dot(axis), color + " detached span at " + start + " after " + previous);
+                if (color == palette.core) {
+                    if (i == 0) check(start.distance(origin.clone().add(aim.clone().multiply(.45))) < .03,
+                            "base did not turn with the caster");
+                    if (straight || i == 0) {
+                        var offset = tip.clone().subtract(origin);
+                        check(axis.dot(aim) > .999 && offset.getCrossProduct(aim).length() < .05,
+                                "stale core after turn " + offset);
+                    }
+                } else {
+                    var radial = tip.clone().subtract(head);
+                    check(radial.length() > .025 && radial.length() < .33, color + " loose or flat coil " + radial);
+                    if (first == null) first = radial;
+                    else winding += Math.atan2(lastOffset.getCrossProduct(radial).dot(axis), lastOffset.dot(radial));
+                    lastOffset = radial;
+                }
+                previous = tip;
+            }
+            double minTurn = origin.distance(end) > 7 ? 2 * Math.PI : Math.PI;
+            check(previous.distance(end) < (color == palette.core ? .03 : .36)
+                    && (color == palette.core || Math.abs(winding) > minTurn),
+                    color + " stopped short or failed to wind around the core, radians=" + winding);
+            if (color == palette.body) body = first;
+            else if (color == palette.accent) check(first.dot(body) < 0, "overlapping beam ribbons");
+        }
+        return body;
+    }
+
+    private void beamImpact(Location at, Material... materials) {
+        // The earlier victim's spray can still be in the air after the turn to the wall.
+        var debris = tagged("psh.debris").stream().filter(d -> d.getLocation().distanceSquared(at) < 4).toList();
+        var allowed = Set.of(materials);
+        check(debris.size() >= 6 && debris.stream().allMatch(d -> {
+            var size = d.getTransformation().getScale();
+            return allowed.contains(d.getBlock().getMaterial()) && !d.isPersistent() && !d.hasGravity() && d.isInvulnerable()
+                    && d.getBrightness() != null && d.getBrightness().getBlockLight() > 0
+                    && size.x() > 0 && size.y() > 0 && size.z() > 0
+                    && Math.max(size.x(), Math.max(size.y(), size.z())) < .35;
+        }), "impact chips, count=" + debris.size() + " expected materials=" + allowed);
+    }
+
+    private void chargeBeam(Player caster, String name) {
+        var bp = bind(caster, name, 6);
+        caster.setSneaking(true);
+        Abilities.sneak(caster, bp);
+        check(SpiritBeam.hasCast(caster), name + " failed to charge");
+    }
+
+    private CoreAbility launchBeam(Player caster, Class<? extends CoreAbility> type) {
+        Bukkit.getPluginManager().callEvent(new com.projectsevenhavens.event.PlayerSwingEvent(caster));
+        var beam = CoreAbility.getAbility(caster, type);
+        check(beam != null && !beam.isRemoved(), "failed to launch " + type.getSimpleName());
+        return beam;
+    }
+
+    private CoreAbility activeBeam;
+    private Vector firstKnot, oldTip;
+    private int beamHits;
+    private double hitHealth;
+    private Cow oldLane;
+
+    private void cover(int x, int z, boolean present) {
+        for (int y = 0; y <= 1; y++) {
+            var cell = home.clone().add(x, y, z).getBlock();
+            check(present ? cell.getType().isAir() : cell.getType() == Material.SEA_LANTERN, "changed corner cover");
+            if (present) pad.add(cell);
+            cell.setType(present ? Material.SEA_LANTERN : Material.AIR, false);
+        }
+    }
+
+    private void cornerTarget(double x, double z, Vector heading, boolean directBlocked) {
+        original = mob(Cow.class);
+        beamHits = 0;
+        check(original.teleport(home.clone().add(x, 0, z)), "corner target");
+        var eye = one.getEyeLocation();
+        var emitter = eye.clone().add(heading.clone().multiply(.45));
+        for (var from : List.of(eye, emitter)) {
+            var sight = original.getBoundingBox().getCenter().subtract(from.toVector());
+            var hit = from.getWorld().rayTraceBlocks(from, sight.clone().normalize(), sight.length());
+            check((hit != null) == directBlocked, "corner target (" + x + ", " + z + ") from "
+                    + from.toVector().subtract(home.toVector()) + " expected blocked=" + directBlocked
+                    + " hit=" + (hit == null ? "none" : hit.getHitPosition().subtract(home.toVector())));
+        }
+    }
+
+    private void wallBeam(Class<? extends CoreAbility> type, SpiritPalette palette, int chargeTicks) {
+        String name = type.getSimpleName();
+        boolean light = palette == SpiritPalette.LIGHT;
+        Vector south = new Vector(0, 0, 1), east = new Vector(1, 0, 0);
+        after(1, name + " charge in clear lane", () -> {
+            check(one.teleport(home) && two.teleport(home.clone().add(-4, 0, 0)), "beam positions");
+            chargeBeam(one, name);
+        });
+        after(chargeTicks, name + " punch releases paid beam", () -> {
+            original = mob(Cow.class);
+            beamHits = 0;
+            original.getAttribute(org.bukkit.attribute.Attribute.KNOCKBACK_RESISTANCE).setBaseValue(1);
+            original.addPotionEffect(PotionEffectType.SPEED.createEffect(100, 0));
+            double before = Stamina.remaining(one);
+            activeBeam = launchBeam(one, type);
+            check(Stamina.remaining(one) < before, "no beam activation cost");
+        });
+        after(2, name + " paid contact and chips", () -> {
+            check(original.getHealth() < 10
+                    && original.hasPotionEffect(PotionEffectType.SPEED) == (palette == SpiritPalette.LIGHT),
+                    "missing damage or wrong dispel, health=" + original.getHealth());
+            beamImpact(site.clone().add(0, .7, 0), palette.accent);
+            hitHealth = original.getHealth();
+            original.setNoDamageTicks(0); // A held beam must enforce its own rehit window.
+        });
+        after(3, name + " continuous lit braid", () -> {
+            check(beamHits == 1 && original.getHealth() == hitHealth, "early repeat hit count=" + beamHits);
+            original.remove();
+            check(activeBeam.getLocation().getZ() > home.getZ() + 7, "open beam stopped short");
+            firstKnot = wovenBeam(activeBeam, palette, south, true);
+        });
+        after(1, name + " animated winding", () -> {
+            check(firstKnot.distance(wovenBeam(activeBeam, palette, south, true)) > .0001,
+                    "stationary beam texture across frames");
+            oldTip = activeBeam.getLocation().toVector();
+            oldLane = mob(Cow.class);
+            cover(light ? 1 : 3, 2, true);
+            cornerTarget(light ? 2.8 : 6, light ? 5 : 3.1, east, true);
+            var turn = home.clone();
+            turn.setYaw(-90);
+            check(one.teleport(turn), "beam turn");
+        });
+        for (int frame = 1; frame <= 4; frame++) {
+            int turnTick = frame;
+            after(1, name + " connected bend frame " + frame, () -> {
+                var knot = wovenBeam(activeBeam, palette, east, false);
+                var core = strand(tagged("psh.beam"), palette.core);
+                var tip = activeBeam.getLocation().toVector();
+                var last = core.getLast();
+                check(core.size() == (light ? 8 : 30) && face(last, 1).subtract(face(last, 0)).getZ() > .99
+                        && tip.getX() > oldTip.getX() + .5 && tip.getZ() < oldTip.getZ() - .5
+                        && core.stream().map(p -> face(p, 1).subtract(face(p, 0)))
+                            .anyMatch(v -> v.getX() > .2 && v.getZ() > .2),
+                        "stale or snapped curve " + oldTip + " -> " + tip);
+                if (turnTick == 1) {
+                    check(beamHits == 1 && original.getHealth() < 10, "missed target around cover, hits=" + beamHits);
+                    original.remove();
+                    cover(light ? 1 : 3, 2, false);
+                } else check(firstKnot.distance(knot) > .0001, "frozen winding during turn");
+                firstKnot = knot;
+                oldTip = tip;
+                if (turnTick == 4) {
+                    var wall = home.clone().add(6, 1, 0).getBlock();
+                    check(wall.getType().isAir(), "occupied wall cell");
+                    wall.setType(Material.SEA_LANTERN, false);
+                    pad.add(wall);
+                }
+            });
+        }
+        after(1, name + " fifth frame aligns against wall", () -> {
+            var impact = one.getEyeLocation().add(5.5, 0, 0);
+            check(activeBeam.getLocation().distance(impact) < .5, "turned beam missed wall");
+            wovenBeam(activeBeam, palette, east, true);
+            beamImpact(impact, palette.accent, Material.SEA_LANTERN);
+            check(oldLane.getHealth() == 10, "detached damage on abandoned lane");
+            oldLane.remove();
+            // Reverse the bend. Now only the arc crosses the obstacle, the direct sightline is clear.
+            cover(light ? 5 : 2, light ? 3 : 5, true);
+            // Light's open arc passes (6.2, 2.83). Offset the cow within its half-width so both
+            // direct rays pass below Z 2.30 at the far corner of the cover (5.5, 2.5).
+            cornerTarget(light ? 6.2 : 4.2, light ? 2.52 : 6.7, south, false);
+            check(one.teleport(home), "reverse beam turn");
+        });
+        after(1, name + " cover on the bend stops damage and clips the braid", () -> {
+            var stop = home.clone().add(light ? 5 : 2, 0, light ? 3 : 5);
+            stop.setY(one.getEyeLocation().getY());
+            check(beamHits == 0 && original.getHealth() == 10 && activeBeam.getLocation().distance(stop) < 1.1,
+                    "curve crossed cover, hits=" + beamHits + " tip=" + activeBeam.getLocation().toVector());
+            wovenBeam(activeBeam, palette, south, false);
+            original.remove();
+            cover(light ? 5 : 2, light ? 3 : 5, false);
+            var visible = tagged("psh.beam");
+            up(one);
+            check(activeBeam.isRemoved() && visible.stream().noneMatch(Entity::isValid) && tagged("psh.beam").isEmpty()
+                    && BendingPlayer.getBendingPlayer(one).isOnCooldown(name), "beam survived release or missed recovery");
+        });
+        after(14, name + " impact cleanup", () -> {
+            var wall = home.clone().add(6, 1, 0).getBlock();
+            check(tagged("psh.debris").isEmpty() && tagged("psh.beam").isEmpty()
+                    && wall.getType() == Material.SEA_LANTERN, "persistent beam, debris or damaged wall");
+            wall.setType(Material.AIR, false);
+        });
+    }
+
+    private void beamClash() {
+        List<BlockDisplay> incoming = new ArrayList<>();
+        after(1, "perpendicular LightBeam and DarkBeam charges", () -> {
+            var east = home.clone().add(-4, 0, 4);
+            east.setYaw(-90);
+            check(one.teleport(home) && two.teleport(east), "clash positions");
+            chargeBeam(one, "LightBeam");
+            chargeBeam(two, "DarkBeam");
+        });
+        after(42, "opposing beam launches", () -> {
+            launchBeam(one, LightBeam.class);
+            launchBeam(two, DarkBeam.class);
+        });
+        after(1, "before beam intersection", () -> {
+            incoming.addAll(tagged("psh.beam"));
+            check(SpiritBeam.hasCast(one) && SpiritBeam.hasCast(two) && tagged("psh.debris").isEmpty()
+                    && incoming.stream().anyMatch(d -> d.getBlock().getMaterial() == SpiritPalette.LIGHT.core)
+                    && incoming.stream().anyMatch(d -> d.getBlock().getMaterial() == SpiritPalette.DARK.core),
+                    "missing incoming beam or premature clash");
+        });
+        after(1, "clash retires both braids at contact", () -> {
+            check(!SpiritBeam.hasCast(one) && !SpiritBeam.hasCast(two) && tagged("psh.beam").isEmpty()
+                    && incoming.stream().noneMatch(Entity::isValid)
+                    && BendingPlayer.getBendingPlayer(one).isOnCooldown("LightBeam")
+                    && BendingPlayer.getBendingPlayer(two).isOnCooldown("DarkBeam"), "missing clash cleanup or cooldown");
+            beamImpact(one.getEyeLocation().add(0, 0, 4), SpiritPalette.LIGHT.accent, SpiritPalette.DARK.accent);
+            up(one);
+            up(two);
+        });
+        after(14, "clash debris expiry", () -> check(tagged("psh.debris").isEmpty()
+                && tagged("psh.beam").isEmpty(), "clash left persistent visuals"));
+    }
+
+    private LightBarrier firstBarrier, secondBarrier;
+    private void barrierAndSwitch() {
+        List<BlockDisplay> charges = new ArrayList<>();
+        after(3, "two concurrent barrier charges", () -> {
+            check(one.teleport(home) && two.teleport(home.clone().add(1,0,0)), "barrier positions");
+            for (var p : List.of(one,two)) {
+                p.setSneaking(true);
+                bind(p, "LightBarrier", 3);
+            }
+            firstBarrier = new LightBarrier(one);
+            secondBarrier = new LightBarrier(two);
+            check(LightBarrier.isPreparing(one) && LightBarrier.isPreparing(two), "charges not concurrent");
+            charges.addAll(renderParts(firstBarrier, SpiritPalette.LIGHT));
+            charges.addAll(renderParts(secondBarrier, SpiritPalette.LIGHT));
+        });
+        after(42, "first release wins and shares cooldown", () -> {
+            var a = BendingPlayer.getBendingPlayer(one);
+            var b = BendingPlayer.getBendingPlayer(two);
+            double before = Stamina.remaining(two);
+            check(charges.stream().allMatch(Entity::isValid), "LightBarrier replaced or lost its charging displays");
+            up(one);
+            check(charges.stream().noneMatch(Entity::isValid), "LightBarrier charge survived commit or lockout");
+            long end = a.getCooldown("LightBarrier"), other = b.getCooldown("LightBarrier");
+            check(!firstBarrier.isRemoved() && secondBarrier.isRemoved() && end - System.currentTimeMillis() > 14000
+                    && Math.abs(other - end) < 100 && before == Stamina.remaining(two),
+                    "lost charge, payment or expiry " + (end - System.currentTimeMillis()) + "/" + (other-end));
+            up(two);
+            check(!new LightBarrier(two).isStarted() && !firstBarrier.isRemoved(), "second barrier slipped through");
+            firstBarrier.remove();
+            check(end == a.getCooldown("LightBarrier") && other == b.getCooldown("LightBarrier"), "removal restarted cooldown");
+        });
+        after(2, "personal Corrupt preset, acquire player", () -> {
+            var recipient = BendingPlayer.getBendingPlayer(two);
+            recipient.getElements().remove(SpiritElement.DARK);
+            recipient.applySavedBinds(Map.of(1, "Lumen", 7, "LightBarrier"));
+            check(Preset.ready(two), "presets not ready");
+            new Preset(two.getUniqueId(), "DarkSpiritCorrupt", new HashMap<>(Map.of(4, "Strike", 9, "DarkAgility")));
+            check(two.teleport(site) && one.teleport(home), "target positions");
+            var bp = bind(one, "Corrupt", 5);
+            one.setSneaking(true);
+            aim(one, two);
+            var config = com.projectsevenhavens.spirit.SpiritModule.getConfig();
+            String key = "Abilities.Spirits.Water.Corrupt.Charge";
+            Object prior = config.get(key);
+            try {
+                config.set(key, 100);
+                Abilities.sneak(one, bp);
+                check(CoreAbility.hasAbility(one, CoreAbility.getAbility("Corrupt").getClass()), "player acquisition");
+            } finally { config.set(key, prior); }
+        });
+        after(5, "Corrupt personal slots, reversal and Purify default", () -> {
+            up(one);
+            var b = BendingPlayer.getBendingPlayer(two);
+            check(b.spiritSwitch().active() && b.hasElement(SpiritElement.DARK) && !b.hasElement(SpiritElement.LIGHT)
+                    && b.hasElement(Element.WATER) && b.savedBinds().equals(Map.of(4, "Strike", 9, "DarkAgility")),
+                    "failed personal loadout " + b.savedBinds());
+            check(b.spiritSwitch().apply(true) && !b.spiritSwitch().active() && b.hasElement(SpiritElement.LIGHT)
+                    && b.savedBinds().equals(Map.of(1, "Lumen", 7, "LightBarrier")), "lost original on reversal");
+            b.getElements().remove(SpiritElement.LIGHT);
+            b.addElement(SpiritElement.DARK);
+            b.applySavedBinds(Map.of(8, "Strike"));
+            new Preset(two.getUniqueId(), "lightspiritpurify", new HashMap<>());
+            check(b.spiritSwitch().apply(true) && b.hasElement(SpiritElement.LIGHT) && !b.hasElement(SpiritElement.DARK)
+                    && b.savedBinds().size() == 9 && "Lumen".equals(b.savedBinds().get(1)) && "LightBarrier".equals(b.savedBinds().get(4)),
+                    "Purify server fallback " + b.savedBinds());
+            b.spiritSwitch().restore();
+            check(b.savedBinds().equals(Map.of(8,"Strike")) && b.hasElement(SpiritElement.DARK), "original Dark bar");
+        });
+    }
+
+    private void lightBoundary() {
+        var permissions = saved.stream().filter(s -> s.player() == two).findFirst().orElseThrow().permissions();
+        permissions.setPermission("bending.ability.LightDome", true);
+        bind(two, "LightDome", 6);
+        two.setSneaking(true);
+        var dome = new com.projectsevenhavens.spirit.ability.light.LightDome(two);
+        var faces = two.getWorld().getEntitiesByClass(org.bukkit.entity.TextDisplay.class).stream()
+                .filter(f -> f.getLocation().distanceSquared(two.getLocation().add(0,.9,0)) < .01).toList();
+        try {
+            check(dome.isStarted() && !dome.isRemoved() && faces.size()==6, "dome face count "+faces.size());
+            check(faces.stream().allMatch(f -> f.getText().isBlank() && f.getBackgroundColor()!=null
+                    && f.getBackgroundColor().getAlpha()==36 && !f.isPersistent()
+                    && f.getBrightness().getBlockLight()==15), "opaque, persistent or unlit dome");
+            var normals = new java.util.HashSet<String>();
+            for (var face : faces) {
+                var point = face.getTransformation().getLeftRotation().transform(new org.joml.Vector3f(0,0,1));
+                normals.add(Math.round(point.x)+"/"+Math.round(point.y)+"/"+Math.round(point.z));
+            }
+            check(normals.size()==6,"duplicate dome face");
+        } finally {
+            dome.remove();
+            two.setSneaking(false);
+        }
+        check(faces.stream().noneMatch(org.bukkit.entity.Entity::isValid), "dome outlived its caster");
     }
 
     private String boardSlot(int slot) {
@@ -733,6 +1272,19 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
         String label = boardSlot(slot);
         check(label.contains(ChatColor.BOLD.toString()) == expected && label.contains(ChatColor.UNDERLINE.toString()) == expected,
                 "form toggle slot " + slot + " expected " + expected + ": " + label);
+    }
+
+    private Map<Integer, String> ordinaryBinds;
+
+    private void formPunch(int slot) {
+        two.getInventory().setHeldItemSlot(slot - 1);
+        Bukkit.getPluginManager().callEvent(new PlayerAnimationEvent(two, PlayerAnimationType.ARM_SWING));
+    }
+
+    private void clusters(int ready, int busy) {
+        long ivory = displays(Material.PEARLESCENT_FROGLIGHT), gold = displays(Material.OCHRE_FROGLIGHT);
+        check(ivory == ready && gold == busy, "LightForm expected " + ready + " ready and " + busy
+                + " busy, saw " + ivory + " and " + gold);
     }
 
     private void boardForms() {
@@ -768,31 +1320,63 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
         check(two.getInventory().getHeldItemSlot() == 8 && ordinary.equals(bp.getAbilities())
                 && boardSlot(9).contains("SelfScale"), "SelfScale did not restore the board");
         two.getInventory().setHeldItemSlot(7);
-        var light = new LightForm(two);
-        try {
-            check(LightForm.ownsModeInput(two) && ordinary.equals(bp.getAbilities()) && !bp.isOnCooldown("LightForm"),
-                    "LightForm changed binds, failed, or started recovery before exit");
-            check(com.projectsevenhavens.BendingListener.spiritInputReserved(two, "WaterSpout"),
-                    "LightForm allowed an underlying recipe or selection");
-            formRows("Shower", "Armor", "Attack", "Hover", "Float", "Shoot", "Exit");
-            toggled(1, false);
-            Bukkit.getPluginManager().callEvent(new PlayerAnimationEvent(two, PlayerAnimationType.ARM_SWING));
-            toggled(1, true);
-            two.getInventory().setHeldItemSlot(1);
-            BendingBoardManager.updateModeSlots(two);
-            toggled(1, true);
-            toggled(2, false);
-            two.getInventory().setHeldItemSlot(0);
-            Bukkit.getPluginManager().callEvent(new PlayerAnimationEvent(two, PlayerAnimationType.ARM_SWING));
-            toggled(1, false);
-            check(bp.isOnCooldown("LightFormFragment0") && !boardSlot(1).contains("Fragment"),
-                    "fragment recovery confused with a mode cooldown");
-        } finally {
-            light.remove();
-        }
-        check(two.getInventory().getHeldItemSlot() == 7 && ordinary.equals(bp.getAbilities()) && bp.isOnCooldown("LightForm")
+        ordinaryBinds = ordinary;
+        new LightForm(two);
+        check(LightForm.ownsModeInput(two) && ordinary.equals(bp.getAbilities()) && !bp.isOnCooldown("LightForm"),
+                "LightForm changed binds, failed, or started recovery before exit");
+        check(com.projectsevenhavens.BendingListener.spiritInputReserved(two, "WaterSpout"),
+                "LightForm allowed an underlying recipe or selection");
+        formRows("Shower", "Armor", "Attack", "Hover", "Float", "Shoot", "Exit");
+        toggled(1, false);
+        formPunch(1);
+        toggled(1, true);
+        two.getInventory().setHeldItemSlot(1);
+        BendingBoardManager.updateModeSlots(two);
+        toggled(1, true);
+        toggled(2, false);
+        formPunch(1);
+        toggled(1, false);
+        check(!bp.isOnCooldown("LightFormFragment0"), "toggle locked a cluster that never left orbit");
+        formPunch(1);
+        toggled(1, true);
+    }
+
+    private void clusterReturn() {
+        var bp = BendingPlayer.getBendingPlayer(two);
+        clusters(1, 3);
+        check(!bp.isOnCooldown("LightFormFragment1"), "near shot returned with a stale cooldown");
+        formPunch(1);
+        toggled(1, false);
+        formPunch(3);
+        toggled(3, true);
+        formPunch(3);
+        toggled(3, false);
+        formPunch(7);
+        clusters(0, 0);
+        check(two.getInventory().getHeldItemSlot() == 7 && ordinaryBinds.equals(bp.getAbilities()) && bp.isOnCooldown("LightForm")
                 && boardSlot(8).contains("LightForm") && boardSlot(8).contains("Fragment 1")
                 && boardSlot(9).contains("SelfScale"), "LightForm did not restore the board and fragment timer");
+
+        bp.removeCooldown("LightForm");
+        var reopened = new LightForm(two);
+        try {
+            check(LightForm.ownsModeInput(two), "could not reopen LightForm");
+            reopened.progress();
+            clusters(1, 0);
+            bp.removeCooldown("LightFormFragment0");
+            reopened.progress();
+            clusters(2, 0);
+            formPunch(1);
+            toggled(1, true);
+        } finally {
+            reopened.remove();
+        }
+        clusters(0, 0);
+    }
+
+    private List<BlockDisplay> cords() {
+        return home.getWorld().getEntitiesByClass(BlockDisplay.class).stream()
+                .filter(d -> d.isValid() && d.getScoreboardTags().contains("psh_spirit_tether")).toList();
     }
 
     private long displays(Material material) {
@@ -812,13 +1396,18 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
         RegionProtection.unloadPlugin(this);
         if (calling != null && !calling.isRemoved()) calling.remove();
         if (secondCalling != null && !secondCalling.isRemoved()) secondCalling.remove();
+        var light = CoreAbility.getAbility(two, LightForm.class);
+        if (light != null) light.remove();
         var transfer = CoreAbility.getAbility(two, EnergyTransfer.class);
         if (transfer != null) transfer.remove();
         for (Entity e : fixtures) if (e.isValid()) e.remove();
         boolean returned = true;
         for (Saved state : saved) {
             var p = state.player();
+            SpiritBeam.release(p);
+            state.profile().spiritSwitch().restore();
             SpiritConversion.leave(p);
+            for (var barrier : List.copyOf(CoreAbility.getAbilities(p, LightBarrier.class))) barrier.remove();
             PrimalConnectionLease.cancelFor(p);
             TetherAbility.endOwned(p);
             state.profile().setAbilities(state.binds());

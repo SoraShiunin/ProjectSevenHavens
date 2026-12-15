@@ -9,10 +9,13 @@ const row = ['00000000-0000-4000-8000-000000000073', 'AuditArchive', 'we;ExtraEl
   'EarthBlast', 'WaterManipulation', 'ExtraBind'];
 const grants = 'imh;ExtraSub';
 const dbName = 'projectsevenhavens.db';
+const expired = '00000000-0000-4000-8000-000000000074';
 
 function seed(home) {
   const data = path.join(home, 'plugins', 'ProjectSevenHavens');
   fs.mkdirSync(data); // No recursive creation, no reuse of an existing plugin folder.
+  fs.writeFileSync(path.join(data, 'energy-locks.tsv'),
+    '# ProjectSevenHavens energy locks v1\n' + row[0] + '\tsevered\n' + expired + '\t1\n', { flag: 'wx' });
   const db = new DatabaseSync(path.join(data, dbName));
   try {
     db.exec('CREATE TABLE psh_players (uuid TEXT PRIMARY KEY, player TEXT, element TEXT, permaremoved TEXT, '
@@ -55,6 +58,14 @@ async function verify({ home, cmd, read, until }) {
   const from = read().length;
   cmd('b reload');
   await until(/Reload complete/, 35, from);
+  // Both identities are offline. Removing a saved sever must leave the separate permaremoval intact.
+  cmd('b energy restore ' + expired);
+  await until(/No active Energy restriction/, 10, from);
+  cmd('b energy restore ' + row[0]);
+  await until(/Energy restriction lifted/, 10, from);
+  const restored = read().length;
+  cmd('b energy restore ' + row[0]);
+  await until(/No active Energy restriction/, 10, restored);
   inspect(home, false);
   console.log('PSH_STORAGE_PASS');
 }

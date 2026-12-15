@@ -25,7 +25,6 @@ import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.Element;
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ProjectSevenHavens;
-import com.projectsevenhavens.ability.util.Collision;
 import com.projectsevenhavens.configuration.ConfigManager;
 import com.projectsevenhavens.earthbending.RaiseEarth;
 import com.projectsevenhavens.earthbending.lava.LavaFlow;
@@ -114,13 +113,6 @@ public abstract class EarthAbility extends ElementalAbility {
 		return null;
 	}
 
-	@Override
-	public void handleCollision(final Collision collision) {
-		super.handleCollision(collision);
-		if (collision.isRemovingFirst()) {
-			collision.getLocationFirst().getWorld().spawnParticle(Particle.BLOCK, collision.getLocationFirst(), 10, 1, 1, 1, 0.1, Material.DIRT.createBlockData(), true);
-		}
-	}
 	public static boolean isBendableEarthTempBlock(final Block block) {
 		return isBendableEarthTempBlock(TempBlock.get(block));
 	}

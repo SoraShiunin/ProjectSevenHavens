@@ -62,12 +62,14 @@ public final class AirInput {
 	}
 
 	public static void slotChanged(Player player, int newSlot) {
+		Crosswind.cancelSelection(player);
 		AirBlast.selectionChanged(player, newSlot + 1, false);
 		AirSuction.selectionChanged(player, newSlot + 1, false);
 	}
 
 	public static void bindingChanged(Player player, int slot, String previous, String replacement) {
 		if (previous == null || previous.equalsIgnoreCase(replacement)) return;
+		if ("Crosswind".equalsIgnoreCase(previous) && player.getInventory().getHeldItemSlot() + 1 == slot) Crosswind.cancelSelection(player);
 		if ("AirBlast".equalsIgnoreCase(previous)) AirBlast.selectionChanged(player, slot, true);
 		else if ("AirSuction".equalsIgnoreCase(previous)) AirSuction.selectionChanged(player, slot, true);
 		else if ("AirBurst".equalsIgnoreCase(previous)) AirBurst.discardCharge(player);

@@ -1,5 +1,7 @@
 package com.projectsevenhavens.spirit.ability.primal;
 
+import com.projectsevenhavens.util.UiColors;
+
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -46,8 +48,8 @@ public class PrimalLink extends PrimalAbility implements ComboAbility {
         // Keep the original links through any rejected follow, mount or payment.
         TetherAbility.endOwned(player);
         if (isRemoved() || !PrimalConnectionLease.controlsCaster(player)) return false;
-        player.sendMessage(getName() + " active. Sneak to end the link.");
-        recipient.sendMessage(getName() + " active. Sneak to end the link.");
+        player.sendMessage(getElement().getColor() + getName() + UiColors.POSITIVE + " active." + UiColors.TEXT + " Sneak to end the link.");
+        recipient.sendMessage(getElement().getColor() + getName() + UiColors.POSITIVE + " active." + UiColors.TEXT + " Sneak to end the link.");
         return true;
     }
 

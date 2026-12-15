@@ -1,5 +1,9 @@
 package com.projectsevenhavens.spirit.ability.spirit;
 
+import com.projectsevenhavens.util.UiColors;
+
+import com.projectsevenhavens.spirit.utilities.SpiritPalette;
+
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -15,7 +19,6 @@ import com.projectsevenhavens.util.DamageHandler;
 import org.bukkit.Bukkit;
 import org.bukkit.FluidCollisionMode;
 import org.bukkit.Location;
-import org.bukkit.Material;
 import org.bukkit.Particle;
 import org.bukkit.entity.Mob;
 import org.bukkit.entity.LivingEntity;
@@ -74,7 +77,7 @@ public final class Scale extends SpiritAbility {
         for (Scale other : getAbilities(Scale.class))
             if (other != this && (other.player == player || mobId.equals(other.mobId))) other.remove();
         bPlayer.addCooldown(this);
-        ActionBar.sendActionBar("Scale: " + Math.round(change.next() * 100) + "%", player);
+        ActionBar.sendActionBar(getElement().getColor() + "Scale: " + UiColors.TITLE + Math.round(change.next() * 100) + "%", player);
     }
 
     private static void refund(Player player, double hp, int food, double cost, int foodCost) {
@@ -121,7 +124,7 @@ public final class Scale extends SpiritAbility {
             var at = center.clone().add(Math.cos(angle) * radius, Math.sin(angle * 2) * radius * .4, Math.sin(angle) * radius);
             if (!GeneralMethods.isRegionProtectedFromBuild(this, at))
                 mob.getWorld().spawnParticle(Particle.BLOCK, at, 1, 0, 0, 0, 0,
-                        (i % 2 == 0 ? Material.SEA_LANTERN : Material.LIGHT_BLUE_STAINED_GLASS).createBlockData());
+                        SpiritPalette.SPIRIT.segment(i).createBlockData());
         }
     }
 

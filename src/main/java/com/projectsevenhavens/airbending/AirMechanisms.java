@@ -12,6 +12,8 @@ import org.bukkit.block.data.type.Switch;
 import org.bukkit.block.data.type.TrapDoor;
 import org.bukkit.event.block.BlockRedstoneEvent;
 import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.interaction.Reaction;
+import com.projectsevenhavens.interaction.TerrainReactions;
 import com.projectsevenhavens.ProjectSevenHavens;
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.util.TempBlock;
@@ -43,17 +45,21 @@ final class AirMechanisms {
                 && before.equals(block.getBlockData());
     }
 
+    static void harden(CoreAbility ability, Block block) {
+        harden(ability, block, TempBlock.terrainRecoveryTime());
+    }
+
+    static void harden(CoreAbility ability, Block block, long lifetime) {
+    	if (block.getType() != org.bukkit.Material.LAVA || TempBlock.isTempBlock(block)
+    			|| !(block.getBlockData() instanceof org.bukkit.block.data.Levelled level)) return;
+    	var stone = level.getLevel() == 0 ? org.bukkit.Material.OBSIDIAN : org.bukkit.Material.COBBLESTONE;
+    	var layer = new TempBlock(block, stone.createBlockData(), lifetime, ability);
+    	if (layer.isExposed()) com.projectsevenhavens.earthbending.EarthLayers.settled(layer);
+    }
+
     static boolean extinguish(CoreAbility ability, Block block) {
-        if (block.getType() != Material.FIRE && block.getType() != Material.SOUL_FIRE) return false;
-        if (TempBlock.isTempBlock(block)) {
-            return !ability.isRemoved() && ability.getPlayer().getWorld() == block.getWorld()
-                    && AirMovementRoute.loaded(block.getLocation())
-                    && !GeneralMethods.isRegionProtectedFromBuild(ability, block.getLocation())
-                    && TempBlock.extinguishFire(block);
-        }
-        if (!mayBreak(ability, block)) return false;
-        block.setType(Material.AIR);
-        return true;
+        return TerrainReactions.consumeFlame(ability, block,
+                Reaction.AIR_EXTINGUISHES_FIRE);
     }
 
     static void activate(CoreAbility ability, Block block, Collection<Block> touched, boolean doors, boolean levers, boolean buttons) {

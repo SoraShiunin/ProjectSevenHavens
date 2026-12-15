@@ -74,6 +74,7 @@ public class DensityShift extends EarthAbility implements PassiveAbility {
 			layer.revertBlock();
 			return false;
 		}
+		com.projectsevenhavens.earthbending.EarthLayers.settled(layer);
 		SAND_BLOCKS.add(layer);
 		OWNERS.put(layer, player.getUniqueId());
 		layer.setRevertTask((Runnable) () -> { SAND_BLOCKS.remove(layer); OWNERS.remove(layer); });
@@ -125,7 +126,7 @@ public class DensityShift extends EarthAbility implements PassiveAbility {
 	}
 
 	public static long getDuration() {
-		return Math.clamp(ConfigManager.getConfig().getLong("Abilities.Earth.Passive.Duration"), 50, 60000);
+		return Math.clamp(ConfigManager.getConfig().getLong("Abilities.Earth.Passive.Duration", 120000), 50, 600000);
 	}
 
 	@Override

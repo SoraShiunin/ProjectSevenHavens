@@ -17,6 +17,7 @@ import com.projectsevenhavens.spirit.ability.light.Wish2;
 import com.projectsevenhavens.spirit.ability.light.combo.Awakening;
 import com.projectsevenhavens.spirit.listeners.Abilities;
 import com.projectsevenhavens.spirit.utilities.WishShield;
+import com.projectsevenhavens.util.ProjectileVisual;
 import com.projectsevenhavens.util.TempBlock;
 import java.util.*;
 import java.util.logging.Level;
@@ -30,6 +31,7 @@ import org.bukkit.permissions.PermissionAttachment;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.potion.PotionEffectType;
 import org.bukkit.scheduler.BukkitTask;
+import org.bukkit.util.Vector;
 
 /** Disposable stock server only. Combo constructors exercise the payload, not gesture recognition. */
 public final class FieldsCheck extends JavaPlugin implements Listener {
@@ -50,6 +52,10 @@ public final class FieldsCheck extends JavaPlugin implements Listener {
     private Awakening awakening;
     private Creeper hostile;
     private LightShot shot;
+    private List<BlockDisplay> shotParts = List.of();
+    private List<BlockDisplay> flashParts = List.of();
+    private List<BlockDisplay> shotDebris = List.of();
+    private int impactTick;
     private Wish original;
     private Wish2 alternate;
     private List<BlockDisplay> releaseBeams = List.of();
@@ -88,7 +94,9 @@ public final class FieldsCheck extends JavaPlugin implements Listener {
     private void advance() {
         try {
             check(local(one) && local(two) && Bukkit.getOnlinePlayers().size() == 2, "players changed");
-            switch (++tick) {
+            ++tick;
+            if (shot != null && shot.isRemoved() && (impactTick == 0 || tick == impactTick + 14)) checkShotDebris();
+            switch (tick) {
                 case 20 -> setup();
                 case 28 -> openSap();
                 case 53 -> sapBalance = Stamina.remaining(one);
@@ -160,16 +168,44 @@ public final class FieldsCheck extends JavaPlugin implements Listener {
                     RegionProtection.unloadPlugin(this);
                     hostile.remove();
                 }
+                case 158 -> {
+                    for (var shape : ProjectileVisual.Shape.values()) checkProjectile(shape);
+                }
                 case 170 -> openShot();
+                case 172 -> {
+                    stage = "Detached LightShot in flight";
+                    check(!shot.isRemoved(), "shot ended before reaching the target");
+                    shotParts = checkParts(ProjectileVisual.Shape.LIGHT, shot.getLocation());
+                }
+                case 177 -> {
+                    stage = "LightShot expanding flash";
+                    check(shot.isRemoved() && shotParts.stream().noneMatch(Entity::isValid),
+                            "shot or crystal still active during impact");
+                    flashParts = shotDisplays().stream().filter(d -> !shotDebris.contains(d)).toList();
+                    fixtures.addAll(flashParts);
+                    check(flashParts.size() >= 6 && flashParts.size() <= 12, "flash count=" + flashParts.size());
+                    check(flashParts.stream().allMatch(d -> !d.isPersistent() && !d.hasGravity() && d.isInvulnerable()
+                            && d.getBrightness() != null && d.getBrightness().getBlockLight() == 15
+                            && List.of(Material.PEARLESCENT_FROGLIGHT, Material.QUARTZ_BLOCK, Material.OCHRE_FROGLIGHT)
+                                .contains(d.getBlock().getMaterial())), "flash materials or flags");
+                }
                 case 181 -> {
                     stage = "Detached LightShot burst";
                     check(shot.isRemoved() && denials > 0, "shot did not burst or consult protection");
+                    check(shotParts.stream().noneMatch(Entity::isValid), "LightShot crystal survived burst");
                     for (var effect : List.of(PotionEffectType.REGENERATION, PotionEffectType.HEALTH_BOOST, PotionEffectType.RESISTANCE)) {
                         check(victim.hasPotionEffect(effect) && !safe.hasPotionEffect(effect), "shot recipients for " + effect);
                     }
                     RegionProtection.unloadPlugin(this);
                     victim.remove();
                     safe.remove();
+                }
+                case 188 -> {
+                    stage = "LightShot flash cleanup";
+                    check(flashParts.stream().noneMatch(Entity::isValid)
+                            && shotDisplays().stream().allMatch(d -> shotDebris.contains(d)
+                                    && d.getScoreboardTags().contains("psh.debris")),
+                            "LightShot flash survived its last frame");
                 }
                 case 195 -> openWishes();
                 case 225 -> releaseWishes();
@@ -393,6 +429,67 @@ public final class FieldsCheck extends JavaPlugin implements Listener {
         if (awakening != null && !awakening.isRemoved() && event.getLocation().getWorld() == home.getWorld()
                 && event.getLocation().distanceSquared(home) < 36
                 && event.getEntity().getScoreboardTags().contains("psh_awakening_spirit")) bodies.add(event.getEntity());
+    }
+
+    private List<BlockDisplay> checkParts(ProjectileVisual.Shape shape, Location at) {
+        List<Material> expected = switch (shape) {
+            case ICE -> List.of(Material.PACKED_ICE, Material.BLUE_ICE);
+            case LIGHT -> List.of(Material.PEARLESCENT_FROGLIGHT, Material.QUARTZ_BLOCK, Material.OCHRE_FROGLIGHT);
+            case DARK -> List.of(Material.CRYING_OBSIDIAN, Material.AMETHYST_BLOCK, Material.AMETHYST_BLOCK);
+        };
+        var parts = at.getWorld().getEntitiesByClass(BlockDisplay.class).stream()
+                .filter(d -> d.isValid() && d.getLocation().distanceSquared(at) < .01).toList();
+        fixtures.addAll(parts);
+        var actual = parts.stream().map(d -> d.getBlock().getMaterial()).sorted().toList();
+        check(actual.equals(expected.stream().sorted().toList()), shape + " display materials=" + actual);
+        check(parts.stream().allMatch(d -> !d.isPersistent() && !d.hasGravity() && d.isInvulnerable()
+                && d.getTeleportDuration() == 1 && d.getInterpolationDuration() == 1), shape + " display flags");
+        return parts;
+    }
+
+    private void checkProjectile(ProjectileVisual.Shape shape) {
+        stage = shape + " projectile displays";
+        try (var disabled = ProjectileVisual.create(shape, false)) {
+            check(disabled == null, shape + " allocated a disabled visual");
+        }
+        Location start = home.clone().add(0, 3, 0);
+        Location end = start.clone().add(0, .5, .5);
+        List<BlockDisplay> parts;
+        try (var visual = ProjectileVisual.create(shape, true)) {
+            check(visual != null && visual.move(start, new Vector(0, 0, 1)), shape + " spawn");
+            parts = checkParts(shape, start);
+            check(visual.move(end, new Vector(0, 1, 1)), shape + " move");
+            check(parts.containsAll(checkParts(shape, end)), shape + " replaced parts in flight");
+        }
+        check(parts.stream().noneMatch(Entity::isValid), shape + " display survived close");
+    }
+
+    private List<BlockDisplay> shotDisplays() {
+        return home.getWorld().getEntitiesByClass(BlockDisplay.class).stream()
+                .filter(d -> d.isValid() && d.getLocation().distanceSquared(shot.getLocation()) <= 36.01).toList();
+    }
+
+    // Measure from the actual burst. The flash and its much smaller chips have separate lifetimes.
+    private void checkShotDebris() {
+        if (impactTick == 0) {
+            stage = "LightShot impact debris";
+            impactTick = tick;
+            shotDebris = shotDisplays().stream().filter(d -> d.getScoreboardTags().contains("psh.debris")).toList();
+            fixtures.addAll(shotDebris);
+            check(shotDebris.size() >= 6 && shotDebris.stream().allMatch(d -> {
+                var size = d.getTransformation().getScale();
+                return d.getBlock().getMaterial() == Material.PEARLESCENT_FROGLIGHT
+                        && d.getLocation().distanceSquared(shot.getLocation()) < 1
+                        && !d.isPersistent() && !d.hasGravity() && d.isInvulnerable()
+                        && d.getBrightness() != null && d.getBrightness().getBlockLight() > 0
+                        && size.x() > 0 && size.y() > 0 && size.z() > 0
+                        && Math.max(size.x(), Math.max(size.y(), size.z())) < .35;
+            }), "LightShot chip palette, size or flags, count=" + shotDebris.size());
+        } else {
+            stage = "LightShot debris cleanup";
+            check(shotDebris.stream().noneMatch(Entity::isValid) && shotDisplays().isEmpty(),
+                    "LightShot displays survived 14 ticks past impact");
+        }
     }
 
     private void openShot() {

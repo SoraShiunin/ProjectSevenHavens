@@ -20,7 +20,6 @@ import net.md_5.bungee.api.ChatColor;
 import net.md_5.bungee.api.ChatMessageType;
 import net.md_5.bungee.api.chat.BaseComponent;
 import net.md_5.bungee.api.chat.ClickEvent;
-import net.md_5.bungee.api.chat.ComponentBuilder;
 import net.md_5.bungee.api.chat.HoverEvent;
 import net.md_5.bungee.api.chat.TextComponent;
 import org.apache.logging.log4j.util.Strings;
@@ -97,6 +96,7 @@ public class ChatUtil {
         if (com.projectsevenhavens.command.Commands.isToggledForAll) return "bending disabled globally";
         if (!bp.isToggled()) return "bending toggled off · /b toggle";
         if (!bp.isElementToggled(ability.getElement())) return "element toggled off";
+        if (com.projectsevenhavens.avatar.EnergyLocks.isLocked(player.getUniqueId())) return "bending sealed";
         if (!bp.canBendInWorld()) return "bending disabled in this world";
         if (player.getGameMode() == org.bukkit.GameMode.SPECTATOR) return "spectator mode";
         if (PrimalConnectionLease.controlsCaster(player)) return "primal connection active";
@@ -201,7 +201,9 @@ public class ChatUtil {
     }
 
     private static String modeStatus(String owner, String label) {
-        return owner + " · " + (label == null || label.isBlank() ? "no action in this slot" : label);
+        CoreAbility ability = CoreAbility.getAbility(owner);
+        return (ability == null ? UiColors.TEXT : ability.getElement().getColor()) + owner + UiColors.DOT
+                + (label == null || label.isBlank() ? UiColors.MUTED + "no action in this slot" : UiColors.SETTING + label);
     }
 
     /** A chat wrapper can receive messages and answer permission checks, but never owns a hotbar. */
@@ -225,21 +227,25 @@ public class ChatUtil {
     }
 
     public static String selectedStatus(Player player, BendingPlayer bp) {
+        return ChatColor.stripColor(coloredStatus(player, bp));
+    }
+
+    public static String coloredStatus(Player player, BendingPlayer bp) {
         Player session = bp.getPlayer();
         int held = session.getInventory().getHeldItemSlot();
-        String slot = "Slot " + (held + 1) + " · ";
+        String slot = UiColors.TITLE + "Slot " + (held + 1) + UiColors.DOT;
         String owner = MultiAbilityManager.getBoundMultiAbility(session);
         if (owner != null) {
             String label = ChatColor.stripColor(bp.getAbilities().getOrDefault(held + 1, ""));
             String restriction = modeRestriction(player, bp, owner, label);
-            return slot + modeStatus(owner, label) + (restriction == null ? "" : " · " + restriction);
+            return slot + modeStatus(owner, label) + (restriction == null ? "" : UiColors.DOT + UiColors.WARNING + restriction);
         }
         if (SelfScale.ownsModeInput(session)) return slot + modeStatus("SelfScale", SelfScale.modeName(held));
         if (LightForm.ownsModeInput(session)) return slot + modeStatus("LightForm", LightForm.modeName(held));
         CoreAbility selected = bp.getBoundAbility();
-        if (selected == null) return slot + "unbound";
+        if (selected == null) return slot + UiColors.MUTED + "unbound";
         String reason = restriction(player, bp, selected, null);
-        return slot + selected.getName() + (reason == null ? "" : " · " + reason);
+        return slot + selected.getElement().getColor() + selected.getName() + (reason == null ? "" : UiColors.DOT + UiColors.WARNING + reason);
     }
 
     // Only feedback explicitly requested by this player, tied to a recent ordinary input.
@@ -272,15 +278,16 @@ public class ChatUtil {
             if (!attempt.current(player) || !attempt.stillSelected(player) || mode(player)
                     || CoreAbility.getAbility(player, ability.getClass()) != active) return;
             String message;
-            if (attempt.denial == Denial.CANCELLED) message = name + " · cast cancelled";
-            else if (attempt.denial == Denial.PROTECTED) message = name + " · protected here";
-            else if (attempt.denial == Denial.UNAVAILABLE) message = name + " · " + unavailable(player, name);
+            String blocked = name + UiColors.DOT + UiColors.WARNING;
+            if (attempt.denial == Denial.CANCELLED) message = blocked + "cast cancelled";
+            else if (attempt.denial == Denial.PROTECTED) message = blocked + "protected here";
+            else if (attempt.denial == Denial.UNAVAILABLE) message = blocked + unavailable(player, name);
             else if (attempt.denial == Denial.COOLDOWN) message = cooldownMessage(bp, name, primaryEnd);
-            else if (reason != null && reason.equals(restriction(player, bp, ability, sneak))) message = name + " · " + reason;
+            else if (reason != null && reason.equals(restriction(player, bp, ability, sneak))) message = blocked + reason;
             else if (action != null && actionEnd > now && action.equals(actionKey(player, name, sneak, active)))
                 message = cooldownMessage(bp, action, actionEnd);
             else return;
-            sendFeedback(player, state, ChatColor.YELLOW, message);
+            sendFeedback(player, state, ability.getElement().getColor(), message);
         }, actionEnd > now ? 1L : 2L);
     }
 
@@ -299,7 +306,7 @@ public class ChatUtil {
     private static String cooldownMessage(BendingPlayer profile, String key, long observedEnd) {
         long remaining = observedEnd - System.currentTimeMillis();
         if (remaining <= 0 || profile.getCooldown(key) != observedEnd) return null;
-        return BendingBoard.cooldownLabel(key) + " on cooldown (" + cooldownSeconds(remaining) + "s)";
+        return BendingBoard.cooldownLabel(key) + UiColors.WARNING + " on cooldown (" + cooldownSeconds(remaining) + "s)";
     }
 
     // Only the matching input may consume a synchronous gate. Maintenance checks on a later tick
@@ -337,7 +344,20 @@ public class ChatUtil {
         state.pending = null;
         if (ability.isHiddenAbility() || !attempt.current(player)
                 || !attempt.stillSelected(player) && !MultiAbilityManager.hasMultiAbilityBound(player, ability.getName())) return;
-        sendFeedback(player, state, ChatColor.GREEN, ability.getName() + " · started");
+        sendFeedback(player, state, ability.getElement().getColor(), ability.getName() + UiColors.DOT + UiColors.POSITIVE + "started");
+    }
+
+    /** One visible blank row in player chat. A zero-length component can be discarded. */
+    public static void sectionBreak(CommandSender sender) {
+        if (sender instanceof Player) sender.sendMessage(" ");
+    }
+
+    public static ChatColor brandColor() {
+        try {
+            return ChatColor.of(ConfigManager.languageConfig.get().getString("Chat.Branding.Color", "#FFD477"));
+        } catch (IllegalArgumentException ex) {
+            return UiColors.TITLE;
+        }
     }
 
     /**
@@ -373,12 +393,7 @@ public class ChatUtil {
      * @param message The message to send
      */
     public static void sendBrandingMessage(final CommandSender receiver, final BaseComponent message) {
-        ChatColor color;
-        try {
-            color = ChatColor.of(ConfigManager.languageConfig.get().getString("Chat.Branding.Color").toUpperCase());
-        } catch (final IllegalArgumentException exception) {
-            color = ChatColor.GOLD;
-        }
+        ChatColor color = brandColor();
 
         final String start = color(ConfigManager.languageConfig.get().getString("Chat.Branding.ChatPrefix.Prefix", ""));
         final String main = color(ConfigManager.languageConfig.get().getString("Chat.Branding.ChatPrefix.Main", "Project Seven Havens"));
@@ -387,11 +402,11 @@ public class ChatUtil {
         if (!(receiver instanceof Player)) {
             receiver.sendMessage(prefix + message.toLegacyText());
         } else {
-            final TextComponent prefixComponent = new TextComponent(prefix);
+            final TextComponent prefixComponent = new TextComponent(TextComponent.fromLegacyText(prefix));
             final String hover = multiline(color + ConfigManager.languageConfig.get().getString("Chat.Branding.ChatPrefix.Hover", "Project Seven Havens bending."));
             final String click = ConfigManager.languageConfig.get().getString("Chat.Branding.ChatPrefix.Click", "");
             if (!hover.equals(""))
-                prefixComponent.setHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, new ComponentBuilder(hover).create()));
+                prefixComponent.setHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, TextComponent.fromLegacyText(hover)));
             if (!click.isBlank()) {
                 ClickEvent.Action action = ClickEvent.Action.RUN_COMMAND;
                 if (click.toLowerCase().startsWith("http://") || click.toLowerCase().startsWith("https://") || click.toLowerCase().startsWith("www.")) {
@@ -400,7 +415,7 @@ public class ChatUtil {
                 prefixComponent.setClickEvent(new ClickEvent(action, click));
             }
             final TextComponent messageComponent = new TextComponent(message);
-            messageComponent.setColor(ChatColor.YELLOW); //Set the base color to yellow
+            messageComponent.setColor(UiColors.TEXT);
             ((Player) receiver).spigot().sendMessage(new TextComponent(prefixComponent, messageComponent));
         }
     }

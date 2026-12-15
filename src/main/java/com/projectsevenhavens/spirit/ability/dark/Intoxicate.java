@@ -1,5 +1,7 @@
 package com.projectsevenhavens.spirit.ability.dark;
 
+import com.projectsevenhavens.spirit.utilities.SpiritPalette;
+
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -159,7 +161,8 @@ public class Intoxicate extends DarkAbility {
                 var shard = at.getWorld().spawn(at, org.bukkit.entity.BlockDisplay.class);
                 if (closing) { shard.remove(); return; }
                 shard.setPersistent(false);
-                shard.setBlock((i == 1 ? org.bukkit.Material.CRYING_OBSIDIAN : org.bukkit.Material.OBSIDIAN).createBlockData());
+                shard.setBlock(SpiritPalette.DARK.segment(i).createBlockData());
+                shard.setBrightness(SpiritPalette.DARK.brightness);
                 shards.add(shard);
             }
             var shard = shards.get(i);

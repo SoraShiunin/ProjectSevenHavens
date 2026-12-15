@@ -18,6 +18,7 @@ import com.projectsevenhavens.ability.AirAbility;
 
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.command.Commands;
+import com.projectsevenhavens.interaction.ElementalPart;
 
 public class Tornado extends AirAbility {
 
@@ -209,6 +210,12 @@ public class Tornado extends AirAbility {
         double scale = Math.min(1, ++age / 20.0);
         currentHeight = maximum * scale;
         currentRadius = Math.clamp(radius, 0, 32) * scale;
+        // Sample the core of the funnel, independently of particle density.
+        for (double h = .3; h < currentHeight; h += 1) {
+            Location at = origin.clone().add(0, h, 0);
+            if (!canRead(at) || !at.getBlock().isPassable() || GeneralMethods.isRegionProtectedFromBuild(this, at)) break;
+            if (reactAt(at)) { remove(); return; }
+        }
         if (age % 10 == 0 && getConfig().getBoolean("Properties.Air.PlaySound")) {
             origin.getWorld().playSound(origin, "minecraft:entity.breeze.wind_burst", .35F, .8F);
         }
@@ -454,4 +461,8 @@ public class Tornado extends AirAbility {
 	public Map<Integer, Integer> getAngles() {
 		return this.angles;
 	}
+
+    @Override public ElementalPart elementAt(org.bukkit.Location point) {
+        return ElementalPart.WIND;
+    }
 }

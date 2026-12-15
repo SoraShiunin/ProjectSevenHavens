@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.Random;
 import java.util.concurrent.ConcurrentHashMap;
 
+import com.projectsevenhavens.interaction.ElementalPart;
 import com.projectsevenhavens.region.RegionProtection;
 import org.bukkit.Effect;
 import org.bukkit.Location;
@@ -18,7 +19,6 @@ import org.bukkit.block.data.Lightable;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
-import org.bukkit.util.BoundingBox;
 import org.bukkit.util.Vector;
 
 import com.projectsevenhavens.BendingPlayer;
@@ -65,6 +65,7 @@ public class AirBlast extends AirAbility {
 	@Attribute(Attribute.RADIUS)
 	private double radius;
 	private Location location;
+	private Location previous;
 	private Location origin;
 	private Vector direction;
 	private AirBurst source;
@@ -250,6 +251,7 @@ public class AirBlast extends AirAbility {
 			if (!checkLocation(next.getBlock()) || isRemoved()) return;
             if (next.getWorld().rayTraceBlocks(this.location, this.direction, speedFactor / samples,
                     org.bukkit.FluidCollisionMode.NEVER, true) != null) { remove(); return; }
+            if (reactAt(next, direction)) { remove(); return; }
             this.location = next;
         }
     }
@@ -264,8 +266,7 @@ public class AirBlast extends AirAbility {
             if (block.getType() == Material.LAVA && this.canCoolLava) {
                 if (LavaFlow.isLavaFlowBlock(block)) LavaFlow.removeBlock(block);
                 else if (block.getBlockData() instanceof Levelled level && AirMechanisms.mayBreak(this, block)) {
-                    new TempBlock(block, level.getLevel() == 0 ? Material.OBSIDIAN : Material.COBBLESTONE)
-                            .setRevertTime(coolingMillis());
+                    AirMechanisms.harden(this, block, coolingMillis());
                 }
             }
             remove();
@@ -284,7 +285,7 @@ public class AirBlast extends AirAbility {
     }
 
     private long coolingMillis() {
-		return 50L * Math.clamp(getConfig().getInt("Abilities.Air.AirBlast.CoolingTicks", 60), 1, 1200);
+		return 50L * Math.clamp(getConfig().getInt("Abilities.Air.AirBlast.CoolingTicks", 2400), 1, 12000);
 	}
 
 	private void affect(final Entity entity) {
@@ -408,11 +409,10 @@ public class AirBlast extends AirAbility {
 			return;
 		}
 
-		final BoundingBox contact = BoundingBox.of(this.location, contactRadius, contactRadius, contactRadius);
 		int visited = 0;
-		for (final Entity entity : this.location.getWorld().getNearbyEntities(this.location, contactRadius, contactRadius, contactRadius)) {
+		for (final Entity entity : AirMovementRoute.gustTargets(player, previous, location, contactRadius)) {
 			if (++visited > 128) break;
-			if (!entity.isValid() || !contact.overlaps(entity.getBoundingBox())) continue;
+			if (!entity.isValid()) continue;
 			if (!(entity instanceof LivingEntity || entity instanceof org.bukkit.entity.Item
 					|| entity instanceof org.bukkit.entity.FallingBlock) || entity.hasMetadata("BendingImmunity")) continue;
 			if (entity == player && (!isFromOtherOrigin || entity.getLocation().distanceSquared(this.location) > contactRadius * contactRadius)) continue;
@@ -426,6 +426,7 @@ public class AirBlast extends AirAbility {
 			if (isRemoved() || player.getWorld() != this.location.getWorld()) return;
 		}
 
+		previous = location;
 		this.advanceLocation();
 		return;
 	}
@@ -659,6 +660,7 @@ public class AirBlast extends AirAbility {
 
 	public void setLocation(final Location location) {
 		this.location = location;
+		previous = null;
 	}
 
 	public void setCooldown(final long cooldown) {
@@ -681,4 +683,8 @@ public class AirBlast extends AirAbility {
 		return Math.clamp(getConfig().getDouble("Abilities.Air.AirBlast.SelectRange"), .5, 64);
 	}
 
+
+    @Override public ElementalPart elementAt(org.bukkit.Location point) {
+        return ElementalPart.AIR_SHOT;
+    }
 }

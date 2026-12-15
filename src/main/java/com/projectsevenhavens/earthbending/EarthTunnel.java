@@ -15,6 +15,7 @@ import org.bukkit.util.Vector;
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.EarthAbility;
 import com.projectsevenhavens.attribute.Attribute;
+import com.projectsevenhavens.interaction.ExplosionDebris;
 import com.projectsevenhavens.util.BlockSource;
 import com.projectsevenhavens.util.TempBlock;
 
@@ -139,7 +140,8 @@ public class EarthTunnel extends EarthAbility {
 				finishDrill();
 				return;
 			}
-			if (!examined.add(cell) || shouldIgnoreBlock(cell) || TempBlock.isTempBlock(cell)) continue;
+			if (!examined.add(cell) || shouldIgnoreBlock(cell) || TempBlock.isTempBlock(cell)
+					&& !(revert && EarthLayers.settledSource(cell))) continue;
 			if (cell.getType() == Material.SNOW) {
 				cell = BlockSource.earthGround(player, cell, range);
 				if (cell == null) { finishDrill(); return; }
@@ -149,7 +151,7 @@ public class EarthTunnel extends EarthAbility {
 				finishDrill();
 				return;
 			}
-			final BlockData expected = cell.getBlockData();
+			final var expected = new EarthLayers.Source(cell);
 			final var snow = EarthLayers.snowOver(this, cell);
 			if (snow == null || !commitExcavation()) {
 				finishDrill();
@@ -181,10 +183,11 @@ public class EarthTunnel extends EarthAbility {
 		return committed;
 	}
 
-	private boolean excavate(final Block cell, final BlockData expected, EarthLayers.SnowCover snow) {
+	private boolean excavate(final Block cell, final EarthLayers.Source source, EarthLayers.SnowCover snow) {
 		if (isRemoved() || cell.getWorld() != player.getWorld() || cell.getWorld() != location.getWorld()
 				|| !mayExcavate(cell) || isRemoved() || cell.getWorld() != player.getWorld()
-				|| !loaded(cell) || !cell.getBlockData().equals(expected) || TempBlock.hasRecoveryRecord(cell)) return false;
+				|| !loaded(cell) || !source.matches(cell)) return false;
+		BlockData expected = source.data();
 		if (!revert) {
 			if (!snow.clearPermanently(this)) return false;
 			if (dropLootIfNotRevert) return cell.breakNaturally() && !cell.getBlockData().equals(expected);
@@ -197,8 +200,7 @@ public class EarthTunnel extends EarthAbility {
 		var changes = new ArrayList<TempBlock>(2);
 		boolean complete = false;
 		try {
-			if (!snow.borrow(this, changes) || !mayExcavate(cell) || !cell.getBlockData().equals(expected)
-					|| !EarthLayers.place(this, cell, air, changes)) return false;
+			if (!snow.borrow(this, changes) || !mayExcavate(cell) || !source.take(this, cell, changes)) return false;
 			for (TempBlock lease : changes.reversed()) lease.setRevertTime(duration);
 			complete = true;
 		} finally {
@@ -234,8 +236,8 @@ public class EarthTunnel extends EarthAbility {
 
 	private boolean mayExcavate(Block cell) {
 		return loaded(cell) && isEarthbendable(cell) && !shouldIgnoreBlock(cell)
-				&& !cell.isLiquid() && !TempBlock.isTempBlock(cell) && !(cell.getState() instanceof org.bukkit.block.TileState)
-				&& !TempBlock.hasRecoveryRecord(cell)
+				&& !cell.isLiquid() && !(cell.getState() instanceof org.bukkit.block.TileState)
+				&& (EarthColumnGuard.unclaimed(cell) || revert && EarthLayers.settledSource(cell))
 				&& !GeneralMethods.isRegionProtectedFromBuild(this, cell.getLocation());
 	}
 
@@ -244,7 +246,7 @@ public class EarthTunnel extends EarthAbility {
 		return hit != null && mayExcavate(hit) && !bPlayer.isOnCooldown("EarthTunnel Burst");
 	}
 
-	private record Excavation(Block cell, BlockData before, EarthLayers.SnowCover snow) {}
+	private record Excavation(Block cell, EarthLayers.Source before, EarthLayers.SnowCover snow) {}
 
 	private void burst() {
 		if (isRemoved() || player.getWorld() != location.getWorld() || !bPlayer.canBend(this)
@@ -260,7 +262,7 @@ public class EarthTunnel extends EarthAbility {
 				final Block cell = hit.getRelative(horizontal || acrossX ? a : 0, horizontal ? 0 : b, horizontal ? b : acrossX ? 0 : a);
 				if (mayExcavate(cell)) {
 					var snow = EarthLayers.snowOver(this, cell);
-					if (snow != null) plan.add(new Excavation(cell, cell.getBlockData(), snow));
+					if (snow != null) plan.add(new Excavation(cell, new EarthLayers.Source(cell), snow));
 				}
 			}
 		}
@@ -268,19 +270,23 @@ public class EarthTunnel extends EarthAbility {
 		// PSH stores Burst as the complete repeat cost. An opening punch pays two more activations.
 		if (plan.isEmpty() || !commitExcavation() || !com.projectsevenhavens.ability.util.Stamina.spendForAction(
 				this, alreadyCommitted ? "Burst" : "Activation", alreadyCommitted ? 1 : 2)) return;
+		final var debris = new ExplosionDebris(this, hit.getLocation().add(.5, .5, .5), hit.getType());
 		boolean changed = false;
 		for (Excavation step : plan) {
-			if (!excavate(step.cell(), step.before(), step.snow())) continue;
-			changed = true;
 			final Block cell = step.cell();
+			final BlockData old = step.before().data();
+			if (!excavate(cell, step.before(), step.snow())) continue;
+			debris.changed(cell, old);
+			changed = true;
 			if (!isRemoved() && loaded(cell)) cell.getWorld().spawnParticle(org.bukkit.Particle.BLOCK,
-					cell.getLocation().add(.5, .5, .5), 12, .3, .3, .3, step.before());
+					cell.getLocation().add(.5, .5, .5), 12, .3, .3, .3, old);
 		}
 		if (!changed || isRemoved() || player.getWorld() != location.getWorld()) return;
 		final long tick = getRunningTicks();
 		boost = tick < boostUntil ? Math.min(4, boost + 1) : 1;
 		boostUntil = tick + 24;
 		nextDrillTick = tick;
+		debris.emit();
 		bPlayer.addCooldown("EarthTunnel Burst", getConfig().getLong("Abilities.Earth.EarthTunnel.BurstCooldown", 150));
 	}
 

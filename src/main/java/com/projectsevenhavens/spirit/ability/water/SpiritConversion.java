@@ -1,9 +1,14 @@
 package com.projectsevenhavens.spirit.ability.water;
 
+import com.projectsevenhavens.util.UiColors;
+
+import com.projectsevenhavens.waterbending.WaterPace;
+
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.function.BooleanSupplier;
 
 import org.bukkit.Color;
 import org.bukkit.DyeColor;
@@ -33,19 +38,19 @@ import org.bukkit.potion.PotionEffectType;
 
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.util.MultiAbilityManager;
 import com.projectsevenhavens.ability.util.Stamina;
 import com.projectsevenhavens.airbending.AirMovementRoute;
 import com.projectsevenhavens.util.DamageHandler;
 import com.projectsevenhavens.util.MovementHandler;
+import com.projectsevenhavens.waterbending.blood.BloodControl;
 import com.projectsevenhavens.waterbending.blood.Bloodbending;
 
-import com.projectsevenhavens.spirit.SpiritElement;
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.WaterAbility;
 import com.projectsevenhavens.spirit.utilities.Methods;
-import net.md_5.bungee.api.ChatMessageType;
-import net.md_5.bungee.api.chat.TextComponent;
+import com.projectsevenhavens.util.ChatUtil;
 
 public abstract class SpiritConversion extends WaterAbility {
     // Reserve before any hooks run, including AbilityStartEvent, which precedes core registration.
@@ -100,7 +105,9 @@ public abstract class SpiritConversion extends WaterAbility {
         String path = "Abilities.Spirits.Water." + getName() + ".";
         long duration = Math.max(50, config.getLong(path + "Duration", 12000));
         configure(Math.clamp(config.getDouble(path + "Range", 10), 1, 32), duration, config.getLong(path + "Cooldown", 2000));
-        chargeTicks = ticks(Math.clamp(config.getLong(path + "Charge", duration / 2), 1, duration));
+        WaterPace pace = light ? WaterPace.UTILITY : WaterPace.ATTACK;
+        long base = ticks(Math.clamp(config.getLong(path + "Charge", duration / 2), 1, duration));
+        chargeTicks = Math.min(ticks(duration), pace.ticks(base));
         setElement = config.getBoolean(path + "SetElement", true);
         maximumHealthRatio = Math.clamp(config.getDouble(path + "MaximumHealthRatio", 1), 0, 1);
         effectDuration = Math.clamp(config.getInt(path + "PotionDuration", 200), 1, 12000);
@@ -174,10 +181,6 @@ public abstract class SpiritConversion extends WaterAbility {
         return loaded(origin) && !GeneralMethods.isRegionProtectedFromBuild(this, origin);
     }
 
-    private boolean hostile(LivingEntity living) {
-        return Methods.canHarm(this, living);
-    }
-
     private static boolean loaded(Location point) {
         World world = point.getWorld();
         return world != null && point.getBlockY() >= world.getMinHeight() && point.getBlockY() < world.getMaxHeight()
@@ -186,20 +189,29 @@ public abstract class SpiritConversion extends WaterAbility {
     }
 
     private boolean eligible(LivingEntity living) {
+        return living != null && living.getWorld() == castWorld && player.getWorld() == castWorld
+                && Double.isFinite(range()) && living.getLocation().distanceSquared(player.getLocation()) <= range() * range()
+                && reachable(this, living, light);
+    }
+
+    /** Direct and area conversions differ in shape, but share the same sight and protection checks. */
+    public static boolean reachable(CoreAbility cast, LivingEntity living, boolean light) {
+        Player player = cast.getPlayer();
+        if (player == null || cast.isRemoved()) return false;
+        World castWorld = player.getWorld();
         if (living instanceof Player recipient && (!recipient.isOnline() || recipient.getGameMode() == GameMode.SPECTATOR)) return false;
         if (living == null || living == player || living instanceof ArmorStand || !living.isValid() || living.isDead()
-                || living.getWorld() != castWorld || player.getWorld() != castWorld || !player.canSee(living)
+                || living.getWorld() != castWorld || !player.canSee(living)
                 || living.hasMetadata("NPC") || living.hasMetadata("citizens_npc") || living.hasMetadata("BendingImmunity")) return false;
         Location feet = living.getLocation();
         var box = living.getBoundingBox();
         Location contact = box.getCenter().toLocation(castWorld).add(0, .35 * box.getHeight(), 0);
         Location eye = player.getEyeLocation();
-        return loaded(feet) && loaded(living.getEyeLocation()) && Double.isFinite(range())
-                && feet.distanceSquared(player.getLocation()) <= range() * range()
+        return loaded(feet) && loaded(living.getEyeLocation())
                 && clear(eye, contact) && player.hasLineOfSight(living)
-                && !GeneralMethods.isRegionProtectedFromBuild(this, feet)
-                && !GeneralMethods.isRegionProtectedFromBuild(this, contact)
-                && (light || hostile(living));
+                && !GeneralMethods.isRegionProtectedFromBuild(cast, feet)
+                && !GeneralMethods.isRegionProtectedFromBuild(cast, contact)
+                && (light || Methods.canHarm(cast, living));
     }
 
     private static boolean clear(Location from, Location to) {
@@ -230,10 +242,11 @@ public abstract class SpiritConversion extends WaterAbility {
         long elapsed = getRunningTicks();
         boolean ready = elapsed >= chargeTicks;
         if (elapsed == chargeTicks || elapsed % 5 == 0) {
-            player.spigot().sendMessage(ChatMessageType.ACTION_BAR,
-                    new TextComponent(getName() + " " + Math.min(100, elapsed * 100 / chargeTicks) + "%" + (ready ? " | Ready" : "")));
+            ChatUtil.sendActionBar(getElement().getColor() + getName() + " " + UiColors.TITLE
+                    + Math.min(100, elapsed * 100 / chargeTicks) + "%"
+                    + (ready ? UiColors.DIVIDER + " | " + UiColors.POSITIVE + "Ready" : ""), player);
         }
-        double angle = elapsed * 50d / 180d;
+        double angle = (light ? WaterPace.UTILITY : WaterPace.ATTACK).scale(elapsed * 50d / 180d);
         Location point = target.getLocation().add(Math.cos(angle) * .8, .4 + elapsed % 32 / 20d, Math.sin(angle) * .8);
         if (loaded(point) && !GeneralMethods.isRegionProtectedFromBuild(this, point)) {
             castWorld.spawnParticle(Particle.DUST, point, 2, 0, 0, 0, 0,
@@ -266,27 +279,15 @@ public abstract class SpiritConversion extends WaterAbility {
         if (!valid()) return;
         Location at = target.getLocation();
         boolean playerTarget = target instanceof Player;
-        if (playerTarget ? setElement && convertPlayer((Player) target) : convertMob()) {
+        var recipient = new Recipient(this, target, light, this::valid);
+        if ((!playerTarget || setElement) && recipient.convert(maximumHealthRatio)) {
             feedback(at, playerTarget ? (light ? Particle.FIREWORK : Particle.WITCH) : Particle.PORTAL, playerTarget ? 3 : 8);
             return;
         }
-        // A rejected replacement can fall back only while its original, locked recipient is still legal.
-        if (!valid()) return;
         int ticks = playerTarget && setElement ? playerEffectDuration : effectDuration;
         int level = playerTarget && setElement ? playerEffectLevel : effectLevel;
-        if (light) {
-            for (PotionEffectType type : new PotionEffectType[]{PotionEffectType.REGENERATION, PotionEffectType.HASTE, PotionEffectType.SPEED}) {
-                if (!valid()) return;
-                target.addPotionEffect(new PotionEffect(type, ticks, level));
-            }
-        } else {
-            double hitDamage = playerTarget && setElement ? playerDamage : damage;
-            if (!Double.isFinite(hitDamage) || hitDamage <= 0 || !DamageHandler.damageEntityConfirmed(target, hitDamage, this)) return;
-            if (valid()) {
-                target.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, ticks, level));
-            }
-        }
-        if (target.getWorld() == castWorld && (target.isDead() || valid())) {
+        if (recipient.fallback(ticks, level, playerTarget && setElement ? playerDamage : damage)
+                && target.getWorld() == castWorld && (target.isDead() || valid())) {
             feedback(target.getBoundingBox().getCenter().toLocation(castWorld), light ? Particle.FIREWORK : Particle.WITCH, 12);
         }
     }
@@ -298,65 +299,74 @@ public abstract class SpiritConversion extends WaterAbility {
         }
     }
 
-    private boolean canTransformTarget() {
-        if (!valid() || !hostile(target) || closing || current(player) != this) return false;
-        if (!(target instanceof Player) && target.getLocation().distanceSquared(player.getLocation()) > 24 * 24) return false;
-        Location eye = player.getEyeLocation();
-        if (!AirMovementRoute.clear(this, eye, target.getEyeLocation().toVector().subtract(eye.toVector()), .08)
-                || closing || current(player) != this) return false;
-        var health = target.getAttribute(Attribute.MAX_HEALTH);
-        return health != null && Double.isFinite(health.getValue()) && health.getValue() > 0
-                && target.getHealth() > 0 && target.getHealth() <= health.getValue() * maximumHealthRatio;
-    }
-
-    private boolean convertPlayer(Player recipient) {
-        if (MultiAbilityManager.hasMultiAbilityBound(recipient)) return false;
-        if (!canTransformTarget() || MultiAbilityManager.hasMultiAbilityBound(recipient)) return false;
-        BendingPlayer bending = BendingPlayer.getBendingPlayer(recipient);
-        var previous = light ? SpiritElement.DARK : SpiritElement.LIGHT;
-        var next = light ? SpiritElement.LIGHT : SpiritElement.DARK;
-        // Temporary grants must neither qualify as a saved opposite nor mask the permanent result.
-        if (bending == null || bending.isPermaRemoved() || !bending.getElements().contains(previous)) return false;
-        bending.getElements().removeIf(previous::equals);
-        if (!bending.getElements().contains(next)) bending.addElement(next);
-        bending.saveElements();
-        bending.removeUnusableAbilities();
-        recipient.sendMessage(next.getColor() + "You are now a " + next.getName() + ".");
-        return true;
-    }
-
-    private boolean convertMob() {
-        if (!canTransformTarget() || !canReplaceMob()) return false;
-        Location origin = target.getLocation();
-        Entity replacement = castWorld.spawnEntity(origin.clone(), replacementType());
-        boolean finished = false;
-        try {
-            // Bukkit spawn listeners can veto, teleport, equip or claim the original during spawn.
-            if (!(replacement instanceof LivingEntity next) || !canTransformTarget() || !canReplaceMob()
-                    || !stillAt(target, origin) || !stillAt(next, origin)) return false;
-            if (next instanceof Sheep sheep) {
-                DyeColor[] colors = {DyeColor.PINK, DyeColor.LIGHT_BLUE, DyeColor.WHITE};
-                sheep.setColor(colors[ThreadLocalRandom.current().nextInt(colors.length)]);
+    /** One locked recipient. Recheck the owning gesture and its particular hitbox after callbacks. */
+    public record Recipient(CoreAbility cast, LivingEntity target, boolean light, BooleanSupplier valid) {
+        public boolean fallback(int ticks, int level, double damage) {
+            if (!valid.getAsBoolean()) return false;
+            if (light) {
+                for (PotionEffectType type : new PotionEffectType[]{PotionEffectType.REGENERATION, PotionEffectType.HASTE, PotionEffectType.SPEED}) {
+                    if (!valid.getAsBoolean()) return false;
+                    target.addPotionEffect(new PotionEffect(type, ticks, level));
+                }
+            } else {
+                if (!Double.isFinite(damage) || damage <= 0 || !DamageHandler.damageEntityConfirmed(target, damage, cast)) return false;
+                if (valid.getAsBoolean()) target.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, ticks, level));
             }
-            next.setRemoveWhenFarAway(target.getRemoveWhenFarAway());
-            next.setPersistent(target.isPersistent());
-            target.remove();
-            finished = true;
             return true;
-        } finally {
-            if (!finished) replacement.remove();
+        }
+
+        private boolean canTransform(double maximumHealthRatio) {
+            if (!valid.getAsBoolean() || !Methods.canHarm(cast, target) || cast.isRemoved()) return false;
+            Player player = cast.getPlayer();
+            if (target.getWorld() != player.getWorld()
+                    || !(target instanceof Player) && target.getLocation().distanceSquared(player.getLocation()) > 24 * 24) return false;
+            Location eye = player.getEyeLocation();
+            if (!AirMovementRoute.clear(cast, eye, target.getEyeLocation().toVector().subtract(eye.toVector()), .08)
+                    || !valid.getAsBoolean()) return false;
+            var health = target.getAttribute(Attribute.MAX_HEALTH);
+            return health != null && Double.isFinite(health.getValue()) && health.getValue() > 0
+                    && target.getHealth() > 0 && target.getHealth() <= health.getValue() * maximumHealthRatio;
+        }
+
+        public boolean convert(double maximumHealthRatio) {
+            if (target instanceof Player player) {
+                if (MultiAbilityManager.hasMultiAbilityBound(player) || !canTransform(maximumHealthRatio)
+                        || MultiAbilityManager.hasMultiAbilityBound(player)) return false;
+                BendingPlayer bending = BendingPlayer.getBendingPlayer(player);
+                return bending != null && bending.spiritSwitch().apply(light);
+            }
+            if (!canTransform(maximumHealthRatio) || !canReplaceMob(target, light)) return false;
+            Location origin = target.getLocation();
+            Entity replacement = origin.getWorld().spawnEntity(origin.clone(), replacementType(target, light));
+            boolean finished = false;
+            try {
+                // Bukkit spawn listeners can veto, teleport, equip or claim the original during spawn.
+                if (!(replacement instanceof LivingEntity next) || !canTransform(maximumHealthRatio) || !canReplaceMob(target, light)
+                        || !stillAt(target, origin) || !stillAt(next, origin)) return false;
+                if (next instanceof Sheep sheep) {
+                    DyeColor[] colors = {DyeColor.PINK, DyeColor.LIGHT_BLUE, DyeColor.WHITE};
+                    sheep.setColor(colors[ThreadLocalRandom.current().nextInt(colors.length)]);
+                }
+                next.setRemoveWhenFarAway(target.getRemoveWhenFarAway());
+                next.setPersistent(target.isPersistent());
+                target.remove();
+                finished = true;
+                return true;
+            } finally {
+                if (!finished) replacement.remove();
+            }
         }
     }
 
-    private boolean stillAt(LivingEntity entity, Location origin) {
-        return entity.isValid() && !entity.isDead() && entity.getWorld() == castWorld
+    private static boolean stillAt(LivingEntity entity, Location origin) {
+        return entity.isValid() && !entity.isDead() && entity.getWorld() == origin.getWorld()
                 && loaded(origin) && entity.getLocation().distanceSquared(origin) < 1e-8;
     }
 
-    private boolean canReplaceMob() {
+    private static boolean canReplaceMob(LivingEntity target, boolean light) {
         if (!(light ? target instanceof Monster : target instanceof Animals || target instanceof Villager || target instanceof Allay)
                 || target.isInvulnerable() || target.getCustomName() != null || target.isInsideVehicle()
-                || MovementHandler.isStopped(target) || Bloodbending.isBloodbent(target)
+                || MovementHandler.isStopped(target) || Bloodbending.isBloodbent(target) || BloodControl.held(target)
                 || !target.getPassengers().isEmpty() || !target.getScoreboardTags().isEmpty()
                 || !target.getPersistentDataContainer().isEmpty()
                 || target instanceof Tameable pet && pet.isTamed()
@@ -387,7 +397,7 @@ public abstract class SpiritConversion extends WaterAbility {
         return item == null || item.getType().isAir();
     }
 
-    private EntityType replacementType() {
+    private static EntityType replacementType(LivingEntity target, boolean light) {
         return light ? switch (target.getType()) {
             case ZOMBIE_VILLAGER -> EntityType.VILLAGER;
             case ZOMBIFIED_PIGLIN -> EntityType.PIG;

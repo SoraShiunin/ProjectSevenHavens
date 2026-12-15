@@ -1,7 +1,10 @@
 package com.projectsevenhavens.waterbending.healing;
 
+import com.projectsevenhavens.waterbending.WaterPace;
+
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.HealingAbility;
+import com.projectsevenhavens.ability.util.ChargeParticles;
 import com.projectsevenhavens.ability.util.Stamina;
 import com.projectsevenhavens.region.RegionProtection;
 import org.bukkit.Location;
@@ -29,13 +32,13 @@ public final class Mend extends HealingAbility {
     private boolean charged;
     private boolean releasing;
     private double radius = 1.75;
-    private int angle;
+    private double angle;
 
     public Mend(final Player player) {
         super(player);
         this.castingWorld = player == null ? null : player.getWorld();
         this.startingSlot = player == null ? -1 : player.getInventory().getHeldItemSlot();
-        this.chargeTicks = Math.max(0, getConfig().getLong(CONFIG + "ChargeTicks", 120));
+        this.chargeTicks = WaterPace.UTILITY.ticks(getConfig().getLong(CONFIG + "ChargeTicks", 120));
         this.durationTicks = Math.clamp(getConfig().getInt(CONFIG + "DurationTicks", 100), 1, 12000);
         this.healingAmplifier = Math.clamp(getConfig().getInt(CONFIG + "HealingAmplifier", 0), 0, 4);
         this.hungerAmplifier = Math.clamp(getConfig().getInt(CONFIG + "HungerAmplifier", 1), 0, 4);
@@ -87,12 +90,13 @@ public final class Mend extends HealingAbility {
         }
 
         if (this.radius >= 0.1) {
-            this.radius -= 0.01;
+            this.radius -= WaterPace.UTILITY.scale(.01);
         }
         final Location center = this.player.getLocation();
         final ThreadLocalRandom random = ThreadLocalRandom.current();
+        final double progress = ChargeParticles.progress(getRunningTicks(), chargeTicks);
         for (int i = 0; i < 2; i++) {
-            this.angle += 6;
+            this.angle += WaterPace.UTILITY.scale(6);
             if (this.angle > 360) {
                 this.angle = 0;
             }
@@ -105,12 +109,14 @@ public final class Mend extends HealingAbility {
             }
 
             if (this.charged) {
-                this.player.getWorld().spawnParticle(Particle.FISHING, point, 50, 0, 0, 0, 0.01);
+                this.player.getWorld().spawnParticle(Particle.FISHING, point, 2, 0, 0, 0, 0.01);
                 if (random.nextInt(10) == 0) {
                     this.player.getWorld().playSound(point, Sound.BLOCK_WATER_AMBIENT, 1, 1);
                 }
+            } else if (getRunningTicks() > chargeTicks) {
+                this.player.getWorld().spawnParticle(Particle.FISHING, point, 5, 0, 0, 0, 0.01);
             } else {
-                this.player.getWorld().spawnParticle(Particle.CLOUD, point, i + 1, 0, 0, 0, 0.01);
+                this.player.getWorld().spawnParticle(Particle.CLOUD, point, 1 + (int) (progress * 2), 0, 0, 0, 0.01);
                 if (random.nextInt(40) == 0) {
                     this.player.getWorld().spawnParticle(Particle.DRIPPING_WATER, point, 3, 0, 0, 0, 0);
                 }

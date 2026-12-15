@@ -5,6 +5,8 @@ import com.projectsevenhavens.ability.AirAbility;
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.command.Commands;
+import com.projectsevenhavens.interaction.ContactFields;
+import com.projectsevenhavens.interaction.ElementalPart;
 import com.projectsevenhavens.region.RegionProtection;
 import com.projectsevenhavens.util.TempBlock;
 import java.util.HashSet;
@@ -241,6 +243,8 @@ public class AirBreath extends AirAbility {
                 break;
             }
 
+            ContactFields.intercept(this, center);
+            if (isRemoved()) break;
             if (isFireBlock(block)) {
                 extinguishFireInCone(center, distance);
             }
@@ -437,11 +441,7 @@ public class AirBreath extends AirAbility {
         if (block.getType() != Material.LAVA || !canAffectBeamBlock(block)
                 || !affectedTerrain.add(block) || !AirMechanisms.mayBreak(this, block)) return;
 
-        if (block.getBlockData() instanceof Levelled levelled && levelled.getLevel() == 0) {
-            new TempBlock(block, Material.OBSIDIAN.createBlockData(), tempBlockRevertTime, this);
-        } else {
-            new TempBlock(block, Material.COBBLESTONE.createBlockData(), tempBlockRevertTime, this);
-        }
+        AirMechanisms.harden(this, block, tempBlockRevertTime);
     }
 
     /**
@@ -919,4 +919,8 @@ public class AirBreath extends AirAbility {
         return CONFIG_ROOT_PATH;
     }
 
+
+    @Override public ElementalPart elementAt(org.bukkit.Location point) {
+        return ElementalPart.WIND;
+    }
 }

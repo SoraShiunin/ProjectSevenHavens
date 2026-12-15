@@ -1,5 +1,8 @@
 package com.projectsevenhavens.spirit.ability.spirit;
 
+import com.projectsevenhavens.util.ProjectileContact;
+import com.projectsevenhavens.util.UiColors;
+
 import com.projectsevenhavens.GeneralMethods;
 import java.util.ArrayList;
 import java.util.List;
@@ -11,7 +14,6 @@ import org.bukkit.Sound;
 import org.bukkit.World;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
-import org.bukkit.util.BoundingBox;
 import org.bukkit.util.Vector;
 
 import com.projectsevenhavens.ability.util.Collision;
@@ -29,6 +31,7 @@ import com.projectsevenhavens.spirit.utilities.SpiritRelocation;
 /** A single paid cast owns up to three independently traveling portals. */
 public class Swap extends SpiritAbility {
     private static final String PATH = "Abilities.Spirits.Neutral.Swap.";
+    private static final double PORTAL_RADIUS = .5;
     private static final Particle.DustOptions OUTER = new Particle.DustOptions(Color.fromRGB(0xb7a0ec), .65f);
     private static final Particle.DustOptions INNER = new Particle.DustOptions(Color.fromRGB(0x80cde5), .65f);
     private final List<Portal> shots = new ArrayList<>(3);
@@ -152,37 +155,28 @@ public class Swap extends SpiritAbility {
                         world.spawnParticle(Particle.ENCHANTED_HIT, impact, 5, .08, .08, .08, 0);
                         world.playSound(impact, Sound.ENTITY_ENDER_DRAGON_FLAP, 1F, 2F);
                     }
-                    case INTERRUPTED -> player.sendMessage("The swap was interrupted and one participant could not return.");
+                    case INTERRUPTED -> player.sendMessage(UiColors.NEGATIVE + "The swap was interrupted and one participant could not return.");
                     case DENIED -> { }
                 }
                 return false;
             }
             traveled += step;
             point = destination;
-            ring(0, .5, OUTER);
+            ring(0, PORTAL_RADIUS, OUTER);
             ring(.2, .35, INNER);
             return true;
         }
 
         private LivingEntity contact(Location destination, double step) {
-            double reach = Math.clamp(radius, .05, 4);
-            var bounds = BoundingBox.of(point, destination).expand(Math.max(2, reach));
-            LivingEntity nearest = null;
-            double distance = Double.POSITIVE_INFINITY;
-            for (var entity : world.getNearbyEntities(bounds)) {
-                if (!(entity instanceof LivingEntity candidate) || candidate == player) continue;
-                var body = candidate.getBoundingBox();
-                var offset = body.getCenter().subtract(point.toVector());
-                double along = Math.clamp(offset.dot(direction), 0, step);
-                var projected = direction.clone().multiply(along);
-                double width = Math.max(reach, body.getWidthX() / 2);
-                if (offset.distanceSquared(projected) > width * width || offset.lengthSquared() >= distance
-                        || !SpiritRelocation.opponent(Swap.this, candidate)
-                        || !AirMovementRoute.clear(Swap.this, point.clone().add(projected), offset.clone().subtract(projected), .05)) continue;
-                distance = offset.lengthSquared();
-                nearest = candidate;
+            double reach = ProjectileContact.radius(radius, PORTAL_RADIUS);
+            for (var entity : ProjectileContact.between(point, destination, reach)) {
+                if (!(entity instanceof LivingEntity candidate) || candidate == player
+                        || !SpiritRelocation.opponent(Swap.this, candidate)) continue;
+                var offset = candidate.getBoundingBox().getCenter().subtract(point.toVector());
+                var projected = direction.clone().multiply(Math.clamp(offset.dot(direction), 0, step));
+                if (AirMovementRoute.clear(Swap.this, point.clone().add(projected), offset.subtract(projected), .05)) return candidate;
             }
-            return nearest;
+            return null;
         }
 
         private void ring(double phase, double size, Particle.DustOptions color) {

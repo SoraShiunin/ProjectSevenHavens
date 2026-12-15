@@ -1,5 +1,7 @@
 package com.projectsevenhavens.command;
 
+import com.projectsevenhavens.util.UiColors;
+
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -8,7 +10,6 @@ import java.util.concurrent.CompletableFuture;
 import com.projectsevenhavens.object.Preset;
 import com.projectsevenhavens.util.ChatUtil;
 import org.bukkit.Bukkit;
-import org.bukkit.ChatColor;
 import org.bukkit.OfflinePlayer;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
@@ -51,20 +52,20 @@ public class CopyCommand extends BendingCommand {
 			getPlayer(args.get(0)).thenAccept(player -> {
 
 				if (player == null || !player.isOnline() && !player.hasPlayedBefore()) {
-					ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.playerNotFound);
+					ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.playerNotFound);
 					return;
 				}
 
 				if (Preset.editingMode((Player) sender)) {
-					ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.cantEditBinds);
+					ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.cantEditBinds);
 					return;
 				}
 
 				this.assignAbilities(sender, player, (Player) sender, true).thenAccept(boundAll -> {
 				if (boundAll == null) return;
-					ChatUtil.sendBrandingMessage(sender, ChatColor.GREEN + this.copied.replace("{target}", ChatColor.YELLOW + player.getName() + ChatColor.GREEN));
+					ChatUtil.sendBrandingMessage(sender, UiColors.POSITIVE + this.copied.replace("{target}", UiColors.LINK + player.getName() + UiColors.POSITIVE));
 					if (!boundAll) {
-						ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.failedToBindAll);
+						ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.failedToBindAll);
 					}
 				}).exceptionally(ex -> {
 					ex.printStackTrace();
@@ -84,21 +85,21 @@ public class CopyCommand extends BendingCommand {
 			final Player target = ProjectSevenHavens.plugin.getServer().getPlayerExact(args.get(1));
 
 			if (target != null && Preset.editingMode(target)) {
-				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.cantEditBindsOther.replace("{target}", ChatColor.YELLOW + target.getName() + ChatColor.RED));
+				ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.cantEditBindsOther.replace("{target}", UiColors.LINK + target.getName() + UiColors.NEGATIVE));
 				return;
 			}
 
 			if ((orig == null || !orig.isOnline()) || (target == null || !target.isOnline())) {
-				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.playerNotFound);
+				ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.playerNotFound);
 				return;
 			}
 
 			this.assignAbilities(sender, orig, target, false).thenAccept(boundAll -> {
 				if (boundAll == null) return;
-				ChatUtil.sendBrandingMessage(sender, ChatColor.GREEN + this.copiedOther.replace("{target1}", ChatColor.YELLOW + target.getName() + ChatColor.GREEN).replace("{target2}", ChatColor.YELLOW + orig.getName() + ChatColor.GREEN));
-				ChatUtil.sendBrandingMessage(target, ChatColor.GREEN + this.copied.replace("{target}", ChatColor.YELLOW + orig.getName() + ChatColor.GREEN));
+				ChatUtil.sendBrandingMessage(sender, UiColors.POSITIVE + this.copiedOther.replace("{target1}", UiColors.LINK + target.getName() + UiColors.POSITIVE).replace("{target2}", UiColors.LINK + orig.getName() + UiColors.POSITIVE));
+				ChatUtil.sendBrandingMessage(target, UiColors.POSITIVE + this.copied.replace("{target}", UiColors.LINK + orig.getName() + UiColors.POSITIVE));
 				if (!boundAll) {
-					ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.failedToBindAll);
+					ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.failedToBindAll);
 				}
 			});
 		}
@@ -117,11 +118,11 @@ public class CopyCommand extends BendingCommand {
 					|| !sender.hasPermission(permission) || !before.equals(target.savedBinds())) return null;
 			if (orig.isPermaRemoved() || target.isPermaRemoved()) {
 				String path = self ? "Commands.Preset.BendingPermanentlyRemoved" : "Commands.Preset.Other.BendingPermanentlyRemoved";
-				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + ConfigManager.languageConfig.get().getString(path));
+				ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + ConfigManager.languageConfig.get().getString(path));
 				return null;
 			}
 			if (Preset.editingMode(player2)) {
-				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.cantEditBinds);
+				ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.cantEditBinds);
 				return null;
 			}
 			HashMap<Integer, String> abilities = orig.savedBinds();
@@ -138,7 +139,7 @@ public class CopyCommand extends BendingCommand {
 					|| orig.isPermaRemoved() || !sender.hasPermission(permission) || Preset.editingMode(player2)
 					|| !before.equals(target.savedBinds())) return null;
 			if (!boundAll && abilities.isEmpty()) {
-				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.failedToBindAll);
+				ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.failedToBindAll);
 				return null;
 			}
 			target.setAbilities(abilities);

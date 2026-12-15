@@ -1,12 +1,13 @@
 package com.projectsevenhavens.command;
 
+import com.projectsevenhavens.util.UiColors;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.stream.Stream;
 
 import com.projectsevenhavens.util.ChatUtil;
-import net.md_5.bungee.api.ChatColor;
 import org.bukkit.Bukkit;
 import org.bukkit.command.CommandSender;
 import org.bukkit.configuration.file.FileConfiguration;
@@ -50,6 +51,10 @@ public class ToggleCommand extends BendingCommand {
 
 	}
 
+	private static boolean canToggleAll(CommandSender sender) {
+		return sender.isOp() && sender.hasPermission("bending.command.toggle.all");
+	}
+
 	private static Element toggleElement(String name) {
 		return name.equalsIgnoreCase("spiritualprojection") ? Element.SPIRITUAL : Element.fromString(name);
 	}
@@ -57,7 +62,7 @@ public class ToggleCommand extends BendingCommand {
 	private static BendingPlayer loaded(Player player, CommandSender sender) {
 		BendingPlayer profile = BendingPlayer.getBendingPlayer(player);
 		if (profile == null) {
-			ChatUtil.sendBrandingMessage(sender, ChatColor.RED + ConfigManager.languageConfig.get()
+			ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + ConfigManager.languageConfig.get()
 					.getString("Commands.Bind.LoadingInfo", "Bending data is still loading."));
 		}
 		return profile;
@@ -72,17 +77,17 @@ public class ToggleCommand extends BendingCommand {
 				return;
 			}
 			if (Commands.isToggledForAll) {
-				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.toggledOffForAll);
+				ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.toggledOffForAll);
 				return;
 			}
 			BendingPlayer bPlayer = loaded((Player) sender, sender);
 			if (bPlayer == null) return;
 
 			if (bPlayer.isToggled()) {
-				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.toggleOffSelf);
+				ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.toggleOffSelf);
 				bPlayer.toggleBending();
 			} else {
-				ChatUtil.sendBrandingMessage(sender, ChatColor.GREEN + this.toggleOnSelf);
+				ChatUtil.sendBrandingMessage(sender, UiColors.POSITIVE + this.toggleOnSelf);
 				bPlayer.toggleBending();
 			}
 		} else if (args.size() == 2 && args.get(0).equalsIgnoreCase("passives") && sender instanceof Player) {
@@ -97,24 +102,27 @@ public class ToggleCommand extends BendingCommand {
             if (!args.getFirst().equalsIgnoreCase("all") && !this.hasPermission(sender)) return;
 			String toggleableParam = args.get(0).toLowerCase(Locale.ROOT);
 			if (toggleableParam.equals("all")) { // bending toggle all.
-				if (!this.hasPermission(sender, "all")) return;
+				if (!canToggleAll(sender)) {
+					ChatUtil.sendBrandingMessage(sender, this.noPermissionMessage);
+					return;
+				}
 				if (Commands.isToggledForAll) { // Bending is toggled off for all players.
 					Commands.isToggledForAll = false;
 					for (final Player player : Bukkit.getOnlinePlayers()) {
-						ChatUtil.sendBrandingMessage(player, ChatColor.GREEN + this.toggleOnAll);
+						ChatUtil.sendBrandingMessage(player, UiColors.POSITIVE + this.toggleOnAll);
 					}
 					if (!(sender instanceof Player)) {
-						ChatUtil.sendBrandingMessage(sender, ChatColor.GREEN + this.toggleOnAll);
+						ChatUtil.sendBrandingMessage(sender, UiColors.POSITIVE + this.toggleOnAll);
 					}
 
 				} else {
 					Commands.isToggledForAll = true;
 					com.projectsevenhavens.ability.util.ComboManager.cleanupOldCombos();
 					for (final Player player : Bukkit.getOnlinePlayers()) {
-						ChatUtil.sendBrandingMessage(player, ChatColor.RED + this.toggleOffAll);
+						ChatUtil.sendBrandingMessage(player, UiColors.NEGATIVE + this.toggleOffAll);
 					}
 					if (!(sender instanceof Player)) {
-						ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.toggleOffAll);
+						ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.toggleOffAll);
 					}
 				}
 			} else if (sender instanceof Player player && !toggleableParam.equals("passives")) {
@@ -127,27 +135,30 @@ public class ToggleCommand extends BendingCommand {
 				BendingPlayer bPlayer = loaded(player, sender);
 				if (bPlayer == null) return;
 				if (!bPlayer.hasElement(e)) {
-					ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.wrongElement);
+					ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.wrongElement);
 					return;
 				}
 				String message;
+				boolean on;
 				if (passives) {
 					bPlayer.togglePassive(e);
-					message = bPlayer.isToggledPassives() && bPlayer.isPassiveToggled(e)
+					on = bPlayer.isToggledPassives() && bPlayer.isPassiveToggled(e);
+					message = on
 							? this.toggledOnSingleElementPassive : this.toggledOffSingleElementPassive;
 				} else {
 					bPlayer.toggleElement(e);
-					message = bPlayer.isElementToggled(e) ? this.toggledOnSingleElement : this.toggledOffSingleElement;
+					on = bPlayer.isElementToggled(e);
+					message = on ? this.toggledOnSingleElement : this.toggledOffSingleElement;
 				}
-				ChatUtil.sendBrandingMessage(sender, e.getColor() + message.replace("{element}", e.getName() + e.getType().getBending()));
+				ChatUtil.sendBrandingMessage(sender, UiColors.state(on) + message.replace("{element}", e + e.getType().getBending() + UiColors.state(on)));
 			} else if (sender instanceof Player player) {
 				BendingPlayer bPlayer = loaded(player, sender);
 				if (bPlayer == null) return;
 
 				if (bPlayer.isToggledPassives()) {
-					ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.toggleAllPassivesOffSelf);
+					ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.toggleAllPassivesOffSelf);
 				} else {
-					ChatUtil.sendBrandingMessage(sender, ChatColor.GREEN + this.toggleAllPassivesOnSelf);
+					ChatUtil.sendBrandingMessage(sender, UiColors.POSITIVE + this.toggleAllPassivesOnSelf);
 				}
 				bPlayer.toggleAllPassives();
 			} else {
@@ -161,24 +172,22 @@ public class ToggleCommand extends BendingCommand {
 				return;
 			}
 			if (target == null || target.hasMetadata("NPC") || !((Player) sender).canSee(target)) {
-				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.notFound);
+				ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.notFound);
 				return;
 			}
 			final BendingPlayer bPlayer = loaded(target, sender);
 			if (bPlayer == null) return;
 			if (!bPlayer.hasElement(e)) {
-				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.wrongElementOther.replace("{target}", ChatColor.DARK_AQUA + target.getName() + ChatColor.RED));
+				ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.wrongElementOther.replace("{target}", UiColors.LINK + target.getName() + UiColors.NEGATIVE));
 				return;
 			}
-			final ChatColor color = e.getColor();
-
-			if (bPlayer.isElementToggled(e)) {
-				ChatUtil.sendBrandingMessage(sender, color + this.toggledOffOtherElementConfirm.replace("{target}", target.getName()).replace("{element}", e.getName() + (e.getType() != null ? e.getType().getBending() : "")));
-				ChatUtil.sendBrandingMessage(target, color + this.toggledOffOtherElement.replace("{element}", e.getName() + (e.getType() != null ? e.getType().getBending() : "")).replace("{sender}", ChatColor.DARK_AQUA + sender.getName()));
-			} else {
-				ChatUtil.sendBrandingMessage(sender, color + this.toggledOnOtherElementConfirm.replace("{target}", target.getName()).replace("{element}", e.getName() + (e.getType() != null ? e.getType().getBending() : "")));
-				ChatUtil.sendBrandingMessage(target, color + this.toggledOnOtherElement.replace("{element}", e.getName() + (e.getType() != null ? e.getType().getBending() : "")).replace("{sender}", ChatColor.DARK_AQUA + sender.getName()));
-			}
+			boolean on = !bPlayer.isElementToggled(e);
+            var color = UiColors.state(on);
+            String elementName = e + (e.getType() != null ? e.getType().getBending() : "") + color;
+            ChatUtil.sendBrandingMessage(sender, color + (on ? this.toggledOnOtherElementConfirm : this.toggledOffOtherElementConfirm)
+                    .replace("{target}", UiColors.LINK + target.getName() + color).replace("{element}", elementName));
+            ChatUtil.sendBrandingMessage(target, color + (on ? this.toggledOnOtherElement : this.toggledOffOtherElement)
+                    .replace("{element}", elementName).replace("{sender}", UiColors.LINK + sender.getName() + color));
 			bPlayer.toggleElement(e);
 		} else {
 			this.help(sender, false);
@@ -203,11 +212,11 @@ public class ToggleCommand extends BendingCommand {
 			var elements = Stream.concat(Stream.of(Element.getAllElements()), Stream.of(Element.getAllSubElements()))
 					.map(Element::getName).sorted(String.CASE_INSENSITIVE_ORDER).toList();
 			if (!args.isEmpty()) return elements;
-			if (sender.hasPermission("bending.command.toggle.all")) l.add("All");
+			if (canToggleAll(sender)) l.add("All");
 			l.add("Passives");
 			l.addAll(elements);
 			elements.forEach(name -> l.add(name + "Passives"));
-		} else if (sender.hasPermission("bending.admin.toggle")) {
+		} else if (sender.hasPermission("bending.admin.toggle") && !args.getFirst().equalsIgnoreCase("all")) {
 			for (final Player p : getOnlinePlayers(sender)) {
 				if (p.hasMetadata("NPC")) continue;
 				l.add(p.getName());

@@ -1,5 +1,7 @@
 package com.projectsevenhavens.command;
 
+import com.projectsevenhavens.util.UiColors;
+
 import com.projectsevenhavens.configuration.ConfigManager;
 import com.projectsevenhavens.ability.util.ComboManager;
 import com.projectsevenhavens.util.ChatUtil;
@@ -57,9 +59,14 @@ public class ListCommand extends BendingCommand {
         return categories.getString(ability.getName().toLowerCase(Locale.ROOT), ability.isHarmlessAbility() ? "Utility" : "Combat");
     }
 
+    private static void badge(TextComponent row, String label, ChatColor color) {
+        row.addExtra(UiColors.text(" · ", UiColors.DIVIDER));
+        row.addExtra(UiColors.text(label, color));
+    }
+
     private TextComponent link(String label, String args) {
         var text = new TextComponent(label);
-        text.setColor(ChatColor.AQUA);
+        text.setColor(UiColors.LINK);
         text.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/b list " + args));
         return text;
     }
@@ -152,7 +159,7 @@ public class ListCommand extends BendingCommand {
         String scope = all ? "all" : activeOnly ? "active" : element.getName();
         var bp = ChatUtil.viewerProfile(player);
         if (player != null && bp == null && !catalog) {
-            sender.sendMessage(ConfigManager.languageConfig.get().getString("Commands.Bind.LoadingInfo", "Bending data is still loading."));
+            sender.sendMessage(UiColors.WARNING + ConfigManager.languageConfig.get().getString("Commands.Bind.LoadingInfo", "Bending data is still loading."));
             return;
         }
         var known = knownAbilities(player, bp);
@@ -178,45 +185,65 @@ public class ListCommand extends BendingCommand {
         String prefix = scope + " " + selected + " ";
         if (player != null) player.getPersistentDataContainer().set(view, PersistentDataType.STRING, prefix + page + " " + filter);
         var nav = new TextComponent();
-        nav.addExtra(all ? new TextComponent("All elements") : link("All elements", "all " + selected + " 1 " + filter));
-        if (!all) nav.addExtra(" / " + scope);
-        nav.addExtra(ChatColor.GRAY + "   ·   ");
-        nav.addExtra(catalog ? link("Learned / ", prefix + "1 learned") : new TextComponent("Learned / "));
-        nav.addExtra(catalog ? new TextComponent("Catalog") : link("Catalog", prefix + "1 catalog"));
+        nav.addExtra(all ? UiColors.selected("All elements") : link("All elements", "all " + selected + " 1 " + filter));
+        if (!all) {
+            nav.addExtra(UiColors.text(" / ", UiColors.DIVIDER));
+            var current = element == null ? UiColors.selected("Active")
+                    : UiColors.text(element.getDisplayName(), element.getColor());
+            nav.addExtra(current);
+        }
+        nav.addExtra(UiColors.text(" · ", UiColors.DIVIDER));
+        nav.addExtra(catalog ? link("Learned", prefix + "1 learned") : UiColors.selected("Learned"));
+        nav.addExtra(UiColors.text(" / ", UiColors.DIVIDER));
+        nav.addExtra(catalog ? UiColors.selected("Catalog") : link("Catalog", prefix + "1 catalog"));
         if (player != null && player.hasPermission("bending.command.display")) {
-            var binds = new TextComponent("   My binds");
-            binds.setColor(ChatColor.AQUA);
+            nav.addExtra(UiColors.text(" · ", UiColors.DIVIDER));
+            var binds = UiColors.text("My binds", UiColors.POSITIVE);
             binds.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/b display binds"));
             nav.addExtra(binds);
         }
         sender.spigot().sendMessage(nav);
         if (all || element != null) {
             var elements = new TextComponent();
+            var additional = new TextComponent();
+            // Keep the Spirit names and their icons together on the second line of the full catalog.
+            var main = Set.of(Element.getMainElements());
             List<Element> choices = all ? roots().toList() : element instanceof Element.SubElement sub
                     ? List.of(sub.getParentElement()) : Arrays.stream(Element.getAllSubElements())
                             .filter(child -> child.childOf(element)).map(child -> (Element) child).toList();
             for (Element choice : choices) {
                 if (abilities.stream().noneMatch(a -> includes(choice, a.getElement()))) continue;
-                var button = link(choice.getName() + "  ", choice.getName() + " " + filter);
+                var button = link(choice.getDisplayName() + "  ", choice.getName() + " " + filter);
                 button.setColor(choice.getColor());
-                elements.addExtra(button);
+                boolean extra = all && !main.contains(choice) && choice != Element.AVATAR && choice != Element.GLOBAL;
+                (extra ? additional : elements).addExtra(button);
             }
-            if (all) elements.addExtra(link("Active", "active " + filter));
-            if (elements.getExtra() != null && !elements.getExtra().isEmpty()) sender.spigot().sendMessage(elements);
+            if (all) (additional.getExtra() == null ? elements : additional).addExtra(link("Active", "active " + filter));
+            if (elements.getExtra() != null) sender.spigot().sendMessage(elements);
+            if (additional.getExtra() != null) sender.spigot().sendMessage(additional);
         }
         var tabs = new TextComponent();
         for (String t : TABS) {
             if (activeOnly && (t.equals("Combos") || t.equals("Passives"))) continue;
-            String label = t + " (" + abilities.stream().filter(a -> category(a).equals(t)).count() + ")  ";
-            tabs.addExtra(t.equals(selected) ? new TextComponent(label) : link(label, scope + " " + t + " 1 " + filter));
+            long count = abilities.stream().filter(a -> category(a).equals(t)).count();
+            if (tabs.getExtra() != null) tabs.addExtra(all ? " " : "  ");
+            if (t.equals(selected)) {
+                tabs.addExtra(UiColors.selected(t + " " + count));
+            } else {
+                var tabLink = link(t, scope + " " + t + " 1 " + filter);
+                if (count == 0) tabLink.setColor(UiColors.MUTED);
+                tabLink.addExtra(UiColors.text(" " + count, count == 0 ? UiColors.DIVIDER : UiColors.TEXT));
+                tabs.addExtra(tabLink);
+            }
         }
         sender.spigot().sendMessage(tabs);
+        ChatUtil.sectionBreak(sender);
         if (entries.isEmpty()) {
-            sender.sendMessage(catalog ? "No abilities in this tab." : "No learned abilities in this tab.");
+            sender.sendMessage(UiColors.MUTED + (catalog ? "No abilities in this tab." : "No learned abilities in this tab."));
             return;
         }
         for (var a : entries.subList((page - 1) * 8, Math.min(page * 8, entries.size()))) {
-            var name = new TextComponent(a.getName());
+            var name = new TextComponent(a.getElement().withIcon(a.getName()));
             name.setColor(a.getElement().getColor());
             if (sender.hasPermission("bending.command.help")) {
                 name.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/b help " + a.getName()));
@@ -225,25 +252,27 @@ public class ListCommand extends BendingCommand {
             String instructions = Objects.toString(a.getInstructions(), "");
             if (!instructions.isBlank() && !instructions.equalsIgnoreCase(hover.toString())) {
                 if (!hover.isEmpty()) hover.append("\n");
-                hover.append(instructions);
+                hover.append(UiColors.TITLE).append("Usage: ").append(UiColors.TEXT).append(instructions);
             }
             for (String line : AbilityModeHelp.lines(sender, a, bp)) hover.append("\n").append(line);
             if (a instanceof ComboAbility) {
                 for (String line : HelpCommand.recipeLines(a.getName())) hover.append("\n").append(line);
             }
             if (bp != null && !known.test(a)) {
-                name.addExtra(" · Unavailable");
+                badge(name, "Unavailable", UiColors.WARNING);
             } else if (bp != null && a instanceof ComboAbility) {
                 if (HelpCommand.automatic(a.getName()) != null) {
-                    name.addExtra(comboEnabled.test(a) ? " · Automatic" : " · Automatic · Unavailable");
+                    badge(name, "Automatic", UiColors.SETTING);
+                    if (!comboEnabled.test(a)) badge(name, "Unavailable", UiColors.WARNING);
                 } else {
                     if (player != null && ComboManager.canDebugBind(player, a)
                             && !com.projectsevenhavens.object.Preset.editingMode(player)) {
                         name.addExtra(HelpCommand.debugBind(a));
                     }
                     missingBinds(bp, a).ifPresent(missing -> {
-                        if (!missing.isEmpty()) name.addExtra(" · Bind " + String.join(", ", missing));
-                        else name.addExtra(comboEnabled.test(a) ? " · Binds ready" : " · Unavailable");
+                        if (!missing.isEmpty()) badge(name, "Bind " + String.join(", ", missing), UiColors.WARNING);
+                        else if (comboEnabled.test(a)) badge(name, "Binds ready", UiColors.POSITIVE);
+                        else badge(name, "Unavailable", UiColors.WARNING);
                     });
                     if (a.getName().equals("EarthDome")) {
                         CoreAbility projected = CoreAbility.getAbility("EarthDomeOthers");
@@ -258,10 +287,11 @@ public class ListCommand extends BendingCommand {
             } else if (bp != null && a instanceof PassiveAbility) {
                 name.addExtra(PassiveCommand.status(player, bp, a, PassiveCommand.View.BROWSER));
             }
-            name.setHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, new Text(hover.toString())));
+            name.setHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, new Text(TextComponent.fromLegacyText(UiColors.TEXT + hover.toString()))));
             sender.spigot().sendMessage(name);
         }
-        var footer = new TextComponent(selected + " · " + page + "/" + pages);
+        var footer = UiColors.text(selected, UiColors.TITLE);
+        badge(footer, page + "/" + pages, UiColors.MUTED);
         if (page > 1) footer.addExtra(link("  Previous", prefix + (page - 1) + " " + filter));
         if (page < pages) footer.addExtra(link("  Next", prefix + (page + 1) + " " + filter));
         sender.spigot().sendMessage(footer);
@@ -279,7 +309,8 @@ public class ListCommand extends BendingCommand {
         var results = new IdentityHashMap<CoreAbility, Boolean>();
         return ability -> results.computeIfAbsent(ability, move -> {
             if (move instanceof PassiveAbility) return PassiveCommand.available(player, bender, move);
-            if (!player.hasPermission("bending.ability." + move.getName())) return false;
+            if (!com.projectsevenhavens.wilds.Wilds.permits(player, move)
+                    || !player.hasPermission("bending.ability." + move.getName())) return false;
             Element element = move.getElement();
             return bender.hasElement(element) || move instanceof AvatarAbility avatar && !avatar.requireAvatar()
                     || (borrowed.contains(element) || primal.test(move)) && bender.isElementToggled(element);

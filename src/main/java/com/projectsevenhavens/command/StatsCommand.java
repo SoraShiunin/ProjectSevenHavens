@@ -1,5 +1,7 @@
 package com.projectsevenhavens.command;
 
+import com.projectsevenhavens.util.UiColors;
+
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -34,7 +36,7 @@ public class StatsCommand extends BendingCommand {
 	private final String invalidPlayer;
 
 	public StatsCommand() {
-		super("stats", "/b stats <get/leaderboard> <ability/element/all> <statistic> [player/page]", ConfigManager.languageConfig.get().getString("Commands.Stats.Description"), new String[] { "statistics", "stats" });
+		super("stats", "/b stats <get|leaderboard> <ability|element|all> <statistic> [player|page]", ConfigManager.languageConfig.get().getString("Commands.Stats.Description"), new String[] { "statistics", "stats" });
 
 		this.invalidLookup = ConfigManager.languageConfig.get().getString("Commands.Stats.InvalidLookup");
 		this.invalidSearchType = ConfigManager.languageConfig.get().getString("Commands.Stats.InvalidSearchType");
@@ -46,7 +48,7 @@ public class StatsCommand extends BendingCommand {
 	public void execute(final CommandSender sender, final List<String> args) {
 		if (!hasPermission(sender)) return;
         if (!ProjectSevenHavens.isStatisticsEnabled()) {
-            ChatUtil.sendBrandingMessage(sender, ChatColor.RED + "Statistics are disabled on this server.");
+            ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + "Statistics are disabled on this server.");
             return;
         }
         if (!this.correctLength(sender, args.size(), 3, 4)) {
@@ -65,21 +67,21 @@ public class StatsCommand extends BendingCommand {
 		final boolean containsGet = this.contains(args.get(0), Arrays.asList(getaliases));
 		final boolean containsLeaderboard = this.contains(args.get(0), Arrays.asList(leaderboardaliases));
 		if (!containsGet && !containsLeaderboard) {
-			ChatUtil.sendBrandingMessage(sender, this.invalidLookup);
+			ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.invalidLookup);
 			return;
 		} else if (object == null && !args.get(1).equalsIgnoreCase("all")) {
-			ChatUtil.sendBrandingMessage(sender, this.invalidSearchType);
+			ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.invalidSearchType);
 			return;
 		} else if (statistic == null) {
-			ChatUtil.sendBrandingMessage(sender, this.invalidStatistic);
+			ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.invalidStatistic);
 			return;
 		}
 		if (containsGet) {
 			Player target = null;
 			if (args.size() == 4) {
-				target = ProjectSevenHavens.plugin.getServer().getPlayer(args.get(3));
-				if (target == null) {
-					ChatUtil.sendBrandingMessage(sender, this.invalidPlayer.replace("%player%", args.get(3)));
+				target = Bukkit.getPlayerExact(args.get(3));
+				if (target == null || target.hasMetadata("NPC") || sender instanceof Player viewer && !viewer.canSee(target)) {
+					ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.invalidPlayer.replace("%player%", args.get(3)));
 					return;
 				}
 			} else {
@@ -92,12 +94,15 @@ public class StatsCommand extends BendingCommand {
 			final String message = this.getTarget(object, statistic, target);
 			ChatUtil.sendBrandingMessage(sender, ChatColor.translateAlternateColorCodes('&', message));
 		} else if (containsLeaderboard) {
-			int page = 1;
+			final int requested;
 			try {
-				page = Integer.parseInt(args.get(3));
-			} catch (IndexOutOfBoundsException | NumberFormatException e) {}
+				requested = args.size() == 4 ? Integer.parseInt(args.get(3)) : 1;
+				if (requested < 1) throw new NumberFormatException();
+			} catch (NumberFormatException invalid) {
+				sender.sendMessage(UiColors.NEGATIVE + "Use a whole page number starting at 1.");
+				return;
+			}
 			final Object scope = object;
-            final int requested = page;
             var db = DBConnection.sql;
             var plugin = ProjectSevenHavens.plugin;
             Manager.getManager(StatisticsManager.class).leaderboard(statistic, scope).whenComplete((ranking, error) -> {
@@ -106,7 +111,7 @@ public class StatsCommand extends BendingCommand {
                     if (DBConnection.sql != db || instances.get("stats") != this
                             || !visibleTo(sender) || sender instanceof Player p && !p.isOnline()) return;
                     if (error != null) {
-                        ChatUtil.sendBrandingMessage(sender, ChatColor.RED + "Could not load statistics.");
+                        ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + "Could not load statistics.");
                         return;
                     }
                     for (String line : render(sender, scope, statistic, requested, ranking)) {
@@ -115,6 +120,28 @@ public class StatsCommand extends BendingCommand {
                 });
             });
 		}
+	}
+
+	@Override
+	protected List<String> getTabCompletion(CommandSender sender, List<String> args) {
+		if (!visibleTo(sender)) return List.of();
+		if (args.isEmpty()) return List.of("get", "leaderboard");
+		boolean get = contains(args.getFirst(), Arrays.asList(getaliases));
+		if (!get && !contains(args.getFirst(), Arrays.asList(leaderboardaliases))) return List.of();
+		if (args.size() == 1) {
+			var choices = new java.util.TreeSet<String>(String.CASE_INSENSITIVE_ORDER);
+			choices.add("all");
+			for (Element element : Element.getAllElements()) choices.add(element.getName());
+			for (Element sub : Element.getAllSubElements()) choices.add(sub.getName());
+			for (CoreAbility ability : CoreAbility.getAbilitiesByName()) {
+				if (ability.isEnabled() && !ability.isHiddenAbility()) choices.add(ability.getName());
+			}
+			return new ArrayList<>(choices);
+		}
+		if (args.size() == 2) return Arrays.stream(Statistic.values()).map(Statistic::getName).toList();
+		if (args.size() != 3 || Statistic.getStatistic(args.get(2)) == null) return List.of();
+		return get ? getOnlinePlayers(sender).stream().filter(p -> !p.hasMetadata("NPC")).map(Player::getName).toList()
+				: List.of("1");
 	}
 
 	public boolean contains(final String s, final List<String> l) {
@@ -127,7 +154,8 @@ public class StatsCommand extends BendingCommand {
 	}
 
 	public String getTarget(final Object object, final Statistic statistic, final Player target) {
-		String message = "&8- &f%object% " + statistic.getDisplayName() + " &e%player%: " + "&f%value%";
+		String message = UiColors.TITLE + "%object% " + UiColors.MUTED + statistic.getDisplayName()
+                + " " + UiColors.LINK + "%player%" + UiColors.DIVIDER + ": " + UiColors.POSITIVE + "%value%";
 		long value = 0;
 		if (object == null) {
 			value = StatisticsMethods.getStatisticTotal(target.getUniqueId(), statistic);
@@ -136,10 +164,10 @@ public class StatsCommand extends BendingCommand {
 		}
 		if (object instanceof CoreAbility) {
 			final CoreAbility ability = (CoreAbility) object;
-			message = message.replace("%object%", ability.getName()).replace("%player%", target.getName()).replace("%value%", String.valueOf(value));
+			message = message.replace("%object%", ability.getElement().getColor() + ability.getName()).replace("%player%", target.getName()).replace("%value%", String.valueOf(value));
 		} else if (object instanceof Element) {
 			final Element element = (Element) object;
-			message = message.replace("%object%", element.getName()).replace("%player%", target.getName()).replace("%value%", String.valueOf(value));
+			message = message.replace("%object%", element.getColor() + element.getDisplayName()).replace("%player%", target.getName()).replace("%value%", String.valueOf(value));
 		} else {
 			message = message.replace("%object%", "Total").replace("%player%", target.getName()).replace("%value%", String.valueOf(value));
 		}
@@ -152,19 +180,23 @@ public class StatsCommand extends BendingCommand {
 
     private List<String> render(CommandSender sender, Object object, Statistic statistic, int page, List<Score> scores) {
         int pages = Math.max(1, (scores.size() + 9) / 10);
-        int current = Math.clamp(page, 1, pages);
+        if (page < 1 || page > pages) {
+            sender.sendMessage(UiColors.NEGATIVE + (pages == 1 ? "Only page 1 is available." : "Choose a page between 1 and " + pages + "."));
+            return List.of();
+        }
         String label = object instanceof CoreAbility ability ? ability.getName()
-                : object instanceof Element element ? element.getName() : "Total";
+                : object instanceof Element element ? element.getDisplayName() : "Total";
         String title = label + " " + statistic.getDisplayName() + " Leaderboard";
-        ChatUtil.sendBrandingMessage(sender, ChatColor.translateAlternateColorCodes('&',
-                "&8- &f" + title + " &8- [&7" + current + "/" + pages + "&8]"));
+        ChatUtil.sendBrandingMessage(sender, UiColors.TITLE + title + UiColors.DOT + UiColors.MUTED + page + "/" + pages);
+        ChatUtil.sectionBreak(sender);
         List<String> messages = new ArrayList<>();
-        if (scores.isEmpty()) messages.add("&7No statistics found.");
-        int first = (current - 1) * 10;
+        if (scores.isEmpty()) messages.add(UiColors.MUTED + "No statistics found.");
+        int first = (page - 1) * 10;
         for (int index = first; index < Math.min(first + 10, scores.size()); index++) {
             Score score = scores.get(index);
             String name = Bukkit.getOfflinePlayer(score.uuid()).getName();
-            messages.add("&7" + (index + 1) + ") &e" + (name == null ? score.uuid() : name) + " &f" + score.value());
+            messages.add(UiColors.MUTED.toString() + (index + 1) + ") " + UiColors.TEXT
+                    + (name == null ? score.uuid() : name) + UiColors.DOT + UiColors.POSITIVE + score.value());
         }
         return messages;
     }

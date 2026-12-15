@@ -7,9 +7,13 @@ import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.ElementalAbility;
 import com.projectsevenhavens.ability.FireAbility;
+import com.projectsevenhavens.airbending.combo.AirSweep;
 import com.projectsevenhavens.configuration.ConfigManager;
 import com.projectsevenhavens.firebending.util.FireDamageTimer;
+import com.projectsevenhavens.interaction.TerrainReactions;
+import com.projectsevenhavens.util.BlockSource;
 import com.projectsevenhavens.region.RegionProtection;
+import com.projectsevenhavens.util.ProjectileContact;
 import com.projectsevenhavens.util.DamageHandler;
 import com.projectsevenhavens.util.LightManager;
 import org.apache.commons.lang3.builder.ToStringBuilder;
@@ -53,6 +57,7 @@ public class FireComboStream extends BukkitRunnable {
 	private final CoreAbility coreAbility;
 	private final Vector direction;
 	private final Location initialLocation;
+	private Location previousLocation;
 	private final Location location;
 
 	public FireComboStream(final Player player, final CoreAbility coreAbility, final Vector direction, final Location location, final double distance, final double speed) {
@@ -117,16 +122,26 @@ public class FireComboStream extends BukkitRunnable {
 		for (int i = 0; i < count; i++) {
 			Location next = location.clone().add(delta);
 			if (!isLoadedRibbonSweep(location, next, .08) || RegionProtection.isRegionProtected(player, next, coreAbility)
-                    || com.projectsevenhavens.airbending.AirShield.blocksAttack(coreAbility, location, next) || com.projectsevenhavens.firebending.FireShield.isWithinShield(next, player) || next.getBlock().isLiquid()
-					|| !next.getBlock().isPassable() || location.getWorld().rayTraceBlocks(location, heading, step / count,
-					org.bukkit.FluidCollisionMode.ALWAYS, true) != null) {
+					|| com.projectsevenhavens.airbending.AirShield.blocksAttack(coreAbility, location, next)
+					|| com.projectsevenhavens.firebending.FireShield.isWithinShield(next, player)) {
 				remove();
 				return;
 			}
+			var obstacle = BlockSource.fireObstacle(location, heading, step / count);
+			if (obstacle != null) {
+				TerrainReactions.touch(coreAbility, obstacle.getLocation());
+				remove();
+				return;
+			}
+			if (BlockSource.liquidStopsFire(next.getBlock()) || !next.getBlock().isPassable() || coreAbility.reactAt(next, heading)) {
+				remove();
+				return;
+			}
+			Location previous = location.clone();
 			location.add(delta);
 			((FireAbility) coreAbility).playFirebendingParticles(location, 1, 0.055, 0.055, 0.055);
 			if (!isLoadedRibbonSweep(location, location, .65)) continue;
-			for (Entity entity : location.getWorld().getNearbyEntities(location, 0.65, 0.65, 0.65)) {
+			for (Entity entity : ProjectileContact.between(previous, location, .3)) {
 				if (!(entity instanceof LivingEntity living) || !FireAbility.canAffectTarget(coreAbility, living)) continue;
 				Location center = living.getBoundingBox().getCenter().toLocation(living.getWorld());
 				if (living instanceof Player other
@@ -136,6 +151,7 @@ public class FireComboStream extends BukkitRunnable {
 				if (line.lengthSquared() > 0.0001 && location.getWorld().rayTraceBlocks(location, line.clone().normalize(),
 						line.length(), org.bukkit.FluidCollisionMode.NEVER, true) != null) continue;
 				if ((kick ? ((FireKick) coreAbility).getAffectedEntities() : ((FireSpin) coreAbility).getAffectedEntities()).contains(living)) continue;
+				if (coreAbility.reactAt(center, heading)) { remove(); return; }
 				collision(living, heading, coreAbility);
 				if (isCancelled() || coreAbility.isRemoved()) return;
 			}
@@ -152,11 +168,17 @@ public class FireComboStream extends BukkitRunnable {
 			advanceRibbon();
 			return;
 		}
-		if (this.coreAbility instanceof com.projectsevenhavens.airbending.combo.AirSweep sweep
-				&& (this.speed <= 0 || this.direction.lengthSquared() < 1e-10
-				|| !sweep.canAdvanceStream(this.location, this.direction.clone().normalize().multiply(this.speed)))) {
-			this.remove();
-			return;
+		double step = this.speed;
+		if (this.coreAbility instanceof AirSweep sweep) {
+			// Check only the distance still in range. Leave the endpoint for the owner's
+			// next contact pass, then retire it before a zero-length step can repeat.
+			step = Math.min(step, this.distance - traveled);
+			if (!(step > 1e-7) || this.direction.lengthSquared() < 1e-10
+					|| !sweep.canAdvanceStream(this.location, this.direction.clone().normalize().multiply(step))) {
+				this.remove();
+				return;
+			}
+			traveled += step;
 		}
 		final Block block = this.location.getBlock();
 
@@ -165,7 +187,7 @@ public class FireComboStream extends BukkitRunnable {
 			return;
 		}
 
-		if (!(coreAbility instanceof com.projectsevenhavens.airbending.combo.AirSweep)
+		if (!(coreAbility instanceof AirSweep)
 				&& !ElementalAbility.isAir(block.getRelative(BlockFace.UP).getType()) && !ElementalAbility.isPlant(block)) {
 			this.remove();
 			return;
@@ -188,14 +210,15 @@ public class FireComboStream extends BukkitRunnable {
 		}
 
 		// AirSweep already checked each crossed corner along the entire step in canAdvanceStream.
-		if (!(coreAbility instanceof com.projectsevenhavens.airbending.combo.AirSweep)
+		if (!(coreAbility instanceof AirSweep)
 				&& (this.direction.lengthSquared() < 1e-10
 				|| GeneralMethods.checkDiagonalWall(this.location, this.direction.clone().normalize().multiply(this.speed)))) {
 			this.remove();
 			return;
 		}
 
-		this.location.add(this.direction.normalize().multiply(this.speed));
+		previousLocation = this.location.clone();
+		this.location.add(this.direction.normalize().multiply(step));
 		
 		try {
 			this.location.checkFinite();
@@ -204,11 +227,12 @@ public class FireComboStream extends BukkitRunnable {
 			return;
 		}
 		
-		if (this.initialLocation.distanceSquared(this.location) > this.distance * this.distance || !Double.isFinite(this.collisionRadius)) {
+		if (!Double.isFinite(this.collisionRadius)
+				|| !(coreAbility instanceof AirSweep) && this.initialLocation.distanceSquared(this.location) > this.distance * this.distance) {
 			this.remove();
 			return;
 		} else if (this.collides && this.checkCollisionCounter % this.checkCollisionDelay == 0) {
-			for (final Entity entity : GeneralMethods.getEntitiesAroundPoint(this.location, this.collisionRadius)) {
+			for (final Entity entity : ProjectileContact.between(previousLocation, location, ProjectileContact.radius(collisionRadius, .4))) {
 				if (entity instanceof LivingEntity && !entity.equals(this.coreAbility.getPlayer()) && !entity.isDead()) {
 					this.collision((LivingEntity) entity, this.direction, this.coreAbility);
 				}
@@ -303,6 +327,14 @@ public class FireComboStream extends BukkitRunnable {
 
 	public Vector getDirection() {
 		return this.direction.clone();
+	}
+
+	public boolean isSweepEndpoint() {
+		return coreAbility instanceof AirSweep && distance - traveled <= 1e-7;
+	}
+
+	public Location getPreviousLocation() {
+		return previousLocation == null ? location : previousLocation;
 	}
 
 	public Location getLocation() {

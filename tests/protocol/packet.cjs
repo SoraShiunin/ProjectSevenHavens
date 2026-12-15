@@ -162,17 +162,37 @@ module.exports=async({cmd,until,read,wait,check,a,b})=>{
  const column=await start('RaiseEarth',()=>a.punch());
  await until(/PACKET_CHECK FORMED RaiseEarth/,6,column.base);
  mark('RaiseEarth lifted grass-covered soil eight blocks');
- for (const [move,x,y] of [['Torrent',23.5,120],['OctopusForm',11.5,120.3]]) {
+ for (const [move,x,y,source,cost,path] of [
+   ['Torrent',23.5,120,'GRASS_BLOCK@23,119,1',36,[22,21]],
+   ['OctopusForm',11.5,120.3,'SHORT_GRASS@11,120,1',24,[12,13]]
+ ]) {
    if (move==='OctopusForm') await playerCommand('b bind OctopusForm 9');
    a.slot(8); a.lookAt(x,y,1.5); await wait(300);
    check((await sample()).includes('bind='+move),move+' unavailable in slot 9');
    const pull=await start(move,()=>a.punch());
    check(pull.after.includes('active=true'),move+' lost its plant selection');
+   check(read().slice(pull.base).includes('PACKET_CHECK SELECTED '+move+' '+source),move+' missed '+source);
+   // Only watch air between the plant and the rim, excluding the ring and its eventual throw.
+   const cells=new Set();
+   const observe=block=>{
+     if (path.includes(block.x) && block.z===1 && block.y>=120 && block.y<=121 && block.state!==0) cells.add(block.x);
+   };
+   a.on('block',observe);
+   const gathering=read().length;
    a.sneak(true);
-   await until(new RegExp('PACKET_CHECK FORMED '+move),8,pull.base);
+   await until(new RegExp('PACKET_CHECK ARRIVED '+move+' '),5,gathering);
+   await until(new RegExp('PACKET_CHECK FORMED '+move),8,gathering);
+   a.off('block',observe);
+   const trace=read().slice(pull.base);
+   const arrival=trace.split('\n').find(line=>line.includes('PACKET_CHECK ARRIVED '+move+' '));
+   check(!trace.includes('PACKET_CHECK EARLY '+move),move+' started or paid before arrival');
+   check(trace.includes('PACKET_CHECK MOVING '+move+' water=') && [...cells].join()===path.join(),
+     move+' missing travelling water updates, received '+[...cells]);
+   check(Number(/ticks=(\d+)/.exec(arrival)?.[1])>=5 && arrival.includes('plants=16 extracted=true')
+      && Math.abs(Number(/debit=(\S+)/.exec(arrival)?.[1])-cost)<1e-6,move+' incorrect draw '+arrival);
    if (move==='Torrent') { a.punch(); await wait(220); }
    a.sneak(false); await wait(480);
-   mark(move+' formed from a grass patch via punch and sneak');
+   mark(move+' formed from '+source+' via punch and sneak, travelled through '+[...cells]+' and paid '+cost+' on arrival');
  }
  // A real cooldown and two uses of a single source. The second sneak looks away from all water.
  await playerCommand('b bind WaterManipulation 9');

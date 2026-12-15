@@ -12,8 +12,6 @@ import org.bukkit.util.Vector;
 
 import com.projectsevenhavens.ability.EarthAbility;
 import com.projectsevenhavens.attribute.Attribute;
-import com.projectsevenhavens.util.BlockSource;
-import com.projectsevenhavens.util.ClickType;
 
 public class RaiseEarth extends EarthAbility {
 
@@ -50,7 +48,7 @@ public class RaiseEarth extends EarthAbility {
 
 		try {
 			this.recalculateAttributes();
-			this.block = BlockSource.getEarthSourceBlock(player, this.selectRange, ClickType.LEFT_CLICK);
+			this.block = EarthColumnGuard.target(this, this.selectRange, this.height, true);
 			if (this.block == null) {
 				return;
 			}

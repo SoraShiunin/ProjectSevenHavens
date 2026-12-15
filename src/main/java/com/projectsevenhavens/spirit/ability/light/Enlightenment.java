@@ -1,6 +1,7 @@
 package com.projectsevenhavens.spirit.ability.light;
 
 import com.projectsevenhavens.ability.util.MultiAbilityManager;
+import com.projectsevenhavens.ability.util.ChargeParticles;
 
 import org.bukkit.Particle;
 import org.bukkit.Location;
@@ -12,6 +13,8 @@ import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 
 import com.projectsevenhavens.spirit.utilities.Methods;
+import com.projectsevenhavens.spirit.utilities.SpiritPalette;
+import com.projectsevenhavens.spirit.utilities.SpiritShards;
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.LightAbility;
 import com.projectsevenhavens.spirit.ability.api.SpiritAbility;
@@ -33,11 +36,12 @@ public class Enlightenment extends LightAbility {
 	private boolean enableForcefield;
 	
     private long begun = -1;
-    private double ring;
     private double shield;
     private boolean closing;
     private org.bukkit.World castWorld;
     private final int castSlot;
+    private static final int RAYS = 8;
+    private final SpiritShards rays = new SpiritShards(RAYS);
 
     public static void bindingChanged(Player player, int slotOneBased, String replacement) {
         Enlightenment cast = getAbility(player, Enlightenment.class);
@@ -121,6 +125,23 @@ public class Enlightenment extends LightAbility {
     @Override public boolean consumesSustainedStamina() { return begun >= 0; }
     @Override public void progress() { advance(false); }
 
+    // Trace the expanding ground ring with alternating gold and pearl rays.
+    private void drawCharge(long tick, double progress, double ring) {
+        double radius = Math.max(.45, ring);
+        Location center = player.getLocation().add(0, .13, 0);
+        for (int i = 0; i < RAYS && !closing && begun < 0; i++) {
+            double angle = tick * .06 + i * Math.TAU / RAYS;
+            Location at = center.clone().add(radius * Math.cos(angle), .04 * Math.sin(angle * 2), radius * Math.sin(angle));
+            if (!LightBarrier.allowed(this, at)) {
+                rays.hide(i);
+                continue;
+            }
+            float length = (float) (.14 + (i % 2 == 0 ? .33 : .13) * progress);
+            rays.place(i, at, i % 2 == 0 ? SpiritPalette.LIGHT.accent : SpiritPalette.LIGHT.core,
+                    length, .065F, .095F, -angle, .35 * (1 - progress));
+        }
+    }
+
     private void advance(boolean releasing) {
         if (closing || player.getWorld() != castWorld || !LightBarrier.eligible(this, player)
                 || !ownsBlessing() || !bPlayer.canBendIgnoreBindsCooldowns(this)) {
@@ -133,10 +154,14 @@ public class Enlightenment extends LightAbility {
             if (tick > Math.max(200, charge)) { remove(); return; }
             if (!releasing && player.isSneaking()) {
                 if (!Double.isFinite(radius)) return;
-                ring += .1;
-                if (ring >= radius) ring = 0;
-                for (int i = 0; i < 18; i++) {
-                    double angle = i * Math.PI / 9;
+                boolean ready = tick >= charge;
+                double progress = ChargeParticles.progress(tick, charge);
+                double ring = radius * progress;
+                drawCharge(tick, progress, ring);
+                if (closing || begun >= 0 || tick != charge && tick % (ready ? 4 : 2) != 0) return;
+                int points = ready ? 16 : 4 + (int) (8 * progress);
+                for (int i = 0; i < points; i++) {
+                    double angle = i * 2 * Math.PI / points + tick * .06;
                     Location at = player.getLocation().add(Math.cos(angle) * ring, 0, Math.sin(angle) * ring);
                     if (LightBarrier.allowed(this, at)) Methods.displaySpellInstantParticle(at, 1, 0, 0, 0, 0);
                 }
@@ -144,6 +169,8 @@ public class Enlightenment extends LightAbility {
             }
             if (tick < charge || !com.projectsevenhavens.ability.util.Stamina.spend(this, false)) { remove(); return; }
             begun = tick;
+            rays.close();
+            if (closing) return;
             var nearby = LightBarrier.companions(this, radius);
             int ticks = Math.clamp((long) potionDuration + Math.min(2, nearby.size()) * 50, 1, 120000);
             int level = Math.clamp((long) potionPower + (nearby.isEmpty() ? 0 : 1), 0, 255);
@@ -174,6 +201,7 @@ public class Enlightenment extends LightAbility {
         if (closing) return;
         closing = true;
         try {
+            rays.close();
             if (begun >= 0) bPlayer.addCooldown(this);
         } finally {
             super.remove();

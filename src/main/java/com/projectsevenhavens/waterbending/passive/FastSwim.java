@@ -1,5 +1,7 @@
 package com.projectsevenhavens.waterbending.passive;
 
+import com.projectsevenhavens.waterbending.WaterPace;
+
 import org.bukkit.Location;
 import com.projectsevenhavens.waterbending.WaterSpoutWave;
 import org.bukkit.entity.Player;
@@ -76,7 +78,7 @@ public class FastSwim extends WaterAbility implements PassiveAbility {
 				|| !isWater(player.getLocation().getBlock())) return;
 
 		final Location eye = GeneralMethods.getBendingEye(player);
-		final double speed = Math.clamp(swimSpeed, 0, 3);
+		final double speed = WaterPace.UTILITY.scale(Math.clamp(swimSpeed, 0, 3));
 		if (!(speed > 0)) return;
 		final var motion = eye.getDirection().multiply(speed);
 		final Location destination = player.getLocation().add(motion);

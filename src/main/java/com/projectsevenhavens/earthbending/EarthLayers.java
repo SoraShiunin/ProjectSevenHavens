@@ -8,11 +8,34 @@ import org.bukkit.block.BlockFace;
 import org.bukkit.block.data.BlockData;
 
 import com.projectsevenhavens.ability.EarthAbility;
+import com.projectsevenhavens.interaction.Reaction;
+import com.projectsevenhavens.interaction.ElementalPart;
 import com.projectsevenhavens.util.TempBlock;
 
 /** Unscheduled terrain layers for moving earth. Callers authorize the cell and supply the rollback list. */
 public final class EarthLayers {
 	private EarthLayers() {}
+
+	public static void settled(TempBlock layer) {
+		layer.surface(ElementalPart.earth(layer.getBlockData().getMaterial(), ElementalPart.State.SETTLED), null);
+	}
+
+    public static boolean settledSource(Block cell) {
+        TempBlock current = TempBlock.get(cell);
+        if (current == null || !Reaction.EARTH_REUSE.enabled()) return false;
+        ElementalPart part = current.surface();
+        return part.state() == ElementalPart.State.SETTLED && part.solidEarth() && part.canSupplyEarth();
+    }
+
+    record Source(BlockData data, TempBlock prior) {
+        Source(Block cell) { this(cell.getBlockData(), TempBlock.get(cell)); }
+        boolean matches(Block cell) {
+            return TempBlock.get(cell) == prior && data.equals(cell.getBlockData());
+        }
+        boolean take(EarthAbility owner, Block cell, List<TempBlock> changes) {
+            return borrow(owner, cell, data, prior, changes);
+        }
+    }
 
     /** A layer may cover a ground source. This does not make snow transparent to projectiles or bodies. */
     public static boolean openSurface(EarthAbility owner, Block above) {
@@ -63,6 +86,25 @@ public final class EarthLayers {
 		if (owner.isRemoved() || owner.getPlayer().getWorld() != block.getWorld() || !EarthAim.loaded(block.getLocation())) return false;
 		TempBlock previous = TempBlock.get(block);
 		if (previous != null && (previous.getAbility().orElse(null) != owner || !previous.isExposed())) return false;
+		return install(owner, block, data, changes, previous);
+	}
+
+	/** A borrowed mass receives its own layer even where both columns contain identical stone. */
+	public static boolean shift(EarthAbility owner, Block cell, BlockData data, List<TempBlock> changes, TempBlock expected) {
+	    if (TempBlock.get(cell) != expected) return false;
+	    if (expected == null || expected.getAbility().orElse(null) == owner) return place(owner, cell, data, changes);
+	    return !owner.isRemoved() && cell.getWorld() == owner.getPlayer().getWorld() && settledSource(cell)
+	            && EarthAbility.isEarthRevertOn() && install(owner, cell, data, changes, expected);
+	}
+
+	/** Only an exposed source selected by the requesting ability may be borrowed. */
+	static boolean borrow(EarthAbility owner, Block block, BlockData source, TempBlock expected, List<TempBlock> changes) {
+		if (!EarthPatch.canSelect(owner.getPlayer(), owner.getName(), block) || owner.isRemoved() || TempBlock.get(block) != expected
+				|| !source.equals(block.getBlockData())) return false;
+		return install(owner, block, Material.AIR.createBlockData(), changes, expected);
+	}
+
+	private static boolean install(EarthAbility owner, Block block, BlockData data, List<TempBlock> changes, TempBlock previous) {
 		final TempBlock layer;
 		try {
 			layer = new TempBlock(block, data, owner);
@@ -84,6 +126,23 @@ public final class EarthLayers {
 		var layers = TempBlock.getAll(layer.getBlock());
 		if (layers != null && layers.contains(layer) && !layer.forgetIfExternallyChanged()) layer.revertBlock();
 	}
+
+    /** Released terrain stays excavated. Flight cells and failed transactions still roll back immediately. */
+    static void recoverSources(List<TempBlock> changes) {
+        long delay = Math.clamp(EarthAbility.getConfig().getLong("Properties.Terrain.RecoveryTime", 120000L), 0L, 600000L);
+        while (!changes.isEmpty()) {
+            TempBlock layer = changes.removeLast();
+            if (layer.isReverted()) continue;
+            var stack = TempBlock.getAll(layer.getBlock());
+            // A temporary wall can expire before its stone lands. Don't reserve empty sky.
+            if (delay == 0 || !layer.isExposed() || stack != null && stack.size() == 1
+                    && layer.getState().getBlockData().equals(layer.getBlockData())) {
+                retire(layer);
+            } else {
+                layer.setRevertTime(delay);
+            }
+        }
+    }
 
 	public static void rollback(List<TempBlock> changes) {
 		while (!changes.isEmpty()) retire(changes.removeLast());

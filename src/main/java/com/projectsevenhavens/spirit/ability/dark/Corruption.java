@@ -1,12 +1,13 @@
 package com.projectsevenhavens.spirit.ability.dark;
 
+import com.projectsevenhavens.spirit.utilities.SpiritPalette;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
 
 import org.bukkit.Particle;
 import org.bukkit.Location;
-import org.bukkit.Material;
 import org.bukkit.Sound;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
@@ -62,7 +63,6 @@ public class Corruption extends DarkAbility {
 	}
 	private record Tile(Block ground, int index, BlockDisplay display) {}
 	private static final java.util.Set<Block> occupied = new java.util.HashSet<>();
-	private static final Material[] palette = {Material.BLACKSTONE, Material.SOUL_SOIL, Material.MUD, Material.MUDDY_MANGROVE_ROOTS};
 	private final List<Site> sites = new ArrayList<>();
 	private final List<Tile> tiles = new ArrayList<>();
 	private int cursor;
@@ -230,7 +230,8 @@ public class Corruption extends DarkAbility {
 			if (occupied.contains(ground) || !SpiritRelocation.allowed(this, center)) return;
 			BlockDisplay display = center.getWorld().spawn(center, BlockDisplay.class, piece -> {
 				piece.setPersistent(false);
-				piece.setBlock(palette[cursor % palette.length].createBlockData());
+				piece.setBlock(SpiritPalette.DARK.segment(cursor).createBlockData());
+				piece.setBrightness(SpiritPalette.DARK.brightness);
 				piece.setTransformation(new Transformation(new Vector3f(), new Quaternionf(), new Vector3f(.001f), new Quaternionf()));
 				piece.setInterpolationDuration(4);
 			});
@@ -286,7 +287,7 @@ public class Corruption extends DarkAbility {
 			entities.add(spider);
 			spidernumber++;
 			spider.setPersistent(false);
-			spider.setCustomName(ChatColor.DARK_PURPLE + "" + ChatColor.BOLD + darkSpiritNames[rand.nextInt(darkSpiritNames.length)]);
+			spider.setCustomName(SpiritElement.DARK.getColor().toString() + ChatColor.BOLD + darkSpiritNames[rand.nextInt(darkSpiritNames.length)]);
 			spider.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 400, 2, false));
 			spider.addPotionEffect(new PotionEffect(PotionEffectType.JUMP_BOOST, 400, 1, false));
 			at.getWorld().playSound(at, Sound.ENTITY_ENDERMAN_TELEPORT, 1F, .5F);

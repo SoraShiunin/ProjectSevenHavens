@@ -155,6 +155,13 @@ public class PlantRegrowth extends PlantAbility {
 		}
 	}
 
+	/** Grass spreading into spent soil must not refill a plant draw ahead of its timer. */
+	public static boolean awaitingRegrowth(Block block) {
+		Claim claim = at(Cell.at(block));
+		return claim != null && claim.physical && claim.regrows && claim.current()
+				&& claim.dried.equals(block.getBlockData());
+	}
+
 	/** Called only for accepted external edits, even if the new block data looks identical. */
 	public static void edited(Block block) {
 		Block root = DEBITING.get(block);
@@ -442,7 +449,8 @@ public class PlantRegrowth extends PlantAbility {
 			}
 
 			if (this.regrowTime > 0) {
-				this.time = System.currentTimeMillis() + this.regrowTime / 2 + (long) (Math.random() * this.regrowTime) / 2;
+				long now = System.currentTimeMillis();
+				this.time = now + Math.min(regrowTime, Long.MAX_VALUE - now);
 				this.start(false);
 				if (!this.isStarted()) {
 					return;

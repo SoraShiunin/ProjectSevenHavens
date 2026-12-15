@@ -61,6 +61,7 @@ import com.projectsevenhavens.earthbending.EarthArmor;
 import com.projectsevenhavens.earthbending.EarthBlast;
 import com.projectsevenhavens.earthbending.EarthSmash;
 import com.projectsevenhavens.earthbending.EarthDome;
+import com.projectsevenhavens.earthbending.Push;
 import com.projectsevenhavens.earthbending.RaiseEarth;
 import com.projectsevenhavens.earthbending.Shockwave;
 import com.projectsevenhavens.earthbending.Tremorsense;
@@ -88,8 +89,11 @@ public final class EarthCheck extends JavaPlugin {
     private BukkitTask task;
     private Block source;
     private EarthBlast shot;
+    private Boolean directLaunch;
+    private final Map<String,Object> recoverySettings = new HashMap<>();
     private EarthSmash boulder;
     private GrassTarget grass;
+    private PushChecks pushes;
     private Observers observers;
     private TempBlock overlay;
     private long scheduledAt;
@@ -203,7 +207,7 @@ public final class EarthCheck extends JavaPlugin {
             if (permissions == null) return;
             Shockwave.forgetLanding(p);
             for (var type : List.of(EarthBlast.class, Tremorsense.class, EarthSmash.class, EarthDome.class, Shockwave.class,
-                    RaiseEarth.class, Collapse.class, EarthArmor.class, EarthPillars.class)) {
+                    RaiseEarth.class, Collapse.class, EarthArmor.class, EarthPillars.class, Push.class)) {
                 for (CoreAbility a : List.copyOf(CoreAbility.getAbilities(p, type))) if (!a.isRemoved()) a.remove();
             }
             ComboManager.forget(p);
@@ -251,6 +255,8 @@ public final class EarthCheck extends JavaPlugin {
     }
 
     private void finish(Throwable failure) {
+        if (directLaunch != null) ConfigManager.getConfig().set("Abilities.Earth.EarthBlast.DirectLaunch",directLaunch);
+        recoverySettings.forEach((key,value) -> ConfigManager.getConfig().set(key,value));
         if (task != null) { task.cancel(); task = null; }
         protect = false;
         if (registered) {
@@ -264,6 +270,7 @@ public final class EarthCheck extends JavaPlugin {
             if (observers.blinded && one.isOnline()) one.removePotionEffect(PotionEffectType.BLINDNESS);
             observers = null;
         }
+        if (pushes != null) HandlerList.unregisterAll(pushes);
         for (Session session : sessions) {
             try { session.restore(); }
             catch (Throwable error) {
@@ -970,6 +977,260 @@ public final class EarthCheck extends JavaPlugin {
         }
     }
 
+    private final class PushChecks implements Listener {
+        private final Map<Block,BlockData> selected = new LinkedHashMap<>();
+        private List<org.bukkit.entity.BlockDisplay> displays = List.of();
+        private Push volley;
+        private Vector aim;
+        private boolean lifted;
+        private int drops;
+        private double paidBalance, targetHealth;
+
+        @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+        public void onDrop(ItemSpawnEvent event) {
+            var at = event.getLocation();
+            if (at.getWorld() == world && at.getY() >= floor - 1 && at.getY() <= floor + 10) drops++;
+        }
+
+        private void bind() {
+            ComboManager.forget(one);
+            BlockSource.forget(one);
+            profile(one).getAbilities().put(7, "Push");
+            select(6);
+            require(profile(one).getBoundAbility() instanceof Push && !profile(one).isOnCooldown("Push"),
+                    "Push unavailable in slot seven");
+        }
+
+        private void click(Block block) {
+            var eye = one.getEyeLocation();
+            var hit = world.rayTraceBlocks(eye, eye.getDirection(), 4.5, org.bukkit.FluidCollisionMode.NEVER, false);
+            require(hit != null && block.equals(hit.getHitBlock()), "wrong first-person Push target");
+            Bukkit.getPluginManager().callEvent(new PlayerInteractEvent(one, Action.LEFT_CLICK_BLOCK, null,
+                    block, hit.getHitBlockFace(), EquipmentSlot.HAND));
+        }
+
+        void denials() {
+            Bukkit.getPluginManager().registerEvents(this, EarthCheck.this);
+            bind();
+            face(one, source);
+            double before = Stamina.remaining(one);
+            Block behind = source.getRelative(BlockFace.SOUTH);
+            for (Material type : List.of(Material.GLASS, Material.STONE)) {
+                put(source, type);
+                put(behind, type == Material.GLASS ? Material.STONE : Material.AIR);
+                protect = type == Material.STONE;
+                denied = 0;
+                RegionProtection.invalidate(one);
+                click(source);
+                require((!protect || denied > 0) && !CoreAbility.hasAbility(one, Push.class)
+                        && source.getType() == type && !TempBlock.isTempBlock(source) && !TempBlock.hasRecoveryRecord(source)
+                        && (type != Material.GLASS || behind.getType() == Material.STONE)
+                        && Stamina.remaining(one) == before && !profile(one).isOnCooldown("Push"),
+                        "Push extracted or charged a denied source " + type + " protection calls=" + denied);
+            }
+            protect = false;
+            denied = 0;
+            RegionProtection.invalidate(one);
+
+            Block blocked = cell(7, 2, 8), backing = cell(7, 2, 9);
+            put(source, Material.AIR);
+            put(blocked, Material.STONE);
+            put(backing, Material.GLASS);
+            try {
+                bind();
+                face(one, null);
+                click(blocked);
+                require(!CoreAbility.hasAbility(one, Push.class) && blocked.getType() == Material.STONE
+                        && backing.getType() == Material.GLASS && !TempBlock.isTempBlock(blocked)
+                        && !TempBlock.hasRecoveryRecord(blocked) && Stamina.remaining(one) == before
+                        && !profile(one).isOnCooldown("Push"), "Push extracted or charged a blocked launch");
+            } finally {
+                put(blocked, Material.AIR);
+                put(backing, Material.AIR);
+                put(source, Material.STONE);
+            }
+        }
+
+        private TempBlock gap(Block cell) {
+            TempBlock layer = TempBlock.get(cell);
+            long remaining = layer == null ? 0 : layer.getRevertTime()-System.currentTimeMillis();
+            require(cell.getType().isAir() && layer != null && layer.isExposed() && !Push.canSelect(one,cell)
+                    && remaining>115000 && remaining<=120000, "Push gap " + cell.getType() + " timer=" + remaining);
+            return layer;
+        }
+
+        void single() {
+            bind();
+            face(one, null);
+            Block lone = cell(7, 2, 8);
+            put(source, Material.AIR);
+            put(lone, Material.STONE);
+            click(lone);
+            Push cast = CoreAbility.getAbility(one, Push.class);
+            require(cast != null && cast.getSourceBlocks().equals(List.of(lone)) && lone.getType().isAir()
+                    && BlockSource.reservedMiningClick(one, lone), "single stone was not reserved and launched");
+            cast.remove();
+            gap(lone).revertBlock();
+            require(lone.getType() == Material.STONE && !TempBlock.isTempBlock(lone)
+                    && !TempBlock.hasRecoveryRecord(lone), "expired Push left a gap");
+            double balance = Stamina.remaining(one);
+            click(lone);
+            require(!CoreAbility.hasAbility(one, Push.class) && lone.getType() == Material.STONE
+                    && Stamina.remaining(one) == balance, "second punch bypassed cooldown");
+            profile(one).removeCooldown("Push");
+            put(lone, Material.AIR);
+            put(source, Material.STONE);
+        }
+
+        void row(boolean ground) {
+            put(source, Material.AIR);
+            Block center = ground ? cell(7, 0, 6) : cell(7, 2, 8);
+            Block left = center.getRelative(BlockFace.WEST), right = center.getRelative(BlockFace.EAST);
+            put(left, Material.DIRT);
+            put(center, Material.STONE);
+            put(right, Material.COBBLESTONE);
+            if (!ground) {
+                targetHealth = two.getHealth();
+                require(world.getPVP() && two.teleport(new Location(world, 7.5, floor + 1, 12.5)), "Push target");
+            }
+            launch(center, left, right, ground);
+        }
+
+        void pillar() {
+            Block center = source.getRelative(BlockFace.UP);
+            launch(center, source, center.getRelative(BlockFace.UP), false);
+        }
+
+        private void launch(Block center, Block a, Block b, boolean ground) {
+            bind();
+            face(one, null);
+            if (ground) {
+                double initial = Stamina.remaining(one);
+                punch(one);
+                require(!CoreAbility.hasAbility(one, Push.class) && initial == Stamina.remaining(one)
+                        && !profile(one).isOnCooldown("Push"), "first punch guessed a floor source");
+                face(one, center);
+                sneak(true);
+                sneak(false);
+                face(one, null);
+            }
+            if (grass != null) {
+                var angled = one.getLocation();
+                angled.setYaw(5);
+                require(one.teleport(angled), "angled pillar shot");
+            }
+            aim = one.getEyeLocation().getDirection();
+            lifted = ground;
+            selected.clear();
+            for (Block block : List.of(center, a, b)) {
+                require(!block.getType().isAir() && TempBlock.isTempBlock(block) == (grass != null),
+                        "unexpected source before Push " + block.getBlockData());
+                selected.put(block, block.getBlockData());
+            }
+            double before = Stamina.remaining(one);
+            if (ground) punch(one); else click(center);
+            volley = CoreAbility.getAbility(one, Push.class);
+            require(volley != null, "Push did not start");
+            require(volley.getSourceBlocks().size() == 3 && volley.getSourceBlocks().containsAll(selected.keySet()),
+                    "Push missed adjacent sources, selected=" + volley.getSourceBlocks());
+            require(volley.getLocations().size() == 3 && volley.getDirection().dot(aim) > .99999
+                    && selected.keySet().stream().allMatch(block -> block.getType().isAir()), "Push launch or holes");
+            displays = world.getEntitiesByClass(org.bukkit.entity.BlockDisplay.class).stream()
+                    .filter(display -> selected.containsKey(display.getLocation().getBlock())).toList();
+            require(displays.size() == 3, "Push display count " + displays.size());
+            selected.forEach((block, data) -> require(displays.stream().anyMatch(display -> display.isValid()
+                    && display.getLocation().getBlock().equals(block) && display.getBlock().equals(data)),
+                    "Push missing display for " + data));
+            paidBalance = Stamina.remaining(one);
+            require(Math.abs(before - paidBalance - 30) < 1e-6 && profile(one).isOnCooldown("Push"),
+                    "Push should debit once for three blocks, actual=" + (before - paidBalance));
+        }
+
+        boolean moving() {
+            require(!volley.isRemoved() && volley.getLocations().size() == 3, "Push stopped before flight");
+            for (var origin : selected.keySet()) {
+                var start = origin.getLocation().add(.5, .5, .5);
+                boolean moved = volley.getLocations().stream().anyMatch(at -> {
+                    var delta = at.toVector().subtract(start.toVector());
+                    if (lifted) {
+                        if (at.getY() <= floor + 1) return false;
+                        delta.setY(0);
+                    }
+                    return delta.lengthSquared() > .01 && delta.normalize().dot(aim) > .99999;
+                });
+                if (!moved) return false;
+            }
+            return true;
+        }
+
+        boolean restored() {
+            require(drops == 0 && Stamina.remaining(one) >= paidBalance - 1e-6, "Push dropped loot or charged again");
+            if (!volley.isRemoved()) return false;
+            require(!CoreAbility.hasAbility(one, Push.class), "Push still active");
+            require(displays.stream().noneMatch(display -> display.isValid()), "Push leaked a block display");
+            if (grass != null) {
+                // Check the production timer first, then expire it just after the accelerated donor pillar.
+                for (Block block : selected.keySet()) gap(block).setRevertTime(6300);
+                getLogger().info("EARTH_CHECK RaiseEarth -> Push gaps=3 timer=120s, displays retired");
+            } else {
+                selected.forEach((block, data) -> {
+                    gap(block).revertBlock();
+                    require(block.getBlockData().equals(data) && !TempBlock.isTempBlock(block)
+                            && !TempBlock.hasRecoveryRecord(block), "Push restoration " + block.getBlockData());
+                });
+                if (!lifted) {
+                    require(two.getHealth() < targetHealth, "Push missed the target");
+                    getLogger().info("EARTH_CHECK Push impact health " + targetHealth + " -> " + two.getHealth());
+                    two.setHealth(targetHealth);
+                    face(two, null);
+                }
+                for (Block block : selected.keySet()) put(block, lifted ? Material.GLASS : Material.AIR);
+                put(source, Material.STONE);
+            }
+            profile(one).removeCooldown("Push");
+            return true;
+        }
+    }
+
+    private void pushChecks() {
+        pushes = new PushChecks();
+        once("Push refuses glass, protected stone and blocked launches", pushes::denials);
+        once("Push single block, interruption and cooldown", pushes::single);
+        recover("recover after single Push");
+        for (boolean ground : List.of(false, true)) {
+            String label = ground ? "Push level ground" : "Push ordinary wall";
+            once(label + " single debit", () -> pushes.row(ground));
+            stages.add(new Stage(label + " forward flight", 10, pushes::moving));
+            stages.add(new Stage(label + " impact and restoration", 35, pushes::restored));
+        }
+        once("Push RaiseEarth setup", () -> {
+            grass = new GrassTarget(new Cover(Material.AIR, false));
+            grass.click();
+        });
+        stages.add(new Stage("Push RaiseEarth shifts", 28, () -> grass.shifted()));
+        once("Push three raised blocks", pushes::pillar);
+        stages.add(new Stage("Push raised blocks along gaze", 10, pushes::moving));
+        stages.add(new Stage("Push keeps raised sources missing", 35, pushes::restored));
+        stages.add(new Stage("Push pillar expires to original terrain", 155, () -> {
+            require(pushes.selected.keySet().stream().allMatch(cell -> cell.getType().isAir()),
+                    "thrown blocks reappeared in raised pillar");
+            return grass.settled();
+        }));
+        once("Push cleanup", () -> {
+            // The remaining optional hover and armor tests exercise instant recovery explicitly.
+            ConfigManager.getConfig().set("Properties.Terrain.RecoveryTime",0L);
+            HandlerList.unregisterAll(pushes);
+            require(pushes.drops == 0, "Push leaked loot");
+            pushes = null;
+            select(0);
+            profile(one).getAbilities().remove(4);
+            profile(one).getAbilities().remove(7);
+            ComboManager.forget(one);
+            BlockSource.forget(one);
+            face(one, null);
+        });
+    }
+
     private void grassPillar(Material cover, boolean veto) {
         grassPillar(new Cover(cover, veto));
     }
@@ -1319,8 +1580,24 @@ public final class EarthCheck extends JavaPlugin {
     }
 
     private void plan() {
+        // This suite exercises the optional hovering route, including queued punches, deflection and recovery.
+        // ElementsCheck exercises the default mark-and-launch controls on an unmodified server.
+        directLaunch = ConfigManager.getConfig().getBoolean("Abilities.Earth.EarthBlast.DirectLaunch");
+        ConfigManager.getConfig().set("Abilities.Earth.EarthBlast.DirectLaunch",false);
+        var config = ConfigManager.getConfig();
+        for (String key : List.of("Properties.Terrain.RecoveryTime","Abilities.Earth.EarthBlast.Speed",
+                "Abilities.Earth.RaiseEarth.Duration","Abilities.Earth.Collapse.Duration","Abilities.Earth.EarthDome.Duration")) {
+            recoverySettings.put(key,config.get(key));
+            if (key.endsWith(".Duration")) {
+                require(config.getLong(key)==120000, "stock lifetime "+key);
+                config.set(key,6000L); // accelerate the many complete column cycles here
+            }
+        }
+        config.set("Abilities.Earth.EarthBlast.Speed",10);
         stages.add(new Stage("warmup", 280, () -> two.getTicksLived() >= 80
                 && Stamina.remaining(one) == Stamina.maximum() && one.getLocation().getBlock().getLightLevel() >= 7));
+        pushChecks();
+        recover("recover after Push");
         once("Shockwave damage-free landing and native duplicate suppression", this::landingChecks);
         recover("recover after Shockwave landings");
         terrainChecks();

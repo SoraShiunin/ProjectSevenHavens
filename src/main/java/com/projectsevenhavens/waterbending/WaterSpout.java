@@ -23,6 +23,7 @@ import com.projectsevenhavens.ability.WaterAbility;
 import com.projectsevenhavens.ability.util.CastTiming;
 import com.projectsevenhavens.ability.util.Collision;
 import com.projectsevenhavens.attribute.Attribute;
+import com.projectsevenhavens.interaction.ElementalPart;
 import com.projectsevenhavens.util.TempBlock;
 import com.projectsevenhavens.waterbending.util.WaterSourceVolume;
 import org.bukkit.util.Vector;
@@ -122,7 +123,7 @@ public class WaterSpout extends WaterAbility {
 		if (player.isSneaking() && !bPlayer.isOnCooldown("SpoutHop") && canSpoutHop && Double.isFinite(spoutHopPower)) {
 			Location eye = GeneralMethods.getBendingEye(player);
 			Location feet = player.getLocation();
-			Vector push = eye.getDirection().multiply(Math.clamp(spoutHopPower, 0, 3));
+			Vector push = eye.getDirection().multiply(WaterPace.UTILITY.scale(Math.clamp(spoutHopPower, 0, 3)));
 			if (push.lengthSquared() > 0
 					&& !GeneralMethods.isRegionProtectedFromBuild(this, feet.clone().add(push))
 					&& !GeneralMethods.isRegionProtectedFromBuild(this, eye.clone().add(push))
@@ -149,7 +150,7 @@ public class WaterSpout extends WaterAbility {
 
 		final double maxHeight = this.player.getLocation().getY() - location.getY() - .5;
 		double height = 0;
-		this.rotation += .4;
+		this.rotation += WaterPace.UTILITY.scale(.4);
 		int i = 0;
 
 		while (height + .4 < maxHeight) {
@@ -170,6 +171,7 @@ public class WaterSpout extends WaterAbility {
     private boolean maintainWater(Block block, org.bukkit.block.data.BlockData data, Set<Block> needed) {
         if (!loadedColumnCell(block) || GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())
                 || block.getState() instanceof org.bukkit.block.TileState) return false;
+        if (!blocks.contains(TempBlock.get(block)) && !contactWater(block)) return false;
         TempBlock existing = TempBlock.get(block);
         if (existing != null && blocks.contains(existing) && block.getBlockData().equals(existing.getBlockData())) {
             needed.add(block);
@@ -271,7 +273,7 @@ public class WaterSpout extends WaterAbility {
 		Location feet = GeneralMethods.getBendingPosition(player);
 		double surface = base.getY() + 1;
 		var input = player.getCurrentInput();
-		targetY = Math.clamp(targetY + (input.isJump() ? .25 : 0) - (input.isSneak() ? .25 : 0),
+		targetY = Math.clamp(targetY + WaterPace.UTILITY.scale((input.isJump() ? .25 : 0) - (input.isSneak() ? .25 : 0)),
 				surface + .15, surface + Math.max(.15, height));
 		int forward = (input.isForward() ? 1 : 0) - (input.isBackward() ? 1 : 0);
 		int left = (input.isLeft() ? 1 : 0) - (input.isRight() ? 1 : 0);
@@ -279,11 +281,11 @@ public class WaterSpout extends WaterAbility {
 		Vector motion = new Vector(left * Math.cos(yaw) - forward * Math.sin(yaw), 0,
 				forward * Math.cos(yaw) + left * Math.sin(yaw));
 		if (motion.lengthSquared() > 0) {
-			motion.normalize().multiply(.2);
+			motion.normalize().multiply(WaterPace.UTILITY.scale(.2));
 			Block next = feet.clone().add(motion).getBlock();
 		if ((next.getX() != base.getX() || next.getZ() != base.getZ()) && findColumnSupport(next) == null) motion.zero();
 		}
-		motion.setY(Math.clamp((targetY - feet.getY()) * .5, -.4, .4));
+		motion.setY(WaterPace.UTILITY.scale(Math.clamp((targetY - feet.getY()) * .5, -.4, .4)));
 		if (GeneralMethods.isRegionProtectedFromBuild(this, feet.clone().add(motion))) return false;
         if (!clearTravelPath(player.getEyeLocation(), motion, .3)
                 || !clearTravelPath(feet.clone().add(0, .31, 0), motion, .25)) return false;
@@ -377,7 +379,7 @@ public class WaterSpout extends WaterAbility {
         angle += 2;
         Location feet = player.getLocation();
         for (double y = block.getY() + 1; y < feet.getY() + .15; y += .4) {
-            double phase = angle * .3 + y * 3;
+            double phase = angle * WaterPace.UTILITY.scale(.3) + y * 3;
             Location point = new Location(block.getWorld(), feet.getX() + Math.cos(phase) * .3, y,
                     feet.getZ() + Math.sin(phase) * .3);
             if (!GeneralMethods.isRegionProtectedFromBuild(this, point)) {
@@ -567,4 +569,8 @@ public class WaterSpout extends WaterAbility {
 		return AFFECTED_BLOCKS;
 	}
 
+
+    @Override public ElementalPart elementAt(org.bukkit.Location point) {
+        return ElementalPart.WATER;
+    }
 }

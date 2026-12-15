@@ -44,9 +44,10 @@ public class CollapseWall extends EarthAbility {
 		this.blocks = new ConcurrentHashMap<>();
 		this.baseBlocks = new ConcurrentHashMap<>();
 
-		final Block sblock = BlockSource.getEarthSourceBlock(player, this.selectRange, ClickType.SHIFT_DOWN);
+		final Block sblock = BlockSource.getEarthSourceBlock(player, this.selectRange, ClickType.SHIFT_DOWN, false);
 		if (sblock == null) {
-			Block selected = EarthAim.target(player, selectRange);
+			Block selected = EarthColumnGuard.target(this, selectRange,
+					getConfig().getInt("Abilities.Earth.Collapse.Column.Height"), false);
 			if (selected == null) return;
 			this.location = selected.getLocation();
 		} else {

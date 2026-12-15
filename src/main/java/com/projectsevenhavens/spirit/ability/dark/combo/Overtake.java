@@ -1,5 +1,7 @@
 package com.projectsevenhavens.spirit.ability.dark.combo;
 
+import com.projectsevenhavens.spirit.utilities.SpiritPalette;
+
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -10,7 +12,6 @@ import java.util.Objects;
 import java.util.UUID;
 
 import org.bukkit.Location;
-import org.bukkit.Material;
 import org.bukkit.entity.ArmorStand;
 import org.bukkit.entity.BlockDisplay;
 import org.bukkit.entity.Boss;
@@ -103,11 +104,11 @@ public final class Overtake extends DarkAbility implements ComboAbility {
                 BlockDisplay display;
                 if (displays.size() <= i) {
                     display = at.getWorld().spawn(at, BlockDisplay.class, visual -> {
-                        visual.setBlock(Material.CRYING_OBSIDIAN.createBlockData());
+                        visual.setBlock(SpiritPalette.DARK.core.createBlockData());
                         visual.setPersistent(false);
                         visual.setInvulnerable(true);
                         visual.setGravity(false);
-                        visual.setBrightness(new org.bukkit.entity.Display.Brightness(10, 10));
+                        visual.setBrightness(SpiritPalette.DARK.brightness);
                         visual.setShadowRadius(0);
                         visual.setShadowStrength(0);
                         visual.setTeleportDuration(2);

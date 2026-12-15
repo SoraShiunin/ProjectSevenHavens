@@ -130,7 +130,7 @@ public class Sanctuary extends LightAbility implements ComboAbility {
 			}
 			repelled.clear();
 		} else {
-			size += 0.3;
+			size = Math.min(radius, size + .3);
 			for (int i = -180; i < 180; i += 90) {
 		        double angle = i * 3.141592653589793D / 180.0D;
 		        double x = size * Math.cos(angle + rotation);
@@ -158,10 +158,12 @@ public class Sanctuary extends LightAbility implements ComboAbility {
         }
         int applied = 0;
         var center = origin.clone().add(0, 2, 0);
-        for (Entity entity : origin.getWorld().getNearbyEntities(center, size + 2.5, 3.5, size + 2.5)) {
+        for (Entity entity : origin.getWorld().getNearbyEntities(center, size, 3.5, size)) {
             if (isRemoved() || applied >= 128) return;
             if (!(entity instanceof LivingEntity living) || !eligible(living)) continue;
             var body = living.getBoundingBox();
+            // The samples overlap to cover the gaps between spokes. Never reach ahead of the visible wave.
+            if (!SpiritFieldTargets.overlapsCircle(origin, size, body)) continue;
             for (var at : contacts) {
                 if (!body.overlaps(org.bukkit.util.BoundingBox.of(at, 2.5, 2.5, 2.5))) continue;
                 Vector ray = body.getCenter().subtract(at.toVector());

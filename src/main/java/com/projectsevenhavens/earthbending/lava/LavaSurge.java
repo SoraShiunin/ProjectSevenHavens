@@ -25,6 +25,7 @@ import com.projectsevenhavens.ability.LavaAbility;
 import com.projectsevenhavens.util.BlockSource;
 import com.projectsevenhavens.util.ClickType;
 import com.projectsevenhavens.util.DamageHandler;
+import com.projectsevenhavens.util.SourceFocus;
 import com.projectsevenhavens.util.TempBlock;
 
 public class LavaSurge extends LavaAbility {
@@ -199,7 +200,7 @@ public class LavaSurge extends LavaAbility {
 
 		if (!this.hasSurgeStarted && this.sourceBlock != null && curTime > this.lastTime + this.particleInterval) {
 			this.lastTime = curTime;
-			this.sourceBlock.getWorld().spawnParticle(Particle.LAVA, this.sourceBlock.getLocation(), 0, 0, 0, 0, 1, null, true);
+			SourceFocus.earth(player, sourceBlock, Material.LAVA);
 		} else if (this.hasSurgeStarted && curTime > this.lastTime + this.particleInterval) {
 			this.lastTime = curTime;
 			for (final FallingBlock fblock : this.fallingBlocks) {
@@ -253,7 +254,8 @@ public class LavaSurge extends LavaAbility {
 			}
 
 			for (final FallingBlock fb : this.fallingBlocks) {
-				for (final Entity e : GeneralMethods.getEntitiesAroundPoint(fb.getLocation(), 2)) {
+				if (!fb.isValid()) continue;
+				for (final Entity e : fb.getWorld().getNearbyEntities(fb.getBoundingBox(), GeneralMethods.getEntityFilter())) {
 					if (e instanceof LivingEntity) {
 						if (e.getEntityId() != this.player.getEntityId()) {
 							DamageHandler.damageEntity(e, this.impactDamage, this);

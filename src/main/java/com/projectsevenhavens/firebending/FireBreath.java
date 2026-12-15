@@ -6,10 +6,11 @@ import com.projectsevenhavens.ability.FireAbility;
 import com.projectsevenhavens.airbending.AirShield;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.firebending.util.FireDamageTimer;
+import com.projectsevenhavens.interaction.ContactFields;
+import com.projectsevenhavens.interaction.ElementalPart;
+import com.projectsevenhavens.interaction.TerrainReactions;
 import com.projectsevenhavens.region.RegionProtection;
 import com.projectsevenhavens.util.DamageHandler;
-import com.projectsevenhavens.util.TempBlock;
-import com.projectsevenhavens.waterbending.ice.PhaseChange;
 import org.bukkit.FluidCollisionMode;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
@@ -17,8 +18,6 @@ import org.bukkit.Particle;
 import org.bukkit.Sound;
 import org.bukkit.World;
 import org.bukkit.block.Block;
-import org.bukkit.block.BlockState;
-import org.bukkit.block.Container;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.util.RayTraceResult;
@@ -111,7 +110,7 @@ public final class FireBreath extends FireAbility {
             RayTraceResult contact = trace(world, previous, point);
             final Block cell = point.getBlock();
             if (canMelt && sampled.size() < 32 && sampled.add(cell)
-                    && (contact == null || cell.equals(contact.getHitBlock())) && this.meltPhaseIce(cell)) {
+                    && (contact == null || cell.equals(contact.getHitBlock())) && this.meltIce(cell)) {
                 world.spawnParticle(Particle.SMOKE, cell.getLocation().add(.5, .5, .5), 2, .1, .1, .1, 0);
                 contact = trace(world, previous, point);
             }
@@ -120,6 +119,8 @@ public final class FireBreath extends FireAbility {
                 break;
             }
             previous = point;
+            ContactFields.intercept(this, point);
+            if (isRemoved()) return;
             this.location = point;
 
             if (age % 2 == 0) {
@@ -193,16 +194,8 @@ public final class FireBreath extends FireAbility {
         return true;
     }
 
-    private boolean meltPhaseIce(final Block cell) {
-        if (!isIce(cell) || RegionProtection.isRegionProtected(this, cell.getLocation())) {
-            return false;
-        }
-        final TempBlock active = TempBlock.get(cell);
-        if (active == null || !active.isExposed() || !PhaseChange.getFrozenBlocksMap().containsKey(active)) {
-            return false;
-        }
-        final BlockState state = cell.getState();
-        return !(state instanceof Container) && PhaseChange.thaw(active);
+    private boolean meltIce(final Block cell) {
+        return TerrainReactions.thaw(this, cell);
     }
 
     private static RayTraceResult trace(final World world, final Location from, final Location to) {
@@ -217,4 +210,8 @@ public final class FireBreath extends FireAbility {
     @Override public long getCooldown() { return this.cooldown; }
     @Override public boolean isSneakAbility() { return true; }
     @Override public boolean isHarmlessAbility() { return false; }
+
+    @Override public ElementalPart elementAt(org.bukkit.Location point) {
+        return ElementalPart.FLAME;
+    }
 }

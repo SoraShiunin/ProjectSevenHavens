@@ -1,5 +1,7 @@
 package com.projectsevenhavens.spirit.ability.primal;
 
+import com.projectsevenhavens.util.UiColors;
+
 import java.util.ArrayList;
 import java.util.HashSet;
 import com.projectsevenhavens.spirit.ability.api.TetherAbility;
@@ -123,9 +125,12 @@ public final class PrimalLink2 extends PrimalLink {
                 || OFFERS.size() >= 256) return false;
         OFFERS.put(caster.getUniqueId(), offer);
         OFFERS.put(recipient.getUniqueId(), offer);
-        caster.sendMessage("PrimalLink2 offered to " + recipient.getName() + ". Release sneak and wait for acceptance.");
-        recipient.sendMessage(caster.getName() + " offers PrimalLink2. Both release sneak, then right-click them within "
-                + (ticks / 20.0) + " seconds. Sneak again to leave.");
+        String ability = getElement().getColor() + getName() + UiColors.TEXT;
+        caster.sendMessage(ability + " offered to " + UiColors.LINK + recipient.getName()
+                + UiColors.TEXT + ". Release sneak and wait for acceptance.");
+        recipient.sendMessage(UiColors.LINK + caster.getName() + UiColors.TEXT + " offers " + ability
+                + ". Both release sneak, then right-click them within " + UiColors.WARNING
+                + (ticks / 20.0) + " seconds." + UiColors.TEXT + " Sneak again to leave.");
         return true;
     }
 

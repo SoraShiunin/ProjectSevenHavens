@@ -1,0 +1,9 @@
+name: ElementsChecks
+main: checks.ElementsCheck
+version: 1
+api-version: 1.21.11
+depend: [ProjectSevenHavens]
+commands:
+  elementscheck:
+    usage: /elementscheck start
+    description: Run the console-only disposable two-player interaction checks once.

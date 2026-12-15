@@ -1,5 +1,7 @@
 package com.projectsevenhavens.spirit.ability.dark;
 
+import com.projectsevenhavens.spirit.utilities.SpiritPalette;
+
 import org.bukkit.Location;
 import org.bukkit.Sound;
 import org.bukkit.entity.Player;
@@ -106,11 +108,12 @@ public class Berserker extends DarkAbility {
             location = player.getLocation().add(0, 1, 0);
             int count = Math.min(60, (int) Math.ceil(sacrifice * 1.5));
             for (int i = 0; i < count; i++) {
-                Material material = i % 2 == 0 ? Material.OBSIDIAN : Material.CRYING_OBSIDIAN;
+                Material material = SpiritPalette.DARK.segment(i);
                 if (isRemoved()) return;
                 var shard = location.getWorld().spawn(location, BlockDisplay.class, display -> {
                     display.setPersistent(false);
                     display.setBlock(material.createBlockData());
+                    display.setBrightness(SpiritPalette.DARK.brightness);
                     display.setInterpolationDuration(1);
                 });
                 if (isRemoved()) { shard.remove(); return; }

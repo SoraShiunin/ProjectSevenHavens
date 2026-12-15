@@ -1,5 +1,7 @@
 package com.projectsevenhavens.spirit.ability.light;
 
+import com.projectsevenhavens.spirit.utilities.SpiritPalette;
+
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
@@ -16,10 +18,8 @@ import com.projectsevenhavens.spirit.ability.api.LightAbility;
 import com.projectsevenhavens.spirit.ability.api.SpiritBuffs;
 import com.projectsevenhavens.spirit.ability.spirit.SelfScale;
 import com.projectsevenhavens.spirit.utilities.Methods;
-import com.projectsevenhavens.util.ActionBar;
 import org.bukkit.FluidCollisionMode;
 import org.bukkit.Location;
-import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.entity.BlockDisplay;
 import org.bukkit.entity.LivingEntity;
@@ -36,7 +36,8 @@ import org.bukkit.util.Vector;
 /** LightForm hotbar modes without changing saved binds. */
 public final class LightForm extends LightAbility {
     private static final String PATH = "Abilities.Spirits.LightSpirit.LightForm.";
-    private static final int FREE = -1, RETURN = -2, SHOT = 5, EXIT = 6;
+    private static final int FREE = -1, RETURN = -2, ABSENT = -3, SHOT = 5, EXIT = 6;
+    private static final double FOLLOW_STEP = .65;
     private static final int[] COST = {2, 2, 1, 1, 2, 1};
     private static final String[] NAMES = {"Shower", "Armor", "Attack", "Hover", "Float", "Shoot", "Exit"};
     private static final Map<UUID, Long> HINDERED = new HashMap<>();
@@ -56,7 +57,6 @@ public final class LightForm extends LightAbility {
         Location point;
         Vector direction;
         double travel;
-        long ready;
         int job = FREE;
         Cluster(Location point) { this.point = point; }
     }
@@ -72,10 +72,8 @@ public final class LightForm extends LightAbility {
                 || !allowed(player.getLocation())) return;
         for (int i = 0; i < clusters.length; i++) {
             Cluster c = clusters[i] = new Cluster(orbit(i));
-            if (bPlayer.isOnCooldown(key(i))) {
-                c.ready = Math.max(1L, (long) Math.ceil((bPlayer.getCooldown(key(i)) - System.currentTimeMillis()) / 50d));
-                c.job = RETURN;
-            }
+            // An unfinished cluster from a previous form has no display to fly back.
+            if (bPlayer.isOnCooldown(key(i))) c.job = ABSENT;
         }
         UUID id = player.getUniqueId();
         if (!OPENING.add(id)) return;
@@ -118,9 +116,7 @@ public final class LightForm extends LightAbility {
         return committed && !closed && slot >= 0 && slot < SHOT && active(slot);
     }
     public static boolean modeSlot(Player player, int slot) {
-        if (!ownsModeInput(player)) return false;
-        if (slot >= 0 && slot < NAMES.length) ActionBar.sendActionBar("LightForm · " + NAMES[slot], player);
-        return true;
+        return ownsModeInput(player);
     }
     private Location orbit(int i) {
         double angle = (isStarted() ? getRunningTicks() : 0) * .06 + i * Math.PI / 2;
@@ -133,21 +129,26 @@ public final class LightForm extends LightAbility {
     private void show() {
         if (closed) return;
         BendingBoardManager.updateModeSlots(player);
-        int free = 0;
-        for (var c : clusters) if (c.job == FREE) free++;
-        var labels = new java.util.StringJoiner(" · ");
-        for (int i = 0; i < NAMES.length; i++) labels.add((i + 1) + " " + NAMES[i] + (i < SHOT && active(i) ? " ✓" : ""));
-        ActionBar.sendActionBar("LightForm | " + labels + " | " + free + "/4", player);
     }
+    // Keep a per-slot recovery for leaving the form. In a live form only the
+    // cluster's own return to its moving orbit decides when it can be spent.
     private void recover(int index) {
-        Cluster c = clusters[index];
-        c.ready = getRunningTicks() + returnTicks;
         bPlayer.addCooldown(key(index), returnTicks * 50L, false);
+    }
+    private void arrive(int index, Location target) {
+        Cluster c = clusters[index];
+        c.point = target;
+        c.job = FREE;
+        if (bPlayer.isOnCooldown(key(index))) bPlayer.removeCooldown(key(index));
     }
     private void release(int job) {
         for (int i = 0; i < clusters.length; i++) if (clusters[i].job == job) {
-            clusters[i].job = RETURN;
-            recover(i);
+            Location target = orbit(i);
+            if (clusters[i].point.distanceSquared(target) <= .15 * .15) arrive(i, target);
+            else {
+                clusters[i].job = RETURN;
+                recover(i);
+            }
         }
         if (job == 1) clearBuff(PotionEffectType.RESISTANCE);
         if (job == 3) clearBuff(PotionEffectType.SLOW_FALLING);
@@ -163,7 +164,7 @@ public final class LightForm extends LightAbility {
         var available = new ArrayList<Integer>();
         for (int i = 0; i < clusters.length; i++)
             if (clusters[i].job == FREE || clusters[i].job == opposite) available.add(i);
-        if (available.size() < COST[mode]) { ActionBar.sendActionBar("LightForm: wait for light fragments to return.", player); return; }
+        if (available.size() < COST[mode]) return;
         for (int j = 0; j < COST[mode]; j++) {
             int i = available.get(j);
             Cluster c = clusters[i];
@@ -283,9 +284,11 @@ public final class LightForm extends LightAbility {
         Location point = c.point.clone();
         point.setYaw(0);
         point.setPitch(0);
+        var material = c.job == FREE ? SpiritPalette.LIGHT.core : SpiritPalette.LIGHT.accent;
         if (c.fragment == null && !c.hidden) {
             BlockDisplay fragment = world.spawn(point, BlockDisplay.class, display -> {
-                display.setBlock(Material.WHITE_STAINED_GLASS.createBlockData());
+                display.setBlock(material.createBlockData());
+                display.setBrightness(SpiritPalette.LIGHT.brightness);
                 display.setPersistent(false);
                 display.setTeleportDuration(1);
             });
@@ -304,6 +307,7 @@ public final class LightForm extends LightAbility {
                 c.hidden = true;
                 return;
             }
+            if (fragment.getBlock().getMaterial() != material) fragment.setBlock(material.createBlockData());
             var transform = fragment.getTransformation();
             transform.getScale().set(.24f);
             transform.getLeftRotation().rotationYXZ((float) (tick * .05), (float) -Math.atan(.3), 0);
@@ -339,7 +343,11 @@ public final class LightForm extends LightAbility {
         for (int i = 0; i < clusters.length; i++) {
             if (closed) return;
             Cluster c = clusters[i];
-            if (c.job == SHOT) advanceShot(c);
+            if (c.job == ABSENT) {
+                if (bPlayer.isOnCooldown(key(i))) continue;
+                arrive(i, orbit(i));
+            } else if (c.job == FREE) c.point = orbit(i);
+            else if (c.job == SHOT) advanceShot(c);
             else {
                 Location target = orbit(i);
                 if (c.job == 0) target = player.getLocation().add(i % 2 == 0 ? -.5 : .5, 2.7, 0);
@@ -347,9 +355,9 @@ public final class LightForm extends LightAbility {
                 if (c.job == 4) target.subtract(0, 1, 0);
                 Vector delta = target.toVector().subtract(c.point.toVector());
                 double length = delta.length();
-                if (length > .65) delta.multiply(.65 / length);
-                c.point.add(delta);
-                if (c.job == RETURN && length < .15 && tick >= c.ready && !bPlayer.isOnCooldown(key(i))) c.job = FREE;
+                if (length > FOLLOW_STEP) c.point.add(delta.multiply(FOLLOW_STEP / length));
+                else if (c.job == RETURN) arrive(i, target);
+                else c.point = target;
             }
             if (!closed) draw(c, tick);
         }
@@ -363,7 +371,10 @@ public final class LightForm extends LightAbility {
             clearBuff(PotionEffectType.RESISTANCE);
             clearBuff(PotionEffectType.SLOW_FALLING);
             bPlayer.addCooldown(this);
-            for (int i = 0; i < clusters.length; i++) if (clusters[i].job != FREE) recover(i);
+            for (int i = 0; i < clusters.length; i++) {
+                int job = clusters[i].job;
+                if (job != FREE && job != ABSENT && !bPlayer.isOnCooldown(key(i))) recover(i);
+            }
             if (player.isOnline() && !MultiAbilityManager.hasMultiAbilityBound(player)) {
                 player.getInventory().setHeldItemSlot(oldSlot);
                 BendingBoardManager.updateModeSlots(player);

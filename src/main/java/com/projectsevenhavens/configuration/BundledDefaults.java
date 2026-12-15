@@ -17,7 +17,7 @@ final class BundledDefaults {
 
     static YamlConfiguration load(String resource) {
         String key = resource.endsWith(".yml") ? resource.substring(0, resource.length() - 4) : resource;
-        return copy(loadBundle().getConfigurationSection(key), key);
+        return copy(loadBundle(RESOURCE).getConfigurationSection(key), key);
     }
 
     private static YamlConfiguration copy(ConfigurationSection source, String key) {
@@ -32,15 +32,15 @@ final class BundledDefaults {
         return result;
     }
 
-    private static YamlConfiguration loadBundle() {
-        var stream = ProjectSevenHavens.plugin.getResource(RESOURCE);
-        if (stream == null) throw new IllegalStateException("Missing " + RESOURCE);
+    static YamlConfiguration loadBundle(String resource) {
+        var stream = ProjectSevenHavens.plugin.getResource(resource);
+        if (stream == null) throw new IllegalStateException("Missing " + resource);
         try (var reader = new InputStreamReader(stream, StandardCharsets.UTF_8)) {
             var yaml = new YamlConfiguration();
             yaml.load(reader);
             return yaml;
         } catch (IOException | InvalidConfigurationException ex) {
-            throw new IllegalStateException("Could not read " + RESOURCE, ex);
+            throw new IllegalStateException("Could not read " + resource, ex);
         }
     }
 }

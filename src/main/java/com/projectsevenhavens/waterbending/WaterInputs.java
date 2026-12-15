@@ -7,6 +7,8 @@ import com.projectsevenhavens.waterbending.combo.IceBullet;
 import com.projectsevenhavens.waterbending.healing.Mend;
 import com.projectsevenhavens.waterbending.ice.FrostBreath;
 import com.projectsevenhavens.waterbending.ice.IceBlast;
+import com.projectsevenhavens.waterbending.ice.IceBridge;
+import com.projectsevenhavens.waterbending.plant.PlantControl;
 import com.projectsevenhavens.waterbending.ice.IceSpikeBlast;
 import com.projectsevenhavens.waterbending.multiabilities.WaterArms;
 import org.bukkit.entity.Player;
@@ -16,11 +18,13 @@ public final class WaterInputs {
     private WaterInputs() {}
 
     public static boolean reserves(Player player, String selectedName) {
+        PlantControl vine = CoreAbility.getAbility(player, PlantControl.class);
+        if (vine != null && vine.grappling() && !"PlantControl".equalsIgnoreCase(selectedName)) return true;
         return reservesRelease(player, selectedName)
                 || !"Bloodbending".equalsIgnoreCase(selectedName) && CoreAbility.hasAbility(player, Bloodbending.class)
                 || !"HealingWaters".equalsIgnoreCase(selectedName) && CoreAbility.hasAbility(player, HealingWaters.class)
                 || !"Mend".equalsIgnoreCase(selectedName) && CoreAbility.hasAbility(player, Mend.class)
-                || !"FrostBreath".equalsIgnoreCase(selectedName) && CoreAbility.hasAbility(player, FrostBreath.class);
+                || !"FrostBreath".equalsIgnoreCase(selectedName) && CoreAbility.getAbilities(player, FrostBreath.class).stream().anyMatch(FrostBreath::charging);
     }
 
     public static boolean reservesRelease(Player player, String selectedName) {
@@ -32,6 +36,7 @@ public final class WaterInputs {
     }
 
     public static void slotChanged(Player player, int newSlot) {
+        if (newSlot != player.getInventory().getHeldItemSlot()) FrostBreath.release(player);
         IceBullet.slotChanged(player, newSlot);
         IceBlast.slotChanged(player, newSlot);
         IceSpikeBlast.slotChanged(player, newSlot);
@@ -41,6 +46,8 @@ public final class WaterInputs {
     }
 
     private static void cancelSwitchedCasts(Player player, int newSlot) {
+        PlantControl vine = CoreAbility.getAbility(player, PlantControl.class);
+        if (vine != null && vine.ownerSlot() != newSlot && (vine.selecting() || vine.grappling())) vine.remove();
         for (Torrent cast : java.util.List.copyOf(CoreAbility.getAbilities(player, Torrent.class))) {
             if (cast.followsSlot() && cast.ownerSlot() != newSlot) cast.remove();
         }
@@ -60,6 +67,12 @@ public final class WaterInputs {
 
 	public static void bindingChanged(Player player, int editedSlot, String previous, String replacement) {
         if (editedSlot < 1 || editedSlot > 9) return;
+        WaterRing ring = CoreAbility.getAbility(player, WaterRing.class);
+        if (ring != null && ring.ownerSlot() == editedSlot && !"WaterRing".equalsIgnoreCase(replacement)) ring.dismiss();
+        IceBridge bridge = CoreAbility.getAbility(player, IceBridge.class);
+        if (bridge != null && bridge.ownerSlot() == editedSlot && !"IceBridge".equalsIgnoreCase(replacement)) bridge.remove();
+        PlantControl vine = CoreAbility.getAbility(player, PlantControl.class);
+        if (vine != null && vine.ownerSlot() == editedSlot && !"PlantControl".equalsIgnoreCase(replacement)) vine.remove();
         IceBullet.bindingChanged(player, editedSlot, replacement);
         if (!"IceBlast".equalsIgnoreCase(replacement)) IceBlast.bindingChanged(player, editedSlot);
         if (!"IceSpike".equalsIgnoreCase(replacement)) IceSpikeBlast.bindingChanged(player, editedSlot);
@@ -92,12 +105,14 @@ public final class WaterInputs {
     }
 
     public static void release(Player player) {
+        PlantControl vine = CoreAbility.getAbility(player, PlantControl.class);
+        if (vine != null && vine.grappling()) vine.remove();
         IceBullet.slotChanged(player, -1);
         FrostBreath.release(player);
         Torrent.release(player);
         OctopusForm.release(player);
         SurgeWall wall = CoreAbility.getAbility(player, SurgeWall.class);
-        if (wall != null && wall.isProgressing()) wall.release();
+        if (wall != null) wall.release();
         WaterBubble.release(player);
         Bloodbending held = CoreAbility.getAbility(player, Bloodbending.class);
         if (held != null) held.remove();

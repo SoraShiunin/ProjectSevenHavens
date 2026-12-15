@@ -1,5 +1,7 @@
 package com.projectsevenhavens.command;
 
+import com.projectsevenhavens.util.UiColors;
+
 import java.util.List;
 
 import org.bukkit.command.CommandSender;
@@ -16,15 +18,20 @@ final class PaintColorCommand extends BendingCommand {
     }
 
     @Override
+    public boolean visibleTo(CommandSender sender) {
+        return super.visibleTo(sender) && sender.hasPermission(PERMISSION);
+    }
+
+    @Override
     public void execute(CommandSender sender, List<String> args) {
-        if (!sender.hasPermission(PERMISSION)) {
+        if (!visibleTo(sender)) {
             sender.sendMessage(noPermissionMessage);
             return;
         }
         if (!(sender instanceof Player player)) {
-            sender.sendMessage("Only players can choose a paint color.");
+            sender.sendMessage(UiColors.WARNING + "Only players can choose a paint color.");
         } else if (args.size() != 1 || !args.getFirst().matches("#?[0-9a-fA-F]{6}")) {
-            sender.sendMessage(getProperUse());
+            sender.sendMessage(UiColors.SETTING + getProperUse());
         } else {
             Paint.selectColor(player, Integer.parseInt(args.getFirst().replace("#", ""), 16));
         }
@@ -32,6 +39,6 @@ final class PaintColorCommand extends BendingCommand {
 
     @Override
     protected List<String> getTabCompletion(CommandSender sender, List<String> args) {
-        return sender.hasPermission(PERMISSION) && args.isEmpty() ? COLORS : List.of();
+        return visibleTo(sender) && args.isEmpty() ? COLORS : List.of();
     }
 }

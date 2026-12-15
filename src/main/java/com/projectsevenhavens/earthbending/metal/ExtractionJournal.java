@@ -1,5 +1,7 @@
 package com.projectsevenhavens.earthbending.metal;
 
+import com.projectsevenhavens.util.UiColors;
+
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
@@ -143,7 +145,7 @@ final class ExtractionJournal implements Listener {
 		if (inFlight.contains(player.getUniqueId())) return false;
 		recover(player);
 		if (!pending.containsKey(player.getUniqueId())) return true;
-		player.sendMessage("Extraction recovery is pending. Ask an administrator to inspect your extraction receipt.");
+		player.sendMessage(UiColors.WARNING + "Extraction recovery is pending. Ask an administrator to inspect your extraction receipt.");
 		return false;
 	}
 

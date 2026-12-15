@@ -1,5 +1,7 @@
 package com.projectsevenhavens.spirit.ability.spirit;
 
+import com.projectsevenhavens.util.UiColors;
+
 import com.projectsevenhavens.airbending.AirShield;
 
 import java.util.List;
@@ -16,6 +18,8 @@ import org.bukkit.util.Vector;
 
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.CoreAbility;
+import com.projectsevenhavens.ability.util.CastTiming;
+import com.projectsevenhavens.ability.util.ChargeParticles;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.util.ActionBar;
 import com.projectsevenhavens.util.ChatUtil;
@@ -156,14 +160,13 @@ public class Possess extends SpiritAbility {
         }
     }
 
-    /**
-     * Called every tick while charging. Displays particles and plays sounds.
-     */
     private void chargeDisplay() {
-        long charge = getRunningTicks() * 50L;
         // Only the accepted sneak-up input may launch the projection and pay for it.
-        if (!player.isSneaking() || getRunningTicks() >= 200) remove();
-        else player.getWorld().spawnParticle(charge >= chargeTime ? Particle.FIREWORK : Particle.SMOKE, player.getEyeLocation(), 2,.1,.1,.1,0);
+        long age = getRunningTicks();
+        if (!player.isSneaking() || age >= 200) { remove(); return; }
+        boolean ready = age * 50L >= chargeTime;
+        ChargeParticles.gather(player.getLocation().add(0, 1, 0), age, CastTiming.ticksFromMillis(chargeTime),
+                ready, 5, at -> at.getWorld().spawnParticle(ready ? Particle.FIREWORK : Particle.SMOKE, at, 1, 0, 0, 0, 0));
     }
 
     private void launch() {
@@ -253,17 +256,13 @@ public class Possess extends SpiritAbility {
     public String getDurabilityString() {
         double percentage = 1 - ((double) breakingDurability) / ((double) durability);
         double bigPercentage = percentage * 100;
-        ChatColor color = ChatColor.DARK_RED;
-        if (bigPercentage >= 90) color = ChatColor.DARK_GREEN;
-        else if (bigPercentage >= 60) color = ChatColor.GREEN;
-        else if (bigPercentage >= 40) color = ChatColor.YELLOW;
-        else if (bigPercentage > 25) color = ChatColor.GOLD;
-        else if (bigPercentage > 5) color = ChatColor.RED; //5% or lower will be dark red since that is the default
+        ChatColor color = bigPercentage >= 60 ? UiColors.POSITIVE
+                : bigPercentage >= 40 ? UiColors.TITLE : bigPercentage > 25 ? UiColors.WARNING : UiColors.NEGATIVE;
 
         String completed = "";
         for (int i = 1; i <= durability; i++) {
             if (i <= breakingDurability) {
-                completed =  ChatColor.GRAY + durabilityChar + completed;
+                completed = UiColors.DIVIDER + durabilityChar + completed;
             } else {
                 completed = color + durabilityChar + completed;
             }

@@ -17,9 +17,11 @@ import com.projectsevenhavens.ability.ElementalAbility;
 import com.projectsevenhavens.ability.LavaAbility;
 import com.projectsevenhavens.avatar.AvatarState;
 import com.projectsevenhavens.firebending.FireBlast;
+import com.projectsevenhavens.interaction.ElementalPart;
 import com.projectsevenhavens.util.BlockSource;
 import com.projectsevenhavens.util.BlockSource.BlockSourceType;
 import com.projectsevenhavens.util.ClickType;
+import com.projectsevenhavens.util.SourceFocus;
 import com.projectsevenhavens.util.TempBlock;
 
 public class LavaSurgeWave extends LavaAbility {
@@ -160,7 +162,7 @@ public class LavaSurgeWave extends LavaAbility {
 		if (System.currentTimeMillis() - this.time >= this.interval) {
 			this.time = System.currentTimeMillis();
 			if (!this.progressing) {
-				this.sourceBlock.getWorld().playEffect(this.location, Effect.SMOKE, 4, (int) this.range);
+				SourceFocus.earth(player, sourceBlock, Material.LAVA);
 				return;
 			}
 
@@ -208,7 +210,8 @@ public class LavaSurgeWave extends LavaAbility {
 			for (final Entity entity : GeneralMethods.getEntitiesAroundPoint(this.location, 2 * this.radius)) {
 				boolean knockback = false;
 				for (final Block block : this.waveBlocks.keySet()) {
-					if (entity.getLocation().distanceSquared(block.getLocation()) <= 2 * 2) {
+					TempBlock layer = layers.get(block);
+					if (layer != null && layer.isExposed() && entity.getBoundingBox().overlaps(org.bukkit.util.BoundingBox.of(block))) {
 						if (entity.getEntityId() != this.player.getEntityId() || this.canHitSelf) {
 							knockback = true;
 						}
@@ -266,7 +269,9 @@ public class LavaSurgeWave extends LavaAbility {
 		if (!BlockSource.loaded(block.getLocation()) || GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())
 				|| isRemoved() || TempBlock.isTempBlock(block) || layers.containsKey(block)
 				|| !(block.isEmpty() || block.getType() == Material.FIRE || isLavabendable(block))) return;
-		TempBlock layer = new TempBlock(block, Material.LAVA.createBlockData(), this);
+		if (reactAt(block.getLocation().add(.5, .5, .5)) || TempBlock.isTempBlock(block)) return;
+		TempBlock layer = new TempBlock(block, Material.LAVA.createBlockData(), this)
+				.surface(ElementalPart.LAVA_FIELD, null);
 		if (isRemoved() || !layer.isExposed()) {
 			layer.revertBlock();
 			return;
@@ -449,4 +454,8 @@ public class LavaSurgeWave extends LavaAbility {
 		this.location = location;
 	}
 
+
+    @Override public ElementalPart elementAt(org.bukkit.Location point) {
+        return ElementalPart.LAVA_FIELD;
+    }
 }

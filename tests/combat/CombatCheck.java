@@ -174,11 +174,30 @@ public final class CombatCheck extends JavaPlugin implements Listener {
                 first.profile.applySavedBinds(Map.of());
                 check("eartharmor-late-veto", this::ward);
                 check("iron-after-ward", this::retry);
+                check("eartharmor-paid-gaps", () -> {
+                    for (int y = 0; y <= 1; y++) {
+                        Block cell = at(0, y, 5).getBlock();
+                        TempBlock gap = TempBlock.get(cell);
+                        long left = gap == null ? 0 : gap.getRevertTime() - System.currentTimeMillis();
+                        require(cell.getType().isAir() && gap != null && gap.getAbility().orElse(null) == armor
+                                && gap.isExposed() && left > 119000 && left <= 120000,
+                                "Armor source y=" + y + " state=" + cell.getType() + " recovery=" + left);
+                        // Keep the entire cleanup assertion. Shorten only these two verified deadlines.
+                        gap.setRevertTime(150L);
+                    }
+                });
             }
             if (tick == 170) {
                 check("no-duplicate-death", () -> require(deaths == 1 && callbacks == 1 && callbackCorrect,
                         "native=" + deaths + " bending=" + callbacks));
                 check("no-duplicate-iron", this::retry);
+                check("eartharmor-recovered-sources", () -> {
+                    for (int y = 0; y <= 1; y++) {
+                        Block cell = at(0, y, 5).getBlock();
+                        require(cell.getType() == Material.STONE && !TempBlock.owns(cell) && !TempBlock.hasRecoveryRecord(cell),
+                                "Armor failed to restore source y=" + y + " state=" + cell.getType());
+                    }
+                });
                 check("avatar-benefits-and-costs", this::avatarFactors);
                 check("metalclips-veto-marks-control-and-restore", this::metalControl);
                 if (!check("chi-aim-and-hurt-window", this::chiContact)) { finish(); return; }

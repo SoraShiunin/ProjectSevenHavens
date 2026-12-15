@@ -15,6 +15,8 @@ import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.LightAbility;
 import com.projectsevenhavens.spirit.ability.api.SpiritAbility;
 import com.projectsevenhavens.spirit.utilities.Methods;
+import com.projectsevenhavens.spirit.utilities.SpiritPalette;
+import com.projectsevenhavens.spirit.utilities.SpiritShards;
 import com.projectsevenhavens.util.DamageHandler;
 
 import org.bukkit.Bukkit;
@@ -45,6 +47,7 @@ public final class Shelter extends LightAbility {
 
     private final Map<UUID,Long> lifted = new HashMap<>(), struck = new HashMap<>();
     private final java.util.Set<UUID> intercepted = new java.util.HashSet<>();
+    private final SpiritShards shell = new SpiritShards(12);
     private final World castWorld;
     private final int castSlot;
     private boolean self, committed, knockedOut, blockArrows, removeIfFar, removeOnDamage, retargeting;
@@ -233,6 +236,7 @@ public final class Shelter extends LightAbility {
             recipient = target.getUniqueId();
             retargetAt = getRunningTicks() + retargetDelay;
             retargets++;
+            shell.clear();
         } finally {
             retargeting = false;
         }
@@ -249,9 +253,11 @@ public final class Shelter extends LightAbility {
         }
         double size = finite(radius, .1, 12, 3);
         if (age % 2 == 0) draw(size, age);
+        if (isRemoved() || !committed) return;
         if (blockArrows) catchArrows(target, size);
         int scanned = 0;
-        for (Entity near : center.getWorld().getNearbyEntities(center, size + 2, size + 2, size + 2)) {
+        for (Entity near : center.getWorld().getNearbyEntities(center, size + 2, size + 2, size + 2,
+                entity -> entity instanceof LivingEntity)) {
             if (++scanned > CAP) break;
             if (isRemoved() || !committed) return;
             if (near == player || near.getUniqueId().equals(recipient)) continue;
@@ -260,8 +266,20 @@ public final class Shelter extends LightAbility {
     }
 
     private void draw(double radius, long age) {
-        for (int i = 0; i < 24; i++) {
-            double y = 1 - 2 * (i + .5) / 24;
+        // Thin facets follow the surface of the ward. The gold crown turns the other way.
+        float scale = (float) Math.min(1, radius / 2);
+        for (int i = 0; i < 12 && !isRemoved(); i++) {
+            boolean crown = i >= 8;
+            double angle = crown ? (i - 8) * Math.PI / 2 - age * .035 : i * Math.PI / 4 + age * .025;
+            double elevation = crown ? Math.PI / 4 : .12 * Math.sin(age * .12 + i * Math.PI / 2);
+            double ring = radius * Math.cos(elevation);
+            var point = center.clone().add(ring * Math.cos(angle), radius * Math.sin(elevation), ring * Math.sin(angle));
+            if (!allowed(point)) shell.hide(i);
+            else shell.place(i, point, crown ? SpiritPalette.LIGHT.accent : SpiritPalette.LIGHT.core,
+                    .055f * scale, (crown ? .65f : .85f) * scale, .22f * scale, -angle, elevation);
+        }
+        for (int i = 0; i < 16 && !isRemoved(); i++) {
+            double y = 1 - 2 * (i + .5) / 16;
             double ring = Math.sqrt(1 - y * y), angle = i * 2.3999632297 + age * .12;
             var point = center.clone().add(radius * ring * Math.cos(angle), radius * y, radius * ring * Math.sin(angle));
             if (allowed(point)) Methods.displaySpellInstantParticle(point, 1, 0, 0, 0, 0);
@@ -331,6 +349,7 @@ public final class Shelter extends LightAbility {
     }
 
     @Override public void remove() {
+        shell.close();
         if (committed) { committed = false; bPlayer.addCooldown(recovery(), cooldown, false); }
         super.remove();
     }

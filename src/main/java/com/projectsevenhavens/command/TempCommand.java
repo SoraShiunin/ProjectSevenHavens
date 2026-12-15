@@ -1,5 +1,7 @@
 package com.projectsevenhavens.command;
 
+import com.projectsevenhavens.util.UiColors;
+
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.Element;
 import com.projectsevenhavens.Element.SubElement;
@@ -7,7 +9,6 @@ import com.projectsevenhavens.OfflineBendingPlayer;
 import com.projectsevenhavens.configuration.ConfigManager;
 import com.projectsevenhavens.util.ChatUtil;
 import com.projectsevenhavens.util.TimeUtil;
-import net.md_5.bungee.api.ChatColor;
 import org.bukkit.OfflinePlayer;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
@@ -15,7 +16,6 @@ import org.bukkit.entity.Player;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import java.util.stream.Collectors;
 
 /**
  * Executor for /b temp. Extends {@link BendingCommand}.
@@ -47,14 +47,26 @@ public class TempCommand extends BendingCommand {
 	private final String alreadyHasSubElement;
 	private final String alreadyHasTempSubElement;
 
-	private final String[] addAliases = {"add", "a"};
-	private final String[] extendAliases = {"extend", "e"};
-	private final String[] reduceAliases = {"reduce", "re"};
-	private final String[] removeAliases = {"remove", "r"};
+	private static final List<String> ACTIONS = List.of("add", "extend", "reduce", "remove");
+
+	private static String actionName(String token) {
+		return switch (token.toLowerCase(java.util.Locale.ROOT)) {
+			case "add", "a" -> "add";
+			case "extend", "e" -> "extend";
+			case "reduce", "re" -> "reduce";
+			case "remove", "r" -> "remove";
+			default -> "";
+		};
+	}
+
+	@Override
+	public boolean visibleTo(CommandSender sender) {
+		return super.visibleTo(sender) && ACTIONS.stream().anyMatch(a -> sender.hasPermission("bending.command.temp." + a));
+	}
 
 	public TempCommand() {
-		super("temp", "/b temp <Add/Extend/Reduce/Remove> <Player> [Element] [Time]",
-				ConfigManager.languageConfig.get().getString("Commands.Temp.Description.Main"), new String[] { "temp", "te", "temporary", "tempadd", "addtemp"});
+		super("temp", "/b temp <add|extend|reduce|remove> <player> <element|all> [time]",
+				ConfigManager.languageConfig.get().getString("Commands.Temp.Description.Main"), new String[] { "temp", "te", "temporary"});
 
 		this.playerNotFound = ChatUtil.color(ConfigManager.languageConfig.get().getString("Commands.Temp.PlayerNotFound"));
 		this.invalidElement = ChatUtil.color(ConfigManager.languageConfig.get().getString("Commands.Temp.InvalidElement"));
@@ -83,24 +95,15 @@ public class TempCommand extends BendingCommand {
 
 	@Override
 	public void execute(final CommandSender sender, final List<String> args) {
-		if (!this.correctLength(sender, args.size(), 1, 4)) {
+		if (!hasPermission(sender) || !correctLength(sender, args.size(), 1, 4)) return;
+		String action = actionName(args.getFirst());
+		if (action.isEmpty()) {
+			help(sender, true);
 			return;
-		} else if (args.size() < 3 || (args.size() == 3 && !Arrays.asList(removeAliases).contains(args.get(0).toLowerCase(java.util.Locale.ROOT)))) {
-			if (!this.hasPermission(sender)) {
-				return;
-			}
-
-			if (Arrays.asList(addAliases).contains(args.get(0).toLowerCase(java.util.Locale.ROOT))) {
-				help(sender, "Add");
-			} else if (Arrays.asList(extendAliases).contains(args.get(0).toLowerCase(java.util.Locale.ROOT))) {
-				help(sender, "Extend");
-			} else if (Arrays.asList(reduceAliases).contains(args.get(0).toLowerCase(java.util.Locale.ROOT))) {
-				help(sender, "Reduce");
-			} else if (Arrays.asList(removeAliases).contains(args.get(0).toLowerCase(java.util.Locale.ROOT))) {
-				help(sender, "Remove");
-			} else {
-				help(sender, true);
-			}
+		}
+		if (!hasPermission(sender, action)) return;
+		if (args.size() != (action.equals("remove") ? 3 : 4)) {
+			help(sender, Character.toUpperCase(action.charAt(0)) + action.substring(1));
 			return;
 		}
 
@@ -114,30 +117,22 @@ public class TempCommand extends BendingCommand {
 	public void _execute(OfflinePlayer player, final CommandSender sender, final List<String> args) {
 
 		if (player == null || !player.hasPlayedBefore() && !player.isOnline()) {
-			ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.playerNotFound);
+			ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.playerNotFound);
 			return;
 		}
 
-		if (Arrays.asList(removeAliases).contains(args.getFirst().toLowerCase(java.util.Locale.ROOT))) {
-            if (!hasPermission(sender, "remove")) return;
-            if (args.size() != 3) { help(sender, "Remove"); return; }
-            boolean all = args.get(2).equalsIgnoreCase("all");
-            Element element = all ? null : Element.fromString(args.get(2));
-            if (!all && element == null) {
-                ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.invalidElement);
-                return;
-            }
-            withProfile(player, sender, "remove", profile -> {
-                if (all) removeAll(profile, sender);
-                else removeElement(element, profile, sender, false);
-            });
-            return;
-        }
-
-        Element element = args.get(2).equalsIgnoreCase("all") ? null : Element.fromString(args.get(2));
-
-		if (element == Element.GLOBAL || element == null && !args.get(2).equalsIgnoreCase("all")) {
-			ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.invalidElement);
+		String action = actionName(args.getFirst());
+		boolean all = args.get(2).equalsIgnoreCase("all");
+		Element element = all ? null : Element.fromString(args.get(2));
+		if (element == Element.GLOBAL || !all && element == null) {
+			ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.invalidElement);
+			return;
+		}
+		if (action.equals("remove")) {
+			withProfile(player, sender, action, profile -> {
+				if (all) removeAll(profile, sender);
+				else removeElement(element, profile, sender, false);
+			});
 			return;
 		}
 
@@ -147,24 +142,21 @@ public class TempCommand extends BendingCommand {
 			time = TimeUtil.unformatTime(args.get(3));
 
 			if (time <= 0) {
-				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.invalidTime);
+				ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.invalidTime);
 				return;
 			}
 		} catch (NumberFormatException e) {
-			ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.invalidTime);
+			ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.invalidTime);
 			return;
 		}
 
-		if (Arrays.asList(addAliases).contains(args.get(0).toLowerCase(java.util.Locale.ROOT))) {
-			if (!hasPermission(sender, "add")) return;
-			withProfile(player, sender, "add", profile -> addElement(element, profile, sender, time));
-		} else if (Arrays.asList(extendAliases).contains(args.get(0).toLowerCase(java.util.Locale.ROOT))) {
-			if (!hasPermission(sender, "extend")) return;
-			withProfile(player, sender, "extend", profile -> extendElement(element, profile, sender, time));
-		} else if (Arrays.asList(reduceAliases).contains(args.get(0).toLowerCase(java.util.Locale.ROOT))) {
-			if (!hasPermission(sender, "reduce")) return;
-			withProfile(player, sender, "reduce", profile -> reduceElement(element, profile, sender, time, false));
-		}
+		withProfile(player, sender, action, profile -> {
+			switch (action) {
+				case "add" -> addElement(element, profile, sender, time);
+				case "extend" -> adjustElement(element, profile, sender, time);
+				case "reduce" -> adjustElement(element, profile, sender, -time);
+			}
+		});
 	}
 
     private static boolean notifyTarget(OfflineBendingPlayer profile, CommandSender sender) {
@@ -181,13 +173,14 @@ public class TempCommand extends BendingCommand {
                              java.util.function.Consumer<OfflineBendingPlayer> operation) {
         // Profile completion already runs on the primary thread. Do not retain a stale login for another tick.
         BendingPlayer.getOrLoadOfflineAsync(target).whenComplete((profile, failure) -> {
-            if (!currentSender(sender) || failure instanceof java.util.concurrent.CancellationException || !hasPermission(sender, action)) return;
+            if (!currentSender(sender) || failure instanceof java.util.concurrent.CancellationException
+                    || !hasPermission(sender) || !hasPermission(sender, action)) return;
             if (failure != null || profile == null || BendingPlayer.getCachedOffline(target) != profile) {
-                ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.playerNotFound);
+                ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.playerNotFound);
                 return;
             }
             if (profile.isPermaRemoved() && (action.equals("add") || action.equals("extend"))) {
-				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + ConfigManager.languageConfig.get().getString("Commands.Preset.Other.BendingPermanentlyRemoved"));
+				ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + ConfigManager.languageConfig.get().getString("Commands.Preset.Other.BendingPermanentlyRemoved"));
 				return;
 			}
 			operation.accept(profile);
@@ -197,12 +190,12 @@ public class TempCommand extends BendingCommand {
 	private void help(CommandSender sender, String type) {
 		if (!hasPermission(sender, type.toLowerCase(java.util.Locale.ROOT))) return;
 
-		String cmd = "/b temp " + type.toLowerCase(java.util.Locale.ROOT) + " <player> <element> <time>";
-		if (type.equalsIgnoreCase("remove")) cmd = "/b temp remove <player> <element>";
+		String cmd = "/b temp " + type.toLowerCase(java.util.Locale.ROOT) + " <player> <element|all> <time>";
+		if (type.equalsIgnoreCase("remove")) cmd = "/b temp remove <player> <element|all>";
 
-		sender.sendMessage(ChatUtil.color(ChatColor.GOLD + ConfigManager.languageConfig.get().getString("Commands.ProperUsage")
-				.replace("{command}", ChatColor.DARK_AQUA + cmd)));
-		sender.sendMessage(ChatUtil.color(ChatColor.YELLOW + ConfigManager.languageConfig.get().getString("Commands.Temp.Description." + type)));
+		sender.sendMessage(ChatUtil.color(UiColors.TITLE + ConfigManager.languageConfig.get().getString("Commands.ProperUsage")
+				.replace("{command}", UiColors.LINK + cmd)));
+		sender.sendMessage(ChatUtil.color(UiColors.TEXT + ConfigManager.languageConfig.get().getString("Commands.Temp.Description." + type)));
 	}
 
 	private void addElement(Element element, OfflineBendingPlayer bPlayer, CommandSender sender, long time) {
@@ -217,16 +210,16 @@ public class TempCommand extends BendingCommand {
         boolean sub = element instanceof SubElement;
 
 		if (!sub && bPlayer.getElements().contains(element)) {
-			ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.alreadyHasElement.replace("{target}", bPlayer.getName()));
+			ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.alreadyHasElement.replace("{target}", bPlayer.getName()));
 			return;
 		} else if (sub && bPlayer.getSubElements().contains(element)) {
-			ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.alreadyHasSubElement.replace("{target}", bPlayer.getName()));
+			ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.alreadyHasSubElement.replace("{target}", bPlayer.getName()));
 			return;
 		} else if (!sub && bPlayer.getTempElements().containsKey(element) && bPlayer.getTempElementTime(element) > System.currentTimeMillis()) {
-			ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.alreadyHasTempElement.replace("{target}", bPlayer.getName()));
+			ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.alreadyHasTempElement.replace("{target}", bPlayer.getName()));
 			return;
 		} else if (sub && bPlayer.getTempSubElements().containsKey(element) && bPlayer.getTempElementTime(element) > System.currentTimeMillis()) {
-			ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.alreadyHasTempSubElement.replace("{target}", bPlayer.getName()));
+			ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.alreadyHasTempSubElement.replace("{target}", bPlayer.getName()));
 			return;
 		}
 
@@ -238,64 +231,60 @@ public class TempCommand extends BendingCommand {
 		String newExpiryString = TimeUtil.formatTime(time, true);
 
 
-		ChatUtil.sendBrandingMessage(sender, ChatColor.YELLOW + messageOther
-				.replace("{element}", element.getColor() + element.getName() + ChatColor.YELLOW)
-				.replace("{bending}", element.getColor() + element.getType().getBending()+ ChatColor.YELLOW)
-				.replace("{bender}", element.getColor() + element.getType().getBender()+ ChatColor.YELLOW)
-				.replace("{bend}", element.getColor() + element.getType().getBend() + ChatColor.YELLOW)
+		ChatUtil.sendBrandingMessage(sender, UiColors.TEXT + messageOther
+				.replace("{element}", element.toString() + UiColors.TEXT)
+				.replace("{bending}", element.getColor() + element.getType().getBending()+ UiColors.TEXT)
+				.replace("{bender}", element.getColor() + element.getType().getBender()+ UiColors.TEXT)
+				.replace("{bend}", element.getColor() + element.getType().getBend() + UiColors.TEXT)
 				.replace("{target}", bPlayer.getName())
 				.replace("{time}", newExpiryString));
 
 		if (notifyTarget(bPlayer, sender)) {
-			ChatUtil.sendBrandingMessage(bPlayer.getPlayer().getPlayer(), ChatColor.YELLOW + message
-					.replace("{element}", element.getColor() + element.getName() + ChatColor.YELLOW)
-					.replace("{bending}", element.getColor() + element.getType().getBending() + ChatColor.YELLOW)
-					.replace("{bender}", element.getColor() + element.getType().getBender() + ChatColor.YELLOW)
-					.replace("{bend}", element.getColor() + element.getType().getBend() + ChatColor.YELLOW)
+			ChatUtil.sendBrandingMessage(bPlayer.getPlayer().getPlayer(), UiColors.TEXT + message
+					.replace("{element}", element.toString() + UiColors.TEXT)
+					.replace("{bending}", element.getColor() + element.getType().getBending() + UiColors.TEXT)
+					.replace("{bender}", element.getColor() + element.getType().getBender() + UiColors.TEXT)
+					.replace("{bend}", element.getColor() + element.getType().getBend() + UiColors.TEXT)
 					.replace("{time}", newExpiryString));
 		}
 	}
 
-	private void extendElement(Element element, OfflineBendingPlayer bPlayer, CommandSender sender, long time) {
-		if (element == null) { //All elements
-			for (Element e1 : Element.getAllElements()) {
-                if (e1 == Element.GLOBAL) continue;
-                if (BendingPlayer.getCachedOffline(bPlayer.getPlayer()) != bPlayer) return;
-				extendElement(e1, bPlayer, sender, time);
+	private void adjustElement(Element element, OfflineBendingPlayer bPlayer, CommandSender sender, long delta) {
+		if (element == null) {
+			// Snapshot only the grants present at the start. Recalculation can remove linked children.
+			List<Element> grants = new ArrayList<>(bPlayer.getTempElements().keySet());
+			grants.addAll(bPlayer.getTempSubElements().keySet());
+			grants.removeIf(e -> bPlayer.getTempElementTime(e) <= System.currentTimeMillis());
+			if (grants.isEmpty()) {
+				ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + removeNoElements.replace("{target}", bPlayer.getName()));
 			}
-			for (Element e1 : Element.getAllSubElements()) {
-                if (BendingPlayer.getCachedOffline(bPlayer.getPlayer()) != bPlayer) return;
-				extendElement(e1, bPlayer, sender, time);
+			for (Element grant : grants) {
+				if (!currentProfile(sender, bPlayer) || !hasPermission(sender)
+						|| !hasPermission(sender, delta > 0 ? "extend" : "reduce")) return;
+				adjustElement(grant, bPlayer, sender, delta);
 			}
 			return;
 		}
-
-		boolean add;
-		long oldTime;
-
-		if (element instanceof SubElement) {
-			//If they don't have it, or they do but it has already expired
-			add = !bPlayer.getTempSubElements().containsKey(element) || (bPlayer.getTempSubElements().get(element) != -1 && bPlayer.getTempSubElements().get(element) < System.currentTimeMillis());
-
-			oldTime = bPlayer.getTempSubElementRelativeTime((SubElement) element);
-		} else {
-			//If they don't have it, or they do but it has already expired
-			add = !bPlayer.getTempElements().containsKey(element) || bPlayer.getTempElements().get(element) < System.currentTimeMillis();
-
-			oldTime = bPlayer.getTempElementRelativeTime(element);
+		long expiry = bPlayer.getTempElementTime(element);
+		if (expiry <= System.currentTimeMillis()) {
+			if (element instanceof SubElement sub && bPlayer.hasTempSubElement(sub)) {
+				sender.sendMessage(UiColors.WARNING + "This grant follows its parent. Change the parent timer instead.");
+			} else {
+				ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + removeElementNotFound
+						.replace("{element}", element.toString()).replace("{target}", bPlayer.getName())
+						.replace("{bending}", element.getType().getBending()).replace("{bender}", element.getType().getBender())
+						.replace("{bend}", element.getType().getBend()));
+			}
+			return;
 		}
+		if (!bPlayer.adjustTempElement(element, sender, delta)) return;
+		long remaining = bPlayer.getTempElementRelativeTime(element);
+		String newExpiryString = TimeUtil.formatTime(remaining);
+		String message = delta > 0 ? extendSuccess : remaining == 0 ? reduceSuccessRemove : reduceSuccess;
+		String messageOther = delta > 0 ? extendSuccessOther : remaining == 0 ? reduceSuccessOtherRemove : reduceSuccessOther;
 
-		if (element instanceof SubElement && bPlayer.getTempSubElements().getOrDefault(element, 0L) == -1L) return;
-		long newExpiry = Math.min(time, Long.MAX_VALUE - oldTime) + oldTime;
-		String newExpiryString = TimeUtil.formatTime(newExpiry);
-
-		String message = add ? (element == Element.AVATAR ? this.addedSuccessAvatar : this.addedSuccess) : this.extendSuccess;
-		String messageOther = add ? (element == Element.AVATAR ? this.addedSuccessOtherAvatar : this.addedSuccessOther) : this.extendSuccessOther;
-
-		if (!bPlayer.setTempElement(element, sender, newExpiry)) return;
-
-		ChatUtil.sendBrandingMessage(sender, ChatColor.YELLOW + messageOther
-				.replace("{element}", element.getColor() + element.getName())
+		ChatUtil.sendBrandingMessage(sender, UiColors.TEXT + messageOther
+				.replace("{element}", element.toString())
 				.replace("{bending}", element.getType().getBending())
 				.replace("{bender}", element.getType().getBender())
 				.replace("{bend}", element.getType().getBend())
@@ -303,87 +292,12 @@ public class TempCommand extends BendingCommand {
 				.replace("{time}", newExpiryString));
 
 		if (notifyTarget(bPlayer, sender)) {
-			ChatUtil.sendBrandingMessage(bPlayer.getPlayer().getPlayer(), ChatColor.YELLOW + message
-					.replace("{element}", element.getColor() + element.getName())
+			ChatUtil.sendBrandingMessage(bPlayer.getPlayer().getPlayer(), UiColors.TEXT + message
+					.replace("{element}", element.toString())
 					.replace("{bending}", element.getType().getBending())
 					.replace("{bender}", element.getType().getBender())
 					.replace("{bend}", element.getType().getBend())
 					.replace("{time}", newExpiryString));
-		}
-	}
-
-	private void reduceElement(Element element, OfflineBendingPlayer bPlayer, CommandSender sender, long time, boolean all) {
-		if (element == null) { //All elements
-			for (Element e1 : Element.getAllElements()) {
-                if (e1 == Element.GLOBAL) continue;
-                if (BendingPlayer.getCachedOffline(bPlayer.getPlayer()) != bPlayer) return;
-				reduceElement(e1, bPlayer, sender, time, true);
-			}
-			for (Element e1 : Element.getAllSubElements()) {
-                if (BendingPlayer.getCachedOffline(bPlayer.getPlayer()) != bPlayer) return;
-				reduceElement(e1, bPlayer, sender, time, true);
-			}
-			return;
-		}
-
-		if (element instanceof SubElement && bPlayer.getTempSubElements().containsKey(element) && bPlayer.getTempSubElements().get(element) == -1L) {
-			return; //Skip elements tied to parent elements
-		}
-
-		boolean elementCheck = !bPlayer.getTempElements().containsKey(element) || bPlayer.getTempElements().get(element) < System.currentTimeMillis();
-		boolean subElementCheck = !bPlayer.getTempSubElements().containsKey(element) || (bPlayer.getTempSubElements().get(element) < System.currentTimeMillis() && bPlayer.getTempSubElements().get(element) != -1L);
-
-		//If they don't have it, or they do but it has already expired
-		if (element instanceof SubElement ? subElementCheck : elementCheck) { //or it has already expired
-			if (!all) { //Don't bother the player if we are doing it for all elements
-				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.removeElementNotFound
-						.replace("{element}", element.getColor() + element.getName())
-						.replace("{bending}", element.getType().getBending())
-						.replace("{bender}", element.getType().getBender())
-						.replace("{bend}", element.getType().getBend())
-						.replace("{target}", bPlayer.getName()));
-			}
-
-			return;
-		}
-
-		boolean remove;
-		long newExpiry;
-
-		if (element instanceof SubElement) {
-			remove = bPlayer.getTempSubElements().get(element) - time < System.currentTimeMillis() && bPlayer.getTempSubElements().get(element) != -1L;
-			newExpiry = remove ? 0 : bPlayer.getTempSubElementRelativeTime((SubElement) element) - time;
-		} else {
-			remove = bPlayer.getTempElements().get(element) - time < System.currentTimeMillis();
-			newExpiry = remove ? 0 : bPlayer.getTempElementRelativeTime(element) - time;
-		}
-
-		if (newExpiry <= 0L) {
-			remove = true;
-			newExpiry = 0L;
-		}
-		String newExpiraryString = TimeUtil.formatTime(newExpiry);
-
-		String message = remove ? this.reduceSuccessRemove : this.reduceSuccess;
-		String messageOther = remove ? this.reduceSuccessOtherRemove : this.reduceSuccessOther;
-
-		if (!bPlayer.setTempElement(element, sender, newExpiry)) return;
-
-		ChatUtil.sendBrandingMessage(sender, ChatColor.YELLOW + messageOther
-				.replace("{element}", element.getColor() + element.getName())
-				.replace("{bending}", element.getType().getBending())
-				.replace("{bender}", element.getType().getBender())
-				.replace("{bend}", element.getType().getBend())
-				.replace("{target}", bPlayer.getName())
-				.replace("{time}", newExpiraryString));
-
-		if (notifyTarget(bPlayer, sender)) {
-			ChatUtil.sendBrandingMessage(bPlayer.getPlayer().getPlayer(), ChatColor.YELLOW + message
-					.replace("{element}", element.getColor() + element.getName())
-					.replace("{bending}", element.getType().getBending())
-					.replace("{bender}", element.getType().getBender())
-					.replace("{bend}", element.getType().getBend())
-					.replace("{time}", newExpiraryString));
 		}
 	}
 
@@ -392,8 +306,8 @@ public class TempCommand extends BendingCommand {
 
 		if (!bPlayer.hasTempElement(element)) { //or it has already expired
 			if (!all) { //Don't bother the player if we are doing it for all elements
-				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.removeElementNotFound
-						.replace("{element}", element.getColor() + element.getName())
+				ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.removeElementNotFound
+						.replace("{element}", element.toString())
 						.replace("{bending}", element.getType().getBending())
 						.replace("{bender}", element.getType().getBender())
 						.replace("{bend}", element.getType().getBend())
@@ -404,16 +318,16 @@ public class TempCommand extends BendingCommand {
 
 		if (!bPlayer.removeTempElement(element, sender)) return false;
 
-		ChatUtil.sendBrandingMessage(sender, ChatColor.YELLOW + this.removeSuccessOther
-				.replace("{element}", element.getColor() + element.getName())
+		ChatUtil.sendBrandingMessage(sender, UiColors.TEXT + this.removeSuccessOther
+				.replace("{element}", element.toString())
 				.replace("{bending}", element.getType().getBending())
 				.replace("{bender}", element.getType().getBender())
 				.replace("{bend}", element.getType().getBend())
 				.replace("{target}", bPlayer.getName()));
 
 		if (notifyTarget(bPlayer, sender)) {
-			ChatUtil.sendBrandingMessage(bPlayer.getPlayer().getPlayer(), ChatColor.YELLOW + this.removeSuccess
-					.replace("{element}", element.getColor() + element.getName())
+			ChatUtil.sendBrandingMessage(bPlayer.getPlayer().getPlayer(), UiColors.TEXT + this.removeSuccess
+					.replace("{element}", element.toString())
 					.replace("{bending}", element.getType().getBending())
 					.replace("{bender}", element.getType().getBender())
 					.replace("{bend}", element.getType().getBend()));
@@ -433,7 +347,7 @@ public class TempCommand extends BendingCommand {
 		}
 
 		if (!removed) {
-			ChatUtil.sendBrandingMessage(sender, ChatColor.RED + this.removeNoElements.replace("{target}", bPlayer.getName()));
+			ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.removeNoElements.replace("{target}", bPlayer.getName()));
 		}
 	}
 
@@ -442,19 +356,21 @@ public class TempCommand extends BendingCommand {
 		if (args.size() >= 4 || !sender.hasPermission("bending.command.temp")) {
 			return new ArrayList<>();
 		}
+		String action = args.isEmpty() ? "" : actionName(args.getFirst());
+		if (!args.isEmpty() && (action.isEmpty() || !sender.hasPermission("bending.command.temp." + action))) return List.of();
 		final List<String> l = new ArrayList<String>();
 		if (args.size() == 0) {
-			for (String cmd : new String[]{"add", "extend", "reduce", "remove"}) {
+			for (String cmd : ACTIONS) {
 				if (sender.hasPermission("bending.command.temp." + cmd)) l.add(cmd);
 			}
 		} else if (args.size() == 1) {
 			return getOnlinePlayerNames(sender);
 		} else if (args.size() == 2) {
-			l.addAll(Arrays.stream(Element.getAllElements()).filter(e -> e != Element.GLOBAL).map(Element::getName).collect(Collectors.toList()));
-			l.addAll(Arrays.stream(Element.getAllSubElements()).map(Element::getName).collect(Collectors.toList()));
+			l.addAll(Arrays.stream(Element.getAllElements()).filter(e -> e != Element.GLOBAL).map(Element::getName).toList());
+			l.addAll(Arrays.stream(Element.getAllSubElements()).map(Element::getName).toList());
 
 			l.add("all");
-		} else if (!Arrays.asList(removeAliases).contains(args.get(0).toLowerCase(java.util.Locale.ROOT))){
+		} else if (!action.equals("remove")){
 			l.add("30m");
 			l.add("30d");
 			l.add("1h");

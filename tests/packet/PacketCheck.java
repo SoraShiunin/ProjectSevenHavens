@@ -4,6 +4,8 @@ import java.util.Set;
 import java.util.stream.Collectors;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
+import org.bukkit.Material;
+import org.bukkit.block.Block;
 import org.bukkit.scoreboard.DisplaySlot;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
@@ -25,6 +27,7 @@ import com.projectsevenhavens.earthbending.RaiseEarth;
 import com.projectsevenhavens.waterbending.OctopusForm;
 import com.projectsevenhavens.waterbending.Torrent;
 import com.projectsevenhavens.waterbending.WaterManipulation;
+import com.projectsevenhavens.waterbending.plant.PlantRegrowth;
 import com.projectsevenhavens.board.BendingBoardManager;
 
 /** Only observes actions arriving over the 26.3 protocol. No grants, binds or artificial events. */
@@ -39,8 +42,18 @@ public final class PacketCheck extends JavaPlugin implements Listener {
     @EventHandler(priority=EventPriority.MONITOR,ignoreCancelled=true)
     public void start(AbilityStartEvent e) {
         var a=e.getAbility();
+        // All plant claims are staged synchronously before the draw pays. Sampling
+        // here avoids counting stamina regenerated between server ticks.
+        if (a instanceof PlantRegrowth && gather != null && a.getPlayer() == gather.getPlayer()) {
+            if (plants++ == 0) beforeDraw = Stamina.remaining(a.getPlayer());
+        }
         if (a.getPlayer()==null || !WATCH.contains(a.getName())) return;
         var p=a.getPlayer();
+        if (p.getName().equals("AuditOne") && (a instanceof Torrent || a instanceof OctopusForm)) {
+            gather = (CoreAbility) a;
+            plants = travelTicks = 0;
+            lastStamina = Stamina.remaining(p);
+        }
         if (a instanceof AirBlast gust && gust.getDirection().getX() > .99)
             note("TURN AirBlast east raw=" + p.getEyeLocation().getYaw()
                     + " aim=" + GeneralMethods.getBendingEye(p).getYaw());
@@ -75,6 +88,38 @@ public final class PacketCheck extends JavaPlugin implements Listener {
     }
     private int waterSamples;
     private final Set<String> observed = new java.util.HashSet<>();
+    private CoreAbility gather;
+    private int plants, travelTicks;
+    private double beforeDraw, lastStamina;
+
+    private void observeGather(Block source, boolean selected, boolean moving, boolean building) {
+        String move = gather.getName();
+        if (source == null) {
+            note("MISSING PLANT " + move);
+            gather = null;
+            return;
+        }
+        double remaining = Stamina.remaining(gather.getPlayer());
+        if (building && !moving && !selected) {
+            note("ARRIVED " + move + " ticks=" + travelTicks + " plants=" + plants
+                    + " extracted=" + PlantRegrowth.extracted(gather, source)
+                    + " debit=" + (beforeDraw - remaining));
+            gather = null;
+            return;
+        }
+        if (plants != 0 || remaining < lastStamina || building || gather.getBendingPlayer().isOnCooldown(move))
+            note("EARLY " + move + " plants=" + plants + " debit=" + (lastStamina - remaining));
+        lastStamina = remaining;
+        if (selected && observed.add("selected " + move))
+            note("SELECTED " + move + " " + source.getType() + "@" + source.getX() + "," + source.getY() + "," + source.getZ());
+        if (moving) {
+            travelTicks++;
+            var head = gather.getLocation();
+            if (head != null && head.getBlock().getType() == Material.WATER && observed.add("moving " + move))
+                note("MOVING " + move + " water=" + head.toVector());
+        }
+    }
+
     @EventHandler(priority=EventPriority.MONITOR)
     public void observe(AbilityProgressEvent event) {
         var cast = event.getAbility();
@@ -104,6 +149,10 @@ public final class PacketCheck extends JavaPlugin implements Listener {
             }
             return;
         }
+        if (cast == gather && cast instanceof Torrent t)
+            observeGather(t.getSourceBlock(), t.isSourceSelected(), t.isSettingUp(), t.isForming() || t.isFormed());
+        if (cast == gather && cast instanceof OctopusForm o)
+            observeGather(o.getSourceBlock(), o.isSourceSelected(), o.isSettingUp(), o.isForming() || o.isFormed());
         boolean reached = cast instanceof RaiseEarth pillar && pillar.getLocation().getBlockY() == 127
                 && pillar.getLocation().getBlock().getType() == org.bukkit.Material.GRASS_BLOCK
                 || cast instanceof Torrent torrent && torrent.isFormed() && !torrent.getBlocks().isEmpty()

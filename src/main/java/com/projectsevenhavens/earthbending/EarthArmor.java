@@ -21,6 +21,7 @@ import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.EarthAbility;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.command.Commands;
+import com.projectsevenhavens.util.DynamicSources;
 import com.projectsevenhavens.util.TempArmor;
 import com.projectsevenhavens.util.TempBlock;
 
@@ -40,6 +41,7 @@ public class EarthArmor extends EarthAbility {
 	@Attribute(Attribute.SELECT_RANGE)
 	private double selectRange;
 	private Block headBlock;
+	private Block intake;
 	private Block legsBlock;
 	private Location headBlockLocation;
 	private Location legsBlockLocation;
@@ -56,7 +58,6 @@ public class EarthArmor extends EarthAbility {
 	@Attribute("GoldHearts")
 	private int maxGoldHearts;
 	private TempArmor armor;
-	private final java.util.Set<TempBlock> walls = new java.util.HashSet<>();
 	private long nextWallTick;
 	private org.bukkit.block.data.BlockData wallData;
 
@@ -78,14 +79,15 @@ public class EarthArmor extends EarthAbility {
 
 		if (COLORS.isEmpty()) defineColors();
 
-		this.headBlock = EarthAim.target(player, Math.clamp(this.selectRange, 1, 128));
-		if (this.headBlock != null && !GeneralMethods.isRegionProtectedFromBuild(this, this.headBlock.getLocation()) && this.getEarthbendableBlocksLength(this.headBlock, new Vector(0, -1, 0), 2) >= 2) {
+		this.headBlock = EarthAim.resolve(this, Math.clamp(this.selectRange, 1, 128), 32, this::armorPair);
+		if (this.headBlock != null && armorPair(headBlock)) {
+			this.intake = headBlock;
 			this.legsBlock = this.headBlock.getRelative(BlockFace.DOWN);
-			if (!sourceReady(headBlock) || !sourceReady(legsBlock)) return;
 			EarthLayers.SnowCover cover = EarthLayers.snowOver(this, headBlock);
 			if (cover == null) return;
-			wallData = headBlock.getBlockData();
-			final var lowerData = legsBlock.getBlockData();
+			var head = new EarthLayers.Source(headBlock);
+			var legs = new EarthLayers.Source(legsBlock);
+			wallData = head.data();
 			this.headMaterial = this.headBlock.getType();
 			this.legsMaterial = this.legsBlock.getType();
 			this.headBlockLocation = this.headBlock.getLocation().add(.5, .5, .5);
@@ -94,25 +96,15 @@ public class EarthArmor extends EarthAbility {
 			this.start(false);
 			if (!isStarted() || isRemoved()) return;
 			if (!canBend() || !sourceReady(headBlock) || !sourceReady(legsBlock)
-					|| !headBlock.getBlockData().equals(wallData) || !legsBlock.getBlockData().equals(lowerData)) {
+					|| !head.matches(headBlock) || !legs.matches(legsBlock)) {
 				remove();
 				return;
 			}
 			if (isEarthRevertOn()) {
-				if (!cover.borrow(this, sources)) { remove(); return; }
-				for (Block source : List.of(headBlock, legsBlock)) {
-					if (isRemoved() || !sourceReady(source) || !source.getBlockData().equals(source == headBlock ? wallData : lowerData)) {
-						remove();
-						return;
-					}
-					TempBlock lease = new TempBlock(source, Material.AIR.createBlockData(), this);
-					if (isRemoved() || !lease.isExposed()) {
-						var layers = TempBlock.getAll(source);
-						if (layers != null && layers.contains(lease)) lease.revertBlock();
-						remove();
-						return;
-					}
-					sources.add(lease);
+				if (!cover.borrow(this, sources) || !head.take(this, headBlock, sources)
+						|| !legs.take(this, legsBlock, sources)) {
+					remove();
+					return;
 				}
 			} else {
 				if (!cover.clearPermanently(this)) { remove(); return; }
@@ -123,11 +115,18 @@ public class EarthArmor extends EarthAbility {
 		}
 	}
 
+	private boolean armorPair(Block top) {
+		return top.getY() > top.getWorld().getMinHeight() && sourceReady(top)
+				&& sourceReady(top.getRelative(BlockFace.DOWN)) && EarthLayers.snowOver(this, top) != null
+				&& getEarthbendableBlocksLength(top, new Vector(0, -1, 0), 2) >= 2;
+	}
+
 	private boolean sourceReady(Block cell) {
 		return cell.getWorld() == player.getWorld() && EarthAim.loaded(cell.getLocation())
 				&& cell.getType().isSolid() && !cell.isLiquid()
 				&& !(cell.getBlockData() instanceof org.bukkit.block.data.Waterlogged wet && wet.isWaterlogged())
-				&& !(cell.getState() instanceof org.bukkit.block.TileState) && !TempBlock.isTempBlock(cell)
+				&& !(cell.getState() instanceof org.bukkit.block.TileState)
+				&& (EarthColumnGuard.unclaimed(cell) || isEarthRevertOn() && EarthLayers.settledSource(cell))
 				&& isEarthbendable(cell) && !GeneralMethods.isRegionProtectedFromBuild(this, cell.getLocation());
 	}
 
@@ -147,6 +146,7 @@ public class EarthArmor extends EarthAbility {
 		}
 		this.armor.setRemovesAbilityOnForceRevert(true);
 		this.formed = true;
+		if (isEarthRevertOn()) DynamicSources.remember(this, intake, headMaterial);
 
 		goldHearts = Math.clamp(maxGoldHearts, 1, 128) * 2.0;
 		installShield();
@@ -348,11 +348,9 @@ public class EarthArmor extends EarthAbility {
 	public void remove() {
 		if (isRemoved()) return;
 		super.remove();
-		for (TempBlock wall : java.util.List.copyOf(walls)) EarthLayers.retire(wall);
-		walls.clear();
 		releaseMovingBlocks();
-		for (TempBlock source : sources.reversed()) EarthLayers.retire(source);
-		sources.clear();
+		if (formed) EarthLayers.recoverSources(sources);
+		else EarthLayers.rollback(sources);
 		if (armor != null && TempArmor.getTempArmorList(player).contains(armor)) armor.revert();
 
 		if (!formed) return;
@@ -705,7 +703,7 @@ public class EarthArmor extends EarthAbility {
 			}
 		}
 		if (!com.projectsevenhavens.ability.util.Stamina.spendForAction(this, "Wall")) return;
-		long duration = Math.max(50, getConfig().getLong("Abilities.Earth.EarthArmor.WallDuration", 3000));
+		long duration = Math.max(50, getConfig().getLong("Abilities.Earth.EarthArmor.WallDuration", 120000));
 		var installed = new java.util.ArrayList<TempBlock>(cells.size());
         boolean complete = false;
         try {
@@ -717,8 +715,8 @@ public class EarthArmor extends EarthAbility {
                 if (isRemoved() || !wall.isExposed()) return;
             }
             if (installed.stream().anyMatch(wall -> !wall.isExposed())) return;
-            walls.addAll(installed);
-            for (TempBlock wall : installed) wall.setRevertTask(() -> walls.remove(wall));
+            installed.forEach(EarthLayers::settled);
+            // Each paid wall expires independently of the wearable armor.
             complete = true;
         } finally {
             if (!complete) for (TempBlock wall : installed.reversed()) EarthLayers.retire(wall);

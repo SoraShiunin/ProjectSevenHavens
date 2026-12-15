@@ -4,6 +4,8 @@ import java.util.HashMap;
 import java.util.Set;
 
 import com.projectsevenhavens.configuration.ConfigManager;
+import com.projectsevenhavens.interaction.ContactFields;
+import com.projectsevenhavens.interaction.ElementalPart;
 import com.projectsevenhavens.region.RegionProtection;
 import org.bukkit.Effect;
 import org.bukkit.Location;
@@ -304,6 +306,8 @@ public class AirShield extends AirAbility {
 
 			final Location effect = new Location(origin.getWorld(), x, y, z);
 			if (!GeneralMethods.isRegionProtectedFromBuild(this, effect)) {
+				ContactFields.intercept(this, effect);
+				if (isRemoved()) return;
 				playAirbendingParticles(effect, this.particles);
 				
 			}
@@ -400,4 +404,8 @@ public class AirShield extends AirAbility {
 	public HashMap<Integer, Integer> getAngles() {
 		return this.angles;
 	}
+
+    @Override public ElementalPart elementAt(org.bukkit.Location point) {
+        return isCollidable() ? ElementalPart.WIND : ElementalPart.NONE;
+    }
 }

@@ -1,0 +1,82 @@
+package com.projectsevenhavens.waterbending.ice;
+
+import com.projectsevenhavens.ability.IceAbility;
+import com.projectsevenhavens.util.FootRestraint;
+import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.entity.BlockDisplay;
+import org.bukkit.entity.Display;
+import org.bukkit.entity.LivingEntity;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/** A single short ankle hold. Every shard belongs to the restraint, including during spawn callbacks. */
+final class FrostCuff implements AutoCloseable {
+    private final LivingEntity target;
+    private final long until;
+    private final List<BlockDisplay> shards = new ArrayList<>(6);
+    private final FootRestraint hold;
+    private Location origin;
+    private boolean closed;
+
+    FrostCuff(IceAbility owner, LivingEntity target, long until) {
+        this.target = target;
+        this.until = until;
+        this.origin = feet();
+        this.hold = FootRestraint.apply(target, owner, this::clear);
+    }
+
+    private Location feet() {
+        Location location = target.getLocation();
+        location.setYaw(0);
+        location.setPitch(0);
+        return location;
+    }
+
+    void show() {
+        if (hold == null || closed) return;
+        float radius = (float) Math.clamp(target.getWidth() * .5 + .045, .28, .74);
+        for (int i = 0; i < 6; i++) {
+            float angle = (float) (i * Math.PI / 3);
+            float height = i % 2 == 0 ? .43f : .30f;
+            BlockDisplay shard = origin.getWorld().spawn(origin, BlockDisplay.class, display -> {
+                display.setPersistent(false);
+                display.setGravity(false);
+                display.setBrightness(new Display.Brightness(12, 15));
+                display.setBlock((height > .4f ? Material.PACKED_ICE : Material.ICE).createBlockData());
+                var matrix = new org.joml.Matrix4f().rotateY(angle).translate(0, .02f, radius)
+                        .rotateX(.16f).scale(radius * 1.08f, height, .16f).translate(-.5f, 0, -.5f);
+                display.setTransformationMatrix(matrix);
+            });
+            if (closed || !shard.isValid()) {
+                shard.remove();
+                close();
+                return;
+            }
+            shards.add(shard);
+        }
+    }
+
+    boolean progress(long tick) {
+        if (hold == null || closed || tick >= until || !hold.progress()) return false;
+        Location next = feet();
+        if (next.getWorld() != origin.getWorld() || next.distanceSquared(origin) > 4) return false;
+        boolean moved = origin.distanceSquared(next) > .0001;
+        for (var shard : List.copyOf(shards)) {
+            if (closed || !shard.isValid() || moved && !shard.teleport(next)) return false;
+        }
+        if (moved) origin = next;
+        return !closed;
+    }
+
+    private void clear() {
+        closed = true;
+        shards.forEach(BlockDisplay::remove);
+        shards.clear();
+    }
+
+    @Override public void close() {
+        if (hold != null) hold.close();
+    }
+}

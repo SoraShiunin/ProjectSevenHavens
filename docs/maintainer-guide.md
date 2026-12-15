@@ -14,7 +14,21 @@ mvn -version
 mvn -B -ntp clean package
 ```
 
-Install the shaded `target/ProjectSevenHavens-<version>.jar` on a test server. Do not install `original-*.jar`. The POM pins a Spigot API snapshot and declares optional integration APIs as provided dependencies. A build with an already-populated Maven cache passed; clean dependency resolution on a new machine is not yet verified.
+Install the shaded `target/ProjectSevenHavens-<version>.jar` on a test server. Do not install `original-*.jar`. The POM pins a Spigot API snapshot and declares optional integration APIs as provided dependencies. The [1.1 release](https://github.com/SoraShiunin/ProjectSevenHavens/releases/tag/v1.1) includes the ready-to-install JAR.
+
+### Building 1.1 with a new Maven cache
+
+The repositories in `pom.xml` did not supply two historical integration APIs during release verification. A fresh build succeeded after adding **LWC 2.2.5** (`com.griefcraft:lwc:2.2.5`) and **Residence 5.0.1.0** (`com.bekvon.bukkit:residence:5.0.1.0`) to the local Maven cache. Both are compile-time dependencies. Neither is bundled in the release or required for normal play.
+
+If Maven reports those two artifacts missing, use copies you have permission to use. Replace the paths below with the locations of the matching JARs. Run the commands from the repository root with the same Maven settings for each step.
+
+```sh
+mvn -B -ntp org.apache.maven.plugins:maven-install-plugin:3.1.3:install-file "-Dfile=/path/to/lwc-2.2.5.jar" -DgroupId=com.griefcraft -DartifactId=lwc -Dversion=2.2.5 -Dpackaging=jar -DgeneratePom=true
+mvn -B -ntp org.apache.maven.plugins:maven-install-plugin:3.1.3:install-file "-Dfile=/path/to/residence-5.0.1.0.jar" -DgroupId=com.bekvon.bukkit -DartifactId=residence -Dversion=5.0.1.0 -Dpackaging=jar -DgeneratePom=true
+mvn -B -ntp clean package
+```
+
+### Release verification
 
 Before a release, build the exact commit from a fresh checkout with an empty Maven repository (set `-Dmaven.repo.local` to an empty directory) and no inherited `localrepo/`. If resolution fails, report the exact missing artifact and repository; do not commit private jars. Record the commit SHA, build JDK, runtime JDK, Spigot build and JAR checksum. The Java 21 compiler target and `plugin.yml` API version are not promises of runtime compatibility. The tested server was Spigot 26.3 (`4665-Spigot-bed90fc-227878d`) on Temurin 25.0.5.1+2.
 
@@ -35,7 +49,7 @@ To run just these two checks without Node, compile each harness against the pack
 - **Stamina** needs a separate directory. Before its first boot, copy [the migration fixture](../tests/stamina/migration.yml) to `plugins/ProjectSevenHavens/config.yml`. It sets the old version marker and a custom AirBlast range of 17.75. The check verifies that migration preserves this value before it exercises stamina. An empty config would generate the normal 10.0 range and fail the fixture check.
 - Both harnesses shut down the server. Check the log markers and read any exceptions. The stamina harness uses synthetic players. It cannot verify packet handling, the rendered HUD or MySQL.
 
-See the [current Spigot verification record](november18-parity.md#verification) for the tested artifact and the [Wave 173 baseline](avatarwilds-parity.md#verification-record) for earlier results.
+See the [1.1 release](https://github.com/SoraShiunin/ProjectSevenHavens/releases/tag/v1.1) for the tested artifact and checksum. The [1.0 verification record](november18-parity.md#verification) and [Wave 173 baseline](avatarwilds-parity.md#verification-record) cover earlier builds.
 
 ## Issues and pull requests
 
@@ -70,6 +84,62 @@ Old `avatarstate.yml`, `stamina.yml`, `spirits.yml`, and `server-owner.yml` file
 
 See [November 18 settings and costs](november18-parity.md#server-settings) before upgrading. The first run refreshes matching old stock stamina costs, selected Spirit defaults and the stock duplicate Twister recipe. Existing custom values that differ from those defaults stay in place. To retain an exact old stock value, set it again after the first migration. Keep the migration versions in `config.yml`.
 
+### New ability settings
+
+The [ability guide](ability-guide.md) covers 96 new moves and the Sound, Daggers and Energy branches. Each help card reads the server's base settings. For example, change `Abilities.Air.AirBlade.Cooldown` in milliseconds and `Stamina.Abilities.AirBlade.Activation` in stamina points. Changes to ordinary costs leave saved hotbars intact.
+
+On startup the plugin replaces the previous stock EarthSphere combo with `EarthSurf:SNEAK_DOWN` followed by `EarthArmor:SNEAK_UP`. The recipe and its instructions in `language.yml` update independently if they match the previous defaults. If you customized either, check that `/b help EarthSphere` still describes your recipe.
+
+The new `Abilities.Fire.Combustion.Speed` default is `31.36`. This converts to about 1.67 blocks per tick, 25% slower than the previous default. Charge time and steering stay the same.
+
+| `ConfigVersion.CombustionSpeed` before startup | What changes |
+| --- | --- |
+| Missing or 0 | The old defaults `50` and `42.5` become `31.36`. Other values stay as set. |
+| 1 | Only `42.5` becomes `31.36`. If you restored `50` after the first upgrade, it stays at `50`. |
+| 2 or later | No speed changes. |
+
+The upgrade records version 2. To keep an old stock speed, set it again after this upgrade and leave the version marker in place.
+
+LandPurity, LandCorruption and EnergySever require operator status, even with an explicit ability permission. Only an operator or the server console can run `/b energy restore <player>`. An offline player's exact name or UUID works. EnergySeal lasts 60 seconds by default. EnergySever lasts until restored. Both keep profiles and presets intact.
+
+Keep the plugin's `energy-locks.tsv` with its data when moving servers. It holds player UUIDs and the end time of each restriction or a permanent marker. SpiritScout also stores a pending return on the projecting player so a reconnect can restore their location and flight state.
+
+### Elemental interactions
+
+The [ability inventory and extension guide](elemental-interactions.md) lists the controls, stamina costs and individual switches under `Properties.Interactions`. A contact describes its material and physical state. Use the existing contact, terrain and ownership helpers for new moves. Add coverage to `tests/elements` and keep recovery and owner checks in the restart suites.
+
+The [incoming water stream](elemental-interactions.md#water-timing) uses temporary water blocks. The existing `WaterExtinguishesFire` and `ColdFreezesWater` switches govern interruptions by fire and cold. Check that an interrupted draw restores its path and leaves the source, activation cost and cooldown untouched. Check arrival separately from any remaining charge or preparation.
+
+The shared draw now controls the approach to a WaterSpout wave or a dropped item. Old `Abilities.Water.WaterSpout.Wave.AnimationSpeed` values no longer change that approach. Under `Abilities.Water.TideParcel`, `MaximumTail`, `SourceUnits` and `SourceFlow` no longer apply. `WaterAnimation`, `StreamSpeed` and `TrailPoints` still control the link to the held item after pickup.
+
+The EnergyBeam, Stream and TideParcel cards in `language.yml` refresh independently on upgrade. Each refresh replaces only its previous stock wording. If you wrote custom instructions, check those cards in `/b help` for the new steering and pickup timing.
+
+### Projectile and particle effects
+
+Use the visible attack shape for direct hits. A neighboring target should be safe until part of its body enters that shape.
+
+- For real block shots, check the exact cell with `ProjectileContact.inBlock`. For a multi-block wave or arm, check only the cells the cast still owns and shows.
+- For a moving display, use `ProjectileContact.between` with half its visible width. This covers the path between frames, including a target that starts inside the shot. Use `overlapsSphere` for round bursts.
+- For EnergyBeam, LightBeam and DarkBeam, test hits, clashes and obstructions along the same bend the player sees. A straight line between hand and tip can cross a wall or miss a target that the curve reaches.
+- Keep terrain clearance, aiming, shield interception, clashes and deliberate splash radii separate. Smaller configured hitboxes still apply. Keep permissions, team checks, protection and damage cancellation in the ability.
+- Test a close miss and a direct hit on the same path. Place the bystander after aiming so the test measures contact.
+
+IceBullet, LightShot and DarkBlast use temporary block displays for their moving models. These do not place blocks in the world. The ice cavern and the abilities' hit detection, costs and travel rules remain separate from rendering. No resource pack is required.
+
+Each switch below defaults to `true` in `config.yml`. Set an individual value to `false` for particle-only flight. DarkBlast still requires its separate `Enabled` setting and is off by default.
+
+| Ability | Setting |
+| --- | --- |
+| IceBullet | `Abilities.Water.IceBullet.BlockDisplays` |
+| LightShot | `Spirits.Abilities.Spirits.LightSpirit.LightShot.BlockDisplays` |
+| DarkBlast | `Spirits.Abilities.Spirits.DarkSpirit.DarkBlast.BlockDisplays` |
+
+These three models share a limit of 256 display entities. A shot that cannot reserve all its pieces keeps its particle trail. Firing does not require an available display. Source markers are visible to the selecting player. Charge effects follow the ability's own timing, and collision particles appear on accepted clashes that call for at least one removal.
+
+LightShot's display switch also controls its impact flash. The shot ends on impact and applies its effects once. Up to 16 flashes can expand at once, each with at most 12 pieces for eight ticks. Reload and shutdown clear them immediately.
+
+Shelter, Alleviate and Light and Dark Spirit charges use the same lit material palettes as their other effects. Each cast reuses its own pieces and removes them on cancellation or completion. WallRun takes its chips from the actual wall block, including its orientation. All of these visuals leave terrain unchanged.
+
 ## Fresh player storage
 
 ProjectSevenHavens uses `projectsevenhavens.db` for SQLite, `psh_` tables for SQL storage and the `projectsevenhavens` namespace for saved preferences. It leaves older projects’ databases and tables untouched. On an existing PSH database it can add missing nullable `subelement` and `bending_enabled` columns to `psh_players`. It keeps existing rows. Schema checks compare actual table and column names within the selected database.
@@ -80,9 +150,37 @@ Automatic PrimalLink records the caster's previous survival or adventure mode, f
 
 The plugin also uses player and chunk persistent data for [temporary equipment and terrain recovery](november18-parity.md#recovery-after-an-interruption). Keep the corresponding world and player saves together when restoring a backup.
 
+## Command access
+
+- Only an operator with `bending.command.toggle.all` can run `/b toggle all`. It changes bending for everyone immediately. The same command restores it. Use `/b toggle` for yourself.
+- `/b add Water Alex` adds Water immediately. For `/b add avatar` or `/b add all`, review the recipient and proposed elements, then submit the suggested command ending in `--confirm` within 30 seconds. Avatar covers Air, Earth, Fire and Water. All covers every permitted element. An admin replacing another player's elements with `/b choose` also gets a review.
+- `/b remove all` removes your permanent elements. Both `/b remove Alex` and `/b remove Alex all` remove Alex's permanent elements. Specify the player and element to remove just one. If a name could also mean an element, use both arguments.
+- `/b permaremove` targets you unless you supply a player name. Repeating the command lifts the suspension without restoring removed elements or bindings.
+- `/b temp add Alex Water 30m` grants access. Extend and reduce change only active timers, including when you specify `all`. Linked subelements follow the parent. Grant `bending.command.temp` and the specific action permission. Use `/b temp add` in place of the old `tempadd` and `addtemp` shortcuts.
+- `/b cooldown reset Alex AirBlast` clears one timer. Use `/b cooldown reset Alex all` for every timer. The set action takes a timer and a duration.
+- `/b debug` writes a local `debug.txt` even without PlaceholderAPI. A new successful export replaces the last report.
+- Start the server with the updated JAR to apply the new command registration. Paint now uses `/b paintcolor` and checks both `bending.ability.paint` and its child `bending.command.paintcolor`.
+
 ## Presets
 
 Use `/b preset` to see the sets, `/b preset save <name>` to store the current nine slots, `/b preset load <name>` to equip one and `/b preset remove <name>` to delete it. `/psh` also works. A load requires every saved move to be available and permitted. Finish an active multi-ability before editing named presets.
+
+The first page of your own preset list shows starters you can use. Hover to preview the slots, then click to fill in the load command. These shared sets use no personal save slots. A personal save of the same name takes priority.
+
+| Starter | Slots 1 to 9 |
+| --- | --- |
+| `default_water` | WaterManipulation, Torrent, Surge, WaterRing, OctopusForm, WaterArms, WaterSpout, WaterBubble, Purify |
+| `default_fire` | FireBlast, FireShots, FireBreath, FireShield, FireBurst, Backdraft, FireJet, HeatControl, WallOfFire |
+| `default_earth` | EarthBlast, RaiseEarth, Push, Pull, EarthArmor, EarthGrab, EarthSurf, Catapult, Collapse |
+| `default_air` | AirBlast, AirSwipe, AirSuction, AirShield, AirBurst, Crosswind, AirStep, AirScooter, AirSpout |
+| `default_chi` | RapidPunch, QuickStrike, SwiftKick, Paralyze, Smokescreen, RopeArrow, HighJump, AcrobatStance, WarriorStance |
+| `default_spirit` | SpiritStruck, EnergyScreech, SpiritTether, Vortex, Swap, Vanish, Agility2, Float2, SelfScale |
+| `default_light` | Lumen, LightAgility, LightBeam, LightBarrier, Alleviate, LightTether, Shelter, LightForm, LightShot |
+| `default_dark` | Strike, DarkAgility, DarkBeam, Shackle, Sap, DarkTether, Onslaught, Shadow, Intoxicate |
+
+Edit these eight names in `presets.yml` to customize the shared hotbars. Apply edits with `/b reload`. Use an empty list (`[]`) to disable a starter. Startup fills missing names and preserves existing lists. The eight starter names use the ordinary `bending.command.preset.bind` permission for self-loading. Other server presets still require `bending.command.preset.bind.external`. Separate entries control temporary Corrupt and Purify swaps.
+
+Use `/b preset export <name>` to share a preset and `/b preset import <code>` to save a shared one. The load action always looks for a saved name. Viewing another player's presets with `/b preset list Alex 1` requires both `bending.command.preset.list` and `bending.command.preset.list.other`. The latter is included in `bending.admin`.
 
 The swap-hands key exchanges the nine ordinary slots with `offhand_swap`. A combo that accepts the empty-hand swap gesture consumes it before the preset exchange. The first swap stores the current set and starts with an empty hotbar. A second swap restores the stored set. An accepted exchange ends the outgoing casts, including WaterArms and Flight controls. Canceling the event or failing the incoming eligibility check leaves both sets in place.
 

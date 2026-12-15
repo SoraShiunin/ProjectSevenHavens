@@ -1,11 +1,12 @@
 package com.projectsevenhavens.command;
 
+import com.projectsevenhavens.util.UiColors;
+
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
 import com.projectsevenhavens.util.ChatUtil;
-import net.md_5.bungee.api.ChatColor;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 
@@ -20,6 +21,7 @@ import com.projectsevenhavens.event.PlayerChangeElementEvent.Result;
  */
 public class AddCommand extends BendingCommand {
 
+	private final ElementEdits.Reviews reviews = new ElementEdits.Reviews();
 	private final String playerNotFound;
 	private final String invalidElement;
 	private final String addedOtherCFW;
@@ -36,7 +38,7 @@ public class AddCommand extends BendingCommand {
 	private final String alreadyHasAllElements;
 
 	public AddCommand() {
-		super("add", "/b add <Element/SubElement> [Player]", ConfigManager.languageConfig.get().getString("Commands.Add.Description"), new String[] { "add", "a" });
+		super("add", "/b add <element|subelement|avatar|all> [player]", ConfigManager.languageConfig.get().getString("Commands.Add.Description"), new String[] { "add", "a" });
 
 		this.playerNotFound = ConfigManager.languageConfig.get().getString("Commands.Add.PlayerNotFound");
 		this.invalidElement = ConfigManager.languageConfig.get().getString("Commands.Add.InvalidElement");
@@ -56,18 +58,25 @@ public class AddCommand extends BendingCommand {
 
 	@Override
 	public void execute(final CommandSender sender, final List<String> args) {
-		if (!correctLength(sender, args.size(), 1, 2)) return;
-		boolean other = args.size() == 2;
+		boolean confirming = !args.isEmpty() && args.getLast().equalsIgnoreCase(ElementEdits.Reviews.FLAG);
+		int count = args.size() - (confirming ? 1 : 0);
+		if (!correctLength(sender, count, 1, 2)) return;
+		boolean other = count == 2;
 		if (other ? !hasPermission(sender, "others") : !hasPermission(sender) || !isPlayer(sender)) return;
 		boolean all = args.getFirst().equalsIgnoreCase("all");
 		Element requested = all ? null : Element.fromString(args.getFirst());
 		if (!all && (requested == null || requested == Element.GLOBAL)) {
-			ChatUtil.sendBrandingMessage(sender, ChatColor.RED + invalidElement);
+			ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + invalidElement);
+			return;
+		}
+		boolean multiple = all || requested == Element.AVATAR;
+		if (confirming && !multiple) {
+			help(sender, false);
 			return;
 		}
 		editProfile(sender, other ? args.get(1) : sender.getName(), playerNotFound, profile -> {
 			if (profile.isPermaRemoved()) {
-				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + ConfigManager.languageConfig.get().getString("Commands.Preset.Other.BendingPermanentlyRemoved"));
+				ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + ConfigManager.languageConfig.get().getString("Commands.Preset.Other.BendingPermanentlyRemoved"));
 				return;
 			}
 			Player online = profile instanceof BendingPlayer active ? active.getPlayer() : null;
@@ -76,40 +85,42 @@ public class AddCommand extends BendingCommand {
 			if (!other && !self || !sender.hasPermission(base)) return;
 			List<Element> wanted = all ? Arrays.asList(Element.getAllElements())
 					: requested == Element.AVATAR ? ElementEdits.AVATAR : List.of(requested);
+			var allowed = wanted.stream().filter(e -> e != Element.GLOBAL && e != Element.AVATAR && mayAdd(sender, e)).toList();
+			// A temporary grant does not count as a permanent one.
+			var existing = profile.savedElements();
+			var grants = allowed.stream().filter(e -> e instanceof SubElement
+					? !profile.getSubElements().contains(e) : !existing.contains(e)).toList();
+			if (multiple && !grants.isEmpty()) {
+				String command = "/b add " + (all ? "all" : "avatar") + (other ? " " + profile.getName() : "");
+				String names = String.join(", ", grants.stream().map(Element::getDisplayName).toList());
+				if (!reviews.confirmed(sender, profile, command, grants, confirming,
+						"Give " + profile.getName() + " these permanent elements? " + names)) return;
+			}
 			List<String> added = new ArrayList<>();
-			boolean attempted = false;
-			boolean allowed = false;
-			for (Element element : wanted) {
-				if (element == Element.GLOBAL || element == Element.AVATAR) continue;
-				if (!mayAdd(sender, element)) continue;
-				allowed = true;
-				// Temporary access must not prevent a permanent grant or promote unrelated children.
-				if (element instanceof SubElement ? profile.getSubElements().contains(element) : profile.getElements().contains(element)) continue;
-				attempted = true;
+			for (Element element : grants) {
 				if (ElementEdits.change(sender, profile, element, Result.ADD, () -> currentProfile(sender, profile)
 						&& sender.hasPermission(base) && mayAdd(sender, element))) added.add(element.toString());
 				if (!currentProfile(sender, profile) || profile.isPermaRemoved()) return;
 			}
-			String target = ChatColor.DARK_AQUA + profile.getName() + ChatColor.YELLOW;
-			boolean multiple = all || requested == Element.AVATAR;
-			if (!allowed) {
+			String target = UiColors.LINK + profile.getName() + UiColors.POSITIVE;
+			if (allowed.isEmpty()) {
 				ChatUtil.sendBrandingMessage(sender, noPermissionMessage);
 			} else if (added.isEmpty()) {
-				if (attempted) return;
+				if (!grants.isEmpty()) return;
 				String message = multiple ? (self ? alreadyHasAllElements : alreadyHasAllElementsOther)
 						: requested instanceof SubElement ? (self ? alreadyHasSubElement : alreadyHasSubElementOther)
 						: (self ? alreadyHasElement : alreadyHasElementOther);
-				ChatUtil.sendBrandingMessage(sender, ChatColor.RED + message.replace("{target}", target));
+				ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + message.replace("{target}", target));
 			} else if (multiple) {
-				String names = String.join(ChatColor.YELLOW + ", ", added);
-				if (!self) ChatUtil.sendBrandingMessage(sender, ChatColor.YELLOW + addedOtherAll.replace("{target}", target) + names);
-				if (online != null) ChatUtil.sendBrandingMessage(online, ChatColor.YELLOW + addedAll + names);
+				String names = String.join(UiColors.DIVIDER + ", ", added);
+				if (!self) ChatUtil.sendBrandingMessage(sender, UiColors.POSITIVE + addedOtherAll.replace("{target}", target) + names);
+				if (online != null) ChatUtil.sendBrandingMessage(online, UiColors.POSITIVE + addedAll + names);
 			} else {
 				boolean vowel = requested == Element.AIR || requested == Element.EARTH;
-				String label = requested.toString() + requested.getType().getBender();
-				if (!self) ChatUtil.sendBrandingMessage(sender, requested.getColor() + (vowel ? addedOtherAE : addedOtherCFW)
-						.replace("{target}", ChatColor.DARK_AQUA + profile.getName() + requested.getColor()).replace("{element}", label));
-				if (online != null) ChatUtil.sendBrandingMessage(online, requested.getColor() + (vowel ? addedAE : addedCFW).replace("{element}", label));
+				String label = requested.toString() + requested.getType().getBender() + UiColors.POSITIVE;
+				if (!self) ChatUtil.sendBrandingMessage(sender, UiColors.POSITIVE + (vowel ? addedOtherAE : addedOtherCFW)
+						.replace("{target}", UiColors.LINK + profile.getName() + UiColors.POSITIVE).replace("{element}", label));
+				if (online != null) ChatUtil.sendBrandingMessage(online, UiColors.POSITIVE + (vowel ? addedAE : addedCFW).replace("{element}", label));
 			}
 		});
 	}

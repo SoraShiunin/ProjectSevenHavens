@@ -75,12 +75,29 @@ public final class SpiritFieldTargets {
         return global < 256 && owned < 32;
     }
 
+    private static double horizontalDistanceSquared(Location center, BoundingBox body) {
+        double x = center.getX() - Math.clamp(center.getX(), body.getMinX(), body.getMaxX());
+        double z = center.getZ() - Math.clamp(center.getZ(), body.getMinZ(), body.getMaxZ());
+        return x * x + z * z;
+    }
+
+    /** Test the closest edge of the body against a circular field. Each field controls its own height. */
+    public static boolean overlapsCircle(Location center, double radius, BoundingBox body) {
+        return horizontalDistanceSquared(center, body) <= radius * radius;
+    }
+
+    public static boolean overlapsSphere(Location center, double radius, BoundingBox body) {
+        double y = center.getY() - Math.clamp(center.getY(), body.getMinY(), body.getMaxY());
+        return horizontalDistanceSquared(center, body) + y * y <= radius * radius;
+    }
+
     public static List<LivingEntity> candidates(Location center, double radius, Player owner) {
         var origin = center.toVector();
         return center.getWorld().getNearbyEntities(center, radius, radius, radius).stream()
                 .filter(LivingEntity.class::isInstance).map(LivingEntity.class::cast)
                 .filter(e -> e != owner && e.isValid() && !e.isDead() && !(e instanceof ArmorStand)
                         && !(e instanceof Player p && (!p.isOnline() || p.getGameMode() == GameMode.SPECTATOR || p.getGameMode() == GameMode.CREATIVE)))
+                .filter(e -> overlapsCircle(center, radius, e.getBoundingBox()))
                 .sorted(Comparator.comparingDouble(e -> e.getBoundingBox().getCenter().distanceSquared(origin)))
                 .limit(128).toList();
     }
@@ -140,9 +157,8 @@ public final class SpiritFieldTargets {
                 || target instanceof Player p && (!p.isOnline() || p.hasMetadata("NPC")
                     || p.getGameMode() == GameMode.SPECTATOR || !self && p.getGameMode() == GameMode.CREATIVE)) return false;
         BoundingBox box = target.getBoundingBox();
-        if (box.getMaxX() < center.getX()-radius || box.getMinX() > center.getX()+radius
-                || box.getMaxY() < center.getY()-radius || box.getMinY() > center.getY()+radius
-                || box.getMaxZ() < center.getZ()-radius || box.getMinZ() > center.getZ()+radius) return false;
+        if (box.getMaxY() < center.getY() - radius || box.getMinY() > center.getY() + radius
+                || !overlapsCircle(center, radius, box)) return false;
         Location point = box.getCenter().toLocation(center.getWorld());
         if (!allowed(source, point) || !allowed(source, target.getLocation())) return false;
         Location eye = center.clone().add(0, 1, 0);

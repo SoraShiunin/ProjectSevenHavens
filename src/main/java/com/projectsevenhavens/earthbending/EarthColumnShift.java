@@ -32,6 +32,7 @@ final class EarthColumnShift {
         private final CoreAbility combo;
         private final long cooldown;
         private final List<TempBlock> finished = new ArrayList<>();
+        private final java.util.Set<TempBlock> raised = new java.util.HashSet<>();
         private int columns;
         private boolean paid;
         private boolean paying;
@@ -73,9 +74,15 @@ final class EarthColumnShift {
             // A short wall section stays up while a taller sibling is still moving or waiting for riders.
             if (duration <= 0) EarthLayers.rollback(finished);
             else {
-                for (TempBlock layer : finished) layer.setRevertTime(duration);
+                for (TempBlock layer : finished) {
+                    layer.setRevertTime(duration);
+                    // Only material raised into open space is a structure. Never expose the
+                    // moving mass or the buried support under the original surface.
+                    if (raised.contains(layer)) EarthLayers.settled(layer);
+                }
                 finished.clear();
             }
+            raised.clear();
         }
     }
 
@@ -95,6 +102,7 @@ final class EarthColumnShift {
     private final boolean reversible = EarthAbility.isEarthRevertOn();
     private final long duration;
     private final Map<Block, TempBlock> layers = new LinkedHashMap<>();
+    private final Map<Block, TempBlock> sources = new LinkedHashMap<>();
     private final BlockData[] mass;
     private final EarthLayers.SnowCover topCover;
     private Block leading;
@@ -112,9 +120,13 @@ final class EarthColumnShift {
         this.direction = direction;
         this.cast = cast;
         String settings = cast.combo == null ? owner.getName() : cast.lane;
-        duration = CoreAbility.getConfig().getLong("Abilities.Earth." + settings + ".Duration", 6000L);
+        duration = CoreAbility.getConfig().getLong("Abilities.Earth." + settings + ".Duration", 120000L);
         mass = new BlockData[depth];
-        for (int i = 0; i < depth; i++) mass[i] = leading.getRelative(direction.getOppositeFace(), i).getBlockData();
+        for (int i = 0; i < depth; i++) {
+            Block cell = leading.getRelative(direction.getOppositeFace(), i);
+            mass[i] = cell.getBlockData();
+            if (reversible && EarthLayers.settledSource(cell)) sources.put(cell, TempBlock.get(cell));
+        }
         destination = leading.getRelative(direction).getBlockData();
         topCover = direction == BlockFace.DOWN
                 ? EarthLayers.snowOver(owner, leading.getRelative(BlockFace.UP, depth - 1)) : null;
@@ -142,7 +154,9 @@ final class EarthColumnShift {
             } else if (!owner.isEarthbendable(cell)) return null;
             BlockData before = i == 0 ? destination : mass[i - 1];
             BlockData after = i == mass.length ? Material.AIR.createBlockData() : harden(mass[i]);
-            Change change = new Change(cell, before, after, layers.get(cell));
+            TempBlock prior = steps == 0 ? sources.get(cell) : layers.get(cell);
+            if (steps == 0 && prior != null && !EarthLayers.settledSource(cell)) return null;
+            Change change = new Change(cell, before, after, prior);
             if (!change.matches() || i != 0 && !before.equals(after) && TempBlock.occupied(cell, after)) return null;
             plan.add(change);
         }
@@ -181,6 +195,12 @@ final class EarthColumnShift {
                 if (!install(plan)) return Result.STOP;
             } else if (!EarthColumnGuard.canShift(owner, leading, direction, mass.length) || !active()
                     || !plan.stream().allMatch(Change::matches) || !movePermanently(plan)) return Result.STOP;
+            if (opening && steps == 0 && reversible && cast.combo == null && cast.lane != null
+                    && switch (cast.lane) {
+                        case "RaiseEarthPillar", "CollapsePillar", "RaiseEarthWall", "CollapseWall" -> true;
+                        default -> false;
+                    })
+                com.projectsevenhavens.util.DynamicSources.remember(owner, leading, mass[0].getMaterial());
             for (int i = 0; i < mass.length; i++) mass[i] = plan.get(i).after();
             leading = front;
             destination = null;
@@ -240,12 +260,12 @@ final class EarthColumnShift {
         try {
             for (Change change : plan) {
                 if (!active() || !change.matches()) return false;
-                if (change.previous() != null && change.before().equals(change.after())) continue;
-                if (!EarthLayers.place(owner, change.cell(), change.after(), staged)) return false;
+                if (layers.containsKey(change.cell()) && change.before().equals(change.after())) continue;
+                if (!EarthLayers.shift(owner, change.cell(), change.after(), staged, change.previous())) return false;
             }
             if (!active() || staged.stream().anyMatch(layer -> !layer.isExposed())) return false;
             for (Change change : plan) {
-                if (change.previous() != null && change.before().equals(change.after()) && !change.matches()) return false;
+                if (layers.containsKey(change.cell()) && change.before().equals(change.after()) && !change.matches()) return false;
             }
             // Retire covered handles only after the entire shift succeeded. TempBlock retains the
             // original state and persistent proof, so expiry never reveals an intermediate mass.
@@ -265,6 +285,11 @@ final class EarthColumnShift {
     void close() {
         if (closed) return;
         closed = true;
+        if (direction == BlockFace.UP) {
+            int baseY = leading.getY() - steps;
+            for (TempBlock layer : layers.values())
+                if (layer.getBlock().getY() > baseY && layer.getBlockData().getMaterial().isSolid()) cast.raised.add(layer);
+        }
         cast.finished.addAll(layers.values());
         layers.clear();
         cast.finish(duration);
