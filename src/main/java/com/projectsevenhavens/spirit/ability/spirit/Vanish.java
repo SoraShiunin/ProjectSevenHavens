@@ -165,7 +165,7 @@ public class Vanish extends SpiritAbility {
         playEffects();
         if (isRemoved() || !ownsCast()) return;
         var motion = GeneralMethods.getBendingEye(player).getDirection().multiply(.5);
-        GeneralMethods.trySetVelocity(this, player, motion, (affected, actual) -> {
+        GeneralMethods.tryDirectMotion(this, player, motion, (affected, actual) -> {
             if (affected != player || isRemoved() || !ownsCast() || !Double.isFinite(actual.lengthSquared())
                     || actual.lengthSquared() > .250001 || feet.distanceSquared(player.getLocation()) > .000001) return false;
             var next = feet.clone().add(actual);

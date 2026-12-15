@@ -1,5 +1,7 @@
 package com.projectsevenhavens.spirit.ability.light;
 
+import com.projectsevenhavens.interaction.DisplayMotion;
+import com.projectsevenhavens.interaction.DisplaySpawn;
 import com.projectsevenhavens.spirit.utilities.SpiritPalette;
 
 import java.util.ArrayList;
@@ -35,6 +37,7 @@ import org.bukkit.util.Vector;
 
 /** LightForm hotbar modes without changing saved binds. */
 public final class LightForm extends LightAbility {
+    private final DisplayMotion displayMotion = new DisplayMotion();
     private static final String PATH = "Abilities.Spirits.LightSpirit.LightForm.";
     private static final int FREE = -1, RETURN = -2, ABSENT = -3, SHOT = 5, EXIT = 6;
     private static final double FOLLOW_STEP = .65;
@@ -276,7 +279,7 @@ public final class LightForm extends LightAbility {
 
     // Each job owns a single visual throughout launch, travel and recovery.
     // A denied spawn or teleport leaves gameplay intact without retrying every tick.
-    private void draw(Cluster c, long tick) {
+    private void draw(int index, Cluster c, long tick) {
         if (!allowed(c.point) || closed) {
             if (c.fragment != null) { c.fragment.remove(); c.fragment = null; }
             return;
@@ -285,12 +288,13 @@ public final class LightForm extends LightAbility {
         point.setYaw(0);
         point.setPitch(0);
         var material = c.job == FREE ? SpiritPalette.LIGHT.core : SpiritPalette.LIGHT.accent;
+        boolean draw = displayMotion.due() || c.fragment == null;
         if (c.fragment == null && !c.hidden) {
-            BlockDisplay fragment = world.spawn(point, BlockDisplay.class, display -> {
+            BlockDisplay fragment = DisplaySpawn.block(point, display -> {
                 display.setBlock(material.createBlockData());
                 display.setBrightness(SpiritPalette.LIGHT.brightness);
                 display.setPersistent(false);
-                display.setTeleportDuration(1);
+                DisplayMotion.smooth(display);
             });
             if (closed || !fragment.isValid()) {
                 fragment.remove();
@@ -301,18 +305,23 @@ public final class LightForm extends LightAbility {
         }
         BlockDisplay fragment = c.fragment;
         if (fragment != null) {
-            if (!fragment.isValid() || !fragment.teleport(point) || closed) {
+            var rotation = draw ? new org.joml.Quaternionf().rotationYXZ((float) (tick * .05), (float) -Math.atan(.3), 0) : null;
+            draw = draw && displayMotion.pose(index, fragment, point, .24f, .24f, .24f, rotation);
+            if (!fragment.isValid() || (draw && !fragment.teleport(point)) || closed) {
                 fragment.remove();
                 c.fragment = null;
                 c.hidden = true;
                 return;
             }
+            // Readiness is gameplay feedback. Keep it current between movement samples.
             if (fragment.getBlock().getMaterial() != material) fragment.setBlock(material.createBlockData());
-            var transform = fragment.getTransformation();
-            transform.getScale().set(.24f);
-            transform.getLeftRotation().rotationYXZ((float) (tick * .05), (float) -Math.atan(.3), 0);
-            transform.getLeftRotation().transform(transform.getTranslation().set(-.12f));
-            fragment.setTransformation(transform);
+            if (draw) {
+                var transform = fragment.getTransformation();
+                transform.getScale().set(.24f);
+                transform.getLeftRotation().set(rotation);
+                transform.getLeftRotation().transform(transform.getTranslation().set(-.12f));
+                DisplayMotion.transform(fragment, transform);
+            }
         }
         if (tick % 6 == 0) LightMotes.glow(point, tick, 1, .1);
     }
@@ -333,7 +342,7 @@ public final class LightForm extends LightAbility {
                 if (allowed(above) && AirMovementRoute.clear(this, eye, new Vector(0, .5, 0), .3)) {
                     var v = player.getVelocity();
                     v.setY(player.getLocation().getY() - floatStart < decimal("FloatHeight", 16, 1, 32) ? .1 : 0);
-                    if (GeneralMethods.trySetVelocity(this, player, v, (affected, velocity) -> affected == player && live()
+                    if (GeneralMethods.tryDirectMotion(this, player, v, (affected, velocity) -> affected == player && live()
                             && active(4) && AirMovementRoute.permitted(this, player.getLocation(), velocity)
                             && AirMovementRoute.clear(this, player.getEyeLocation(), velocity, .3)))
                         player.setFallDistance(0);
@@ -359,7 +368,7 @@ public final class LightForm extends LightAbility {
                 else if (c.job == RETURN) arrive(i, target);
                 else c.point = target;
             }
-            if (!closed) draw(c, tick);
+            if (!closed) draw(i, c, tick);
         }
     }
     @Override public void remove() {

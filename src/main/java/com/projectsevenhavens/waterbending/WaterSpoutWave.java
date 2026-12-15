@@ -268,7 +268,7 @@ public class WaterSpoutWave extends WaterAbility {
 				double rideDuration = Math.max(1, Math.round(flightDuration / 50.0));
 				double currentSpeed = (isIceWave() ? WaterPace.ATTACK : WaterPace.UTILITY).scale(Math.clamp(speed, 0, 3)) * Math.max(0, 1 - rideTicks++ / rideDuration);
 				Vector velocity = GeneralMethods.getBendingEye(player).getDirection().multiply(currentSpeed);
-				if (!allowedRideMotion(velocity) || !GeneralMethods.trySetVelocity(this, player, velocity,
+				if (!allowedRideMotion(velocity) || !GeneralMethods.tryDirectMotion(this, player, velocity,
 						(target, motion) -> target == player && allowedRideMotion(motion))) {
 					if (!isRemoved()) remove();
 					return;
@@ -292,7 +292,7 @@ public class WaterSpoutWave extends WaterAbility {
 				if (owner != null && owner.ownsRide(this)) {
 					if (owner.getRunningTicks() % 3 != 0) return;
 					final Location wake = feet.clone().add(0, -1, 0);
-					for (final Entity entity : GeneralMethods.getEntitiesAroundPoint(wake, this.waveRadius * 1.5 + 3)) {
+					for (final Entity entity : GeneralMethods.getEntitiesAroundPoint(owner, wake, this.waveRadius * 1.5 + 3)) {
 						if (entity instanceof LivingEntity living && iceTarget(owner, living) && !this.affectedEntities.contains(entity)
 								&& living.getLocation().distanceSquared(wake) <= waveRadius * waveRadius * 2.25
 								&& this.affectedEntities.size() < 128) {

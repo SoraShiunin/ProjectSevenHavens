@@ -17,6 +17,10 @@ import org.bukkit.inventory.ItemStack;
 
 public abstract class AirAbility extends ElementalAbility {
 
+	private static final Particle.DustOptions WHITE_DUST = new Particle.DustOptions(Color.WHITE, 1.0f);
+	private static final Particle.DustTransition WHITE_FADE = new Particle.DustTransition(Color.WHITE, Color.WHITE, 1.0f);
+	private static final Particle.Spell WHITE_SPELL = new Particle.Spell(Color.WHITE, 1.0f);
+
 	public AirAbility(final Player player) {
 		super(player);
 	}
@@ -109,20 +113,28 @@ public abstract class AirAbility extends ElementalAbility {
 	 * @param zOffset The zOffset to use
 	 */
 	public static void playAirbendingParticles(final Location loc, final int amount, final double xOffset, final double yOffset, final double zOffset) {
-		Object particleData = switch (getAirbendingParticles().getDataType().getSimpleName()) {
+		playAirbendingParticles(loc, amount, xOffset, yOffset, zOffset, 0);
+	}
+
+	protected static void playAirbendingParticles(Location loc, int amount, double xOffset, double yOffset, double zOffset, double speed) {
+		playAirbendingParticles(getAirbendingParticles(), loc, amount, xOffset, yOffset, zOffset, speed);
+	}
+
+	protected static void playAirbendingParticles(Particle particle, Location loc, int amount, double xOffset, double yOffset, double zOffset, double speed) {
+		Object particleData = switch (particle.getDataType().getSimpleName()) {
 			case "Color" -> Color.WHITE;
 			case "BlockData" -> Material.WHITE_WOOL.createBlockData();
-			case "DustOptions" -> new Particle.DustOptions(Color.WHITE, 1.0f);
-			case "DustTransition" -> new Particle.DustTransition(Color.WHITE, Color.WHITE, 1.0f);
+			case "DustOptions" -> WHITE_DUST;
+			case "DustTransition" -> WHITE_FADE;
 			case "Float" -> 1.0f;
 			case "Integer" -> 1;
 			case "ItemStack" -> new ItemStack(Material.WHITE_WOOL);
-			case "Spell" -> new Particle.Spell(Color.WHITE, 1.0f);
+			case "Spell" -> WHITE_SPELL;
 			case "Trail" -> new Particle.Trail(loc, Color.WHITE, 1);
 			case "Vibration" -> new Vibration(loc, new Vibration.Destination.BlockDestination(loc.getBlock()), 0);
 			default -> null;
 		};
-		loc.getWorld().spawnParticle(getAirbendingParticles(), loc, amount, xOffset, yOffset, zOffset, 0, particleData, true);
+		loc.getWorld().spawnParticle(particle, loc, amount, xOffset, yOffset, zOffset, speed, particleData, true);
 	}
 
 	/**

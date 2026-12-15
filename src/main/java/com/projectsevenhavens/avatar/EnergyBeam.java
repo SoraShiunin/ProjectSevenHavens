@@ -170,7 +170,7 @@ public final class EnergyBeam extends AvatarAbility {
             cursor = pulse.head;
         }
         if (isRemoved()) return;
-        visuals.begin();
+        visuals.begin(pulses.size(), i -> i == 0 ? pulses.getFirst().from : pulses.get(i - 1).head, i -> RADIUS);
         try {
             int index = 0;
             for (Pulse pulse : List.copyOf(pulses)) {
@@ -187,16 +187,18 @@ public final class EnergyBeam extends AvatarAbility {
     private boolean advance(Pulse pulse) {
         double travel = Math.min(1, range - pulse.distance);
         if (travel < .000001 || !CastChecks.permitted(this, pulse.from)
-                || !GeneralMethods.projectileClear(world, pulse.from.toVector(), RADIUS)) return false;
+                || !GeneralMethods.projectileClear(pulse.from, RADIUS)) return false;
         boolean hitWall = false;
         int steps = (int) Math.ceil(travel / .15);
         for (int step = 1; step <= steps; step++) {
-            Location next = pulse.from.clone().add(pulse.direction.clone().multiply(travel * step / steps));
+            double stride = travel * step / steps;
+            Location next = pulse.from.clone().add(pulse.direction.getX() * stride,
+                    pulse.direction.getY() * stride, pulse.direction.getZ() * stride);
             if (!CastChecks.permitted(this, next) || AirShield.blocksAttack(this, pulse.head, next)) {
                 pulse.stopped = true;
                 break;
             }
-            if (GeneralMethods.crossesClosedCorner(pulse.head, next) || !GeneralMethods.projectileClear(world, next.toVector(), RADIUS)) {
+            if (GeneralMethods.crossesClosedCorner(pulse.head, next) || !GeneralMethods.projectileClear(next, RADIUS)) {
                 hitWall = true;
                 pulse.stopped = true;
                 break;
@@ -213,7 +215,7 @@ public final class EnergyBeam extends AvatarAbility {
         if (pulse.from != pulse.head) {
             pulse.distance += pulse.stopped ? pulse.from.distance(pulse.head) : travel;
             if (clash(pulse) || isRemoved()) return false;
-            for (var entity : ProjectileContact.between(pulse.from, pulse.head, RADIUS)) {
+            for (var entity : ProjectileContact.between(this, pulse.from, pulse.head, RADIUS)) {
                 if (!(entity instanceof LivingEntity target) || target == player || affected.contains(target.getUniqueId())) continue;
                 Location touch = entry(pulse, target);
                 if (touch != null && contact(pulse, target, touch)) {
@@ -378,11 +380,13 @@ public final class EnergyBeam extends AvatarAbility {
         ExplosionDebris.burst(this, point, selected.material);
         world.spawnParticle(Particle.EXPLOSION_EMITTER, point, 1);
         world.playSound(point, Sound.ENTITY_GENERIC_EXPLODE, .8f, 1);
-        for (var entity : world.getNearbyEntities(point, 4, 4, 4, GeneralMethods.getEntityFilter())) {
+        for (var entity : world.getNearbyEntities(point, 4, 4, 4, GeneralMethods.getLivingEntityFilter())) {
             if (isRemoved()) return;
             if (!(entity instanceof LivingEntity target) || !ProjectileContact.overlapsSphere(point, 4, target.getBoundingBox())
                     || !AvatarContact.visible(this, point, target) || target != player && !Wilds.hostile(this, target)) continue;
-            if (DamageHandler.damageEntityConfirmed(target, damage, this))
+            // The clash is a separate explosion shared by the two opposing channels.
+            if (target == player ? DamageHandler.damageSelf(this, damage, false)
+                    : DamageHandler.damageEntityConfirmed(target, damage, this))
                 AvatarContact.push(this, point, target, target.getLocation().add(0, .75, 0).toVector().subtract(point.toVector()).multiply(3.5));
         }
     }

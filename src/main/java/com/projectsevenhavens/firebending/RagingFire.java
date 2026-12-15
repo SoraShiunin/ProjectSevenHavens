@@ -267,7 +267,7 @@ public final class RagingFire extends FlameCast implements ComboAbility, Contact
         }
         spark.travelled += distance;
         playFirebendingParticles(spark.point, 3, .24, .24, .24);
-        for (var entity : ProjectileContact.between(start, spark.point, .4)) {
+        for (var entity : ProjectileContact.between(this, start, spark.point, .4)) {
             if (!(entity instanceof LivingEntity target) || !reachable(spark.point, target)) continue;
             DamageHandler.damageEntityConfirmed(target, supportDamage, this);
             return false;

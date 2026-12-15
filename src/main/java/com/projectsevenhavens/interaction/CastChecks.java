@@ -93,7 +93,7 @@ public final class CastChecks {
     }
 
     public static boolean enemy(CoreAbility cast, LivingEntity target) {
-        return !cast.isRemoved() && target != cast.getPlayer() && !target.isInvulnerable()
+        return !cast.isRemoved() && GeneralMethods.canContact(cast, target) && target != cast.getPlayer() && !target.isInvulnerable()
                 && AirWallImpact.allowed(cast, target) && !BendingBoardManager.isTeammate(cast.getPlayer(), target);
     }
 
@@ -141,8 +141,16 @@ public final class CastChecks {
     }
 
     public static boolean move(CoreAbility cast, Entity target, Vector velocity) {
+        return GeneralMethods.canContact(cast, target) && directedMove(cast, target, velocity);
+    }
+
+    public static boolean moveSelf(CoreAbility cast, Vector velocity) {
+        return directedMove(cast, cast.getPlayer(), velocity);
+    }
+
+    private static boolean directedMove(CoreAbility cast, Entity target, Vector velocity) {
         Location before = target.getLocation();
-        return canMove(cast, target, velocity) && GeneralMethods.trySetVelocity(cast, target, velocity,
+        return canMove(cast, target, velocity) && GeneralMethods.tryDirectMotion(cast, target, velocity,
                 (actual, adjusted) -> actual == target && active(cast) && before.getWorld() == target.getWorld()
                         && target.getLocation().distanceSquared(before) < .000001 && canMove(cast, target, adjusted));
     }

@@ -207,6 +207,12 @@ public class FireBlastCharged extends FireAbility {
 		}
 	}
 
+	// Splash from a real detonation is separate from selecting a body during flight.
+	private void splashDamage(Entity target, double amount) {
+		if (target.equals(player)) DamageHandler.damageSelf(this, amount, false);
+		else DamageHandler.damageEntity(target, amount, this);
+	}
+
 	public void dealDamage(final Entity entity) {
 		if (this.explosion == null) {
 			return;
@@ -219,7 +225,7 @@ public class FireBlastCharged extends FireAbility {
 		if (distance > this.damageRadius) {
 			return;
 		} else if (distance < this.innerRadius) {
-			DamageHandler.damageEntity(entity, this.maxDamage, this);
+			splashDamage(entity, this.maxDamage);
 			return;
 		}
 
@@ -229,7 +235,7 @@ public class FireBlastCharged extends FireAbility {
 			damage = this.minDamage;
 		}
 
-		DamageHandler.damageEntity(entity, damage, this);
+		splashDamage(entity, damage);
 		AirAbility.breakBreathbendingHold(entity);
 	}
 
@@ -285,7 +291,7 @@ public class FireBlastCharged extends FireAbility {
 						}
 
 						double before = living.getHealth() + living.getAbsorptionAmount();
-						DamageHandler.damageEntity(living, damage, this);
+						splashDamage(living, damage);
 						if (isRemoved() || player.getWorld() != preparedWorld) return;
 						if (living.getWorld() != preparedWorld || !living.equals(player) && !canAffectTarget(this, living)
 								|| !ProjectileContact.overlapsSphere(location, damageRadius, living.getBoundingBox())) continue;

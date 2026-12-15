@@ -435,7 +435,7 @@ public class Torrent extends WaterAbility {
 		double reach = Math.min(range, 128);
 		double closest = reach * reach;
 		LivingEntity target = null;
-		for (Entity candidate : GeneralMethods.getEntitiesAroundPoint(eye, reach)) {
+		for (Entity candidate : GeneralMethods.getEntitiesAroundPoint(this, eye, reach)) {
 			if (!(candidate instanceof LivingEntity living) || living == player || hurtEntities.contains(living)) continue;
 			Vector delta = living.getBoundingBox().getCenter().subtract(eye.toVector());
 			double distance = delta.lengthSquared();
@@ -483,7 +483,7 @@ public class Torrent extends WaterAbility {
 			if (segment == null || !launchedBlocks.contains(segment) || !segment.isExposed()) continue;
 			Vector direction = i == 0 ? step : stream.get(i - 1).toVector().subtract(point.toVector());
 			if (direction.lengthSquared() > 0) direction.normalize();
-			for (Entity entity : point.getWorld().getNearbyEntities(org.bukkit.util.BoundingBox.of(segment.getBlock()), GeneralMethods.getEntityFilter())) {
+			for (Entity entity : point.getWorld().getNearbyEntities(org.bukkit.util.BoundingBox.of(segment.getBlock()), GeneralMethods.getLivingEntityFilter())) {
 				if (!(entity instanceof LivingEntity living) || touched.contains(entity.getUniqueId())
 						|| living.getWorld() != point.getWorld()
 						|| !opponent(living) || !WaterSpout.clearTravelPath(point, living.getBoundingBox().getCenter().subtract(point.toVector()), .1)) continue;
@@ -560,7 +560,7 @@ public class Torrent extends WaterAbility {
 		}
 		if (!displayStream(blocks)) return;
 		var affected = new java.util.HashSet<java.util.UUID>();
-		var entities = GeneralMethods.getEntitiesAroundPoint(eye, radius + 2);
+		var entities = GeneralMethods.getEntitiesAroundPoint(this, eye, radius + 2);
 		for (Location point : stream) {
 			if (!loaded(point)) continue;
 			TempBlock layer = TempBlock.get(point.getBlock());

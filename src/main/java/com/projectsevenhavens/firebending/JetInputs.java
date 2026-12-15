@@ -121,7 +121,7 @@ public final class JetInputs implements WildsInput {
         Player player = cast.getPlayer();
         Location origin = player.getLocation();
         return available(cast) && motion.lengthSquared() > .000001 && CastChecks.canMove(cast, player, motion)
-                && GeneralMethods.trySetVelocity(cast, player, motion, (entity, actual) ->
+                && GeneralMethods.tryDirectMotion(cast, player, motion, (entity, actual) ->
                     entity == player && actual.lengthSquared() > .000001 && CastChecks.active(cast)
                     && player.getWorld() == origin.getWorld() && player.getLocation().distanceSquared(origin) < .000001
                     && available(cast) && CastChecks.canMove(cast, player, actual) && CastChecks.active(cast)

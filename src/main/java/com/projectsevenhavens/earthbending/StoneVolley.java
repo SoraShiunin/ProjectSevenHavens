@@ -1,5 +1,6 @@
 package com.projectsevenhavens.earthbending;
 
+import com.projectsevenhavens.interaction.DisplayMotion;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -29,6 +30,7 @@ import com.projectsevenhavens.wilds.Wilds;
 
 /** Independent pieces share one cast and payment, never a shared damage volume or removal. */
 abstract class StoneVolley extends StoneCast {
+    final DisplayMotion displayMotion = new DisplayMotion();
     static final double PACE = .75;
     final List<Piece> pieces = new ArrayList<>();
 
@@ -36,6 +38,7 @@ abstract class StoneVolley extends StoneCast {
         final Block source;
         final BlockData data;
         final BlockDisplay display;
+        final DisplayMotion travel = new DisplayMotion();
         final ElementalPart shot;
         final List<TempBlock> layers = new ArrayList<>(2);
         final Set<UUID> vetoed = new HashSet<>();
@@ -87,7 +90,7 @@ abstract class StoneVolley extends StoneCast {
                     || AirShield.blocksAttack(this, piece.at, next)
                     || reactAt(next, piece.shot, delta) || !pieces.contains(piece)) return false;
             if (damage > 0 || !rapid) {
-                for (var body : ProjectileContact.between(piece.at, next, getCollisionRadius())) {
+                for (var body : ProjectileContact.between(this, piece.at, next, getCollisionRadius())) {
                     if (!(body instanceof LivingEntity target) || piece.vetoed.contains(target.getUniqueId())
                             || !Wilds.hostile(this, target)) continue;
                     if (isRemoved() || !pieces.contains(piece)) return false;
@@ -104,7 +107,8 @@ abstract class StoneVolley extends StoneCast {
             }
             piece.at = next;
         }
-        return MovingBlock.move(this, piece.display, piece.at);
+        return MovingBlock.move(this, piece.display, piece.at,
+                displayMotion.due() && piece.travel.position(0, piece.display, piece.at));
     }
 
     /** Falling fragments slow as a whole, keeping the arc instead of shortening its reach. */

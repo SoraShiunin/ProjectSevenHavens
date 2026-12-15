@@ -75,8 +75,8 @@ public final class MetalStrips extends MetalVolley {
             bindStone = player.isSneaking();
         }
 
-        @Override void draw() {
-            if (!model.piece(0, at, material, direction, .07, .16, .5)) chips(2);
+        @Override void draw(Location anchor) {
+            if (!model.piece(0, anchor, material, direction, .07, .16, .5)) chips(2);
         }
 
         @Override boolean eligible(Entity entity) { return MetalStrips.this.eligible(entity); }

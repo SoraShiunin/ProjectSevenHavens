@@ -151,7 +151,7 @@ public final class Sprout extends PlantAbility implements ContactFields.Receiver
         Location prior = head;
         head = next;
         if (reactAlong(prior, travel)) return false;
-        for (var entity : ProjectileContact.between(prior, next, HALF)) {
+        for (var entity : ProjectileContact.between(this, prior, next, HALF)) {
             if (!(entity instanceof LivingEntity victim) || !Wilds.hostile(this, victim)) continue;
             if (DamageHandler.damageEntityConfirmed(victim, Math.max(0, damage), this)
                     && CastChecks.active(this) && Wilds.hostile(this, victim)) {

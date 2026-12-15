@@ -233,7 +233,7 @@ public class AirScooter extends AirAbility {
 
 		this.player.setSprinting(false);
 		org.bukkit.entity.Entity vehicle = useslime ? slime : player;
-		if (!GeneralMethods.trySetVelocity(this, vehicle, velocity, (affected, actual) ->
+		if (!GeneralMethods.tryDirectMotion(this, vehicle, velocity, (affected, actual) ->
 				affected == vehicle && !closing && !isRemoved() && vehicle.isValid()
 						&& player.isOnline() && player.getWorld() == ridingWorld && !player.isSneaking()
 						&& AirInput.retains(this, preparedSlots) && (useslime ? player.getVehicle() == slime : !player.isInsideVehicle()) && bPlayer.canBendIgnoreBindsCooldowns(this)

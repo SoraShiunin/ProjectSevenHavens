@@ -1,5 +1,6 @@
 package com.projectsevenhavens.airbending;
 
+import com.projectsevenhavens.interaction.DisplayMotion;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Particle;
@@ -19,6 +20,7 @@ import com.projectsevenhavens.wilds.Wilds;
 
 /** A stationary, unpaid focus followed by a single absorption grant and maintained movement buffs. */
 public final class Meditate extends AirAbility {
+    private final DisplayMotion displayMotion = new DisplayMotion();
     private final BlockDisplay[] wisps = new BlockDisplay[4];
     private final StanceEffects movement = new StanceEffects(11);
     private StanceEffects absorption;
@@ -82,7 +84,7 @@ public final class Meditate extends AirAbility {
             if (!still()) { remove(); return; }
             health = player.getHealth();
             if (getRunningTicks() < charge) {
-                if (getRunningTicks() % 3 == 0) focus(getRunningTicks() / (double) charge);
+                if (getRunningTicks() % DisplayMotion.TICKS == 0) focus(getRunningTicks() / (double) charge);
                 return;
             }
             clearWisps();
@@ -122,20 +124,20 @@ public final class Meditate extends AirAbility {
             }
             origin.getWorld().spawnParticle(Particle.END_ROD, at, 1, .02, .02, .02, 0);
             BlockDisplay item = wisps[i];
+            float length = .18f + .14f * (float) fraction;
+            var rotation = new Quaternionf().rotateY((float) -angle).rotateX(.25f);
+            boolean draw = displayMotion.pose(i, item, at, .06f, .045f, length, rotation);
             if (item == null) {
                 Material material = i % 2 == 0 ? Material.LIGHT_BLUE_STAINED_GLASS : Material.PEARLESCENT_FROGLIGHT;
                 item = MovingBlock.spawn(this, at, material.createBlockData(), .08f);
                 if (item == null) continue;
                 wisps[i] = item;
                 item.setBrightness(new Display.Brightness(14, 15));
-                item.setTeleportDuration(3);
-                item.setInterpolationDuration(3);
-            } else if (!MovingBlock.move(this, item, at)) {
+            } else if (!MovingBlock.move(this, item, at, draw)) {
                 clearWisp(i);
                 continue;
             }
-            MovingBlock.pose(item, .06f, .045f, .18f + .14f * (float) fraction,
-                    new Quaternionf().rotateY((float) -angle).rotateX(.25f));
+            if (draw) MovingBlock.pose(item, .06f, .045f, length, rotation);
         }
     }
 

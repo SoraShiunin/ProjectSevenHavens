@@ -186,7 +186,10 @@ public final class ElementSphere extends AvatarAbility implements MultiAbility {
                 for (int i = 0; i < uses.length; i++) uses[i] -= needed;
             } else uses[index]--;
             ready[index] = tick + Math.clamp(Math.round(power(mode.key + "-cooldown", stream ? 2000 : 10)), 0, 12000);
-            shots.add(new SphereShot(this, mode, eye, blue, terrain));
+            var shot = new SphereShot(this, mode, eye, blue, terrain);
+            shots.add(shot);
+            shot.launch();
+            if (isRemoved()) return;
             if (empty() || stream && Wilds.flag(this, "stream-ends", true)) end();
             else {
                 render();
@@ -220,7 +223,7 @@ public final class ElementSphere extends AvatarAbility implements MultiAbility {
         if (!player.isSneaking() || speed == 0) return;
         Vector velocity = GeneralMethods.getBendingEye(player).getDirection().multiply(speed);
         if (feet.getY() + velocity.getY() > floor + 1 + height) velocity.setY(Math.min(-.08, velocity.getY()));
-        CastChecks.move(this, player, velocity);
+        CastChecks.moveSelf(this, velocity);
     }
 
     private void releaseFlight() {
@@ -233,7 +236,7 @@ public final class ElementSphere extends AvatarAbility implements MultiAbility {
     private void repel() {
         Location feet = player.getLocation(), origin = feet.clone().subtract(0, 1, 0);
         int budget = 32;
-        for (var entity : world.getNearbyEntities(origin, 2.5, 2.5, 2.5, GeneralMethods.getEntityFilter().and(LivingEntity.class::isInstance))) {
+        for (var entity : world.getNearbyEntities(origin, 2.5, 2.5, 2.5, GeneralMethods.getLivingEntityFilter())) {
             if (!controls() || --budget < 0) return;
             if (!(entity instanceof LivingEntity target) || target == player
                     || !ProjectileContact.overlapsSphere(origin, 2.5, target.getBoundingBox())

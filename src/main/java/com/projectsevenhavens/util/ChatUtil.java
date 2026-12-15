@@ -31,6 +31,9 @@ import java.util.List;
 
 public class ChatUtil {
 
+    private static final java.util.regex.Pattern HEX_CODE = java.util.regex.Pattern.compile(
+            "[\u00A7&]#([A-Fa-f\\d])([A-Fa-f\\d])([A-Fa-f\\d])([A-Fa-f\\d])([A-Fa-f\\d])([A-Fa-f\\d])");
+
     private static final java.util.Map<java.util.UUID, Feedback> FEEDBACK = new java.util.HashMap<>();
 
     private static final class Feedback {
@@ -427,10 +430,11 @@ public class ChatUtil {
      * @return The colored string
      */
     public static String color(String string) {
-        string = string == null ? "" : string; //Ensure no NullPointers
-        return ChatColor.translateAlternateColorCodes('&', string.replaceAll("\\\\n", "\n")
-                .replaceAll("[\u00A7&]#([A-Fa-f\\d]{1})([A-Fa-f\\d]{1})([A-Fa-f\\d]{1})([A-Fa-f\\d]{1})([A-Fa-f\\d]{1})([A-Fa-f\\d]{1})",
-                        "\u00A7x\u00A7$1\u00A7$2\u00A7$3\u00A7$4\u00A7$5\u00A7$6")); //Replaces &#RRGGBB to &x&R&R&B&B&G&G (how hex actually works)
+        if (string == null) return "";
+        string = string.replace("\\n", "\n");
+        if (string.indexOf('#') >= 0) string = HEX_CODE.matcher(string)
+                .replaceAll("\u00A7x\u00A7$1\u00A7$2\u00A7$3\u00A7$4\u00A7$5\u00A7$6");
+        return string.indexOf('&') < 0 ? string : ChatColor.translateAlternateColorCodes('&', string);
     }
 
     /**

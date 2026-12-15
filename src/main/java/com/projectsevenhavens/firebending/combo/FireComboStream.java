@@ -141,7 +141,7 @@ public class FireComboStream extends BukkitRunnable {
 			location.add(delta);
 			((FireAbility) coreAbility).playFirebendingParticles(location, 1, 0.055, 0.055, 0.055);
 			if (!isLoadedRibbonSweep(location, location, .65)) continue;
-			for (Entity entity : ProjectileContact.between(previous, location, .3)) {
+			for (Entity entity : ProjectileContact.between(coreAbility, previous, location, .3)) {
 				if (!(entity instanceof LivingEntity living) || !FireAbility.canAffectTarget(coreAbility, living)) continue;
 				Location center = living.getBoundingBox().getCenter().toLocation(living.getWorld());
 				if (living instanceof Player other
@@ -193,16 +193,14 @@ public class FireComboStream extends BukkitRunnable {
 			return;
 		}
 
-		for (int i = 0; i < this.density; i++) {
-			if (this.useNewParticles) {
-				if (this.particle == Particle.EFFECT || this.particle == Particle.INSTANT_EFFECT) {
-					this.location.getWorld().spawnParticle(this.particle, this.location, 1, this.spread, this.spread, this.spread, 0, new Particle.Spell(Color.WHITE, 1.0f), true);
-				} else {
-					this.location.getWorld().spawnParticle(this.particle, this.location, 1, this.spread, this.spread, this.spread, 0, null, true);
-				}
-			} else {
-				this.location.getWorld().playEffect(this.location, Effect.MOBSPAWNER_FLAMES, 0, 15);
-			}
+		// A count of zero means directional motion on the wire, so a disabled emitter
+		// must send nothing. Legacy world effects do not support a particle count.
+		if (useNewParticles && density > 0) {
+			var data = particle == Particle.EFFECT || particle == Particle.INSTANT_EFFECT
+					? new Particle.Spell(Color.WHITE, 1.0f) : null;
+			location.getWorld().spawnParticle(particle, location, density, spread, spread, spread, 0, data, true);
+		} else if (!useNewParticles) {
+			for (int i = 0; i < density; i++) location.getWorld().playEffect(location, Effect.MOBSPAWNER_FLAMES, 0, 15);
 		}
 
 		if (this.coreAbility.getElement() == Element.FIRE) {
@@ -232,7 +230,7 @@ public class FireComboStream extends BukkitRunnable {
 			this.remove();
 			return;
 		} else if (this.collides && this.checkCollisionCounter % this.checkCollisionDelay == 0) {
-			for (final Entity entity : ProjectileContact.between(previousLocation, location, ProjectileContact.radius(collisionRadius, .4))) {
+			for (final Entity entity : ProjectileContact.between(coreAbility, previousLocation, location, ProjectileContact.radius(collisionRadius, .4))) {
 				if (entity instanceof LivingEntity && !entity.equals(this.coreAbility.getPlayer()) && !entity.isDead()) {
 					this.collision((LivingEntity) entity, this.direction, this.coreAbility);
 				}

@@ -1,5 +1,6 @@
 package com.projectsevenhavens.earthbending;
 
+import com.projectsevenhavens.interaction.DisplayMotion;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -36,6 +37,7 @@ import com.projectsevenhavens.wilds.Wilds;
 
 /** The surface underfoot supplies the shell's material without excavating the floor. */
 public final class EarthSphere extends EarthAbility implements ComboAbility {
+    private final DisplayMotion displayMotion = new DisplayMotion();
     private static final int PLATES = 72;
     private static final Set<UUID> OPENING = new HashSet<>();
     private final List<BlockDisplay> shell = new ArrayList<>(PLATES);
@@ -146,6 +148,7 @@ public final class EarthSphere extends EarthAbility implements ComboAbility {
         int intact = (int) Math.ceil(PLATES * Math.clamp(health / maximum, 0, 1));
         while (shell.size() > intact) shell.removeLast().remove();
         double time = Math.min(1, (getRunningTicks() + 1.0) / Math.max(1, formation));
+        boolean draw = displayMotion.due();
         boolean atRest = time >= 1 && renderedRadius == radius && stride.lengthSquared() < 1e-10;
         for (int i = 0; i < shell.size(); i++) {
             BlockDisplay plate = shell.get(i);
@@ -157,11 +160,15 @@ public final class EarthSphere extends EarthAbility implements ComboAbility {
             double horizontal = .45 + .55 * growth;
             Location at = feet.clone().add(offset.x * horizontal, .15 + (offset.y + .75) * growth,
                     offset.z * horizontal);
-            if (!MovingBlock.move(this, plate, at)) return false;
             float size = (float) Math.max(.015, radius * .39 * growth);
+            boolean publish = draw && (displayMotion.pose(i, plate, at, size, size, size, roll)
+                    || (time >= 1 && stride.lengthSquared() < 1e-10));
+            if (!MovingBlock.move(this, plate, at, publish)) return false;
+            if (!publish) continue;
             MovingBlock.pose(plate, size, size, size, roll);
         }
-        renderedRadius = time >= 1 ? radius : 0;
+        // A rider can stop between samples. Deliver that last roll before sleeping.
+        if (!atRest) renderedRadius = draw && time >= 1 && stride.lengthSquared() < 1e-10 ? radius : 0;
         return true;
     }
 
@@ -189,7 +196,7 @@ public final class EarthSphere extends EarthAbility implements ComboAbility {
             motion.setY(Math.max(Math.clamp(climb, .05, .45), motion.getY()));
             // The wall can obstruct horizontal motion. Only lift into free headroom.
             if (!CastChecks.canMove(this, player, motion)) motion.setX(0).setZ(0);
-            return CastChecks.move(this, player, motion);
+            return CastChecks.moveSelf(this, motion);
         }
         return false;
     }

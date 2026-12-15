@@ -1,5 +1,7 @@
 package com.projectsevenhavens.spirit.ability.dark.combo;
 
+import com.projectsevenhavens.interaction.DisplayMotion;
+import com.projectsevenhavens.interaction.DisplaySpawn;
 import com.projectsevenhavens.spirit.utilities.SpiritPalette;
 
 import java.util.ArrayList;
@@ -31,6 +33,7 @@ import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.DarkAbility;
 
 public class Infest extends DarkAbility implements ComboAbility {
+    private final DisplayMotion displayMotion = new DisplayMotion();
 
     //TODO: Add sounds.
 
@@ -112,7 +115,7 @@ public class Infest extends DarkAbility implements ComboAbility {
 
     private void spawnCircle() {
         int age = (int) getRunningTicks();
-        if (age % 2 == 0) return;
+        if (age % DisplayMotion.TICKS != 1) return;
         for (int i = 0; i < 32; i++) {
             double angle = i < 24 ? i * Math.PI / 12 : (i - 24) * Math.PI / 4;
             double r = i < 24 ? radius : radius * (.25 + .08 * ((i - 24) % 3));
@@ -128,12 +131,12 @@ public class Infest extends DarkAbility implements ComboAbility {
                 var anchor = circleCenter.clone();
                 anchor.setYaw(0);
                 anchor.setPitch(0);
-                var root = anchor.getWorld().spawn(anchor, org.bukkit.entity.BlockDisplay.class);
+                var root = DisplaySpawn.pending(anchor);
                 if (isRemoved()) { root.remove(); return; }
                 root.setPersistent(false);
                 root.setBlock(SpiritPalette.DARK.segment(i).createBlockData());
                 root.setBrightness(SpiritPalette.DARK.brightness);
-                root.setInterpolationDuration(2);
+                root.setInterpolationDuration(DisplayMotion.TICKS);
                 roots.add(root);
             }
             if (length < .00001) continue;
@@ -143,6 +146,7 @@ public class Infest extends DarkAbility implements ComboAbility {
             if (!blocked) blocked = !SpiritFieldTargets.allowed(this, right);
             if (isRemoved()) return;
             if (blocked) {
+                displayMotion.forget(i);
                 roots.get(i).setTransformation(new org.bukkit.util.Transformation(new org.joml.Vector3f(),
                         new org.joml.Quaternionf(), new org.joml.Vector3f(0), new org.joml.Quaternionf()));
                 continue;
@@ -152,9 +156,10 @@ public class Infest extends DarkAbility implements ComboAbility {
                     new org.joml.Vector3f((float) span.getX(), (float) span.getY(), (float) span.getZ()).normalize());
             var offset = rotation.transform(new org.joml.Vector3f(-w / 2, -w / 2, -.01f))
                     .add((float) from.getX(), (float) from.getY(), (float) from.getZ());
-            roots.get(i).setTransformation(new org.bukkit.util.Transformation(offset, rotation,
+            if (!displayMotion.pose(i, roots.get(i), left.clone().add(span.clone().multiply(.5)),
+                    w, w, length + .02f, rotation)) continue;
+            DisplayMotion.transform(roots.get(i), new org.bukkit.util.Transformation(offset, rotation,
                     new org.joml.Vector3f(w, w, length + .02f), new org.joml.Quaternionf()));
-            roots.get(i).setInterpolationDelay(0);
         }
     }
 

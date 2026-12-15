@@ -259,7 +259,7 @@ public class AirSweep extends AirAbility implements ComboAbility {
             traceGust(from, at, stream.isSweepEndpoint());
             double reach = ProjectileContact.radius(Math.clamp(radius, .05, 4), .5);
             int checked = 0;
-            for (Entity entity : ProjectileContact.between(from, at, reach)) {
+            for (Entity entity : ProjectileContact.between(this, from, at, reach)) {
                 if (++checked > 128) break;
                 if (!(entity instanceof LivingEntity living) || living == player || !living.isValid()
                         || living.hasMetadata("BendingImmunity") || !AirWallImpact.allowed(this, living)

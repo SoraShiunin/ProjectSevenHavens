@@ -1,11 +1,12 @@
 'use strict';
 
-// Compiles the opt-in fixtures, then runs one throwaway, loopback-only Spigot instance at a time.
+// Compile fixtures once. Each worker uses a different throwaway, loopback-only Spigot instance.
 // The packaged plugin, Spigot distribution and the operator's own EULA file must already exist.
 const fs = require('node:fs');
 const path = require('node:path');
 const cp = require('node:child_process');
 const net = require('node:net');
+const os = require('node:os');
 const crypto = require('node:crypto');
 const { Client, wait } = require('./protocol/client.cjs');
 const { offlineId } = require('./protocol/wire.cjs');
@@ -42,8 +43,9 @@ function selectSuites(args) {
   return [...new Set([...priorities, ...remaining])];
 }
 const selected = selectSuites(process.argv.slice(2));
+const displayCoverage = process.env.PSH_TEST_DISPLAY_COVERAGE === '1';
 const target = path.resolve(__dirname, '../target');
-const pluginVersion = '1.1';
+const pluginVersion = '1.1.1';
 const plugin = path.join(target, `ProjectSevenHavens-${pluginVersion}.jar`);
 const javaArgs = [
   '-Xms192M', '-Xmx1088M', '-XX:+UseSerialGC', '-XX:ActiveProcessorCount=3', '-XX:TieredStopAtLevel=1',
@@ -120,13 +122,16 @@ function observeNativeFragment(client) {
     const matches = (point, expected) => point.every((x, i) => Math.abs(x - expected[i]) <= 1 / 4096);
     const origin = trace[2].split(',').map(Number), tick6 = trace[3].split(',').map(Number);
     check(matches(display.origin, origin), client.name + ' fragment spawned away from the original block');
-    const frame = display.moves.findIndex(point => matches(point, tick6));
-    check(frame >= 1, client.name + ' missing flight to tick six ' + JSON.stringify(display.moves));
-    const [x, up, z] = display.moves[frame].map((v, i) => v - display.origin[i]);
+    // The tracker can repeat the spawn position before the first displacement.
+    const moves = display.moves.length && matches(display.moves[0], origin) ? display.moves.slice(1) : display.moves;
+    const frame = moves.findIndex(point => matches(point, tick6));
+    check(frame === 1 && !matches(moves[0], origin),
+      client.name + ' expected two displacements through tick six ' + JSON.stringify(display.moves));
+    const [x, up, z] = moves[frame].map((v, i) => v - display.origin[i]);
     check(up >= 1.4 && Math.hypot(x, z) >= 1 && display.removed,
       client.name + ' fragment stalled or lingered ' + JSON.stringify(display));
     console.log('Projectile debris', client.name, 'tick 6 up', up.toFixed(2), 'sideways',
-      Math.hypot(x, z).toFixed(2), 'movement updates', display.moves.length, 'removed');
+      Math.hypot(x, z).toFixed(2), 'displacements', moves.length, 'removed');
   };
 }
 
@@ -259,12 +264,13 @@ function prepare() {
   const suites = selected.filter(name => !specs[name].noHarness);
   if (suites.length) {
     tools('jar', ['xf', spigot, 'META-INF/libraries']);
+    if (displayCoverage) suites.push('display');
     const sources = suites.map(name => {
       const home = path.join(__dirname, name);
       const manifest = fs.readFileSync(path.join(home, 'plugin.yml'), 'utf8');
       const main = manifest.match(/^main:\s*checks\.(\w+)/m)?.[1];
       check(main, 'Bad harness descriptor for ' + name);
-      const classes = [main, ...(specs[name].helpers || [])];
+      const classes = [main, ...(specs[name]?.helpers || [])];
       return { name, home, classes };
     });
     const classpath = [plugin, path.join(dir, 'META-INF/libraries', '*')].join(path.delimiter);
@@ -280,12 +286,26 @@ function prepare() {
   return { dir, eula, sha, serverHash, spigot };
 }
 
+const assignedPorts = new Set();
 async function freePort() {
-  const socket = net.createServer();
-  await new Promise((ok, fail) => socket.once('error', fail).listen(0, '127.0.0.1', ok));
-  const port = socket.address().port;
-  await new Promise((ok, fail) => socket.close(error => error ? fail(error) : ok()));
-  return port;
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const socket = net.createServer();
+    await new Promise((ok, fail) => socket.once('error', fail).listen(0, '127.0.0.1', ok));
+    const port = socket.address().port;
+    await new Promise((ok, fail) => socket.close(error => error ? fail(error) : ok()));
+    if (assignedPorts.has(port)) continue;
+    assignedPorts.add(port);
+    return port;
+  }
+  throw Error('Could not allocate a distinct loopback port');
+}
+
+// Keep receiving packets in other suites while preparing the next world.
+async function copyVerified(from, to, digest) {
+  await fs.promises.copyFile(from, to, fs.constants.COPYFILE_EXCL);
+  const h = crypto.createHash('sha256');
+  for await (const chunk of fs.createReadStream(to)) h.update(chunk);
+  check(h.digest('hex') === digest, 'Artifact changed during checks');
 }
 
 async function run(name, { dir, sha, spigot, serverHash, eula }) {
@@ -295,10 +315,10 @@ async function run(name, { dir, sha, spigot, serverHash, eula }) {
   const plugins = path.join(home, 'plugins');
   fs.mkdirSync(plugins);
   const dest = path.join(plugins, name === 'config' ? 'ProjectSevenHavens+audit.jar' : path.basename(plugin));
-  copy(plugin, dest);
-  copy(spigot, path.join(home, 'spigot.jar'));
-  check(hash(dest) === sha && hash(path.join(home, 'spigot.jar')) === serverHash, 'Artifact changed during checks');
+  await copyVerified(plugin, dest, sha);
+  await copyVerified(spigot, path.join(home, 'spigot.jar'), serverHash);
   if (!spec.noHarness) copy(path.join(dir, name + '.jar'), path.join(plugins, name + 'Check.jar'));
+  if (displayCoverage && !spec.noHarness) copy(path.join(dir, 'display.jar'), path.join(plugins, 'DisplayCoverage.jar'));
   if (name === 'storage') require('./protocol/storage.cjs').seed(home);
   if (name === 'stamina') {
     const data = path.join(plugins, 'ProjectSevenHavens');
@@ -373,7 +393,10 @@ async function pass({ name, spec, phase, port, home, dir, sha }) {
   let serverLog = '';
   let gone = false;
   let movement;
-  const child = cp.spawn(bin('java'), javaArgs, { cwd: home, windowsHide: true, stdio: 'pipe' });
+  // SQLite cleans up old native libraries at startup. Never scan another JVM's scratch directory.
+  const tmp = fs.mkdtempSync(path.join(home, 'tmp-'));
+  const args = ['-Djava.io.tmpdir=' + tmp, '-Dorg.sqlite.tmpdir=' + tmp, ...javaArgs];
+  const child = cp.spawn(bin('java'), args, { cwd: home, windowsHide: true, stdio: 'pipe' });
   const exit = new Promise(resolve => {
     child.once('error', error => { gone = true; resolve({ error: error.message }); });
     child.once('close', (code, signal) => { gone = true; resolve({ code, signal }); });
@@ -639,6 +662,17 @@ async function pass({ name, spec, phase, port, home, dir, sha }) {
     report.stopped = serverLog.includes('Stopping server') && serverLog.includes('Disabling ProjectSevenHavens')
       && !report.forced && result.code === 0;
     const lines = serverLog.split('\n');
+    if (displayCoverage && !spec.noHarness) {
+      const hits = lines.map(l => /\bPSH_DISPLAY ([A-Za-z0-9_>$]+) (\d+) (\d+) (\d+) (\d+)$/.exec(l)).filter(Boolean);
+      for (const [, path, total, moving, quiet, woke] of hits) console.log('COVERAGE', tag, path, total, moving, quiet, woke);
+      // Only the opt-in display audit reports lifetime and size statistics.
+      for (const line of lines) {
+        const match = /\bPSH_VISIBLE ([A-Za-z0-9_>$]+(?: [0-9.eE+-]+){7})$/.exec(line);
+        if (match) console.log('VISIBILITY', tag, match[1]);
+      }
+      if (!serverLog.includes('PSH_DISPLAY_END')) report.failure ??= 'Missing display observer receipt';
+      if (serverLog.includes('PSH_DISPLAY_BAD_PERIOD')) report.failure ??= 'Unexpected display duration';
+    }
     const errors = lines.filter(l => /ERROR\]|SEVERE|Could not (?:pass|enable|load)|AssertionError|Exception in thread/.test(l));
     const expected = name === 'config' ? errors.filter(l => l.includes('Cannot load config.yml')) : [];
     report.unexpectedErrors = errors.filter(l => !expected.includes(l));
@@ -655,17 +689,29 @@ async function pass({ name, spec, phase, port, home, dir, sha }) {
 }
 
 async function main() {
+  const requested = Number(process.env.PSH_TEST_WORKERS || 1);
+  check(Number.isSafeInteger(requested) && requested > 0, 'PSH_TEST_WORKERS must be a positive integer');
+  const workers = Math.max(1, Math.min(requested, selected.length, 6,
+    Math.floor(os.availableParallelism() / 2), Math.floor((os.freemem() / 2 ** 30 - 4) / 2)));
   const environment = prepare();
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { stopping = true; });
-  let failures = 0;
-  for (const suite of selected) {
-    if (stopping) break;
-    const started = performance.now();
-    try { await run(suite, environment); }
-    catch (error) { console.error(suite, error.message); failures++; }
-    finally { console.log('TIME', suite, ((performance.now() - started) / 1000).toFixed(1) + 's'); }
+  const queue = selected.slice(), batchStart = performance.now();
+  console.log('BATCH', queue.length, 'suites, up to', workers, 'concurrent servers');
+  const failures = [];
+  async function worker() {
+    while (!stopping && queue.length) {
+      // Dequeue before yielding. Restarts stay in run() on this suite's original port.
+      const suite = queue.shift();
+      const started = performance.now();
+      try { await run(suite, environment); }
+      catch (error) { console.error(suite, error.message); failures.push(suite); }
+      finally { console.log('TIME', suite, ((performance.now() - started) / 1000).toFixed(1) + 's'); }
+    }
   }
-  if (stopping || failures) process.exitCode = 1;
+  await Promise.all(Array.from({ length: workers }, worker));
+  console.log('BATCH elapsed', ((performance.now() - batchStart) / 1000).toFixed(1) + 's',
+    'failed', failures.join(',') || 'none', 'pending', queue.length);
+  if (stopping || failures.length) process.exitCode = 1;
 }
 
 main().catch(error => { console.error(error.message); process.exitCode = 1; });

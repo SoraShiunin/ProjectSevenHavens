@@ -59,7 +59,7 @@ public final class SwiftStream extends FlightAbility implements ComboAbility {
             Vector launch = GeneralMethods.getBendingEye(player).getDirection().multiply(Math.clamp(speed, 0, 12));
             launch.setY(launch.getY() + .2);
             if (launch.lengthSquared() > limit * limit) launch.normalize().multiply(limit);
-            if (!canLaunch(origin, launch) || !GeneralMethods.trySetVelocity(this, player, launch,
+            if (!canLaunch(origin, launch) || !GeneralMethods.tryDirectMotion(this, player, launch,
                     (body, adjusted) -> body == player && canLaunch(origin, adjusted) && WindCombos.commit(this))) {
                 remove();
                 return;
@@ -109,7 +109,7 @@ public final class SwiftStream extends FlightAbility implements ComboAbility {
         if (radius <= 0 || swept.size() >= 128) return;
 
         int seen = 0;
-        for (var body : ProjectileContact.between(at, at, radius)) {
+        for (var body : ProjectileContact.between(this, at, at, radius)) {
             if (++seen > 128 || swept.size() >= 128 || isRemoved()) break;
             if (!(body instanceof LivingEntity target) || target == player || swept.contains(target.getUniqueId())) continue;
             if (!WindImpulse.push(this, target, wake.clone(),

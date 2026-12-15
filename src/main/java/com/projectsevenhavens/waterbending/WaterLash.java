@@ -1,5 +1,6 @@
 package com.projectsevenhavens.waterbending;
 
+import com.projectsevenhavens.interaction.DisplayMotion;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -37,6 +38,7 @@ import com.projectsevenhavens.wilds.Wilds;
 
 /** A single steering head. The older blocks are visible remnants, never extra hitboxes. */
 abstract class WaterLash extends RiverCast implements ContactFields.Receiver {
+    private final DisplayMotion displayMotion = new DisplayMotion();
     private static final BlockData FALLING = GeneralMethods.getWaterData(8);
     private record Wake(TempBlock layer, long until) {}
     private final Map<Block, Wake> trail = new HashMap<>();
@@ -103,7 +105,7 @@ abstract class WaterLash extends RiverCast implements ContactFields.Receiver {
         if (part == ElementalPart.WATER_SHOT) head.getWorld().spawnParticle(Particle.SPLASH, head, 4, .26, .2, .26, .01);
         ContactFields.publish(this, List.of(center()), .5);
         int budget = 64;
-        for (var entity : ProjectileContact.inBlock(tip, .5)) {
+        for (var entity : ProjectileContact.inBlock(this, tip, .5)) {
             if (--budget < 0 || !isCollidable()) break;
             if (!(entity instanceof LivingEntity living)) {
                 if (this instanceof Stream && loose(entity)) CastChecks.move(this, entity, push.clone());
@@ -153,7 +155,8 @@ abstract class WaterLash extends RiverCast implements ContactFields.Receiver {
     }
 
     private boolean preview(Location at, BlockData block, float scale) {
-        if (model != null && (!model.getBlock().equals(block) || !MovingBlock.move(this, model, at))) hide();
+        if (model != null && (!model.getBlock().equals(block) || !MovingBlock.move(this, model, at,
+                displayMotion.due() && displayMotion.position(0, model, at)))) hide();
         if (model == null) {
             model = MovingBlock.spawn(this, at, block, scale);
             if (model == null) return false;

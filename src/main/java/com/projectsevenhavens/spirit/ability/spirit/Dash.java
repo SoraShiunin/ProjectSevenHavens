@@ -88,7 +88,7 @@ public class Dash extends SpiritAbility {
 
     private void progressDash(Vector velocity) {
         bPlayer.addCooldown("Dash", cooldown);
-        if (isRemoved() || !GeneralMethods.trySetVelocity(this, player, velocity, (affected, actual) ->
+        if (isRemoved() || !GeneralMethods.tryDirectMotion(this, player, velocity, (affected, actual) ->
                 affected == player && !isRemoved() && player.isOnline() && !player.isDead() && ownsSelectedCast()
                         && clearRoute(this, player, actual) && !isRemoved())) {
             remove();

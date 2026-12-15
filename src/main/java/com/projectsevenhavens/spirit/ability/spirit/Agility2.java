@@ -67,7 +67,7 @@ public final class Agility2 extends SpiritAbility {
     }
 
     private boolean move(Vector velocity) {
-        return !isRemoved() && GeneralMethods.trySetVelocity(this, player, velocity,
+        return !isRemoved() && GeneralMethods.tryDirectMotion(this, player, velocity,
                 (affected, actual) -> affected == player && controlsMotion() && validRoute(actual) && !isRemoved());
     }
 

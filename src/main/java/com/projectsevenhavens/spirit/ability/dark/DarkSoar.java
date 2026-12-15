@@ -74,7 +74,7 @@ public class DarkSoar extends DarkAbility {
                     remove();
                     return;
                 }
-                if (!GeneralMethods.trySetVelocity(this, player, velocity, (affected, actual) ->
+                if (!GeneralMethods.tryDirectMotion(this, player, velocity, (affected, actual) ->
                         affected == player && !closing && player.isOnline() && !player.isDead() && player.isSneaking()
                                 && ownsSoar() && com.projectsevenhavens.spirit.ability.spirit.Dash.clearRoute(this, player, actual)
                                 && !closing)) { remove(); return; }

@@ -17,6 +17,8 @@ import com.projectsevenhavens.spirit.ability.light.Wish2;
 import com.projectsevenhavens.spirit.ability.light.combo.Awakening;
 import com.projectsevenhavens.spirit.listeners.Abilities;
 import com.projectsevenhavens.spirit.utilities.WishShield;
+import com.projectsevenhavens.spirit.utilities.SpiritShards;
+import com.projectsevenhavens.interaction.DisplayMotion;
 import com.projectsevenhavens.util.ProjectileVisual;
 import com.projectsevenhavens.util.TempBlock;
 import java.util.*;
@@ -43,6 +45,11 @@ public final class FieldsCheck extends JavaPlugin implements Listener {
     private final List<Entity> fixtures = new ArrayList<>();
     private final List<Entity> bodies = new ArrayList<>();
     private final List<BlockDisplay> roots = new ArrayList<>();
+    private final SpiritShards motion = new SpiritShards(4);
+    private final DisplayMotion.Path strand = new DisplayMotion.Path(3);
+    private final DisplayMotion.Path shortRod = new DisplayMotion.Path(2);
+    private final DisplayMotion.Path resized = new DisplayMotion.Path(2);
+    private final DisplayMotion pillar = new DisplayMotion();
     private Player one, two;
     private Location home;
     private Block flower, guarded;
@@ -53,6 +60,7 @@ public final class FieldsCheck extends JavaPlugin implements Listener {
     private Creeper hostile;
     private LightShot shot;
     private List<BlockDisplay> shotParts = List.of();
+    private Location firstShotFrame;
     private List<BlockDisplay> flashParts = List.of();
     private List<BlockDisplay> shotDebris = List.of();
     private int impactTick;
@@ -95,6 +103,7 @@ public final class FieldsCheck extends JavaPlugin implements Listener {
         try {
             check(local(one) && local(two) && Bukkit.getOnlinePlayers().size() == 2, "players changed");
             ++tick;
+            if (tick >= 21 && tick <= 42) checkMotion(tick - 21);
             if (shot != null && shot.isRemoved() && (impactTick == 0 || tick == impactTick + 14)) checkShotDebris();
             switch (tick) {
                 case 20 -> setup();
@@ -172,10 +181,26 @@ public final class FieldsCheck extends JavaPlugin implements Listener {
                     for (var shape : ProjectileVisual.Shape.values()) checkProjectile(shape);
                 }
                 case 170 -> openShot();
+                case 171 -> {
+                    stage = "LightShot holds the launch pose for its spawn tick";
+                    check(shotParts.stream().allMatch(d -> d.isValid()
+                            && one.getBoundingBox().contains(d.getLocation().toVector())),
+                            "crystal skipped its launch pose");
+                }
                 case 172 -> {
+                    stage = "LightShot leaves the caster on its first flight sample";
+                    firstShotFrame = shot.getLocation().clone();
+                    check(shotParts.containsAll(checkParts(ProjectileVisual.Shape.LIGHT, firstShotFrame))
+                            && !one.getBoundingBox().contains(firstShotFrame.toVector()),
+                            "crystal did not take off or replaced its parts");
+                }
+                case 173 -> {
                     stage = "Detached LightShot in flight";
                     check(!shot.isRemoved(), "shot ended before reaching the target");
-                    shotParts = checkParts(ProjectileVisual.Shape.LIGHT, shot.getLocation());
+                    check(shot.getLocation().distance(firstShotFrame) > .79
+                            && shotParts.stream().allMatch(piece -> piece.isValid()
+                            && piece.getLocation().distanceSquared(firstShotFrame) < .000001),
+                            "crystal updated early or shot simulation stalled");
                 }
                 case 177 -> {
                     stage = "LightShot expanding flash";
@@ -431,6 +456,83 @@ public final class FieldsCheck extends JavaPlugin implements Listener {
                 && event.getEntity().getScoreboardTags().contains("psh_awakening_spirit")) bodies.add(event.getEntity());
     }
 
+    // Four pieces share a cast clock. A slow drift must never delay a visible turn or expansion.
+    private void checkMotion(int age) {
+        String previousStage = stage;
+        stage = "adaptive display tick " + age;
+        Location base = home.clone().add(0, 5, 0);
+        double x = age <= 12 ? age / 300d : 1 + .1 * (age - 13);
+        motion.place(0, base.clone().add(x, 0, 0), Material.QUARTZ_BLOCK, .2f, .2f, .2f, 0, 0);
+        motion.place(1, base.clone().add(0, 1, 0), Material.GOLD_BLOCK, .2f, .2f, .2f, age * .1, 0);
+        motion.place(2, base.clone().add(0, 2, 0), Material.DIAMOND_BLOCK, .1f + age * .04f, .2f, .2f, 0, 0);
+        if (age == 10) motion.hide(3);
+        motion.place(3, base.clone().add(0, 3, 0), Material.IRON_BLOCK, .2f, .2f, .2f, 0, 0);
+        var parts = home.getWorld().getEntitiesByClass(BlockDisplay.class).stream()
+                .filter(p -> p.isValid() && p.getLocation().distanceSquared(base) <= 10).toList();
+        check(parts.size() == 4, "expected four pieces including the immediately replaced one");
+        int sample = age / 3 * 3;
+        for (var part : parts) {
+            var transform = part.getTransformation();
+            var material = part.getBlock().getMaterial();
+            int period = 3;
+            switch (material) {
+                case QUARTZ_BLOCK -> {
+                    double expected = sample < 15 ? (sample == 9 ? 6 : sample) / 300d : 1 + .1 * (sample - 13);
+                    check(Math.abs(part.getLocation().getX() - base.getX() - expected) < .00001,
+                            "drift or restart at " + age + " expected x=" + expected);
+                    if (sample == 12) period = 6;
+                }
+                case GOLD_BLOCK -> check(Math.abs(transform.getLeftRotation().y - Math.sin(sample * .05)) < .00001,
+                        "spin with a stationary center was delayed");
+                case DIAMOND_BLOCK -> check(Math.abs(transform.getScale().x - .1 - sample * .04) < .00001,
+                        "growth with a stationary center was delayed");
+                case IRON_BLOCK -> {
+                    if (age >= 21) period = 6;
+                }
+                default -> throw new AssertionError("unexpected fixture piece " + material);
+            }
+            check(part.getTeleportDuration() == period && part.getInterpolationDuration() == period,
+                    "mismatched interpolation for " + material + " at " + age + ", expected " + period);
+        }
+        if (age % 3 == 0) {
+            strand.put(0, base);
+            strand.put(1, base.clone().add(1, age < 15 ? .01 * age / 3 : .5, 0));
+            strand.put(2, base.clone().add(2, 0, 0));
+            check(strand.draw(3) == (age != 6 && age != 12 && age != 21),
+                    "a moving middle joint did not wake the strand at " + age);
+            shortRod.put(0, base);
+            shortRod.put(1, base.clone().add(.04, age < 6 ? 0 : .02, 0));
+            check(shortRod.draw(2) == (age != 12 && age != 18),
+                    "a short pivot was mistaken for a stationary rod at " + age);
+            resized.put(0, base);
+            resized.put(1, base.clone().add(1, 0, 0));
+            check(resized.draw(2, age == 6) == (age != 12 && age != 18),
+                    "resizing a resting strand was delayed at " + age);
+            var block = parts.stream().filter(p -> p.getBlock().getMaterial() == Material.DIAMOND_BLOCK)
+                    .findFirst().orElseThrow();
+            check(pillar.pose(0, block, base, .5f, age * .1f, .5f, null),
+                    "growth without rotation was delayed at " + age);
+            if (age <= 6) {
+                var orientation = age == 6 ? null : new org.joml.Quaternionf().rotationZ(1);
+                check(pillar.pose(1, block, base, .5f, .5f, .5f, orientation),
+                        "return to upright was delayed at " + age);
+            }
+            var shape = block.getTransformation();
+            shape.getScale().set(.2f, .4f, .6f);
+            shape.getTranslation().set(0, 1, 0);
+            shape.getLeftRotation().rotationY((float) Math.PI / 2);
+            shape.getRightRotation().identity();
+            check(DisplayMotion.center(base, shape).distanceSquared(base.clone().add(.3, 1.2, -.1)) < .000001,
+                    "an offset piece was measured at its anchor");
+        }
+        if (age == 21) {
+            motion.close();
+            check(parts.stream().noneMatch(Entity::isValid), "quiet pieces survived immediate cleanup");
+            getLogger().info("FIELDS_CHECK ADAPTIVE_DISPLAY_PASS quiet=6 moving=3 rotation growth restart replace cleanup pivot resize offset");
+        }
+        stage = previousStage;
+    }
+
     private List<BlockDisplay> checkParts(ProjectileVisual.Shape shape, Location at) {
         List<Material> expected = switch (shape) {
             case ICE -> List.of(Material.PACKED_ICE, Material.BLUE_ICE);
@@ -443,7 +545,7 @@ public final class FieldsCheck extends JavaPlugin implements Listener {
         var actual = parts.stream().map(d -> d.getBlock().getMaterial()).sorted().toList();
         check(actual.equals(expected.stream().sorted().toList()), shape + " display materials=" + actual);
         check(parts.stream().allMatch(d -> !d.isPersistent() && !d.hasGravity() && d.isInvulnerable()
-                && d.getTeleportDuration() == 1 && d.getInterpolationDuration() == 1), shape + " display flags");
+                && d.getTeleportDuration() == 3 && d.getInterpolationDuration() == 3), shape + " display flags");
         return parts;
     }
 
@@ -515,6 +617,10 @@ public final class FieldsCheck extends JavaPlugin implements Listener {
         shot = new LightShot(one);
         check(shot.isStarted() && !shot.isRemoved() && one.getHealth() == 2 && bp.isOnCooldown("LightShot")
                 && Math.abs(before - Stamina.remaining(one) - 24) < 1e-6, "accepted shot cost or reserve");
+        var launch = one.getLocation().add(0, Math.min(1, one.getHeight() * .6), 0);
+        shotParts = checkParts(ProjectileVisual.Shape.LIGHT, launch);
+        check(shotParts.stream().allMatch(d -> one.getBoundingBox().contains(d.getLocation().toVector())),
+                "LightShot did not start inside caster");
         one.setSneaking(false);
         one.getInventory().setHeldItemSlot(7);
     }
@@ -562,6 +668,7 @@ public final class FieldsCheck extends JavaPlugin implements Listener {
     }
 
     private void cleanup() {
+        motion.close();
         task.cancel();
         task = null;
         RegionProtection.unloadPlugin(this);

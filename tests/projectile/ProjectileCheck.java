@@ -50,6 +50,7 @@ import com.projectsevenhavens.ability.util.Stamina;
 import com.projectsevenhavens.airbending.AirBlast;
 import com.projectsevenhavens.airbending.AirShield;
 import com.projectsevenhavens.airbending.AirSwipe;
+import com.projectsevenhavens.airbending.Suffocate;
 import com.projectsevenhavens.airbending.combo.AirSweep;
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.attribute.Attribute;
@@ -57,6 +58,7 @@ import com.projectsevenhavens.attribute.AttributeModification;
 import com.projectsevenhavens.configuration.ConfigManager;
 import com.projectsevenhavens.event.AbilityCollisionEvent;
 import com.projectsevenhavens.event.AbilityDamageEntityEvent;
+import com.projectsevenhavens.event.AbilityVelocityAffectEntityEvent;
 import com.projectsevenhavens.event.AbilityStartEvent;
 import com.projectsevenhavens.firebending.FireBlast;
 import com.projectsevenhavens.firebending.FireBlastCharged;
@@ -68,6 +70,7 @@ import com.projectsevenhavens.firebending.combo.FireKick;
 import com.projectsevenhavens.firebending.combo.FireSpin;
 import com.projectsevenhavens.firebending.combo.FireWheel;
 import com.projectsevenhavens.util.ProjectileContact;
+import com.projectsevenhavens.util.DamageHandler;
 import com.projectsevenhavens.firebending.lightning.Lightning;
 import com.projectsevenhavens.region.RegionProtection;
 
@@ -79,7 +82,7 @@ public final class ProjectileCheck extends JavaPlugin implements Listener {
     private final List<Session> sessions = new ArrayList<>();
     private final Map<Block, BlockData> floor = new HashMap<>();
     private static final List<Class<? extends CoreAbility>> TYPES =
-            List.of(AirSwipe.class, AirShield.class, FireBlast.class, AirBlast.class,
+            List.of(AirSwipe.class, AirShield.class, Suffocate.class, FireBlast.class, AirBlast.class,
                     Lightning.class, FireKick.class, FireSpin.class, FireBreath.class, FireShots.class,
                     FireBurst.class, FireShield.class, FireWheel.class, FireBlastCharged.class, AirSweep.class);
     private Player one, two;
@@ -87,6 +90,8 @@ public final class ProjectileCheck extends JavaPlugin implements Listener {
     private BukkitTask task;
     private int y, elapsed, denials, vetoes, hits;
     private boolean started, registered, protect, vetoStart, vetoDamage;
+    private boolean probingContact;
+    private int selfEvents, redirected;
     private String current = "setup";
     private AirSwipe swipe;
     private AirShield shield;
@@ -199,6 +204,7 @@ public final class ProjectileCheck extends JavaPlugin implements Listener {
             bp.getAbilities().clear();
             bp.getAbilities().put(1, p == one ? "AirSwipe" : "AirShield");
             if (p == one) {
+                attachment.setPermission("bending.ability.Suffocate", true);
                 bp.getAbilities().put(2, "FireBlast");
                 bp.getSubElements().add(Element.LIGHTNING);
                 bp.getAbilities().put(3, "Lightning");
@@ -305,6 +311,7 @@ public final class ProjectileCheck extends JavaPlugin implements Listener {
     }
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void damage(AbilityDamageEntityEvent e) {
+        if (probingContact && e.getAbility() == swipe && e.getEntity() == one) selfEvents++;
         if (sweep != null && e.getAbility() == sweep && e.getEntity() == two) sweepHits++;
         if (swipe != null && e.getAbility() == swipe && e.getEntity() == two) swipeHits++;
         if (bystander != null && e.getEntity() == bystander && e.getAbility() == shot) bystanderHits++;
@@ -541,6 +548,52 @@ public final class ProjectileCheck extends JavaPlugin implements Listener {
         }));
     }
 
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void redirectContact(AbilityVelocityAffectEntityEvent e) {
+        if (!probingContact || e.getAbility() != swipe) return;
+        if (e.getAffected() == one) selfEvents++;
+        if (e.getAffected() == two) {
+            redirected++;
+            e.setAffected(one);
+        }
+    }
+
+    /** A cast may begin inside two bodies. Only its owner is transparent to that cast. */
+    private void originContacts() {
+        Location start = one.getLocation().add(0, .8, 0);
+        double health = one.getHealth(), stamina = Stamina.remaining(one);
+        Vector before = one.getVelocity();
+        BlockDisplay visual = world.spawn(start, BlockDisplay.class, d -> {
+            d.setPersistent(false);
+            d.setBlock(Material.STONE.createBlockData());
+        });
+        try {
+            probingContact = true;
+            require(one.getBoundingBox().contains(start.toVector())
+                    && ProjectileContact.between(swipe, start, start, .2).isEmpty(), "cast triggered on its emitter or display");
+            require(two.teleport(one.getLocation()) && two.getBoundingBox().contains(start.toVector()),
+                    "overlapping player setup");
+            require(ProjectileContact.between(swipe, start, start.clone().add(0, 0, .4), .2).equals(List.of(two))
+                    && ProjectileContact.inBlock(swipe, start.getBlock(), .5).equals(List.of(two))
+                    && GeneralMethods.getEntitiesAroundPoint(swipe, start, 1).equals(List.of(two)),
+                    "point-blank target lost or caster counted");
+            Vector kick = new Vector(0, .5, 0);
+            require(!GeneralMethods.trySetVelocity(swipe, one, kick.clone(), null)
+                    && !GeneralMethods.trySetVelocity(swipe, two, kick.clone(), null) && redirected == 1
+                    && !GeneralMethods.tryLiftGroup(swipe, java.util.Set.of(one), kick,
+                            (target, motion) -> true, () -> { throw new AssertionError("self lift committed"); })
+                    && !DamageHandler.damageEntityConfirmed(one, 1, swipe), "self contact committed");
+            require(selfEvents == 0 && one.getVelocity().equals(before) && one.getHealth() == health
+                    && Stamina.remaining(one) == stamina && swipe.isCharging() && !swipe.isRemoved(),
+                    "origin triggered damage, motion, callbacks or payment");
+            getLogger().info("ORIGIN_CONTACT_PASS owner=0 display=0 overlappingTarget=1 redirectsBlocked=1");
+        } finally {
+            probingContact = false;
+            visual.remove();
+            place(two);
+        }
+    }
+
     private void prepareSwipe() {
         double before = Stamina.remaining(one);
         sneak(one, true);
@@ -668,7 +721,37 @@ public final class ProjectileCheck extends JavaPlugin implements Listener {
 
     private void plan() {
         stages.add(new Stage("join warmup", 100, () -> two.getTicksLived() >= 80 && two.getNoDamageTicks() <= 0));
+        once("Suffocate selects a target before charging", () -> {
+            double before = Stamina.remaining(one);
+            profile(one).getAbilities().put(9, "Suffocate");
+            one.getInventory().setHeldItemSlot(8);
+            require(profile(one).getBoundAbility() instanceof Suffocate, "unexpected bind "+profile(one).getBoundAbilityName());
+            require(profile(one).canBend(profile(one).getBoundAbility()), "Suffocate not available");
+            // The stock range override is seven blocks. The ordinary projectile pair is ten apart.
+            sneak(one, true);
+            require(!CoreAbility.hasAbility(one, Suffocate.class) && before == Stamina.remaining(one),
+                    "Suffocate accepted an out-of-range target");
+            sneak(one, false);
+            ComboManager.forget(one);
+            require(two.teleport(new Location(world, 8.5, y+1, 7.5, 180f, 0f)), "move Suffocate target within range");
+            sneak(one, true);
+            var cast = CoreAbility.getAbility(one, Suffocate.class);
+            require(cast != null && !cast.isRemoved(), "Suffocate did not enter preparation");
+            require(cast.getTargets().equals(List.of(two))
+                    && cast.getLocation().distanceSquared(two.getLocation()) == 0, "Suffocate lost its first target");
+            // Suffocate.isStarted() reports the paid channel, not the initial charge.
+            require(!cast.isStarted() && !Suffocate.isBreathbent(two), "Suffocate skipped its charge");
+            sneak(one, false);
+            if (!cast.isRemoved()) cast.progress();
+            require(cast.isRemoved() && !profile(one).isOnCooldown("Suffocate")
+                    && before == Stamina.remaining(one), "Suffocate charged on early release");
+            place(two);
+            one.getInventory().setHeldItemSlot(0);
+            profile(one).getAbilities().remove(9);
+            ComboManager.forget(one);
+        });
         once("AirSwipe prepare", this::prepareSwipe);
+        once("shared casting origin ignores owner and display only", this::originContacts);
         once("AirSwipe release cancels", () -> {
             double before = Stamina.remaining(one);
             sneak(one, false);

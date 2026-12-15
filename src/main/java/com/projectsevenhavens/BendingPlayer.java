@@ -313,6 +313,13 @@ public class BendingPlayer extends OfflineBendingPlayer {
 		}
 	}
 
+	/** Check training passives in one pass. canBendPassive already checks the locks,
+	 * exhaustion, element toggles and saved preference for this exact call. */
+	public boolean canActivatePassive(final CoreAbility ability) {
+		return canBendPassive(ability) && !BloodInputs.held(player)
+				&& ability.isEnabled() && meetsPassiveConditions(ability);
+	}
+
 	public boolean canUsePassive(final CoreAbility ability) {
         if (isPermaRemoved() || EnergyLocks.isLocked(player.getUniqueId()) || BloodInputs.held(player)) return false;
 		if (ability instanceof com.projectsevenhavens.ability.PassiveAbility && !(ability instanceof FieryRage)
@@ -324,7 +331,12 @@ public class BendingPlayer extends OfflineBendingPlayer {
 		final Element element = ability.getElement();
 		if (passivesDisabledByToggle() || !this.isElementToggled(element) || !this.isPassiveToggled(element) || !this.isToggledPassives()) {
 			return false;
-		} else if (this.isChiBlocked() || this.isParalyzed() || this.isBloodbent()) {
+		}
+		return meetsPassiveConditions(ability);
+	}
+
+	private boolean meetsPassiveConditions(final CoreAbility ability) {
+		if (this.isChiBlocked() || this.isParalyzed() || this.isBloodbent()) {
 			return false;
 		} else if (this.isOnCooldown(ability)) {
 			return false;

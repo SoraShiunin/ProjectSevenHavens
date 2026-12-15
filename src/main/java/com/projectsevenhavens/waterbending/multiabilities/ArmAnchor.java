@@ -169,7 +169,7 @@ final class ArmAnchor {
 			double follow = WaterPace.UTILITY.scale(.4);
 			if (velocity.lengthSquared() > follow * follow) velocity.normalize().multiply(follow);
 		}
-		if (!GeneralMethods.trySetVelocity(arms, player, velocity, (target, actual) ->
+		if (!GeneralMethods.tryDirectMotion(arms, player, velocity, (target, actual) ->
 				target == player && valid(arms, hand) && arms.allowedMovement(player, actual))) return false;
 		arms.moving = true;
 		player.setFallDistance(0);

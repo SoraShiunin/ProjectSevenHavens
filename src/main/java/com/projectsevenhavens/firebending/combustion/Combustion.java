@@ -24,6 +24,7 @@ import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.attribute.markers.DayNightFactor;
 import com.projectsevenhavens.firebending.passive.FieryCalm;
 import com.projectsevenhavens.interaction.BeamRope;
+import com.projectsevenhavens.interaction.DisplayOrigin;
 import com.projectsevenhavens.interaction.ElementalPart;
 import com.projectsevenhavens.interaction.ExplosionDebris;
 import com.projectsevenhavens.region.RegionProtection;
@@ -74,6 +75,7 @@ public class Combustion extends CombustionAbility {
 	private double speedFactor;
 	private Location location;
 	private Location origin;
+    private Location visualOrigin;
 	private Vector direction;
 
 	private double particleAngle = Math.PI * 3;
@@ -268,6 +270,7 @@ public class Combustion extends CombustionAbility {
 			return;
 		}
 		origin = location.clone();
+        visualOrigin = DisplayOrigin.forehead(player);
 		launchDirection = direction.clone();
 		steering = Math.clamp((age - minimumCharge) / (double) Math.max(1, maximumCharge - minimumCharge), 0, 1)
 				* Math.clamp(getConfig().getDouble(CONFIG + "MaximumTurn", .05), 0, Math.PI / 2);
@@ -335,8 +338,13 @@ public class Combustion extends CombustionAbility {
     }
 
     private void smallExplosion() {
-        for (int burst = 0; burst < 5; burst++) playFirebendingParticles(location, 5, .1, .1, .1);
+        playFirebendingBursts(location, 5, 5, .1);
         location.getWorld().playSound(location, org.bukkit.Sound.ENTITY_FIREWORK_ROCKET_BLAST, 1, 1.2F);
+	}
+
+	private static double trailRadius(List<Knot> path, int end) {
+		double taper = Math.min(1, (path.get(end).distance - path.getFirst().distance) / 2);
+		return BEAM_RADIUS * (.3 + .7 * taper);
 	}
 
 	/** Sample back from the exact tip so only the tail can drop out of the display budget. */
@@ -376,14 +384,15 @@ public class Combustion extends CombustionAbility {
 		trail.addLast(new Stride(from.clone(), location.clone(), heading, length, traveled));
 		while (trail.size() > MAX_SEGMENTS || traveled - trail.getFirst().end > TRAIL_LENGTH) trail.removeFirst();
 
-		rope.begin();
+		var path = beamPath();
+        // Once the original knot falls off the moving tail, the shot travels independently.
+        if (path.getFirst().distance < .000001) path.set(0, new Knot(visualOrigin, 0));
+		rope.begin(path.size() - 1, i -> path.get(i).at, i -> trailRadius(path, i + 1));
 		try {
-			var path = beamPath();
 			for (int n = 1; n < path.size() && isCollidable(); n++) {
 				Knot a = path.get(n - 1), b = path.get(n);
-				double taper = Math.min(1, (b.distance - path.getFirst().distance) / 2);
 				if (!rope.segment(a.at, b.at, Material.SEA_LANTERN, Material.LIGHT_GRAY_CONCRETE, Material.GOLD_BLOCK,
-						BEAM_RADIUS * (.3 + .7 * taper))) {
+						trailRadius(path, n))) {
 					// A newly protected or unavailable span must not leave a detached tail.
 					trail.clear();
 					rope.clear();
@@ -547,7 +556,7 @@ public class Combustion extends CombustionAbility {
 			location = next;
 			traveled += step;
 			advanceRing(right, up);
-			for (Entity target : ProjectileContact.between(previous, location, .25)) {
+			for (Entity target : ProjectileContact.between(this, previous, location, .25)) {
 				if (target instanceof LivingEntity living && canAffectTarget(this, living)) {
                     prime();
                     return;

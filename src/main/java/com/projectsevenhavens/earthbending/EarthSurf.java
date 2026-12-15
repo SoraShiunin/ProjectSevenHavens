@@ -1,5 +1,6 @@
 package com.projectsevenhavens.earthbending;
 
+import com.projectsevenhavens.interaction.DisplayMotion;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -20,6 +21,7 @@ import com.projectsevenhavens.util.BlockSource;
 
 /** Ground-following ride. The crest is visual and never supplies an extra step across a gap. */
 public final class EarthSurf extends EarthAbility {
+    private final DisplayMotion displayMotion = new DisplayMotion();
     private static final String CONFIG = "Abilities.Earth.EarthSurf.";
     private final List<BlockDisplay> crest = new ArrayList<>();
     @Attribute(Attribute.COOLDOWN) private long cooldown;
@@ -151,7 +153,7 @@ public final class EarthSurf extends EarthAbility {
             Vector down = motion.clone().setY(Math.max(-.48, rise + .01));
             if (CastChecks.canMove(this, player, down)) motion = down;
         }
-        if (!CastChecks.move(this, player, motion) || !render(base.block, forward)) { remove(); return; }
+        if (!CastChecks.moveSelf(this, motion) || !render(base.block, forward)) { remove(); return; }
         if (motion.lengthSquared() > .001 && motion.getY() <= 0) Momentum.carry(player, player.getVelocity());
         rumble(base.block, feet);
         last = feet;
@@ -194,6 +196,7 @@ public final class EarthSurf extends EarthAbility {
         if (crest.isEmpty()) yaw = targetYaw;
         double turn = Math.atan2(Math.sin(targetYaw - yaw), Math.cos(targetYaw - yaw));
         yaw += turn * .48;
+        boolean sample = displayMotion.due() || crest.isEmpty();
         for (int n = 0; n < RIDGE.size(); n++) {
             Slab piece = RIDGE.get(n);
             double angle = yaw + turn * Math.clamp(.4 - piece.back * .5, -.2, .5);
@@ -201,6 +204,10 @@ public final class EarthSurf extends EarthAbility {
             double cos = Math.cos(angle), sin = Math.sin(angle);
             Location center = feet.clone().add(cos * piece.side - sin * piece.back,
                     Math.max(.012, piece.rise + sway * .036), -sin * piece.side - cos * piece.back);
+            Quaternionf rotation = sample ? new Quaternionf().rotateY((float) angle)
+                    .rotateX(piece.pitch + (float) sway * .045f)
+                    .rotateZ(piece.bank + (float) Math.clamp(-turn * .09, -.18, .18)) : null;
+            boolean draw = sample;
             BlockDisplay tile;
             if (crest.size() <= n) {
                 tile = MovingBlock.spawn(this, center, data, .7f);
@@ -208,14 +215,14 @@ public final class EarthSurf extends EarthAbility {
                 crest.add(tile);
             } else {
                 tile = crest.get(n);
-                if (!MovingBlock.move(this, tile, center)) return false;
-                if (tile.getBlock().getMaterial() != base.getType()) tile.setBlock(data);
+                draw = sample && displayMotion.pose(n, tile, center, piece.width, n < 4 ? .35f : .22f, piece.depth, rotation);
+                if (!MovingBlock.move(this, tile, center, draw)) return false;
+                if (sample && tile.getBlock().getMaterial() != base.getType()) tile.setBlock(data);
             }
-            if (!light.equals(tile.getBrightness())) tile.setBrightness(light);
-            Quaternionf rotation = new Quaternionf().rotateY((float) angle)
-                    .rotateX(piece.pitch + (float) sway * .045f)
-                    .rotateZ(piece.bank + (float) Math.clamp(-turn * .09, -.18, .18));
-            MovingBlock.pose(tile, piece.width, n < 4 ? .35f : .22f, piece.depth, rotation);
+            if (sample && !light.equals(tile.getBrightness())) tile.setBrightness(light);
+            if (draw) {
+                MovingBlock.pose(tile, piece.width, n < 4 ? .35f : .22f, piece.depth, rotation);
+            }
             if ((n == 4 || n == 5) && (n + getRunningTicks()) % 2 == 0) {
                 center.getWorld().spawnParticle(Particle.BLOCK, center, 3, .15,.11,.14,.035,data);
                 if (getRunningTicks() % 3 == 0)

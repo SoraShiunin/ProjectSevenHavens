@@ -23,6 +23,7 @@ import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.firebending.FireJet;
 import com.projectsevenhavens.firebending.passive.FieryCalm;
 import com.projectsevenhavens.interaction.CastChecks;
+import com.projectsevenhavens.interaction.DisplayOrigin;
 import com.projectsevenhavens.util.BlockSource;
 import com.projectsevenhavens.util.DamageHandler;
 import com.projectsevenhavens.util.ProjectileContact;
@@ -138,7 +139,8 @@ public final class LightningStream extends LightningAbility {
         front = eye.clone();
         Block contact = null;
         for (int n = 1; n <= steps && !isRemoved(); n++) {
-            Location next = eye.clone().add(aim.clone().multiply(n * reach / steps));
+            double stride = n * reach / steps;
+            Location next = eye.clone().add(aim.getX() * stride, aim.getY() * stride, aim.getZ() * stride);
             if (!allowed(next) || AirShield.blocksAttack(this, front, next) || isRemoved()) break;
             if (pulse && Conduction.redirect(this, next)) { remove(); return; }
             front = next;
@@ -177,10 +179,11 @@ public final class LightningStream extends LightningAbility {
     private void draw(Location from, Location to) {
         Vector direction = to.toVector().subtract(from.toVector());
         int count = Math.max(1, (int) Math.ceil(direction.length() / 4));
+        if (direction.lengthSquared() < .000225) return;
         Location last = from;
         for (int n = 1; n <= count && !isRemoved(); n++) {
             Location next = from.clone().add(direction.clone().multiply(n / (double) count));
-            visual.line(last, next, getCurrentTick());
+            visual.line(last, next, getCurrentTick(), n == 1 ? DisplayOrigin.body(player) : null);
             last = next;
         }
     }
@@ -207,7 +210,7 @@ public final class LightningStream extends LightningAbility {
                 || living != player && (!canAffectTarget(this, living) || AirShield.blocksAttack(this, living.getLocation()))
                 || !struck.add(living.getUniqueId())) return;
         double amount = Math.clamp(damage, 0, 100);
-        boolean hit = living == player ? DamageHandler.damageEntityConfirmed(living, amount, this)
+        boolean hit = living == player ? DamageHandler.damageSelf(this, amount, false)
                 : DamageHandler.rapidDamage(living, amount, this);
         if (hit && !isRemoved()) playLightningbendingHitSound(living.getLocation());
     }

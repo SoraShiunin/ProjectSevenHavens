@@ -1,5 +1,8 @@
 package com.projectsevenhavens.spirit.ability.dark;
 
+import com.projectsevenhavens.interaction.DisplayMotion;
+import com.projectsevenhavens.interaction.DisplayOrigin;
+import com.projectsevenhavens.interaction.DisplaySpawn;
 import com.projectsevenhavens.spirit.utilities.SpiritPalette;
 
 import java.util.ArrayList;
@@ -10,7 +13,6 @@ import java.util.UUID;
 
 import org.bukkit.GameMode;
 import org.bukkit.Location;
-import org.bukkit.Particle;
 import org.bukkit.Sound;
 import org.bukkit.entity.BlockDisplay;
 import org.bukkit.entity.Entity;
@@ -37,6 +39,8 @@ import com.projectsevenhavens.util.ProjectileContact;
 
 /** The registered Wilds OriginalShackle: a through-cover tendril with a short foot restraint. */
 public class Shackle extends DarkAbility {
+    private final DisplayMotion displayMotion = new DisplayMotion();
+    private final DisplayMotion.Path cordPath = new DisplayMotion.Path(33), coilPath = new DisplayMotion.Path(19);
     final DarkInputs.Binding binding = DarkInputs.Binding.take(player);
     private static final String CONFIG = "Abilities.Spirits.DarkSpirit.Shackle.";
     private static final Map<UUID, Shackle> RESTRAINTS = new HashMap<>();
@@ -59,7 +63,7 @@ public class Shackle extends DarkAbility {
     private Vector side = new Vector(1, 0, 0);
     private final Vector lag = new Vector();
     private final Vector swing = new Vector();
-    private int currPoint;
+    private int flightSteps;
 
     public Shackle(Player player) {
         super(player);
@@ -112,7 +116,6 @@ public class Shackle extends DarkAbility {
                             && !closing && activeAt(target.getLocation()) && !closing);
         }
         if (closing) return;
-        holdSpiral(at);
         drawTether(at, true);
     }
 
@@ -130,17 +133,21 @@ public class Shackle extends DarkAbility {
         if (origin.distanceSquared(location) > Math.pow(Math.min(48, range), 2)
                 || !com.projectsevenhavens.spirit.utilities.SpiritRelocation.allowed(this, location)
                 || AirShield.blocksAttack(this, previous, location) || Shelter.blocksAttack(this, location)) { remove(); return; }
-        drawTether(location, false);
         if (closing) return;
-        double tipRadius = blastSpiral(location);
-        if (RESTRAINTS.size() >= 1024) return;
-        target = ProjectileContact.between(previous, location, ProjectileContact.radius(radius, tipRadius)).stream()
-                .filter(LivingEntity.class::isInstance).map(LivingEntity.class::cast)
-                .filter(living -> !RESTRAINTS.containsKey(living.getUniqueId()) && eligible(living, living.getLocation()))
-                .findFirst().orElse(null);
-        if (target == null || closing) return;
-        if (RESTRAINTS.size() >= 1024 || RESTRAINTS.putIfAbsent(target.getUniqueId(), this) != null) {
+        // Keep the original expanding contact radius independent of the rope rendering.
+        double tipRadius = .04 * (4 * Math.PI + Math.toRadians(6 * ++flightSteps));
+        // Resolve contact before publishing the frame. Otherwise the flying tip can spawn
+        // past the victim, only to be deleted by the wrapping path in the very same tick.
+        if (RESTRAINTS.size() < 1024) {
+            target = ProjectileContact.between(this, previous, location, ProjectileContact.radius(radius, tipRadius)).stream()
+                    .filter(LivingEntity.class::isInstance).map(LivingEntity.class::cast)
+                    .filter(living -> !RESTRAINTS.containsKey(living.getUniqueId()) && eligible(living, living.getLocation()))
+                    .findFirst().orElse(null);
+        }
+        if (closing) return;
+        if (target == null || RESTRAINTS.size() >= 1024 || RESTRAINTS.putIfAbsent(target.getUniqueId(), this) != null) {
             target = null;
+            drawTether(location, false);
             return;
         }
         captured = getRunningTicks();
@@ -175,15 +182,12 @@ public class Shackle extends DarkAbility {
         }
     }
     private void drawTether(Location end, boolean captured) {
-        Location body = player.getLocation().add(0, 1, 0);
+        Location body = DisplayOrigin.body(player);
         double height = captured ? Math.min(2, target.getHeight()) : 0;
         double width = captured ? Math.clamp(target.getWidth() * .65 + .08, .22, 3) : 0;
         Location base = end.clone().add(0, height * .15, 0);
         Location entry = base.clone().add(width * Math.cos(entryAngle), 0, width * Math.sin(entryAngle));
         Vector delta = entry.toVector().subtract(body.toVector());
-        double length = delta.length();
-        double growth = (getRunningTicks() + 1) * .45;
-        if (length > growth) delta.multiply(growth / length);
         Vector bodyPosition = body.toVector();
         if (previousBody != null) {
             Vector movement = bodyPosition.clone().subtract(previousBody);
@@ -208,7 +212,7 @@ public class Shackle extends DarkAbility {
         }
         double linkLength = Math.max(.45, visibleLength / 32);
         int pieces = Math.clamp((int) Math.ceil(visibleLength / linkLength), 1, 32);
-        Location previous = body;
+        cordPath.put(0, body);
         for (int i = 0; i < pieces; i++) {
             double t = visibleLength > 0 ? Math.min(1, (i + 1) * linkLength / visibleLength) : 1;
             Location next = body.clone().add(delta.clone().multiply(t));
@@ -219,24 +223,41 @@ public class Shackle extends DarkAbility {
                         .add(0, (Math.cos(phase) * .03 - Math.min(.8, visibleLength * .085)) * envelope, 0)
                         .add(lag.clone().multiply(envelope));
             }
-            segment(strand, i, previous, next, .12f);
-            if (closing) return;
-            previous = next;
+            cordPath.put(i + 1, next);
         }
-        while (strand.size() > pieces) strand.remove(strand.size() - 1).remove();
-        if (!captured || growth < length) return;
+        boolean attaching = captured && wrapTicks == 0;
+        drawPath(strand, cordPath, pieces, .12f, attaching);
+        if (closing) return;
+        if (!captured) return;
         double extent = Math.min(18, 1 + wrapTicks++ * 1.5);
-        previous = entry;
+        coilPath.put(0, entry);
         for (int i = 0; i < Math.ceil(extent); i++) {
             double t = Math.min(i + 1, extent) / 18;
             double angle = entryAngle + t * Math.PI * 3;
             Location next = base.clone().add(width * Math.cos(angle), height * .32 * t, width * Math.sin(angle));
-            segment(coil, i, previous, next, .075f);
-            previous = next;
+            coilPath.put(i + 1, next);
         }
+        drawPath(coil, coilPath, (int) Math.ceil(extent), .075f, attaching);
     }
 
-    private void segment(java.util.List<org.bukkit.entity.BlockDisplay> pool, int i, Location from, Location to, float width) {
+    private void drawPath(List<BlockDisplay> pool, DisplayMotion.Path path, int pieces, float width, boolean attaching) {
+        boolean draw = (displayMotion.due() || attaching) && path.draw(pieces + 1, attaching);
+        // A growing cord can add a link between motion samples. Start it at the visible
+        // end of the last short link, not at the next full-length knot.
+        if (!draw && !pool.isEmpty() && pool.size() < pieces) {
+            BlockDisplay last = pool.getLast();
+            Location end = last.getLocation();
+            end.add(end.getDirection().multiply(last.getTransformation().getScale().z() - .025));
+            if (end.getWorld() == path.at(pool.size()).getWorld()
+                    && end.distanceSquared(path.at(pool.size())) < 1) path.put(pool.size(), end);
+        }
+        for (int i = 0; i < pieces && !closing; i++)
+            segment(pool, i, path.at(i), path.at(i + 1), width, path, draw);
+        while (pool.size() > pieces) pool.removeLast().remove();
+    }
+
+    private void segment(java.util.List<org.bukkit.entity.BlockDisplay> pool, int i, Location from, Location to,
+                         float width, DisplayMotion.Path path, boolean draw) {
         Vector span = to.toVector().subtract(from.toVector());
         if (closing || span.lengthSquared() < .000001) return;
         if (!com.projectsevenhavens.spirit.utilities.SpiritRelocation.allowed(this, from)
@@ -246,51 +267,24 @@ public class Shackle extends DarkAbility {
         }
         Location anchor = from.clone().setDirection(span);
         if (pool.size() < i) return;
+        if (!draw && pool.size() > i) return;
         if (pool.size() == i) {
-            var link = anchor.getWorld().spawn(anchor, org.bukkit.entity.BlockDisplay.class);
+            var link = DisplaySpawn.pending(anchor);
             if (closing) { link.remove(); return; }
             link.setPersistent(false);
+            DisplayMotion.smooth(link);
             link.setBlock(SpiritPalette.DARK.segment(i).createBlockData());
             link.setBrightness(SpiritPalette.DARK.brightness);
             pool.add(link);
         }
         var link = pool.get(i);
+        path.interpolate(link);
         link.teleport(anchor);
         if (closing) return;
-        link.setTransformation(new org.bukkit.util.Transformation(new org.joml.Vector3f(-width / 2, -width / 2, 0),
+        DisplayMotion.transform(link, new org.bukkit.util.Transformation(new org.joml.Vector3f(-width / 2, -width / 2, 0),
                 new org.joml.Quaternionf(), new org.joml.Vector3f(width, width, (float) span.length() + .025f),
                 new org.joml.Quaternionf()));
     }
-    private double blastSpiral(Location location) {
-        double outer = 0;
-        for (int i = 0; i < 6; i++) {
-            currPoint += 360 / 200;
-            if (currPoint > 360) {
-                currPoint = 0;
-            }
-            double angle = currPoint * Math.PI / 180 * Math.cos(Math.PI);
-            double size = .04 * (Math.PI * 4 - angle);
-            outer = Math.max(outer, size);
-            var point = location.clone().add(size * Math.cos(angle + i), .1, size * Math.sin(angle + i));
-            player.getWorld().spawnParticle(Particle.WITCH, point, 1, 0, 0, 0, 0);
-        }
-        return outer;
-    }
-    private void holdSpiral(Location location) {
-        for (int t = 0; t < 2; t++) {
-            currPoint += 360 / 30;
-            if (currPoint > 360) {
-                currPoint = 0;
-            }
-            double angle2 = currPoint * Math.PI / 180 * Math.cos(Math.PI);
-            double x2 = 0.04 * (Math.PI * 5 - angle2) * Math.cos(angle2 + t);
-            double z2 = 0.04 * (Math.PI * 5 - angle2) * Math.sin(angle2 + t);
-            location.add(x2, 0.1F, z2);
-            player.getWorld().spawnParticle(Particle.WITCH, location, 1, 0, 0, 0, 0);
-            location.subtract(x2, 0.1F, z2);
-        }
-    }
-
     @Override public void remove() {
         if (isRemoved() || closing) return;
         closing = true;

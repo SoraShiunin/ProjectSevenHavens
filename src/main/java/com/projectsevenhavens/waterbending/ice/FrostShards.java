@@ -1,5 +1,6 @@
 package com.projectsevenhavens.waterbending.ice;
 
+import com.projectsevenhavens.interaction.DisplayMotion;
 import com.projectsevenhavens.ability.IceAbility;
 import com.projectsevenhavens.ability.util.Collision;
 import com.projectsevenhavens.airbending.AirShield;
@@ -41,6 +42,7 @@ final class FrostShards implements AutoCloseable {
     private final double damage, speed, radius, halfShaft;
     private final int slow;
     private final SpiritDisplayParts model;
+    private final Quaternionf[] renderedAxes;
     private final Set<Integer> displays = new HashSet<>();
     private final Set<UUID> struck = new HashSet<>();
     private final List<Shot> shots = new ArrayList<>();
@@ -54,7 +56,8 @@ final class FrostShards implements AutoCloseable {
         this.speed = WaterPace.ATTACK.scale(claws ? 1.2 : .8);
         this.radius = claws ? CLAW_RADIUS : WALL_RADIUS;
         this.halfShaft = (claws ? .275 : .25) - radius;
-        model = new SpiritDisplayParts(claws ? 3 : WALL_LIMIT);
+        renderedAxes = new Quaternionf[claws ? 3 : WALL_LIMIT];
+        model = new SpiritDisplayParts(renderedAxes.length);
     }
 
     private static final class Shot {
@@ -74,6 +77,7 @@ final class FrostShards implements AutoCloseable {
 
     private void hide(int index) {
         if (displays.remove(index)) activeDisplays--;
+        renderedAxes[index] = null;
         model.hide(index);
     }
 
@@ -86,10 +90,18 @@ final class FrostShards implements AutoCloseable {
             displays.add(index);
             activeDisplays++;
         }
+        if (displays.contains(index) && !model.due(index)) return;
+        var axis = new Quaternionf().rotationTo(0, 0, 1, (float) direction.getX(),
+                (float) direction.getY(), (float) direction.getZ());
+        if (!claws) axis.rotateZ((float) Math.PI / 4);
+        float width = (float) (radius * (claws ? 2 : Math.sqrt(2)));
+        float length = (float) (2 * (radius + halfShaft));
         BlockDisplay part = null;
         if (displays.contains(index)) {
             try {
-                part = model.place(index, at, index % 3 == 1 ? Material.BLUE_ICE : Material.PACKED_ICE);
+                Material material = index % 3 == 1 ? Material.BLUE_ICE : Material.PACKED_ICE;
+                if (!model.pose(index, at, material, width, width, length, axis)) return;
+                part = model.place(index, at, material);
             } catch (IllegalArgumentException | IllegalStateException | UnsupportedOperationException unavailable) {
                 // A vetoed display can fall back to a visible particle trail.
             }
@@ -101,18 +113,17 @@ final class FrostShards implements AutoCloseable {
             return;
         }
         if (part.getTeleportDuration() == 0) {
+            renderedAxes[index] = null;
             part.setGravity(false);
             part.setInvulnerable(true);
             part.setBrightness(new Display.Brightness(13, 15));
-            part.setTeleportDuration(1);
-            part.setInterpolationDuration(1);
+            DisplayMotion.smooth(part);
             part.setShadowRadius(0);
         }
-        var axis = new Quaternionf().rotationTo(0, 0, 1, (float) direction.getX(),
-                (float) direction.getY(), (float) direction.getZ());
-        if (!claws) axis.rotateZ((float) Math.PI / 4);
-        float width = (float) (radius * (claws ? 2 : Math.sqrt(2)));
-        part.setTransformationMatrix(new Matrix4f().rotate(axis).scale(width, width, (float) (2 * (radius + halfShaft)))
+        // Dimensions are fixed for this model. Travel alone needs no matrix restart.
+        if (axis.equals(renderedAxes[index])) return;
+        renderedAxes[index] = axis;
+        part.setTransformationMatrix(new Matrix4f().rotate(axis).scale(width, width, length)
                 .translate(-.5f, -.5f, -.5f));
         part.setInterpolationDelay(0);
     }
@@ -164,7 +175,7 @@ final class FrostShards implements AutoCloseable {
             if (!CastChecks.permitted(owner, next) || AirShield.blocksAttack(owner, head, next)
                     || !WaterSpout.clearTravelPath(head, motion, radius)
                     || owner.reactAt(next, ElementalPart.ICE_SHOT, motion) || closed) return false;
-            for (Entity entity : ProjectileContact.between(head, next, radius)) {
+            for (Entity entity : ProjectileContact.between(owner, head, next, radius)) {
                 if (!(entity instanceof LivingEntity target) || !Wilds.hostile(owner, target)) continue;
                 if (closed || !struck.add(target.getUniqueId())) return false;
                 if (damage > 0 && DamageHandler.damageEntityConfirmed(target, damage, owner) && !closed) {

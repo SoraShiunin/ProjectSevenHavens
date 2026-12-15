@@ -131,7 +131,8 @@ public final class TetherHealthListener implements Listener {
                 if (!hit.permitted()) continue;
                 applying = hit;
                 try {
-                    DamageHandler.damageEntity(target, tether.getPlayer(), applied, tether);
+                    if (target == tether.getPlayer()) DamageHandler.damageSelf(tether, applied, false);
+                    else DamageHandler.damageEntity(target, tether.getPlayer(), applied, tether);
                 } finally {
                     applying = null;
                 }

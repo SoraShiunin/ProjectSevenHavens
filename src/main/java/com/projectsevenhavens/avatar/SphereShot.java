@@ -11,6 +11,7 @@ import com.projectsevenhavens.airbending.AirShield;
 import com.projectsevenhavens.avatar.ElementSphere.Mode;
 import com.projectsevenhavens.firebending.util.FireDamageTimer;
 import com.projectsevenhavens.interaction.CastChecks;
+import com.projectsevenhavens.interaction.DisplayOrigin;
 import com.projectsevenhavens.interaction.ElementalPart;
 import com.projectsevenhavens.interaction.ExplosionDebris;
 import com.projectsevenhavens.util.BlockSource;
@@ -46,6 +47,7 @@ final class SphereShot implements AutoCloseable {
     private Block previous;
     private int age;
     private double distance;
+    private final Location launchRoot;
     private boolean closed;
 
     SphereShot(ElementSphere owner, Mode mode, Location eye, boolean blue, SphereTerrain terrain) {
@@ -68,6 +70,11 @@ final class SphereShot implements AutoCloseable {
             case STREAM -> .28;
         };
         visuals = new AvatarVisuals(owner, mode == Mode.STREAM ? 4 * TRAIL : 1);
+        launchRoot = mode == Mode.STREAM || mode == Mode.EARTH ? DisplayOrigin.body(owner.getPlayer()) : null;
+    }
+
+    void launch() {
+        if (mode == Mode.EARTH) visuals.place(0, launchRoot, Material.DIRT, .45f, .45f, new Quaternionf());
     }
 
     Location point() { return point; }
@@ -168,7 +175,7 @@ final class SphereShot implements AutoCloseable {
 
     private boolean directHit(Location from, Block cell) {
         boolean actualWater = mode == Mode.WATER && water.stream().anyMatch(lease -> lease.getBlock().equals(cell) && lease.isExposed());
-        var contacts = actualWater ? ProjectileContact.inBlock(cell, .5) : ProjectileContact.between(from, point, width);
+        var contacts = actualWater ? ProjectileContact.inBlock(owner, cell, .5) : ProjectileContact.between(owner, from, point, width);
         for (var entry : contacts) {
             if (!(entry instanceof LivingEntity target) || !strike(target, from)) continue;
             if (mode != Mode.STREAM && mode != Mode.EARTH) return true;
@@ -199,7 +206,7 @@ final class SphereShot implements AutoCloseable {
         point.getWorld().playSound(point, Sound.ENTITY_GENERIC_EXPLODE, .55f, stream ? .75f : 1.2f);
         // Cover is evaluated before any terrain is removed.
         if (stream && radius > 0) {
-            for (var entity : point.getWorld().getNearbyEntities(point, radius, radius, radius, GeneralMethods.getEntityFilter())) {
+            for (var entity : point.getWorld().getNearbyEntities(point, radius, radius, radius, GeneralMethods.getLivingEntityFilter())) {
                 if (entity instanceof LivingEntity target && ProjectileContact.overlapsSphere(point, radius, target.getBoundingBox()))
                     strike(target, point);
             }
@@ -219,6 +226,7 @@ final class SphereShot implements AutoCloseable {
         Material[] palette = { Material.WHITE_STAINED_GLASS, Material.COARSE_DIRT,
                 blue ? Material.LIGHT_BLUE_CONCRETE : Material.ORANGE_CONCRETE, Material.BLUE_CONCRETE };
         double length = Math.min(4, distance);
+        Vector toRoot = distance <= 4 ? launchRoot.toVector().subtract(point.toVector()) : null;
         for (int strand = 0; strand < palette.length; strand++) {
             Location start = point;
             for (int segment = 0; segment < TRAIL; segment++) {
@@ -227,8 +235,14 @@ final class SphereShot implements AutoCloseable {
                 double angle = age * .35 + strand * Math.PI / 2 - d * 1.2;
                 Vector offset = direction.clone().multiply(-d).add(right.clone().multiply(Math.cos(angle) * r))
                         .add(up.clone().multiply(Math.sin(angle) * r));
+                // Bring all four strands to the same point until the original tail clears the caster.
+                if (toRoot != null) {
+                    double t = (segment + 1.0) / TRAIL, weight = t * t * t;
+                    offset.multiply(1 - t * t).add(toRoot.clone().multiply(weight));
+                }
                 Location end = point.clone().add(offset);
-                if (!CastChecks.permitted(owner, end) || !BlockSource.clearAim(point, offset.clone().normalize(), offset.length(), null)) {
+                if (!CastChecks.permitted(owner, end) || offset.lengthSquared() < 1e-8
+                        || !BlockSource.clearAim(point, offset.clone().normalize(), offset.length(), null)) {
                     for (int i = segment; i < TRAIL; i++) visuals.hide(strand * TRAIL + i);
                     break;
                 }

@@ -43,6 +43,7 @@ import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.attribute.markers.DayNightFactor;
 import com.projectsevenhavens.firebending.FireBlast;
 import com.projectsevenhavens.firebending.FireJet;
+import com.projectsevenhavens.interaction.DisplayOrigin;
 import com.projectsevenhavens.region.RegionProtection;
 import com.projectsevenhavens.util.ProjectileContact;
 import com.projectsevenhavens.util.ChatUtil;
@@ -103,6 +104,7 @@ public class Lightning extends LightningAbility implements Conduction.Receiver {
 	private long cooldown;
 	private State state;
 	private Location origin;
+    private Location visualOrigin;
 	private Location destination;
 	private ArrayList<Entity> affectedEntities;
 	private ArrayList<Arc> arcs;
@@ -193,7 +195,8 @@ public class Lightning extends LightningAbility implements Conduction.Receiver {
 		playLightningbendingHitSound(target.getLocation());
 		playLightningbendingHitSound(player.getLocation());
 		double before = target.getHealth() + target.getAbsorptionAmount();
-		DamageHandler.damageEntity(target, damage, this);
+		if (target.equals(player)) DamageHandler.damageSelf(this, damage, false);
+		else DamageHandler.damageEntity(target, damage, this);
 		if (!target.isDead() && target.getHealth() + target.getAbsorptionAmount() >= before) return false;
 		if (isRemoved() || target.getWorld() != castWorld || !allowed(target.getLocation())) return false;
 		if (target.isDead()) return true;
@@ -348,6 +351,7 @@ public class Lightning extends LightningAbility implements Conduction.Receiver {
 	private void launch(final Location eye) {
 		state = State.STRIKE;
 		origin = eye;
+        visualOrigin = DisplayOrigin.body(player);
 		if (isRemoved()) return;
 		if (!player.isOnline() || player.isDead() || !allowed(origin)) {
 			remove();
@@ -469,7 +473,7 @@ public class Lightning extends LightningAbility implements Conduction.Receiver {
 			}
 			Location previous = strokeStarts.putIfAbsent(sample.arc(), at);
 			if (previous != null && previous.distanceSquared(at) >= .55 * .55) {
-				visual.line(previous, at, now);
+                drawBolt(previous, at, now);
 				if (isRemoved()) return;
 				strokeStarts.put(sample.arc(), at);
 			}
@@ -487,10 +491,15 @@ public class Lightning extends LightningAbility implements Conduction.Receiver {
 		}
 		strokeEnds.forEach((arc, end) -> {
 			Location start = strokeStarts.get(arc);
-			if (start.distanceSquared(end) >= .015 * .015) visual.line(start, end, now);
+			if (start.distanceSquared(end) >= .015 * .015) drawBolt(start, end, now);
 		});
 		samples.removeIf(sample -> sample.arc().cancelled || now >= sample.due() + VISUAL_FRAMES);
 	}
+
+    private void drawBolt(Location from, Location to, long now) {
+        // Only the launch sample touches the caster. The tail and chained arcs stay in the world.
+        visual.line(from, to, now, origin != null && from.distanceSquared(origin) < 1e-10 ? visualOrigin : null);
+    }
 
 	private void contact(Sample sample, Location from) {
 		Location at = sample.at();
@@ -533,7 +542,7 @@ public class Lightning extends LightningAbility implements Conduction.Receiver {
 		}
 
 		// A nearby opponent must touch a rendered arc. Water and body chains create their own arcs.
-		for (Entity entity : ProjectileContact.between(from, at, ARC_RADIUS)) {
+		for (Entity entity : ProjectileContact.between(this, from, at, ARC_RADIUS)) {
 			if (isRemoved() || player.getWorld() != castWorld) return;
 			if (!(entity instanceof LivingEntity target) || !opponent(target)
 					|| affectedEntities.contains(target) || !struck.add(target.getUniqueId())) continue;

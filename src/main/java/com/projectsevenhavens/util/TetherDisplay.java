@@ -1,5 +1,8 @@
 package com.projectsevenhavens.util;
 
+import com.projectsevenhavens.interaction.DisplayMotion;
+import com.projectsevenhavens.interaction.DisplaySpawn;
+
 import java.util.ArrayList;
 import java.util.List;
 
@@ -14,11 +17,14 @@ import org.joml.Vector3f;
 
 /** Reusable, non-persistent line segments. Failing to draw a line never changes its gameplay. */
 public final class TetherDisplay implements AutoCloseable {
+    private final DisplayMotion motion = new DisplayMotion();
     private static final int LIMIT = 1024;
     private static int inUse;
     private final TetherPath path = new TetherPath();
+    private final DisplayMotion.Path stem = new DisplayMotion.Path(25);
+    private final DisplayMotion.Path wrap = new DisplayMotion.Path(14);
     private final List<BlockDisplay> links = new ArrayList<>(), leaves = new ArrayList<>(), coils = new ArrayList<>();
-    private boolean closed;
+    private boolean closed, sample, drawFrame;
 
     public boolean rope(Location body, Location arrow, long age) {
         return draw(body, arrow, age, false, null);
@@ -33,23 +39,32 @@ public final class TetherDisplay implements AutoCloseable {
         Vector delta = to.toVector().subtract(from.toVector());
         double length = delta.length();
         if (length < .001 || !Double.isFinite(length)) return hide();
+        // Add length only along with the rest of the stem. Show a new grip immediately.
+        sample = motion.due() || links.isEmpty() || held != null && coils.isEmpty();
         path.follow(plant ? to.toVector() : from.toVector(), delta);
         double spacing = Math.max(plant ? .6 : .9, length / 24);
         int count = Math.clamp((int) Math.ceil(length / spacing), 1, 24);
-        Vector axis = delta.clone().normalize();
-        Location start = from;
-        int blades = 0;
+        if (!BlockSource.loaded(from)) return hide();
+        stem.put(0, from);
         for (int i = 0; i < count; i++) {
             double fraction = i + 1 == count ? 1 : (i + 1) * spacing / length;
             // Keep the entire living stem close to the burnable line, even with a fast-moving target.
             Location end = path.point(from, delta, length, fraction, age, 0, plant ? .16 : 1);
+            if (!BlockSource.loaded(end)) return hide();
+            stem.put(i + 1, end);
+        }
+        drawFrame = sample && (stem.draw(count + 1) || links.size() < count);
+        Vector axis = delta.clone().normalize();
+        int blades = 0;
+        for (int i = 0; i < count; i++) {
+            Location start = stem.at(i), end = stem.at(i + 1);
+            double fraction = i + 1 == count ? 1 : (i + 1) * spacing / length;
             float width = plant ? (float) (.14 - .068 * fraction) : .055f;
             if (!piece(links, i, start, plant ? Material.MOSS_BLOCK : Material.BROWN_WOOL,
-                    plant ? "psh_vine" : "psh_rope_arrow", TetherPath.rod(end.toVector().subtract(start.toVector()), width, .025f)))
+                    plant ? "psh_vine" : "psh_rope_arrow", TetherPath.rod(start, end, width, .025f)))
                 return hide();
             if (plant && i % 2 == 0 && i < count - 1
                     && !leaf(blades++, end, axis, age)) return hide();
-            start = end;
         }
         trim(links, count);
         trim(leaves, blades);
@@ -76,14 +91,19 @@ public final class TetherDisplay implements AutoCloseable {
     private boolean wrap(LivingEntity held, Location tip, Vector delta) {
         double radius = Math.clamp(held.getWidth() * .5 + .055, .15, .95);
         double start = Math.atan2(-delta.getZ(), -delta.getX());
-        Location base = held.getLocation(), previous = tip;
+        Location base = held.getLocation();
+        wrap.put(0, tip);
         for (int i = 0; i < 13; i++) {
             double t = i / 12d, angle = start + t * Math.PI * 2.7;
             Location next = base.clone().add(radius * Math.cos(angle),
                     (tip.getY() - base.getY()) * (1 - .86 * t), radius * Math.sin(angle));
-            if (!piece(coils, i, previous, Material.MOSS_BLOCK, "psh_vine_wrap",
-                    TetherPath.rod(next.toVector().subtract(previous.toVector()), .085f, .035f))) return false;
-            previous = next;
+            if (!BlockSource.loaded(next)) return false;
+            wrap.put(i + 1, next);
+        }
+        drawFrame = sample && (wrap.draw(14) || coils.isEmpty());
+        for (int i = 0; i < 13; i++) {
+            if (!piece(coils, i, wrap.at(i), Material.MOSS_BLOCK, "psh_vine_wrap",
+                    TetherPath.rod(wrap.at(i), wrap.at(i + 1), .085f, .035f))) return false;
         }
         return true;
     }
@@ -91,12 +111,14 @@ public final class TetherDisplay implements AutoCloseable {
     private boolean piece(List<BlockDisplay> pool, int i, Location position, Material material,
                           String tag, Transformation shape) {
         if (closed || !BlockSource.loaded(position)) return false;
+        if (!(pool == leaves ? sample : drawFrame))
+            return i >= pool.size() || pool.get(i).isValid() && pool.get(i).getWorld() == position.getWorld();
         Location at = position.clone();
         at.setYaw(0);
         at.setPitch(0);
-        if (i == pool.size()) {
+        if (i >= pool.size()) {
             if (inUse >= LIMIT) return false;
-            BlockDisplay display = at.getWorld().spawn(at, BlockDisplay.class, part -> {
+            BlockDisplay display = DisplaySpawn.block(at, part -> {
                 part.setBlock(material.createBlockData());
                 part.addScoreboardTag(tag);
                 part.setPersistent(false);
@@ -105,8 +127,7 @@ public final class TetherDisplay implements AutoCloseable {
                 part.setShadowRadius(0);
                 part.setShadowStrength(0);
                 part.setTransformation(shape);
-                part.setTeleportDuration(1);
-                part.setInterpolationDuration(1);
+                DisplayMotion.smooth(part);
             });
             if (closed || !display.isValid()) {
                 display.remove();
@@ -116,9 +137,15 @@ public final class TetherDisplay implements AutoCloseable {
             inUse++;
         } else {
             BlockDisplay display = pool.get(i);
-            if (!display.isValid() || !display.teleport(at) || closed) return false;
-            display.setInterpolationDelay(0);
-            display.setTransformation(shape);
+            if (!display.isValid() || display.getWorld() != at.getWorld()) return false;
+            if (pool == leaves) {
+                var size = shape.getScale();
+                if (!motion.pose(i, display, DisplayMotion.center(at, shape), size.x, size.y, size.z, shape.getLeftRotation())) return true;
+            } else {
+                (pool == links ? stem : wrap).interpolate(display);
+            }
+            if (!display.teleport(at) || closed) return false;
+            DisplayMotion.transform(display, shape);
         }
         return true;
     }

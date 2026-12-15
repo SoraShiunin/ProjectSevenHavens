@@ -383,11 +383,8 @@ public abstract class CoreAbility implements Ability {
 	 * @return a CoreAbility instance or null
 	 */
 	public static <T extends CoreAbility> T getAbility(final Player player, final Class<T> clazz) {
-		final Collection<T> abils = getAbilities(player, clazz);
-		if (abils.iterator().hasNext()) {
-			return abils.iterator().next();
-		}
-		return null;
+		final var instances = getAbilities(player, clazz).iterator();
+		return instances.hasNext() ? instances.next() : null;
 	}
 
 	/**
@@ -451,10 +448,8 @@ public abstract class CoreAbility implements Ability {
 	 * @return a Collection of real instances
 	 */
 	public static <T extends CoreAbility> Collection<T> getAbilities(final Class<T> clazz) {
-		if (clazz == null || INSTANCES_BY_CLASS.get(clazz) == null || INSTANCES_BY_CLASS.get(clazz).size() == 0) {
-			return Collections.emptySet();
-		}
-		return (Collection<T>) CoreAbility.INSTANCES_BY_CLASS.get(clazz);
+		final var instances = clazz == null ? null : INSTANCES_BY_CLASS.get(clazz);
+		return instances == null || instances.isEmpty() ? Collections.emptySet() : (Collection<T>) instances;
 	}
 
 	/**
@@ -467,10 +462,10 @@ public abstract class CoreAbility implements Ability {
 	 * @return a Collection of real instances
 	 */
 	public static <T extends CoreAbility> Collection<T> getAbilities(final Player player, final Class<T> clazz) {
-		if (player == null || clazz == null || INSTANCES_BY_PLAYER.get(clazz) == null || INSTANCES_BY_PLAYER.get(clazz).get(player.getUniqueId()) == null) {
-			return Collections.emptySet();
-		}
-		return (Collection<T>) INSTANCES_BY_PLAYER.get(clazz).get(player.getUniqueId()).values();
+		if (player == null || clazz == null) return Collections.emptySet();
+		final var players = INSTANCES_BY_PLAYER.get(clazz);
+		final var instances = players == null ? null : players.get(player.getUniqueId());
+		return instances == null ? Collections.emptySet() : (Collection<T>) instances.values();
 	}
 
 	/**
@@ -527,7 +522,7 @@ public abstract class CoreAbility implements Ability {
 	 * @return true if the player has an active instance of T
 	 */
 	public static <T extends CoreAbility> boolean hasAbility(final Player player, final Class<T> clazz) {
-		return getAbility(player, clazz) != null;
+		return !getAbilities(player, clazz).isEmpty();
 	}
 
 	/**
@@ -830,11 +825,8 @@ public abstract class CoreAbility implements Ability {
 			tag = "Abilities." + elementName + "." + this.getName() + ".Enabled";
 		}
 
-		if (getConfig().isBoolean(tag)) {
-			return getConfig().getBoolean(tag);
-		} else {
-			return true;
-		}
+		// Read once, including inherited defaults. Missing or non-boolean keys stay enabled.
+		return !(getConfig().get(tag) instanceof Boolean flag) || flag;
 	}
 
 	@Override

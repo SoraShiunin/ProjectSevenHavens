@@ -195,7 +195,7 @@ public final class PlantControl extends PlantAbility implements ContactFields.Re
             Vector velocity = line.normalize().multiply(-Math.min(pace.scale(speed), grown - 1));
             // A flush plant is below the torso. Slide on the surface instead of driving the feet into it.
             if (velocity.getY() < 0 && !CastChecks.canMove(this, player, velocity)) velocity.setY(0);
-            if (velocity.lengthSquared() < .0001 || !CastChecks.move(this, player, velocity)) remove();
+            if (velocity.lengthSquared() < .0001 || !CastChecks.moveSelf(this, velocity)) remove();
         } else {
             if (hold == null) hold = FootRestraint.apply(target, this, this::remove);
             if (hold == null || !hold.progress()) { remove(); return; }

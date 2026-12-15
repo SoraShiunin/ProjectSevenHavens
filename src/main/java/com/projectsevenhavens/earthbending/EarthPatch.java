@@ -1,5 +1,6 @@
 package com.projectsevenhavens.earthbending;
 
+import com.projectsevenhavens.interaction.DisplayMotion;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -18,6 +19,7 @@ import org.bukkit.entity.Player;
 import org.bukkit.util.BoundingBox;
 import org.bukkit.util.Vector;
 
+import com.projectsevenhavens.interaction.DisplaySpawn;
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.EarthAbility;
 import com.projectsevenhavens.interaction.CastChecks;
@@ -34,6 +36,7 @@ final class EarthPatch {
     static final double RADIUS = .38;
     private static final Map<UUID, EarthPatch> HELD = new HashMap<>();
 
+    private final DisplayMotion motion = new DisplayMotion();
     private final Player player;
     private final double selectRange;
     private final int maxBlocks;
@@ -227,6 +230,8 @@ final class EarthPatch {
         Location center, waypoint;
         BlockDisplay display;
         int lane;
+        private boolean pendingPosition;
+        private final DisplayMotion travel = new DisplayMotion();
 
         Stone(Block block, EarthLayers.SnowCover cover) {
             this.block = block;
@@ -279,11 +284,11 @@ final class EarthPatch {
 
         boolean show() {
             if (owner.isRemoved() || !EarthAim.loaded(center)) return false;
-            display = center.getWorld().spawn(center, BlockDisplay.class, entity -> {
+            display = DisplaySpawn.block(center, entity -> {
                 entity.setPersistent(false);
                 entity.setGravity(false);
                 entity.setInvulnerable(true);
-                entity.setTeleportDuration(1);
+                entity.setTeleportDuration(DisplayMotion.TICKS);
                 entity.setBlock(data.getMaterial() == Material.LAVA ? Material.MAGMA_BLOCK.createBlockData() : data);
                 var transform = entity.getTransformation();
                 transform.getTranslation().set(-.38f, -.38f, -.38f);
@@ -298,18 +303,24 @@ final class EarthPatch {
             center.getWorld().spawnParticle(Particle.BLOCK, center, count, .22, .22, .22, 0, display.getBlock());
         }
 
+        // Pull and Push can hand off the same stones. Keep their movement on one clock.
+        boolean updateDisplay() {
+            pendingPosition = !motion.due() || !travel.position(0, display, center);
+            return pendingPosition || display.teleport(center);
+        }
+
         boolean approach(Location destination, double speed) {
             if (center.getWorld() != destination.getWorld() || !display.isValid() || !EarthAim.loaded(center)) return false;
             Vector travel = destination.toVector().subtract(center.toVector());
             double distance = travel.length();
-            if (distance < .001) return true;
+            if (distance < .001) return !pendingPosition || updateDisplay();
             double step = Math.min(distance, speed);
             travel.multiply(step / distance);
             int samples = (int) Math.ceil(step / .2);
             for (int i = 1; i <= samples; i++)
                 if (!clear(center.clone().add(travel.clone().multiply(i / (double) samples)))) return false;
             center.add(travel);
-            return display.teleport(center);
+            return updateDisplay();
         }
     }
 }

@@ -1009,6 +1009,14 @@ public final class ElementsCheck extends JavaPlugin implements Listener {
         activateBeam();
         until("first connected pulse",4,() -> stream.pulses()==1);
         once("same luminous branches as Lightning", () -> {
+            var chest = one.getLocation().add(0, Math.min(1, one.getHeight() * .6), 0);
+            long roots = world.getEntitiesByClass(BlockDisplay.class).stream()
+                    .filter(d -> d.isValid() && d.getBlock().getMaterial() == Material.LIGHT_BLUE_CONCRETE_POWDER
+                            && d.getTransformation().getScale().z() > .01)
+                    .map(d -> d.getLocation().add(d.getLocation().getDirection()
+                            .multiply(d.getTransformation().getTranslation().z())))
+                    .filter(p -> one.getBoundingBox().contains(p.toVector()) && p.distance(chest) < .07).count();
+            require(roots >= 2, "lightning strands detached from caster, roots=" + roots);
             int arcs=waterArcs();
             log("MEASURE water arc strokes="+arcs+" contact="+stream.getLocation().getBlockZ());
             require(arcs>=4 && stream.getLocation().getBlockZ()==7,"water strokes="+arcs);
@@ -1542,6 +1550,10 @@ public final class ElementsCheck extends JavaPlugin implements Listener {
             require(!CoreAbility.hasAbility(one, Push.class) && !pull.isRemoved(), "premature handoff");
         });
         until("three arrive on different bind", 20, () -> pull.isReady());
+        until("all three stones finish the approach even after Pull stops moving", 3, () ->
+                pull.getLocations().size() == 3 && pull.getLocations().stream().allMatch(at ->
+                    world.getEntitiesByClass(BlockDisplay.class).stream().anyMatch(display ->
+                        display.isValid() && display.getLocation().distanceSquared(at) < .000001)));
         once("blocked throw preserves reserve", () -> {
             require(displays() == 3 && pull.getLocations().size() == 3, "held display count");
             before = Stamina.remaining(one);
@@ -1897,6 +1909,7 @@ public final class ElementsCheck extends JavaPlugin implements Listener {
     }
     private void multiBlockDraws() {
         group("attack pace");
+        var flight = new ArrayList<BlockDisplay>();
         once("launch a level Push", () -> {
             put(b(7,2,8),Material.STONE);
             bind("Push");
@@ -1907,8 +1920,20 @@ public final class ElementsCheck extends JavaPlugin implements Listener {
             require(!push.isRemoved() && push.getLocations().size()==1,"lost test stone");
             before=push.getLocations().getFirst().getZ();
             count=(int)push.getRunningTicks();
+            flight.addAll(world.getEntitiesByClass(BlockDisplay.class));
+            require(flight.size()==1 && Math.abs(flight.getFirst().getLocation().getZ()-before)<.001,
+                    "first Push display sample");
         });
-        waitTicks(3);
+        for (int step=1; step<=3; step++) {
+            int age=step;
+            once("Push physics and visual sample " + age, () -> {
+                double z=push.getLocations().getFirst().getZ();
+                double drawn=flight.getFirst().getLocation().getZ();
+                require(flight.getFirst().isValid() && Math.abs(z-before-.9*age)<.001
+                        && Math.abs(drawn-(age==3 ? z : before))<.001,
+                        "Push step "+age+" visual="+drawn+" simulation="+z);
+            });
+        }
         once("measure Push travel", () -> {
             require(!push.isRemoved() && push.getLocations().size()==1,"lost test stone");
             long ticks=push.getRunningTicks()-count;

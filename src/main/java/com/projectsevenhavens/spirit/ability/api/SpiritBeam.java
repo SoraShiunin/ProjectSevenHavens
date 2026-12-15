@@ -3,6 +3,7 @@ package com.projectsevenhavens.spirit.ability.api;
 import com.projectsevenhavens.spirit.utilities.SpiritPalette;
 import com.projectsevenhavens.interaction.BeamBend;
 import com.projectsevenhavens.interaction.BeamRope;
+import com.projectsevenhavens.interaction.DisplayOrigin;
 import com.projectsevenhavens.interaction.ExplosionDebris;
 
 import com.projectsevenhavens.ability.CoreAbility;
@@ -434,7 +435,7 @@ public final class SpiritBeam {
 
     /** One world query and one candidate per body, ordered by first contact along the rope. */
     private List<Contact> contacts(double halfWidth) {
-        var nearby = start.getWorld().getNearbyEntities(bounds.clone().expand(halfWidth), GeneralMethods.getEntityFilter());
+        var nearby = start.getWorld().getNearbyEntities(bounds.clone().expand(halfWidth), GeneralMethods.getLivingEntityFilter());
         List<Contact> contacts = new ArrayList<>();
         for (var entity : nearby) {
             if (!(entity instanceof LivingEntity target) || target == ability.getPlayer()
@@ -539,11 +540,12 @@ public final class SpiritBeam {
     }
 
     private void render() {
-        rope.begin();
+        Location root = DisplayOrigin.body(ability.getPlayer());
+        rope.begin(path.size(), i -> i == 0 ? root : path.get(i - 1).to, i -> width * .5);
         try {
             for (int i = 0; i < path.size() && ready(); i++) {
                 Span span = path.get(i);
-                if (!rope.segment(span.from, span.to, palette.core, palette.body, palette.accent, width * .5)
+                if (!rope.segment(i == 0 ? root : span.from, span.to, palette.core, palette.body, palette.accent, width * .5)
                         && ready() && (age + i) % 2 == 0) {
                     span.to.getWorld().spawnParticle(Particle.DUST, span.to, 2, .06, .06, .06, 0,
                             new Particle.DustOptions(palette.color, .8f));

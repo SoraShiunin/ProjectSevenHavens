@@ -167,7 +167,7 @@ public class LightBlast extends LightAbility {
     private boolean contactNearby(Location previous) {
         boolean hit = false;
         double radius = ProjectileContact.radius(blastRadius, CORE_RADIUS);
-        for (Entity entity : ProjectileContact.between(previous, location, radius)) {
+        for (Entity entity : ProjectileContact.between(this, previous, location, radius)) {
             if (!(entity instanceof LivingEntity living) || !contact(previous, living)) continue;
             if (type == LightBlastType.SHIFT) {
                 target = living;

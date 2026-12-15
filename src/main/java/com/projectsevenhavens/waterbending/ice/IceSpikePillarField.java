@@ -135,7 +135,7 @@ public class IceSpikePillarField extends IceAbility {
 		if (ice.isEmpty()) return;
 		// Prefer a column under a living target, then try the rest once each in random order.
 		final List<Block> candidates = new ArrayList<>();
-		for (Entity entity : GeneralMethods.getEntitiesAroundPoint(center, Math.min(radius, 64))) {
+		for (Entity entity : GeneralMethods.getEntitiesAroundPoint(this, center, Math.min(radius, 64))) {
 			if (!(entity instanceof LivingEntity) || entity == player) continue;
 			var at = entity.getLocation();
 			Block base = ice.remove(column(at.getBlockX(), at.getBlockZ()));

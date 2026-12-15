@@ -505,7 +505,12 @@ final class ExtractionJournal implements Listener {
 		}
 	}
 
+	boolean hasSources() {
+		return !sources.isEmpty();
+	}
+
 	boolean fenced(Block block) {
+		if (sources.isEmpty()) return false;
 		Receipt receipt = sources.get(Cell.at(block));
 		return receipt != null && (receipt.phase() != Phase.COMMITTED
 				|| block.getBlockData().getAsString().equals(receipt.before()));

@@ -98,6 +98,15 @@ public interface Ability {
 	public Player getPlayer();
 
 	/**
+	 * May the owner's body count as a contact for this cast? Ordinary attacks
+	 * cannot hit their own origin. Opt in only for deliberately selected
+	 * movement or a configured self-hit. Direct movement and costs are separate.
+	 */
+	default boolean allowsSelfContact() {
+		return false;
+	}
+
+	/**
 	 * The name of the ability is used for commands such as <b>/bending
 	 * display</b> and <b>/bending help</b>. The name is also used for
 	 * determining the tag for cooldowns

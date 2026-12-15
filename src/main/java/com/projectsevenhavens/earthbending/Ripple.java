@@ -171,7 +171,7 @@ public class Ripple extends EarthAbility {
 			phase++;
 			Location at = front.getLocation().add(.5, .5, .5);
 			at.getWorld().playSound(at, Sound.BLOCK_GRAVEL_BREAK, 1, 1);
-			for (Entity entity : GeneralMethods.getEntitiesAroundPoint(at, 2)) {
+			for (Entity entity : GeneralMethods.getEntitiesAroundPoint(Ripple.this, at, 2)) {
 				if (entity.getLocation().distanceSquared(at) <= 4) affect(entity);
 			}
 			return true;
@@ -268,10 +268,9 @@ public class Ripple extends EarthAbility {
 	}
 
 	private boolean canAffect(Entity entity) {
-		if (isRemoved() || !(entity instanceof LivingEntity) || !entity.isValid() || entity.isDead()
+		if (!GeneralMethods.canContact(this, entity) || isRemoved() || !(entity instanceof LivingEntity) || !entity.isValid() || entity.isDead()
 				|| entity.getWorld() != player.getWorld() || entity.hasMetadata("BendingImmunity")
 				|| GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation())) return false;
-		if (entity == player) return true;
 		if (entity instanceof Player other && (!player.getWorld().getPVP() || !player.canSee(other)
 				|| other.getGameMode() == org.bukkit.GameMode.CREATIVE || other.getGameMode() == org.bukkit.GameMode.SPECTATOR
 				|| Commands.invincible.contains(entity.getName()))) return false;
@@ -279,7 +278,7 @@ public class Ripple extends EarthAbility {
 	}
 
 	private void affect(Entity entity) {
-		if (!(entity instanceof LivingEntity victim) || entity == player || !canAffect(entity)
+		if (!(entity instanceof LivingEntity victim) || !canAffect(entity)
 				|| com.projectsevenhavens.airbending.AirShield.blocksAttack(this, entity.getLocation())) return;
 		long tick = getCurrentTick();
 		if (lastHit.getOrDefault(entity.getUniqueId(), -1L) == tick) return;

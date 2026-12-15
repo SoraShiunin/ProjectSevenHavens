@@ -9,7 +9,6 @@ import org.bukkit.Particle;
 import org.bukkit.Sound;
 import org.bukkit.block.Block;
 import org.bukkit.block.data.BlockData;
-import org.bukkit.entity.BlockDisplay;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Projectile;
@@ -22,7 +21,6 @@ import com.projectsevenhavens.ability.util.Stamina;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.interaction.CastChecks;
 import com.projectsevenhavens.interaction.ElementalPart;
-import com.projectsevenhavens.interaction.MovingBlock;
 import com.projectsevenhavens.util.BlockSource;
 import com.projectsevenhavens.util.DynamicSources;
 import com.projectsevenhavens.util.ProjectileContact;
@@ -37,7 +35,6 @@ public final class SandDome extends SandAbility {
     // The sample stays intact. The temporary sandstone can be shattered, never mined or borrowed.
     private static final ElementalPart HARDENED =
             ElementalPart.of(ElementalPart.Matter.SAND, ElementalPart.State.SETTLED);
-    private final BlockDisplay[] grains = new BlockDisplay[java.util.Arrays.stream(BANDS).sum()];
     private final List<TempBlock> shell = new ArrayList<>();
     private boolean committed, hardening, hardened, collapsing;
     @Attribute(Attribute.RADIUS) private double radius;
@@ -105,7 +102,6 @@ public final class SandDome extends SandAbility {
 
     private boolean render() {
         boolean charging = getRunningTicks() < formation;
-        if (charging) clearGrains();
         double rise = Math.min(1, (getRunningTicks() + 1.0) / formation);
         int index = 0, visible = 0;
         for (int band = 0; band < BANDS.length; band++) {
@@ -114,34 +110,15 @@ public final class SandDome extends SandAbility {
             for (int step = 0; step < BANDS[band]; step++, index++) {
                 double angle = (step + .5 * band) * 2 * Math.PI / BANDS[band] + getRunningTicks() * .018;
                 Location point = center.clone().add(r * Math.cos(angle), h, r * Math.sin(angle));
-                if (!exposed(point) || !point.getBlock().isPassable()) {
-                    if (grains[index] != null) grains[index].remove();
-                    grains[index] = null;
-                    continue;
-                }
-                // The loose blocks and their contact defense appear together at full formation.
+                if (!exposed(point) || !point.getBlock().isPassable()) continue;
                 if (charging) {
                     if ((index + getRunningTicks() / 2) % 6 == 0) dust(point, .08);
-                    visible++;
-                    continue;
-                }
-                if (grains[index] == null) {
-                    grains[index] = ShellInputs.display(this, point, sand, .18f + (index % 3) * .035f);
-                    if (grains[index] == null) return false;
-                    grains[index].setTeleportDuration(2);
-                } else if (!MovingBlock.move(this, grains[index], point)) return false;
-                if ((index + getRunningTicks()) % 4 == 0) dust(point, .13);
+                } else if ((getRunningTicks() == formation || getRunningTicks() % 2 == 0)
+                        && (index + getRunningTicks()) % 4 == 0) dust(point, .13);
                 visible++;
             }
         }
         return visible > 0;
-    }
-
-    private void clearGrains() {
-        for (int i = 0; i < grains.length; i++) if (grains[i] != null) {
-            grains[i].remove();
-            grains[i] = null;
-        }
     }
 
     private void dust(Location point, double spread) {
@@ -188,7 +165,6 @@ public final class SandDome extends SandAbility {
             shell.addAll(staged);
             staged.clear();
             hardened = true;
-            clearGrains();
             center.getWorld().playSound(center, Sound.BLOCK_STONE_PLACE, .8f, .8f);
         } finally {
             hardening = false;
@@ -243,7 +219,6 @@ public final class SandDome extends SandAbility {
         if (collapsing || !committed || isRemoved()) return;
         collapsing = true;
         height = radius * Math.min(1, getRunningTicks() / (double) formation);
-        clearGrains();
         bPlayer.addCooldown(this);
     }
 
@@ -274,7 +249,9 @@ public final class SandDome extends SandAbility {
         if (isRemoved()) return;
         if (collapsing) dissolve();
         else if (!hardened) {
-            if ((getRunningTicks() == formation || getRunningTicks() % 2 == 0) && !render()) { remove(); return; }
+            long sinceFormation = getRunningTicks() - formation;
+            if ((getRunningTicks() % 2 == 0 || sinceFormation >= 0 && sinceFormation % 3 == 0)
+                    && !render()) { remove(); return; }
             if (getRunningTicks() >= formation) repel();
         }
     }
@@ -282,7 +259,6 @@ public final class SandDome extends SandAbility {
     @Override public void remove() {
         if (isRemoved()) return;
         try { super.remove(); } finally {
-            clearGrains();
             EarthLayers.rollback(shell);
             if (committed && !collapsing) bPlayer.addCooldown(this);
         }

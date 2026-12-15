@@ -48,7 +48,6 @@ public class LavaSurgeWave extends LavaAbility {
 		super(player);
 
 		this.progressing = false;
-		this.canHitSelf = true;
 		this.range = 20;
 		this.radius = 1;
 		this.interval = 30;
@@ -207,7 +206,7 @@ public class LavaSurgeWave extends LavaAbility {
 				return;
 			}
 
-			for (final Entity entity : GeneralMethods.getEntitiesAroundPoint(this.location, 2 * this.radius)) {
+			for (final Entity entity : GeneralMethods.getEntitiesAroundPoint(this, this.location, 2 * this.radius)) {
 				boolean knockback = false;
 				for (final Block block : this.waveBlocks.keySet()) {
 					TempBlock layer = layers.get(block);
@@ -349,6 +348,8 @@ public class LavaSurgeWave extends LavaAbility {
 	public void setProgressing(final boolean progressing) {
 		this.progressing = progressing;
 	}
+
+	@Override public boolean allowsSelfContact() { return canHitSelf; }
 
 	public boolean isCanHitSelf() {
 		return this.canHitSelf;

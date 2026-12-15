@@ -235,7 +235,7 @@ public class AirSpout extends AirAbility {
 		if (motion.lengthSquared() > 0) motion.normalize().multiply(.2);
 		motion.setY(Math.clamp((targetY - feet.getY()) * .5, -.4, .4));
 		return allowsColumnMotion(player, motion)
-				&& GeneralMethods.trySetVelocity(this, player, motion, this::allowsColumnMotion);
+				&& GeneralMethods.tryDirectMotion(this, player, motion, this::allowsColumnMotion);
 	}
 
 	private boolean allowsColumnMotion(final Entity affected, final Vector motion) {

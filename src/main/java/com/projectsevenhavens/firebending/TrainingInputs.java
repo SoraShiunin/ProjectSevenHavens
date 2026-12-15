@@ -22,7 +22,7 @@ public final class TrainingInputs implements WildsInput {
         if (passive == null || player == null || !player.isOnline() || player.isDead()) return false;
         BendingPlayer profile = BendingPlayer.getBendingPlayer(player);
         return profile != null && profile.getPlayer() == player
-                && profile.canBendPassive(passive) && profile.canUsePassive(passive);
+                && profile.canActivatePassive(passive);
     }
 
     @EventHandler

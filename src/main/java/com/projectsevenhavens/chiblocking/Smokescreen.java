@@ -68,7 +68,7 @@ public class Smokescreen extends ChiAbility {
 		if (center.getWorld() != castWorld || !Double.isFinite(radius) || radius <= 0) return;
 		playEffect(center, radius);
 		com.projectsevenhavens.interaction.ExplosionDebris.burst(this, center, org.bukkit.Material.GRAY_CONCRETE);
-		for (Entity hit : GeneralMethods.getEntitiesAroundPoint(center, radius)) {
+		for (Entity hit : GeneralMethods.getEntitiesAroundPoint(this, center, radius)) {
 			if (!(hit instanceof Player) || hit.getWorld() != castWorld) continue;
 			if (ProjectileContact.overlapsSphere(center, radius, hit.getBoundingBox())) applyBlindness(hit);
 		}

@@ -37,6 +37,12 @@ import java.util.concurrent.ConcurrentHashMap;
 
 public abstract class FireAbility extends ElementalAbility {
 
+	private static final org.bukkit.NamespacedKey FIRE_COLOR = new org.bukkit.NamespacedKey("projectsevenhavens", "fire_color");
+	private static final java.util.regex.Pattern HEX_COLOR = java.util.regex.Pattern.compile("#[0-9a-fA-F]{6}");
+	private String lastStyle;
+	private Particle.DustOptions fixedDust;
+	private boolean rainbow;
+
 	private static final Map<Block, Player> SOURCE_PLAYERS = new ConcurrentHashMap<>();
 	private static final Map<Block, TempBlock> SOURCE_FLAMES = new ConcurrentHashMap<>();
 	private static final Set<BlockFace> IGNITE_FACES = new HashSet<>(Arrays.asList(BlockFace.EAST, BlockFace.WEST, BlockFace.NORTH, BlockFace.SOUTH, BlockFace.UP));
@@ -340,14 +346,37 @@ public abstract class FireAbility extends ElementalAbility {
 		playFirebendingParticles(loc, amount, xOffset, yOffset, zOffset, 0);
 	}
 
+	/** Collapse only coincident, same-tick bursts. Rainbow samples the clock for each burst. */
+	protected final void playFirebendingBursts(Location loc, int repeats, int count, double spread) {
+		if (repeats < 1 || count < 1) return;
+		refreshParticleStyle();
+		if (rainbow) {
+			for (int i = 0; i < repeats; i++) playFirebendingParticles(loc, count, spread, spread, spread);
+		} else playFirebendingParticles(loc, count * repeats, spread, spread, spread);
+	}
+
+	private void refreshParticleStyle() {
+		// Re-read the live preference so a command or reload can change an active cast.
+		String style = player.getPersistentDataContainer().get(FIRE_COLOR, org.bukkit.persistence.PersistentDataType.STRING);
+		if (style == null) style = getConfig().getString("Properties.Fire.ParticleColors." + getName(), "");
+		if (!style.equals(lastStyle)) {
+			String color = resolveParticleColor(style);
+			rainbow = color.equalsIgnoreCase("rainbow");
+			fixedDust = HEX_COLOR.matcher(color).matches()
+					? new Particle.DustOptions(Color.fromRGB(Integer.parseInt(color, 1, 7, 16)), 1f) : null;
+			lastStyle = style;
+		}
+	}
+
 	protected void playFirebendingParticles(Location loc, int amount, double xOffset, double yOffset, double zOffset, double speed) {
-		final String style = resolveParticleColor(player.getPersistentDataContainer().getOrDefault(new org.bukkit.NamespacedKey("projectsevenhavens", "fire_color"), org.bukkit.persistence.PersistentDataType.STRING, getConfig().getString("Properties.Fire.ParticleColors." + getName(), "")));
-		if (style.equalsIgnoreCase("rainbow") || style.matches("#[0-9a-fA-F]{6}")) {
-			int rgb = style.equalsIgnoreCase("rainbow")
-					? java.awt.Color.HSBtoRGB((System.currentTimeMillis() % 3000) / 3000f, .8f, 1f) & 0xFFFFFF
-					: Integer.parseInt(style.substring(1), 16);
-			loc.getWorld().spawnParticle(Particle.DUST, loc, amount, xOffset, yOffset, zOffset, 0,
-					new Particle.DustOptions(Color.fromRGB(rgb), 1f), true);
+		refreshParticleStyle();
+		if (rainbow || fixedDust != null) {
+			var dust = fixedDust;
+			if (rainbow) {
+				int rgb = java.awt.Color.HSBtoRGB((System.currentTimeMillis() % 3000) / 3000f, .8f, 1f) & 0xFFFFFF;
+				dust = new Particle.DustOptions(Color.fromRGB(rgb), 1f);
+			}
+			loc.getWorld().spawnParticle(Particle.DUST, loc, amount, xOffset, yOffset, zOffset, 0, dust, true);
 			return;
 		}
 		if (this.getBendingPlayer().canUseSubElement(SubElement.BLUE_FIRE)) {

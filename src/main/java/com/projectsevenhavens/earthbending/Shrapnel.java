@@ -65,8 +65,10 @@ public final class Shrapnel extends MetalVolley {
                     nugget == Material.GOLD_NUGGET ? Material.GOLD_BLOCK : Material.IRON_BLOCK, 1);
         }
 
-        @Override void draw() {
-            model.piece(0, at, material, direction, .11, .11, .16);
+        @Override void draw(Location anchor) {
+            // Add a short tail behind the original tip. Keep the .055 contact radius and width.
+            Location center = traveled > 0 ? anchor.clone().subtract(direction.clone().multiply(.08)) : anchor;
+            model.piece(0, center, material, direction, .11, .11, .32);
             if (live()) at.getWorld().spawnParticle(Particle.CRIT, at, 1, 0, 0, 0, 0);
         }
 

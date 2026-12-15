@@ -293,7 +293,7 @@ public class FireManipulation extends FireAbility {
 	private void affect(Location from, Location point, double halfExtent, double dryingRadius, double damage) {
 		if (getRunningTicks() >= minimumDamageTicks && hits.size() < 256) {
 			int checked = 0;
-			for (Entity entity : ProjectileContact.between(from, point, halfExtent)) {
+			for (Entity entity : ProjectileContact.between(this, from, point, halfExtent)) {
 				if (++checked > 64 || hits.size() >= 256) break;
 				if (!(entity instanceof LivingEntity living) || !canAffectTarget(this, living)
 						|| getRunningTicks() - hits.getOrDefault(living.getUniqueId(), -10L) < 10) continue;

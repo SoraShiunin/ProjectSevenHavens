@@ -102,7 +102,10 @@ final class EarthColumnGuard {
 
     static boolean canMove(EarthAbility ability, Entity entity, boolean up) {
         var caster = ability.getPlayer();
-        if (ability.isRemoved() || !(entity instanceof LivingEntity) || entity.getWorld() != caster.getWorld()
+        // The caster still occupies the cell. Skip a blocked attack column rather than
+        // pushing its owner out of the way or placing solid terrain through them.
+        if (!GeneralMethods.canContact(ability, entity) || ability.isRemoved()
+                || !(entity instanceof LivingEntity) || entity.getWorld() != caster.getWorld()
                 || !entity.isValid() || entity.isDead() || entity.hasMetadata("BendingImmunity")
                 || entity.hasMetadata("BendingMovementImmunity") || entity.isInsideVehicle() || MovementHandler.isStopped(entity)
                 || entity != caster && (entity.isInvulnerable() || BendingBoardManager.isTeammate(caster, entity))) return false;

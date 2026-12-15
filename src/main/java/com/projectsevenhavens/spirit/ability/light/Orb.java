@@ -1,5 +1,6 @@
 package com.projectsevenhavens.spirit.ability.light;
 
+import com.projectsevenhavens.interaction.DisplayMotion;
 import com.projectsevenhavens.spirit.utilities.SpiritPalette;
 
 import com.projectsevenhavens.board.BendingBoardManager;
@@ -284,14 +285,18 @@ public class Orb extends LightAbility {
                 pieces.hide(i);
                 continue;
             }
-            var piece = pieces.place(i, at, i == 0 ? SpiritPalette.LIGHT.core : SpiritPalette.LIGHT.accent);
-            if (piece == null) continue;
+            if (!pieces.due(i)) continue;
             float size = (float)(i == 0 ? .18 + charge*.16 : .14*Math.max(0,1-Math.max(0,burstAge+1)/16.0));
             var rotation = burstAge < 0
                     ? new org.joml.Quaternionf().rotateZ((float)(getRunningTicks()*.035 + (i == 0 ? 0 : .35)))
                     : new org.joml.Quaternionf().rotationYXZ((float) Math.atan2(direction.getX(), direction.getZ()),
                             (float) -Math.asin(direction.getY()), (float) (burstAge * .09));
-            piece.setTransformation(new org.bukkit.util.Transformation(rotation.transform(new org.joml.Vector3f(-size/2)),
+            var material = i == 0 ? SpiritPalette.LIGHT.core : SpiritPalette.LIGHT.accent;
+            if (!pieces.pose(i, at, material, size, size, size, rotation)) continue;
+            var piece = pieces.place(i, at, material);
+            if (piece == null) continue;
+            if (piece.getTeleportDuration() == 0) DisplayMotion.smooth(piece);
+            DisplayMotion.transform(piece, new org.bukkit.util.Transformation(rotation.transform(new org.joml.Vector3f(-size/2)),
                     rotation, new org.joml.Vector3f(size), new org.joml.Quaternionf()));
         }
         if (!closing && burstAge < 0 && getRunningTicks() % 6 == 0 && loaded(center)

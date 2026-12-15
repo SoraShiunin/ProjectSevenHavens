@@ -168,6 +168,9 @@ public class RaiseEarth extends EarthAbility {
 		}
 	}
 
+	// The selected construction can carry the builder standing on its surface.
+	@Override public boolean allowsSelfContact() { return true; }
+
 	@Override
 	public String getName() {
 		return "RaiseEarth";

@@ -170,7 +170,7 @@ public final class EarthMole extends EarthAbility {
             }
             if (!cut.intact() || !nearby() || feet.distanceSquared(player.getLocation()) > EPS
                     || !CastChecks.canMove(this, player, motion)) return false;
-            if (!CastChecks.move(this, player, motion) || !cut.intact()) {
+            if (!CastChecks.moveSelf(this, motion) || !cut.intact()) {
                 interrupted = true;
                 return false;
             }
@@ -227,7 +227,7 @@ public final class EarthMole extends EarthAbility {
             if (air < 4 || !cut.intact() || !reachesRim(launch.getY(), rise - 2)
                     || !clear(middle, middle.clone().add(0, rise, 0))
                     || !relocate(middle) || !CastChecks.canMove(this, player, launch)) return false;
-            if (!GeneralMethods.trySetVelocity(this, player, launch, (target, adjusted) ->
+            if (!GeneralMethods.tryDirectMotion(this, player, launch, (target, adjusted) ->
                             target == player && adjusted.getY() > 0 && !interrupted && cut.intact()
                             && player.getWorld() == middle.getWorld() && player.getLocation().distanceSquared(middle) < EPS
                             && CastChecks.canMove(this, player, adjusted))) {

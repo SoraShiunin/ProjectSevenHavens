@@ -8,7 +8,6 @@ import org.bukkit.entity.ArmorStand;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
-import org.bukkit.inventory.ItemStack;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 import org.bukkit.scheduler.BukkitRunnable;
@@ -109,7 +108,7 @@ public class Suffocate extends AirAbility {
 		}
 
 		if (this.bPlayer.isAvatarState()) {
-			for (final Entity ent : GeneralMethods.getEntitiesAroundPoint(player.getLocation(), this.range)) {
+			for (final Entity ent : GeneralMethods.getEntitiesAroundPoint(this, player.getLocation(), this.range)) {
 				if (ent instanceof LivingEntity living && this.targets.size() < 16 && validTarget(living)) {
 					this.targets.add((LivingEntity) ent);
 				}
@@ -490,22 +489,8 @@ public class Suffocate extends AirAbility {
 				tasks.remove(this);
 				return;
 			}
-			final Object particleData = switch (getAirbendingParticles().getDataType().getSimpleName()) {
-				case "Color" -> Color.WHITE;
-				case "BlockData" -> Material.WHITE_WOOL.createBlockData();
-				case "DustOptions" -> new Particle.DustOptions(Color.WHITE, 1.0f);
-				case "DustTransition" -> new Particle.DustTransition(Color.WHITE, Color.WHITE, 1.0f);
-				case "Float" -> 1.0f;
-				case "Integer" -> 1;
-				case "ItemStack" -> new ItemStack(Material.WHITE_WOOL);
-				case "Spell" -> new Particle.Spell(Color.WHITE, 1.0f);
-				case "Trail" -> new Particle.Trail(loc, Color.WHITE, 1);
-				case "Vibration" -> new Vibration(loc, new Vibration.Destination.BlockDestination(loc.getBlock()), 0);
-				default -> null;
-			};
-
 			if (!GeneralMethods.isRegionProtectedFromBuild(Suffocate.this, this.loc))
-                this.loc.getWorld().spawnParticle(getAirbendingParticles(), this.loc, 0, 0, 0, 0, 1, particleData, true);
+				playAirbendingParticles(this.loc, 0, 0, 0, 0, 1);
 
 			if (this.i == this.totalSteps + 1) {
 				this.cancel();
@@ -522,7 +507,8 @@ public class Suffocate extends AirAbility {
 
 	@Override
 	public Location getLocation() {
-		if (this.targets.size() > 0) {
+		// canBend checks the cast world before the constructor selects any targets.
+		if (this.targets != null && !this.targets.isEmpty()) {
 			return this.targets.get(0).getLocation();
 		} else if (this.player != null) {
 			return this.player.getLocation();

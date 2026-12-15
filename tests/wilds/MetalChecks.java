@@ -177,6 +177,9 @@ final class MetalChecks {
             q.punch(q.one);
             q.require(q.active("MetalGloves").getLocations().size() == 1 && q.displays() == 2
                     && count(q.one, Material.IRON_INGOT) == 1, "wrong glove charge or visible parts");
+            q.require(q.world.getEntitiesByClass(BlockDisplay.class).stream()
+                    .allMatch(p -> q.one.getBoundingBox().contains(p.getLocation().toVector())),
+                    "glove or cuff started away from caster");
             debit(q, 12);
         });
         q.once("throw delay blocks a second debit", () -> {
@@ -354,7 +357,7 @@ final class MetalChecks {
             var chips = FireChecks.debris(q);
             q.require(chips.stream().allMatch(launched::containsKey) && (q.elapsed >= 7 || chips.size() == 14),
                     "extra or prematurely retired debris after the break");
-            if (q.elapsed == 1) q.require(chips.size() == 14 && chips.stream().allMatch(p ->
+            if (q.elapsed == 2) q.require(chips.size() == 14 && chips.stream().allMatch(p ->
                     p.getLocation().distanceSquared(launched.get(p)) > .01), "boulder chips never moved");
             return false;
         });
@@ -402,6 +405,11 @@ final class MetalChecks {
             q.require(q.active("Shrapnel").getLocations().size() == 5 && q.displays() == 5
                     && count(q.one, Material.IRON_NUGGET) == 0 && count(q.one, Material.GOLD_NUGGET) == 1,
                     "spread size or ammunition debit");
+            q.require(q.world.getEntitiesByClass(BlockDisplay.class).stream().allMatch(part -> {
+                var scale = part.getTransformation().getScale();
+                return scale.x() == .11f && scale.y() == .11f && scale.z() == .32f
+                        && q.one.getBoundingBox().contains(part.getLocation().toVector());
+            }), "Shrapnel must extend lengthwise from the caster without widening the hit profile");
             debit(q, 16);
         });
         q.once("diverging paths", () -> q.require(q.active("Shrapnel").getLocations().stream().distinct().count() == 5,

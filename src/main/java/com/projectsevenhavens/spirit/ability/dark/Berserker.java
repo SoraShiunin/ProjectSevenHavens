@@ -1,5 +1,7 @@
 package com.projectsevenhavens.spirit.ability.dark;
 
+import com.projectsevenhavens.interaction.DisplayMotion;
+import com.projectsevenhavens.interaction.DisplaySpawn;
 import com.projectsevenhavens.spirit.utilities.SpiritPalette;
 
 import org.bukkit.Location;
@@ -25,6 +27,7 @@ import com.projectsevenhavens.spirit.ability.spirit.combo.Levitation;
 import com.projectsevenhavens.spirit.utilities.Methods;
 
 public class Berserker extends DarkAbility {
+    private final DisplayMotion burstMotion = new DisplayMotion();
 
     //TODO: Update sounds.
 
@@ -110,11 +113,11 @@ public class Berserker extends DarkAbility {
             for (int i = 0; i < count; i++) {
                 Material material = SpiritPalette.DARK.segment(i);
                 if (isRemoved()) return;
-                var shard = location.getWorld().spawn(location, BlockDisplay.class, display -> {
+                var shard = DisplaySpawn.block(location, display -> {
                     display.setPersistent(false);
                     display.setBlock(material.createBlockData());
                     display.setBrightness(SpiritPalette.DARK.brightness);
-                    display.setInterpolationDuration(1);
+                    display.setInterpolationDuration(DisplayMotion.TICKS);
                 });
                 if (isRemoved()) { shard.remove(); return; }
                 fragments.add(shard);
@@ -133,6 +136,7 @@ public class Berserker extends DarkAbility {
             burstAge++;
             return;
         }
+        if (burstAge % DisplayMotion.TICKS != 0) { burstAge++; return; }
         double radius = .15 + 3 * (1 - Math.exp(-burstAge / 8.0));
         for (int i = 0; i < fragments.size(); i++) {
             double y = 1 - 2 * (i + .5) / fragments.size();
@@ -141,9 +145,11 @@ public class Berserker extends DarkAbility {
             Vector3f axis = new Vector3f((float) (horizontal * Math.cos(angle)), (float) y, (float) (horizontal * Math.sin(angle)));
             float size = (float) ((.12 + .06 * (i % 3)) * Math.min(1, (24 - burstAge) / 8.0));
             BlockDisplay piece = fragments.get(i);
-            piece.setTransformation(new Transformation(new Vector3f(axis).mul((float) radius),
-                    new Quaternionf().rotationAxis((float) (burstAge * .12 + i), axis), new Vector3f(size), new Quaternionf()));
-            piece.setInterpolationDelay(0);
+            var rotation = new Quaternionf().rotationAxis((float) (burstAge * .12 + i), axis);
+            var offset = new Vector3f(axis).mul((float) radius);
+            var pivot = rotation.transform(new Vector3f(size / 2)).add(offset);
+            if (!burstMotion.pose(i, piece, location.clone().add(pivot.x, pivot.y, pivot.z), size, size, size, rotation)) continue;
+            DisplayMotion.transform(piece, new Transformation(offset, rotation, new Vector3f(size), new Quaternionf()));
         }
         burstAge++;
     }

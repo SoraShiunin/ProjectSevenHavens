@@ -108,6 +108,7 @@ final class FireChecks {
     private static final String COMBUSTION = "Abilities.Fire.Combustion.";
     private final List<Vector> path = new ArrayList<>();
     private Vector previousTwist;
+    private List<AvatarChecks.BeamPose> heldBeam;
     private Combustion beam;
     private Block wall, protectedEdge;
     private Orientable timber;
@@ -135,7 +136,7 @@ final class FireChecks {
                 q.edit(COMBUSTION + "CurveDelay", turnTick);
                 q.edit(COMBUSTION + "SteeringDuration", 1);
                 q.edit(COMBUSTION + "MaximumTurn", 1.5);
-                q.edit(COMBUSTION + "Range", 17);
+                q.edit(COMBUSTION + "Range", 19); // Include the first display frame after the trail fills.
             }
             q.bind("Combustion");
             before = Stamina.remaining(q.one);
@@ -170,7 +171,7 @@ final class FireChecks {
             if (mode == Flight.STOCK) q.log("COMBUSTION_FLIGHT");
             return true;
         });
-        q.until("connected winding strands follow each accepted stride", 9, () -> {
+        q.until("connected winding strands follow the sampled path", 10, () -> {
             q.require(!beam.isRemoved() && !cooling("Combustion"), "lost cast in flight");
             if (!beam.isCollidable()) {
                 if (mode == Flight.STOCK) q.log("COMBUSTION_PRIMED");
@@ -190,11 +191,15 @@ final class FireChecks {
                     && (curve || Math.abs(step.length() - stride) < .001),
                     "unexpected stride " + step + " at speed " + beam.getSpeed() + " flight tick " + flightTick);
             path.add(head);
-            // Nine stock strides require 27 spans. The oldest three must retire together.
-            boolean trimmed = mode == Flight.STEERED && path.size() == 10;
-            boolean rounded = checkStrands(trimmed);
+            // Ten stock strides require 30 spans. The oldest six must retire together.
+            boolean trimmed = mode == Flight.STEERED && path.size() == 11;
+            boolean sample = flightTick % 3 == 0;
+            boolean rounded = sample && checkStrands(trimmed);
+            if (sample) heldBeam = AvatarChecks.beamPose(q);
+            else q.require(heldBeam.equals(AvatarChecks.beamPose(q)), "split trail at tick " + flightTick);
             if (!turning || flightTick < turnTick || curve && head.getX() - path.getFirst().getX() < .25) return false;
-            q.require(rounded, "sharp corner in " + mode + " at flight tick " + flightTick + " stride " + step);
+            if (curve && !sample) return false;
+            if (sample && !trimmed) q.require(rounded, "sharp corner in " + mode + " at flight tick " + flightTick + " stride " + step);
             if (!curve) {
                 if (flightTick == turnTick) {
                     q.require(step.getX() > .25, "missing turn at flight tick " + flightTick + " stride " + step);
@@ -267,7 +272,7 @@ final class FireChecks {
     // All paths progress south, so transformed face centers can be matched in increasing Z.
     private List<BlockDisplay> strand(List<BlockDisplay> pieces, Material type) {
         return pieces.stream().filter(p -> p.getBlock().getMaterial() == type)
-                .sorted(Comparator.comparingDouble(p -> p.getLocation().getZ())).toList();
+                .sorted(Comparator.comparingDouble(p -> AvatarChecks.renderedCenter(p).getZ())).toList();
     }
 
     private boolean checkStrands(boolean trimmed) {
@@ -280,19 +285,22 @@ final class FireChecks {
         for (var piece : pieces) {
             var size = piece.getTransformation().getScale();
             q.require(piece.getScoreboardTags().contains("psh.beam") && !piece.isPersistent() && !piece.hasGravity()
+                    && piece.getTeleportDuration() == 3 && piece.getInterpolationDuration() == 3
                     && piece.getBrightness() != null && piece.getBrightness().getBlockLight() == 15
                     && size.x() > 0 && size.y() > 0 && Math.max(size.x(), size.y()) <= .09 && size.z() > 0,
                     "not a thin lit temporary beam segment " + piece.getBlock() + " size " + size);
         }
         for (var strand : List.of(core, ash, gold)) {
+            if (!trimmed) q.require(q.one.getBoundingBox().contains(AvatarChecks.end(strand.getFirst(), 0)),
+                    "Combustion begins outside the caster's head");
             for (int i = 1; i < strand.size(); i++) {
                 double gap = AvatarChecks.end(strand.get(i - 1), 1).distance(AvatarChecks.end(strand.get(i), 0));
                 q.require(gap < .035, "broken " + strand.get(i).getBlock() + " joint " + i + " gap " + gap);
             }
         }
-        int first = trimmed ? 1 : 0;
+        int first = trimmed ? 2 : 0;
         if (trimmed) q.require(core.size() == 24, "wrong trail length after trimming");
-        q.require(AvatarChecks.end(core.getFirst(), 0).distance(path.get(first)) < .035
+        q.require((!trimmed || AvatarChecks.end(core.getFirst(), 0).distance(path.get(first)) < .035)
                 && AvatarChecks.end(core.getLast(), 1).distance(path.getLast()) < .035, "detached or stale beam");
         for (int i = first + 1; i < path.size() - 1; i++) {
             var point = path.get(i);

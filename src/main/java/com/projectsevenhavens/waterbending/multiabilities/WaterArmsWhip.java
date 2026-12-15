@@ -323,7 +323,7 @@ public class WaterArmsWhip extends WaterAbility {
 
 	private void performAction(Block cell, Location root) {
 		Location location = cell.getLocation().add(.5, .5, .5);
-		for (Entity entity : ProjectileContact.inBlock(cell, .5)) {
+		for (Entity entity : ProjectileContact.inBlock(this, cell, .5)) {
 			if (!(entity instanceof LivingEntity target) || touched.contains(target.getUniqueId()) || !legalTarget(target)) continue;
 			Location center = target.getBoundingBox().getCenter().toLocation(target.getWorld());
 			if (GeneralMethods.isRegionProtectedFromBuild(this, center) || !ArmAnchor.clear(waterArms, location, center)

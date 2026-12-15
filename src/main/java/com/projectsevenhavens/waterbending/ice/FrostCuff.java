@@ -1,5 +1,7 @@
 package com.projectsevenhavens.waterbending.ice;
 
+import com.projectsevenhavens.interaction.DisplayMotion;
+import com.projectsevenhavens.interaction.DisplaySpawn;
 import com.projectsevenhavens.ability.IceAbility;
 import com.projectsevenhavens.util.FootRestraint;
 import org.bukkit.Location;
@@ -13,6 +15,7 @@ import java.util.List;
 
 /** A single short ankle hold. Every shard belongs to the restraint, including during spawn callbacks. */
 final class FrostCuff implements AutoCloseable {
+    private final DisplayMotion displayMotion = new DisplayMotion();
     private final LivingEntity target;
     private final long until;
     private final List<BlockDisplay> shards = new ArrayList<>(6);
@@ -40,8 +43,9 @@ final class FrostCuff implements AutoCloseable {
         for (int i = 0; i < 6; i++) {
             float angle = (float) (i * Math.PI / 3);
             float height = i % 2 == 0 ? .43f : .30f;
-            BlockDisplay shard = origin.getWorld().spawn(origin, BlockDisplay.class, display -> {
+            BlockDisplay shard = DisplaySpawn.block(origin, display -> {
                 display.setPersistent(false);
+                display.setTeleportDuration(DisplayMotion.TICKS);
                 display.setGravity(false);
                 display.setBrightness(new Display.Brightness(12, 15));
                 display.setBlock((height > .4f ? Material.PACKED_ICE : Material.ICE).createBlockData());
@@ -62,11 +66,14 @@ final class FrostCuff implements AutoCloseable {
         if (hold == null || closed || tick >= until || !hold.progress()) return false;
         Location next = feet();
         if (next.getWorld() != origin.getWorld() || next.distanceSquared(origin) > 4) return false;
-        boolean moved = origin.distanceSquared(next) > .0001;
-        for (var shard : List.copyOf(shards)) {
-            if (closed || !shard.isValid() || moved && !shard.teleport(next)) return false;
+        boolean draw = displayMotion.due();
+        var pieces = List.copyOf(shards);
+        for (int i = 0; i < pieces.size(); i++) {
+            var shard = pieces.get(i);
+            if (closed || !shard.isValid() || draw && displayMotion.position(i, shard, next)
+                    && shard.getLocation().distanceSquared(next) > .0001 && !shard.teleport(next)) return false;
         }
-        if (moved) origin = next;
+        origin = next;
         return !closed;
     }
 

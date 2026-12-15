@@ -1,6 +1,7 @@
 package com.projectsevenhavens.util;
 
 import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.ability.Ability;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -23,10 +24,15 @@ public final class ProjectileContact {
         return Double.isFinite(configured) ? Math.clamp(configured, 0, visual) : visual;
     }
 
-    /** Real block projectiles are drawn in grid cells, regardless of the fractional aiming point. */
+    /** Unscoped geometry for callers without an ability. */
     public static List<Entity> inBlock(Block block, double configured) {
+        return inBlock(null, block, configured);
+    }
+
+    /** Real block projectiles are drawn in grid cells, regardless of the fractional aiming point. */
+    public static List<Entity> inBlock(Ability cast, Block block, double configured) {
         Location center = block.getLocation().add(.5, .5, .5);
-        return between(center, center, radius(configured, .5));
+        return between(cast, center, center, radius(configured, .5));
     }
 
     /** A round effect reaches the nearest point of the body, excluding the corners of its search box. */
@@ -39,11 +45,16 @@ public final class ProjectileContact {
 
     private record Hit(Entity entity, double distanceSquared) {}
 
-    /** Sweep a moving cube against actual body bounds, ordered by first contact rather than feet. */
+    /** Unscoped geometry for callers without an ability. */
     public static List<Entity> between(Location from, Location to, double halfExtent) {
+        return between(null, from, to, halfExtent);
+    }
+
+    /** Filter before the sweep so a muzzle inside the caster never consumes the first hit. */
+    public static List<Entity> between(Ability cast, Location from, Location to, double halfExtent) {
         if (from.getWorld() != to.getWorld() || !Double.isFinite(halfExtent) || halfExtent < 0) return List.of();
         var bounds = BoundingBox.of(from, to).expand(Math.max(EPSILON, halfExtent));
-        var nearby = from.getWorld().getNearbyEntities(bounds, GeneralMethods.getEntityFilter());
+        var nearby = from.getWorld().getNearbyEntities(bounds, GeneralMethods.getContactFilter(cast));
         if (nearby.isEmpty()) return List.of();
 
         Vector start = from.toVector();

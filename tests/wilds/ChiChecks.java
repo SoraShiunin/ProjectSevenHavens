@@ -527,6 +527,9 @@ final class ChiChecks {
             q.punch(q.one);
             q.require(q.active("Bola").getLocations().size() == 8 && q.displays() == 8,
                     "one weighted rope expected, displays=" + q.displays());
+            q.require(q.world.getEntitiesByClass(org.bukkit.entity.BlockDisplay.class).stream()
+                    .allMatch(p -> q.one.getBoundingBox().contains(p.getLocation().toVector())),
+                    "Bola did not unfold from caster");
             spent(24);
         });
         for (int i = 1; i <= 3; i++) {

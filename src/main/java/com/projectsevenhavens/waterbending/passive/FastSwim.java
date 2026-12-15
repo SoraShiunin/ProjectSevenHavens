@@ -86,7 +86,7 @@ public class FastSwim extends WaterAbility implements PassiveAbility {
 		if (destination.getBlockY() < world.getMinHeight() || destination.getBlockY() >= world.getMaxHeight()
 				|| !world.isChunkLoaded(destination.getBlockX() >> 4, destination.getBlockZ() >> 4)
 				|| RegionProtection.isRegionProtected(this, destination)) return;
-		if (WaterSpout.clearTravelPath(eye, motion, .2)) GeneralMethods.trySetVelocity(this, player, motion,
+		if (WaterSpout.clearTravelPath(eye, motion, .2)) GeneralMethods.tryDirectMotion(this, player, motion,
 				(entity, actual) -> entity == player && !isRemoved() && player.getWorld() == world
 						&& allowedSwim(actual));
 	}

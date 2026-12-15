@@ -279,7 +279,7 @@ public final class PlantWhip extends PlantAbility implements ContactFields.Recei
     }
 
     private void contact(Block cell) {
-        for (var entity : ProjectileContact.inBlock(cell, radius)) {
+        for (var entity : ProjectileContact.inBlock(this, cell, radius)) {
             if (!(entity instanceof LivingEntity victim) || hits.contains(entity.getUniqueId())
                     || !Wilds.hostile(this, victim)) continue;
             if (!DamageHandler.damageEntityConfirmed(victim, Math.max(0, damage), this)) {

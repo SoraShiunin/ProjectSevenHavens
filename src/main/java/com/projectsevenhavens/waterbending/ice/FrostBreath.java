@@ -264,7 +264,7 @@ public class FrostBreath extends IceAbility implements SubAbility {
             ContactFields.intercept(this, point);
             if (isRemoved()) return;
             abilLoc = point;
-            for (Entity entity : GeneralMethods.getEntitiesAroundPoint(point, reach)) {
+            for (Entity entity : GeneralMethods.getEntitiesAroundPoint(this, point, reach)) {
                 if (!(entity instanceof LivingEntity living) || hit.contains(living)
                         || !ProjectileContact.overlapsSphere(point, reach, living.getBoundingBox()) || !hostile(living)
                         || GeneralMethods.isRegionProtectedFromBuild(this, living.getLocation())

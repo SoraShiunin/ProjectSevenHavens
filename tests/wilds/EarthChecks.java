@@ -487,21 +487,12 @@ final class EarthChecks {
             q.require(!q.active(SandDome.class).isHardened() && q.displays() == 0
                     && clean(q.b(7,4,4), Material.AIR), "early punch created sand or sandstone");
         });
-        q.until("no sand blocks during charge, then a loose dome", 8, () -> {
+        q.until("loose sand stays particle-only before and after formation", 9, () -> {
             var dome = q.active(SandDome.class);
-            var grains = q.world.getEntitiesByClass(BlockDisplay.class).stream().filter(BlockDisplay::isValid).toList();
             q.require(!dome.isHardened() && clean(q.b(7,4,4), Material.AIR)
                     && clean(q.b(7,0,4), Material.RED_SAND), "premature sandstone or lost deposit");
-            if (dome.getRunningTicks() < 5) {
-                q.require(grains.isEmpty(), "display during charge at tick " + dome.getRunningTicks());
-                return false;
-            }
-            if (grains.isEmpty()) return false;
-            q.require(grains.size() == 50 && grains.stream().allMatch(g -> g.getBlock().getMaterial() == Material.RED_SAND)
-                    && grains.stream().anyMatch(g -> g.getLocation().getY() > q.floor + 3.9)
-                    && grains.stream().anyMatch(g -> g.getLocation().getY() < q.floor + 1.5),
-                    "missing red sand crown or skirt, grains=" + grains.size());
-            return true;
+            q.require(q.displays() == 0, "unexpected sand display at tick " + dome.getRunningTicks());
+            return dome.getRunningTicks() >= 7;
         });
         q.once("punch hardens exactly once", () -> {
             double before = Stamina.remaining(q.one);
@@ -509,7 +500,7 @@ final class EarthChecks {
             q.punch(q.one);
             paid(before, 20);
             var dome = q.active(SandDome.class);
-            q.require(dome.isHardened() && q.displays() == 0, "sand screen not exchanged");
+            q.require(dome.isHardened() && q.displays() == 0, "expected only real temporary sandstone");
             q.require(clean(q.b(7,1,4), Material.AIR) && clean(q.b(7,2,4), Material.AIR), "filled the center");
             for (Block cell : java.util.List.of(q.b(7,4,4), q.b(4,1,4), q.b(10,1,4), q.b(7,1,1), q.b(7,1,7)))
                 q.require(cell.getType() == Material.RED_SANDSTONE && TempBlock.isTempBlock(cell)

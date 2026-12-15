@@ -1,5 +1,7 @@
 package com.projectsevenhavens.spirit.ability.dark;
 
+import com.projectsevenhavens.interaction.DisplayMotion;
+import com.projectsevenhavens.interaction.DisplaySpawn;
 import com.projectsevenhavens.spirit.utilities.SpiritPalette;
 
 import java.util.ArrayList;
@@ -37,6 +39,7 @@ import com.projectsevenhavens.spirit.ability.api.SpiritAbility;
 import net.md_5.bungee.api.ChatColor;
 
 public class Corruption extends DarkAbility {
+	private final DisplayMotion displayMotion = new DisplayMotion();
     final DarkInputs.Binding binding = DarkInputs.Binding.take(player);
 	
 	private static String path = "Abilities.Spirits.DarkSpirit.Corruption.";
@@ -162,7 +165,7 @@ public class Corruption extends DarkAbility {
 		age++;
 		if (!player.isSneaking() || age >= duration * 20) release();
         if (isRemoved()) return;
-		if (age % 4 == 0) {
+		if (displayMotion.due()) {
 			double fade = releasedAt < 0 ? 1 : 1 - Math.max(0, age - releasedAt - lingerTicks) / (double) fadeTicks;
 			animateTiles(fade);
 		}
@@ -228,12 +231,12 @@ public class Corruption extends DarkAbility {
 			if (!ground.getType().isSolid() || !above.isPassable()) continue;
 			Location center = above.getLocation().add(.5, 0, .5);
 			if (occupied.contains(ground) || !SpiritRelocation.allowed(this, center)) return;
-			BlockDisplay display = center.getWorld().spawn(center, BlockDisplay.class, piece -> {
+			BlockDisplay display = DisplaySpawn.block(center, piece -> {
 				piece.setPersistent(false);
 				piece.setBlock(SpiritPalette.DARK.segment(cursor).createBlockData());
 				piece.setBrightness(SpiritPalette.DARK.brightness);
 				piece.setTransformation(new Transformation(new Vector3f(), new Quaternionf(), new Vector3f(.001f), new Quaternionf()));
-				piece.setInterpolationDuration(4);
+				piece.setInterpolationDuration(DisplayMotion.TICKS);
 			});
 			if (isRemoved() || !display.isValid() || occupied.size() >= 512 || display.getWorld() != center.getWorld()
 					|| display.getLocation().distanceSquared(center) > .01 || !occupied.add(ground)) { display.remove(); return; }
@@ -261,10 +264,11 @@ public class Corruption extends DarkAbility {
 			float height = (float) ((shard ? .26 : .18) * local);
 			Quaternionf rotation = new Quaternionf();
 			if (shard) rotation.rotateY((float) (age * .008 + tile.index())).rotateZ((float) (.12 * Math.sin(age * .035 + tile.index())));
+			float lift = .1f + (height + (shard ? width * (float) Math.sin(.12) : 0)) / 2;
+			if (!displayMotion.pose(tile.index(), tile.display(), center.add(0, lift, 0), width, height, width, rotation)) continue;
 			Vector3f offset = rotation.transform(new Vector3f(-width / 2, -height / 2, -width / 2));
-			offset.y += .1f + (height + (shard ? width * (float) Math.sin(.12) : 0)) / 2;
-			tile.display().setTransformation(new Transformation(offset, rotation, new Vector3f(width, height, width), new Quaternionf()));
-			tile.display().setInterpolationDelay(0);
+			offset.y += lift;
+			DisplayMotion.transform(tile.display(), new Transformation(offset, rotation, new Vector3f(width, height, width), new Quaternionf()));
 		}
 	}
 

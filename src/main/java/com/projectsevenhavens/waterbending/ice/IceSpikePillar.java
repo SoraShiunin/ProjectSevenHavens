@@ -117,7 +117,7 @@ public class IceSpikePillar extends IceAbility {
 	private LivingEntity aimedVictim(final Location eye, final Vector look, final double reach) {
 		LivingEntity closest = null;
 		double best = reach * reach;
-		for (Entity entity : GeneralMethods.getEntitiesAroundPoint(eye, reach)) {
+		for (Entity entity : GeneralMethods.getEntitiesAroundPoint(this, eye, reach)) {
 			if (!(entity instanceof LivingEntity target) || !canAimAt(target)) continue;
 			var body = target.getBoundingBox();
 			var center = body.getCenter().toLocation(target.getWorld());
@@ -300,7 +300,7 @@ public class IceSpikePillar extends IceAbility {
 
 		Location base = affectedBlock.getLocation();
 		if (reactAt(base.clone().add(.5, .5, .5))) return false;
-		for (Entity en : ProjectileContact.inBlock(affectedBlock, .5)) {
+		for (Entity en : ProjectileContact.inBlock(this, affectedBlock, .5)) {
 			if (isRemoved()) return false;
 			if (en instanceof LivingEntity living && !damaged.contains(living) && canAimAt(living)) affect(living);
 		}

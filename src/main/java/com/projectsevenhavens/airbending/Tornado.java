@@ -160,18 +160,19 @@ public class Tornado extends AirAbility {
 	private static double loadedRayLength(final Location from, final Vector direction, final double maximum) {
 		if (!Double.isFinite(maximum) || maximum <= 0 || !canRead(from)) return 0;
 		final var world = from.getWorld();
-		final Location to = from.clone();
+		final int minY = world.getMinHeight(), maxY = world.getMaxHeight();
 		int lastX = from.getBlockX() >> 4;
 		int lastZ = from.getBlockZ() >> 4;
 		double reached = 0;
 		while (reached < maximum) {
 			final double probe = Math.min(maximum, reached + 1);
-			to.setX(from.getX() + direction.getX() * probe);
-			to.setY(from.getY() + direction.getY() * probe);
-			to.setZ(from.getZ() + direction.getZ() * probe);
-			final int x = to.getBlockX() >> 4;
-			final int z = to.getBlockZ() >> 4;
-			if (!canRead(to) || x != lastX && z != lastZ
+			final int y = Location.locToBlock(from.getY() + direction.getY() * probe);
+			if (y < minY || y >= maxY) break;
+			final int x = Location.locToBlock(from.getX() + direction.getX() * probe) >> 4;
+			final int z = Location.locToBlock(from.getZ() + direction.getZ() * probe) >> 4;
+			// A synchronous ray needs to verify each new chunk only on entry.
+			if ((x != lastX || z != lastZ) && !world.isChunkLoaded(x, z)) break;
+			if (x != lastX && z != lastZ
 					&& (!world.isChunkLoaded(lastX, z) || !world.isChunkLoaded(x, lastZ))) break;
 			lastX = x;
 			lastZ = z;
@@ -220,13 +221,15 @@ public class Tornado extends AirAbility {
             origin.getWorld().playSound(origin, "minecraft:entity.breeze.wind_burst", .35F, .8F);
         }
         if (age % 2 == 0) {
+            var particle = getAirbendingParticles();
+            int amount = Math.clamp(particleCount, 1, 16);
             for (int i = 0; i < 60; i++) {
                 double h = (i + .5) / 60 * currentHeight;
                 double theta = 1.1 * i + age * .3;
                 double spread = .3 + currentRadius * h / Math.max(.1, currentHeight);
                 Location point = origin.clone().add(spread * Math.cos(theta), h, spread * Math.sin(theta));
                 if (AirMovementRoute.loaded(point) && !GeneralMethods.isRegionProtectedFromBuild(this, point)) {
-                    playAirbendingParticles(point, Math.clamp(particleCount, 1, 16), .03, .03, .03);
+                    playAirbendingParticles(particle, point, amount, .03, .03, .03, 0);
                 }
             }
         }
@@ -301,7 +304,7 @@ public class Tornado extends AirAbility {
 
     private void moveCaster(final Vector velocity) {
         if (canMoveCaster(player, velocity)
-                && GeneralMethods.trySetVelocity(this, player, velocity, this::canMoveCaster)) {
+                && GeneralMethods.tryDirectMotion(this, player, velocity, this::canMoveCaster)) {
             player.setFallDistance(0);
         }
     }

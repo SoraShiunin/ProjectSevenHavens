@@ -1,5 +1,6 @@
 package com.projectsevenhavens.spirit.utilities;
 
+import com.projectsevenhavens.interaction.DisplayMotion;
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.util.ChargeParticles;
 import com.projectsevenhavens.spirit.ability.api.SpiritAbility;
@@ -31,18 +32,18 @@ public final class SpiritShards {
         Location anchor = center.clone();
         anchor.setYaw(0);
         anchor.setPitch(0);
+        if (!pieces.due(index)) return;
+        var rotation = new Quaternionf().rotationY((float) yawRadians).rotateZ((float) tiltRadians);
+        if (!pieces.pose(index, anchor, material, width, height, depth, rotation)) return;
         var display = pieces.place(index, anchor, material);
         if (display == null) return;
         if (display.getBlock().getMaterial() != material) display.setBlock(material.createBlockData());
         display.setInvulnerable(true);
         display.setGravity(false);
         display.setBrightness(palette.brightness);
-        display.setTeleportDuration(1);
-        display.setInterpolationDuration(1);
-        display.setInterpolationDelay(0);
-        var rotation = new Quaternionf().rotationY((float) yawRadians).rotateZ((float) tiltRadians);
+        if (display.getTeleportDuration() == 0) DisplayMotion.smooth(display);
         var offset = rotation.transform(new Vector3f(-width / 2, -height / 2, -depth / 2));
-        display.setTransformation(new Transformation(offset, rotation, new Vector3f(width, height, depth), new Quaternionf()));
+        DisplayMotion.transform(display, new Transformation(offset, rotation, new Vector3f(width, height, depth), new Quaternionf()));
     }
 
     /** Counter-rotating light and dark facets converge, then pulse in a steady ready ring. */

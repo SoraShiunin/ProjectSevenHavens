@@ -29,6 +29,7 @@ import com.projectsevenhavens.ability.ChiAbility;
 import com.projectsevenhavens.ability.util.Stamina;
 import com.projectsevenhavens.airbending.AirMovementRoute;
 import com.projectsevenhavens.interaction.CastChecks;
+import com.projectsevenhavens.interaction.DisplayOrigin;
 import com.projectsevenhavens.interaction.PhysicalObjects;
 import com.projectsevenhavens.util.ChatUtil;
 import com.projectsevenhavens.util.TempArmor;
@@ -191,13 +192,13 @@ public final class RopeArrow extends ChiAbility {
             remove();
             return;
         }
-        Location body = player.getLocation().add(0, 1, 0);
+        Location body = DisplayOrigin.body(player);
         if (!line.rope(body, head, getRunningTicks()) && !isRemoved()) {
             Vector delta = head.toVector().subtract(body.toVector());
             for (int i = 1; i < 24; i++) body.getWorld().spawnParticle(Particle.BLOCK,
                     body.clone().add(delta.clone().multiply(i / 24d)), 1, 0, 0, 0, 0, Material.BROWN_WOOL.createBlockData());
         }
-        if (!isRemoved() && player.isSneaking()) pull(head.toVector().subtract(body.toVector()));
+        if (!isRemoved() && player.isSneaking()) pull(head.toVector().subtract(player.getLocation().add(0, 1, 0).toVector()));
     }
 
     private void pull(Vector delta) {
@@ -213,7 +214,7 @@ public final class RopeArrow extends ChiAbility {
         if (!CastChecks.canMove(this, player, motion)) motion.zero();
         Location before = player.getLocation();
         double maximum = motion.lengthSquared();
-        GeneralMethods.trySetVelocity(this, player, motion, (target, applied) ->
+        GeneralMethods.tryDirectMotion(this, player, motion, (target, applied) ->
                 target == player && applied.lengthSquared() <= maximum + 1e-8 && CastChecks.active(this)
                         && validArrow() && player.isSneaking() && player.getWorld() == before.getWorld()
                         && before.distanceSquared(player.getLocation()) < .0001 && CastChecks.canMove(this, player, applied));

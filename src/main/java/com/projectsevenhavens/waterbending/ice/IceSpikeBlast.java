@@ -266,7 +266,7 @@ public class IceSpikeBlast extends IceAbility {
                 if (returning) current.setRevertTime(150);
                 return;
             }
-			for (final Entity entity : ProjectileContact.inBlock(block, collisionRadius)) {
+			for (final Entity entity : ProjectileContact.inBlock(this, block, collisionRadius)) {
 				if (isRemoved()) return;
 				if (entity instanceof LivingEntity living && hostile(this.player, living) && this.affect(living)) {
 					this.progressing = false;

@@ -1,5 +1,6 @@
 package com.projectsevenhavens.firebending;
 
+import com.projectsevenhavens.interaction.DisplayMotion;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -34,6 +35,7 @@ import com.projectsevenhavens.wilds.Wilds;
 
 /** A held six-block focus followed by a straight, independently moving comet. */
 public final class FireComet extends FlameCast {
+    private final DisplayMotion displayMotion = new DisplayMotion();
     private final int slot;
     private final int charge;
     private final double speed, range, radius;
@@ -89,6 +91,10 @@ public final class FireComet extends FlameCast {
 
     private void render() {
         float size = (float) (.15 + 1.45 * Math.min(1, getRunningTicks() / (double) Math.max(1, charge)));
+        double yaw = Math.atan2(-direction.getX(), direction.getZ());
+        boolean sample = displayMotion.due() || core == null;
+        var rotation = sample ? new Quaternionf().rotateY((float) -yaw) : null;
+        boolean draw = sample && displayMotion.pose(0, core, at, size, size, size, rotation);
         if (core == null) {
             core = MovingBlock.spawn(this, at, getFireType().createBlockData(), size);
             if (core == null) {
@@ -96,12 +102,11 @@ public final class FireComet extends FlameCast {
                 return;
             }
             core.setBrightness(new Display.Brightness(15, 15));
-        } else if (!MovingBlock.move(this, core, at)) {
+        } else if (!MovingBlock.move(this, core, at, draw)) {
             remove();
             return;
         }
-        double yaw = Math.atan2(-direction.getX(), direction.getZ());
-        MovingBlock.pose(core, size, size, size, new Quaternionf().rotateY((float) -yaw));
+        if (draw) MovingBlock.pose(core, size, size, size, rotation);
         // Two counter-tilted hoops. Each starts as a single spark and fills out when ready.
         int points = ready ? 8 : 1;
         double phase = ready ? getRunningTicks() - charge : getRunningTicks() * Math.PI / 18;
@@ -150,7 +155,7 @@ public final class FireComet extends FlameCast {
             }
             Location previous = at;
             at = next;
-            for (var entity : ProjectileContact.between(previous, next, .8)) {
+            for (var entity : ProjectileContact.between(this, previous, next, .8)) {
                 if (entity instanceof LivingEntity target && reachable(at, target)) {
                     blast(at.getBlock());
                     return;

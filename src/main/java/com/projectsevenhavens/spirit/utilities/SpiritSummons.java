@@ -1,5 +1,7 @@
 package com.projectsevenhavens.spirit.utilities;
 
+import com.projectsevenhavens.interaction.DisplayMotion;
+import com.projectsevenhavens.interaction.DisplaySpawn;
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.util.Stamina;
@@ -142,6 +144,7 @@ public final class SpiritSummons implements Listener {
 
     /** One pool per portal. The summon's lifetime starts when the rim finishes charging. */
     public static final class Portal implements AutoCloseable {
+        private final DisplayMotion motion = new DisplayMotion();
         private final BlockDisplay[] rim = new BlockDisplay[16];
         private boolean closed;
 
@@ -155,20 +158,22 @@ public final class SpiritSummons implements Listener {
                 if (closed || cast.isRemoved()) return false;
                 double angle = i * Math.PI / 8 + age * .06;
                 float x = (float) (growth * Math.cos(angle)), y = (float) (growth * Math.sin(angle));
-                if (!SpiritRelocation.allowed(cast, anchor.clone().add(x, y, 0))) {
+                Location center = anchor.clone().add(x, y, 0);
+                if (!SpiritRelocation.allowed(cast, center)) {
                     if (rim[i] != null) rim[i].remove();
                     rim[i] = null;
                     continue;
                 }
                 if (closed || cast.isRemoved()) return false;
+                boolean draw = motion.due() || rim[i] == null;
                 if (rim[i] == null) {
-                    BlockDisplay piece = anchor.getWorld().spawn(anchor, BlockDisplay.class, display -> {
+                    BlockDisplay piece = DisplaySpawn.block(anchor, display -> {
                         display.setPersistent(false);
                         display.setInvulnerable(true);
                         display.setGravity(false);
                         display.setBlock(palette.core.createBlockData());
                         display.setBrightness(palette.brightness);
-                        display.setInterpolationDuration(1);
+                        display.setInterpolationDuration(DisplayMotion.TICKS);
                     });
                     if (closed || cast.isRemoved() || !piece.isValid()) {
                         piece.remove();
@@ -179,10 +184,11 @@ public final class SpiritSummons implements Listener {
                 BlockDisplay piece = rim[i];
                 if (!piece.isValid() || piece.getWorld() != anchor.getWorld()
                         || piece.getLocation().distanceSquared(anchor) > .01) return false;
+                if (!draw) continue;
                 Quaternionf rotation = new Quaternionf().rotateZ((float) (angle + Math.PI / 2)).rotateY((float) (Math.PI / 2));
+                if (!motion.pose(i, piece, center, .12f, .12f, .3f, rotation)) continue;
                 Vector3f offset = rotation.transform(new Vector3f(-.06f, -.06f, -.15f)).add(x, y, 0);
-                piece.setTransformation(new Transformation(offset, rotation, new Vector3f(.12f, .12f, .3f), new Quaternionf()));
-                piece.setInterpolationDelay(0);
+                DisplayMotion.transform(piece, new Transformation(offset, rotation, new Vector3f(.12f, .12f, .3f), new Quaternionf()));
             }
             if (age >= charge && age % 4 == 0)
                 anchor.getWorld().spawnParticle(Particle.REVERSE_PORTAL, anchor, 5, .5, .5, .5, 0);

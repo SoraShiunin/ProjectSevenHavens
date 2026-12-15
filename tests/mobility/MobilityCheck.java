@@ -493,10 +493,17 @@ public final class MobilityCheck extends JavaPlugin implements Listener {
                     .filter(d -> d.getScoreboardTags().contains("psh_wallrun")).toList();
             var wall = beforeWall.getBlock();
             check(chips.size() == 3 && chips.stream().allMatch(d -> !d.isPersistent() && !d.hasGravity()
-                    && d.getBlock().equals(wall.getBlockData()) && d.getTransformation().getScale().x() <= .2f
-                    && d.getLocation().getX() < wall.getX() && d.getLocation().getX() > wall.getX() - .25
-                    && d.getLocation().getBlockZ() == wall.getZ() && d.getLocation().getBlockY() == wall.getY()),
-                    "expected three small matching wall chips on the exposed face");
+                    && d.getBlock().equals(wall.getBlockData()) && d.getTransformation().getScale().x() >= .22f
+                    && d.getTransformation().getScale().x() <= .34f
+                    && d.getLocation().getX() < wall.getX() - .2 && d.getLocation().getX() > wall.getX() - .4)
+                    && chips.stream().filter(d -> d.getLocation().getBlockZ() == wall.getZ()
+                        && d.getLocation().getBlockY() == wall.getY()).count() >= 2,
+                    "expected matching wall chips on the exposed face");
+            var eye = player.getEyeLocation();
+            check(chips.stream().anyMatch(d -> {
+                Vector to = d.getLocation().toVector().subtract(eye.toVector());
+                return to.length() >= .65 && to.normalize().dot(eye.getDirection()) > .82;
+            }), "no chip in the runner's forward view");
             if (climb) {
                 WallRun.punch(player);
                 check(run.isRemoved() && chips.stream().noneMatch(BlockDisplay::isValid), "chips survived cancellation");
@@ -506,11 +513,26 @@ public final class MobilityCheck extends JavaPlugin implements Listener {
                 move("WALL", side);
                 await(() -> near(side) && !player.isOnGround(), () -> wallRun(false), 20, null);
             } else {
+                var starts = chips.stream().map(BlockDisplay::getLocation).toList();
                 await(run::isRemoved, () -> {
-                    check(chips.stream().noneMatch(BlockDisplay::isValid) && wall.getType() == Material.OAK_LOG,
-                            "WallRun left displays or changed terrain on expiry");
-                    mark("WALL_CHIPS_PASS");
-                    finish();
+                    check(run.getRunningTicks() <= 4 && chips.stream().allMatch(BlockDisplay::isValid),
+                            "kick must outlive the two-tick boost");
+                    long released = CoreAbility.getCurrentTick();
+                    await(() -> chips.stream().allMatch(d -> d.isValid()
+                            && d.getLocation().getY() > starts.get(chips.indexOf(d)).getY() + .4
+                            && d.getLocation().getX() < starts.get(chips.indexOf(d)).getX() - .08), () ->
+                        await(() -> CoreAbility.getCurrentTick() - released >= 17, () -> {
+                            check(chips.stream().allMatch(d -> d.isValid() && d.getTransformation().getScale().x() >= .22f),
+                                    "WallRun chips vanished or shrank before the end of the arc");
+                            await(() -> chips.stream().noneMatch(BlockDisplay::isValid), () -> {
+                                long lifetime = CoreAbility.getCurrentTick() - released;
+                                check(lifetime >= 22 && lifetime <= 25, "wall chip lifetime " + lifetime);
+                                check(wall.getBlockData().equals(Bukkit.createBlockData("minecraft:oak_log[axis=x]")),
+                                        "WallRun changed terrain");
+                                mark("WALL_CHIPS_PASS");
+                                finish();
+                            }, 9, null);
+                        }, 18, null), 6, null);
                 }, 8, null);
             }
         }, 8, null);

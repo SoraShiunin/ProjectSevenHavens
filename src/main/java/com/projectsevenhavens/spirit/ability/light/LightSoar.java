@@ -77,7 +77,7 @@ public class LightSoar extends LightAbility {
                     remove();
                     return;
                 }
-                if (!GeneralMethods.trySetVelocity(this, player, velocity, (affected, actual) ->
+                if (!GeneralMethods.tryDirectMotion(this, player, velocity, (affected, actual) ->
                         affected == player && !closing && player.isOnline() && !player.isDead() && player.isSneaking()
                                 && ownsSoar() && !CoreAbility.hasAbility(player, Levitation.class)
                                 && com.projectsevenhavens.airbending.AirMovementRoute.permitted(this, player.getLocation(), actual)

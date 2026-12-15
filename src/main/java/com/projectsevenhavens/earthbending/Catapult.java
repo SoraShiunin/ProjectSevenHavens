@@ -251,7 +251,7 @@ public class Catapult extends EarthAbility {
 		final Vector apply = Momentum.launch(player, tar.toVector().subtract(this.origin.toVector()));
 		this.target = this.origin.clone().add(apply);
 		if (!Double.isFinite(apply.lengthSquared()) || !allowedMotion(player, apply) || !clearLaunch(apply)
-				|| !GeneralMethods.trySetVelocity(this, player, apply.clone(), (affected, velocity) ->
+				|| !GeneralMethods.tryDirectMotion(this, player, apply.clone(), (affected, velocity) ->
 					affected == player && Double.isFinite(velocity.lengthSquared()) && allowedMotion(player, velocity)
 					&& clearLaunch(velocity) && EarthInput.bound(player, castSlot, getName())
 					&& usableGround(loadedBlock(origin.clone().subtract(0, 1, 0)))

@@ -106,7 +106,7 @@ public final class BloodInputs implements WildsInput {
     public static void collapse(BloodControl cast, int ticks) {
         if (!CastChecks.active(cast)) return;
         Player player = cast.getPlayer();
-        CastChecks.move(cast, player, new Vector());
+        CastChecks.moveSelf(cast, new Vector());
         if (!CastChecks.active(cast) || COLLAPSED.containsKey(player)) return;
         COLLAPSED.put(player, new Collapse(player.getWorld(), CoreAbility.getCurrentTick() + ticks));
         ChatUtil.sendActionBar(UiColors.NEGATIVE + "BloodControl · Collapsed from hunger", player);

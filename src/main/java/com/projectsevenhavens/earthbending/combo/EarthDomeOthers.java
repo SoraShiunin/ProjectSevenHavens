@@ -114,7 +114,7 @@ public class EarthDomeOthers extends EarthAbility implements ComboAbility {
 		this.loc.getWorld().spawnParticle(Particle.BLOCK, this.loc, 7, 0.2, 0.1, 0.2, 0.001, top.getBlockData(), true);
 
 		int examined = 0;
-		for (final Entity entity : ProjectileContact.between(previous, loc, .4)) {
+		for (final Entity entity : ProjectileContact.between(this, previous, loc, .4)) {
 			if (++examined > 128) break;
 			if (!(entity instanceof LivingEntity living) || !living.isValid() || living.isDead() || living.isInvulnerable()
 					|| entity.hasMetadata("BendingImmunity") || entity.equals(this.player)

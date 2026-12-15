@@ -2,6 +2,7 @@ package com.projectsevenhavens.util;
 
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.Element;
+import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ProjectSevenHavens;
 import com.projectsevenhavens.board.BendingBoardManager;
 import com.projectsevenhavens.firebending.combustion.Combustion;
@@ -167,12 +168,14 @@ public class DamageHandler {
 	 * @param damage The amount of damage to deal
 	 */
 	public static void damageEntity(final Entity entity, Player source, double damage, final Ability ability, boolean ignoreArmor, boolean doSourcelessDamage) {
+		if (!doSourcelessDamage && !GeneralMethods.canContact(ability, entity)) return;
 		applyDamage(entity, source, damage, ability, ignoreArmor, doSourcelessDamage, Mode.NORMAL);
 	}
 
 	/** Damage through the normal ability path, reporting whether the Bukkit hit reduced health or absorption. */
 	public static boolean damageEntityConfirmed(final LivingEntity entity, final double damage, final Ability ability) {
-		return applyDamage(entity, null, damage, ability, false, false, Mode.NORMAL);
+		return GeneralMethods.canContact(ability, entity)
+				&& applyDamage(entity, null, damage, ability, false, false, Mode.NORMAL);
 	}
 
 	/** Ignore the prior damage threshold for one hostile strike. Explicit invulnerability still applies. */
@@ -180,6 +183,12 @@ public class DamageHandler {
 		Player source = ability == null ? null : ability.getPlayer();
 		if (source == null || source.equals(target)) return false;
 		return applyDamage(target, source, damage, ability, false, false, Mode.RAPID);
+	}
+
+	/** A deliberate cost, reflected hit or environmental backlash, never an outgoing body contact. */
+	public static boolean damageSelf(final Ability ability, final double damage, final boolean ignoreArmor) {
+		Player caster = ability.getPlayer();
+		return caster != null && applyDamage(caster, caster, damage, ability, ignoreArmor, false, Mode.NORMAL);
 	}
 
 	/** An interrupted Combustion charge is a self-inflicted explosion, even during a prior hurt window. */

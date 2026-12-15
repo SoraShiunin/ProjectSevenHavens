@@ -1,5 +1,7 @@
 package com.projectsevenhavens.earthbending;
 
+import com.projectsevenhavens.interaction.DisplayMotion;
+import com.projectsevenhavens.interaction.DisplaySpawn;
 import com.projectsevenhavens.util.ProjectileContact;
 
 import java.util.ArrayList;
@@ -36,6 +38,7 @@ import com.projectsevenhavens.util.SourceFocus;
 import com.projectsevenhavens.util.TempBlock;
 
 public class EarthBlast extends EarthAbility {
+	private final DisplayMotion displayMotion = new DisplayMotion();
 	private boolean isProgressing;
 	final int castSlot;
 	private boolean isAtDestination;
@@ -463,10 +466,11 @@ public class EarthBlast extends EarthAbility {
 		if (direct) {
 			stone = stoneData();
 		} else if (getConfig().getBoolean("Abilities.Earth.EarthBlast.BlockDisplays", true)) {
-			display = location.getWorld().spawn(location.clone().subtract(DISPLAY_RADIUS, DISPLAY_RADIUS, DISPLAY_RADIUS), org.bukkit.entity.BlockDisplay.class);
+			display = DisplaySpawn.pending(location.clone().subtract(DISPLAY_RADIUS, DISPLAY_RADIUS, DISPLAY_RADIUS));
 			if (isRemoved() || !display.isValid()) { display.remove(); remove(); return; }
 			display.setPersistent(false);
 			display.setBillboard(org.bukkit.entity.Display.Billboard.FIXED);
+			display.setTeleportDuration(DisplayMotion.TICKS);
 			display.setBlock(sourceType == Material.LAVA ? Material.MAGMA_BLOCK.createBlockData() : appearance);
 			var transform = display.getTransformation();
 			transform.getScale().set((float) (2 * DISPLAY_RADIUS));
@@ -542,8 +546,8 @@ public class EarthBlast extends EarthAbility {
 	}
 
 	private boolean hitManaged(Location end, Vector direction) {
-		var contacts = direct ? ProjectileContact.inBlock(end.getBlock(), collisionRadius)
-				: ProjectileContact.between(location, end, ProjectileContact.radius(collisionRadius, DISPLAY_RADIUS));
+		var contacts = direct ? ProjectileContact.inBlock(this, end.getBlock(), collisionRadius)
+				: ProjectileContact.between(this, location, end, ProjectileContact.radius(collisionRadius, DISPLAY_RADIUS));
 		for (Entity entity : contacts) {
 			if (isRemoved()) return true;
 			if (!(entity instanceof LivingEntity victim) || !mayHit(victim) || isRemoved()) continue;
@@ -686,7 +690,8 @@ public class EarthBlast extends EarthAbility {
 		location = next;
 		if (isProgressing && !lifting) travelled += step;
 		if (display != null) {
-			if (!display.isValid() || !display.teleport(location.clone().subtract(DISPLAY_RADIUS, DISPLAY_RADIUS, DISPLAY_RADIUS)) || isRemoved()) { remove(); return; }
+			if (!display.isValid() || displayMotion.due() && displayMotion.position(0, display, location)
+					&& !display.teleport(location.clone().subtract(DISPLAY_RADIUS, DISPLAY_RADIUS, DISPLAY_RADIUS)) || isRemoved()) { remove(); return; }
 		}
 		else if (!direct) world.spawnParticle(org.bukkit.Particle.BLOCK, location, 5,.15,.15,.15,0,appearance);
 		if (isProgressing && sourceType == Material.LAVA) world.spawnParticle(org.bukkit.Particle.FLAME, location, 3,.07,.07,.07,0);
@@ -820,7 +825,7 @@ public class EarthBlast extends EarthAbility {
 				}
 				GeneralMethods.breakBlock(block);
 
-				for (final Entity entity : ProjectileContact.inBlock(block, this.collisionRadius)) {
+				for (final Entity entity : ProjectileContact.inBlock(this, block, this.collisionRadius)) {
 					if (GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation())) {
 						continue;
 					}
@@ -1196,6 +1201,8 @@ public class EarthBlast extends EarthAbility {
 	public void setSettingUp(final boolean isSettingUp) {
 		this.isSettingUp = isSettingUp;
 	}
+
+	@Override public boolean allowsSelfContact() { return canHitSelf; }
 
 	public boolean isCanHitSelf() {
 		return this.canHitSelf;

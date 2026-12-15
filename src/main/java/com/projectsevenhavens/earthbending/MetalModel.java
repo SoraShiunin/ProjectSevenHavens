@@ -1,5 +1,6 @@
 package com.projectsevenhavens.earthbending;
 
+import com.projectsevenhavens.interaction.DisplayMotion;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.entity.Display;
@@ -43,6 +44,11 @@ final class MetalModel implements AutoCloseable {
         Location anchor = center.clone();
         anchor.setYaw(0);
         anchor.setPitch(0);
+        if (!parts.due(index)) return true;
+        Vector unit = heading.clone().normalize();
+        Quaternionf axis = new Quaternionf().rotationTo(0, 0, 1, (float) unit.getX(), (float) unit.getY(), (float) unit.getZ());
+        Vector3f scale = new Vector3f((float) width, (float) height, (float) depth);
+        if (!parts.pose(index, anchor, material, scale.x, scale.y, scale.z, axis)) return true;
         var display = parts.place(index, anchor, material);
         if (display == null || closed || owner.isRemoved()) {
             close();
@@ -51,19 +57,16 @@ final class MetalModel implements AutoCloseable {
         if (display.getTeleportDuration() == 0) {
             display.setInvulnerable(true);
             display.setGravity(false);
-            display.setTeleportDuration(1);
-            display.setInterpolationDuration(1);
+            DisplayMotion.smooth(display);
             display.setShadowRadius(0);
             display.setBrightness(new Display.Brightness(12, 14));
         }
-        Vector unit = heading.clone().normalize();
-        Quaternionf axis = new Quaternionf().rotationTo(0, 0, 1, (float) unit.getX(), (float) unit.getY(), (float) unit.getZ());
-        Vector3f scale = new Vector3f((float) width, (float) height, (float) depth);
-        display.setTransformation(new Transformation(axis.transform(new Vector3f(scale).mul(-.5f)),
+        DisplayMotion.transform(display, new Transformation(axis.transform(new Vector3f(scale).mul(-.5f)),
                 axis, scale, new Quaternionf()));
-        display.setInterpolationDelay(0);
         return true;
     }
+
+    void launched() { parts.launched(); }
 
     @Override public void close() {
         if (closed) return;

@@ -1,5 +1,6 @@
 package com.projectsevenhavens.waterbending.combo;
 
+import com.projectsevenhavens.interaction.DisplayMotion;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Set;
@@ -157,16 +158,19 @@ public final class Whirlpool extends WaterAbility implements ComboAbility {
                 }
                 if (row != 0 || age % 3 == 0) at.getWorld().spawnParticle(Particle.BUBBLE, at, 1, .05, .035, .05, 0);
                 if (row != 0) continue;
-                var display = foam.place(i, at, i % 2 == 0 ? Material.LIGHT_BLUE_STAINED_GLASS : Material.CYAN_STAINED_GLASS);
+                if (!foam.due(i)) continue;
+                var material = i % 2 == 0 ? Material.LIGHT_BLUE_STAINED_GLASS : Material.CYAN_STAINED_GLASS;
+                var rotation = new Quaternionf().rotateY((float) -theta).rotateX(.18f);
+                if (!foam.pose(i, at, material, .3f, .22f, .45f, rotation)) continue;
+                var display = foam.place(i, at, material);
                 if (display == null) continue;
                 if (display.getTeleportDuration() == 0) {
                     display.setGravity(false);
                     display.setInvulnerable(true);
                     display.setBrightness(LIGHT);
-                    display.setTeleportDuration(1);
-                    display.setInterpolationDuration(1);
+                    DisplayMotion.smooth(display);
                 }
-                MovingBlock.pose(display, .3f, .22f, .45f, new Quaternionf().rotateY((float) -theta).rotateX(.18f));
+                MovingBlock.pose(display, .3f, .22f, .45f, rotation);
             }
         }
     }

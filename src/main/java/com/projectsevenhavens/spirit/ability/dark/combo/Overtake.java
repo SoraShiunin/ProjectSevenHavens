@@ -1,5 +1,8 @@
 package com.projectsevenhavens.spirit.ability.dark.combo;
 
+import com.projectsevenhavens.interaction.DisplayMotion;
+import com.projectsevenhavens.interaction.DisplayOrigin;
+import com.projectsevenhavens.interaction.DisplaySpawn;
 import com.projectsevenhavens.spirit.utilities.SpiritPalette;
 
 import java.util.ArrayList;
@@ -37,6 +40,7 @@ import com.projectsevenhavens.util.ClickType;
 
 /** Wilds Overtake combo using bounded, temporary leases for unowned native mobs in Spigot. */
 public final class Overtake extends DarkAbility implements ComboAbility {
+    private final DisplayMotion displayMotion = new DisplayMotion();
     private static final String PATH = "Abilities.Spirits.DarkSpirit.Combo.Overtake.";
     private static final int MAX_LEASES = 128;
     private static final Map<UUID, Link> CONTROLLED = new HashMap<>();
@@ -48,6 +52,7 @@ public final class Overtake extends DarkAbility implements ComboAbility {
     private org.bukkit.World castWorld;
 
     private final class Link {
+        private final DisplayMotion.Path tendril = new DisplayMotion.Path(17);
         final Mob mob;
         final LivingEntity previous;
         final List<BlockDisplay> displays = new ArrayList<>();
@@ -83,16 +88,17 @@ public final class Overtake extends DarkAbility implements ComboAbility {
         }
 
         void draw() {
-            Location from = player.getLocation().add(0, 1, 0);
+            Location from = DisplayOrigin.body(player);
             Location to = mob.getBoundingBox().getCenter().toLocation(mob.getWorld());
             Vector delta = to.toVector().subtract(from.toVector());
             Vector side = delta.clone().crossProduct(new Vector(0, 1, 0));
             if (side.lengthSquared() < 1e-8) side = new Vector(1, 0, 0); else side.normalize();
             int count = Math.clamp((int) Math.ceil(delta.length() / .6), 1, 16);
+            for (int i = 0; i <= count; i++) tendril.put(i, curve(from, delta, side, i / (double) count));
+            boolean draw = displayMotion.due() && tendril.draw(count + 1);
             while (displays.size() > count) displays.removeLast().remove();
             for (int i = 0; i < count; i++) {
-                Location at = curve(from, delta, side, i / (double) count);
-                Location next = curve(from, delta, side, (i + 1) / (double) count);
+                Location at = tendril.at(i), next = tendril.at(i + 1);
                 if (!at.getWorld().isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4)
                         || GeneralMethods.isRegionProtectedFromBuild(Overtake.this, at)) {
                     displays.forEach(BlockDisplay::remove);
@@ -103,7 +109,7 @@ public final class Overtake extends DarkAbility implements ComboAbility {
                 at.setPitch(0);
                 BlockDisplay display;
                 if (displays.size() <= i) {
-                    display = at.getWorld().spawn(at, BlockDisplay.class, visual -> {
+                    display = DisplaySpawn.block(at, visual -> {
                         visual.setBlock(SpiritPalette.DARK.core.createBlockData());
                         visual.setPersistent(false);
                         visual.setInvulnerable(true);
@@ -111,8 +117,7 @@ public final class Overtake extends DarkAbility implements ComboAbility {
                         visual.setBrightness(SpiritPalette.DARK.brightness);
                         visual.setShadowRadius(0);
                         visual.setShadowStrength(0);
-                        visual.setTeleportDuration(2);
-                        visual.setInterpolationDuration(2);
+                        DisplayMotion.smooth(visual);
                         visual.addScoreboardTag("psh_overtake_tendril");
                     });
                     if (closing || CONTROLLED.get(mob.getUniqueId()) != this) { display.remove(); return; }
@@ -124,6 +129,8 @@ public final class Overtake extends DarkAbility implements ComboAbility {
                         displays.clear();
                         return;
                     }
+                    if (!draw) continue;
+                    tendril.interpolate(display);
                     display.teleport(at);
                     if (closing || CONTROLLED.get(mob.getUniqueId()) != this) return;
                 }
@@ -133,8 +140,7 @@ public final class Overtake extends DarkAbility implements ComboAbility {
                 float width = .13f * (1f - .35f * i / count);
                 var rotation = new Quaternionf().rotateTo(new Vector3f(0, 0, 1),
                         new Vector3f((float) span.getX(), (float) span.getY(), (float) span.getZ()).normalize());
-                display.setInterpolationDelay(0);
-                display.setTransformation(new Transformation(new Vector3f(-width / 2, -width / 2, 0).rotate(rotation),
+                DisplayMotion.transform(display, new Transformation(new Vector3f(-width / 2, -width / 2, 0).rotate(rotation),
                         rotation, new Vector3f(width, width, (float) length), new Quaternionf()));
             }
         }

@@ -59,10 +59,11 @@ public final class StaminaCheck extends JavaPlugin {
     private void check() throws Exception {
         Server real = Bukkit.getServer();
         // Spigot's bytecode processor casts Bukkit.getServer() to CraftServer during first load.
-        // Initialize the stamina state, FireBurst's parent check and the contact receiver created
+        // Initialize the stamina state and meter, FireBurst's parent check and the contact receiver created
         // by ContactFields' static initializer before substituting the synthetic online roster.
         ClassLoader plugin = Stamina.class.getClassLoader();
         Class.forName("com.projectsevenhavens.ability.util.Stamina$State", true, plugin);
+        Class.forName("com.projectsevenhavens.ability.util.Stamina$Meter", true, plugin);
         Class.forName("com.projectsevenhavens.Element$MultiSubElement", true, plugin);
         Class.forName("com.projectsevenhavens.interaction.ContactFields", true, plugin);
         Field serverField = Bukkit.class.getDeclaredField("server");

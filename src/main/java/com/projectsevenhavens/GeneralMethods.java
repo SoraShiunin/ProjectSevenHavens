@@ -574,18 +574,41 @@ public class GeneralMethods {
 		return getEntitiesAroundPoint(location, radius, getEntityFilter());
 	}
 
+	/** Exclude the current caster before ordering hits or consuming any part of a cast. */
+	public static boolean canContact(final Ability cast, final Entity target) {
+		if (target == null || target instanceof org.bukkit.entity.Display) return false;
+		if (cast == null || !(target instanceof Player)) return true;
+		Player caster = cast.getPlayer();
+		return caster == null || !caster.getUniqueId().equals(target.getUniqueId()) || cast.allowsSelfContact();
+	}
+
+	public static Predicate<Entity> getContactFilter(final Ability cast) {
+		return entity -> canContact(cast, entity) && eligibleEntity(entity);
+	}
+
+	/** Use this overload for outward effects, including bursts centered on the caster. */
+	public static List<Entity> getEntitiesAroundPoint(final Ability cast, final Location location, final double radius) {
+		return getEntitiesAroundPoint(location, radius, getContactFilter(cast));
+	}
+
 	/**
 	 * Get the filter used to filter out dead entities, immune entities, marker armorstands and spectators
 	 * @return The filter
 	 */
 	public static Predicate<Entity> getEntityFilter() {
-		return entity -> !(!entity.isValid() || entity.hasMetadata ("BendingImmunity")
-				|| (entity instanceof org.bukkit.entity.BlockDisplay display
-					&& (display.getScoreboardTags().contains("psh.debris")
-						|| display.getScoreboardTags().contains("psh.beam")
-						|| display.getScoreboardTags().contains("psh_water_intake")))
-				|| (entity instanceof Player player && player.getGameMode() == GameMode.SPECTATOR)
-				|| (entity instanceof ArmorStand stand && stand.isMarker()));
+		return GeneralMethods::eligibleEntity;
+	}
+
+	/** Body-only queries can skip all render entities before inspecting tags or metadata. */
+	public static Predicate<Entity> getLivingEntityFilter() {
+		return entity -> entity instanceof LivingEntity && eligibleEntity(entity);
+	}
+
+	private static boolean eligibleEntity(Entity entity) {
+		if (entity instanceof org.bukkit.entity.Display || !entity.isValid()) return false;
+		return !(entity instanceof Player player && player.getGameMode() == GameMode.SPECTATOR)
+				&& !(entity instanceof ArmorStand stand && stand.isMarker())
+				&& !entity.hasMetadata("BendingImmunity");
 	}
 
 	public static long getGlobalCooldown() {
@@ -783,9 +806,8 @@ public class GeneralMethods {
 		final Vector direction = origin.getDirection();
 		final Location forward = origin.clone().add(direction);
 		final Location backwards = origin.clone().add(direction.clone().multiply(-1));
-		final Predicate<Entity> filter = getEntityFilter().and(entity -> !entity.equals(player) && !avoid.contains(entity)
-				&& entity.getWorld().equals(origin.getWorld())
-				&& entity instanceof LivingEntity);
+		final Predicate<Entity> filter = getLivingEntityFilter().and(entity -> !entity.equals(player) && !avoid.contains(entity)
+				&& entity.getWorld().equals(origin.getWorld()));
 
 		for (Entity entity : getEntitiesAroundPoint(origin, range, filter)) {
 			Location location = entity.getLocation();
@@ -965,19 +987,33 @@ public class GeneralMethods {
 
 	public static boolean projectileClear(org.bukkit.World world, Vector point, double radius,
 			java.util.function.Predicate<Block> ignored) {
+		return world != null && point != null && projectileClear(world, point.getX(), point.getY(), point.getZ(), radius, ignored);
+	}
+
+	public static boolean projectileClear(Location at, double radius) {
+		return at != null && projectileClear(at.getWorld(), at.getX(), at.getY(), at.getZ(), radius, null);
+	}
+
+	private static boolean projectileClear(org.bukkit.World world, double px, double py, double pz, double radius,
+			java.util.function.Predicate<Block> ignored) {
 		if (world == null || !Double.isFinite(radius) || radius < 0 || radius > 8
-				|| !Double.isFinite(point.getX()) || !Double.isFinite(point.getY()) || !Double.isFinite(point.getZ())
-				|| Math.abs(point.getX()) > 30_000_000 || Math.abs(point.getZ()) > 30_000_000) return false;
-		var box = org.bukkit.util.BoundingBox.of(point, radius, radius, radius);
-		int low = Location.locToBlock(box.getMinY()), high = Location.locToBlock(box.getMaxY());
+				|| !Double.isFinite(px) || !Double.isFinite(py) || !Double.isFinite(pz)
+				|| Math.abs(px) > 30_000_000 || Math.abs(pz) > 30_000_000) return false;
+		int low = Location.locToBlock(py - radius), high = Location.locToBlock(py + radius);
 		if (low < world.getMinHeight() || high >= world.getMaxHeight()) return false;
-		for (int x = Location.locToBlock(box.getMinX()); x <= Location.locToBlock(box.getMaxX()); x++) {
-			for (int z = Location.locToBlock(box.getMinZ()); z <= Location.locToBlock(box.getMaxZ()); z++) {
+		// In open air there is no shape to intersect. Preserve the exact same cell
+		// bounds and only materialize the box on a potentially obstructed sample.
+		org.bukkit.util.BoundingBox box = null;
+		int maxX = Location.locToBlock(px + radius), maxZ = Location.locToBlock(pz + radius);
+		for (int x = Location.locToBlock(px - radius); x <= maxX; x++) {
+			for (int z = Location.locToBlock(pz - radius); z <= maxZ; z++) {
 				if (!world.isChunkLoaded(x >> 4, z >> 4)) return false;
 				for (int y = low; y <= high; y++) {
 					Block block = world.getBlockAt(x, y, z);
-					if (!block.isPassable() && block.getBoundingBox().overlaps(box)
-							&& (ignored == null || !ignored.test(block))) return false;
+					if (block.isPassable()) continue;
+					if (box == null) box = new org.bukkit.util.BoundingBox(px - radius, py - radius, pz - radius,
+							px + radius, py + radius, pz + radius);
+					if (block.getBoundingBox().overlaps(box) && (ignored == null || !ignored.test(block))) return false;
 				}
 			}
 		}
@@ -1581,11 +1617,23 @@ public class GeneralMethods {
 		}
 	}
 
-	/** Applies the legacy velocity event, with optional validation of the final affected entity and clamped vector. */
+	/** A contact cannot become a hit on its caster, even through a velocity listener. */
 	public static boolean trySetVelocity(Ability ability, Entity entity, Vector vector,
 			java.util.function.BiPredicate<Entity, Vector> allowed) {
+		if (!canContact(ability, entity)) return false;
 		Impulse next = proposeVelocity(ability, entity, vector);
-		if (next == null || allowed != null && !allowed.test(next.affected(), next.velocity())) return false;
+		if (next == null || !canContact(ability, next.affected())
+				|| allowed != null && !allowed.test(next.affected(), next.velocity())) return false;
+		next.apply();
+		return true;
+	}
+
+	/** Explicit locomotion, ride or recoil. The caller chooses the actor, never a collision query. */
+	public static boolean tryDirectMotion(Ability ability, Entity actor, Vector vector,
+			java.util.function.BiPredicate<Entity, Vector> allowed) {
+		if (actor == null || actor instanceof org.bukkit.entity.Display) return false;
+		Impulse next = proposeVelocity(ability, actor, vector);
+		if (next == null || next.affected() != actor || !allowed.test(actor, next.velocity())) return false;
 		next.apply();
 		return true;
 	}
@@ -1593,6 +1641,7 @@ public class GeneralMethods {
 	/** Resolve all lift events before charging for the cast or moving any occupant. */
 	public static boolean tryLiftGroup(Ability ability, Set<Entity> occupants, Vector impulse,
 			java.util.function.BiPredicate<Entity, Vector> allowed, java.util.function.BooleanSupplier commit) {
+		for (Entity occupant : occupants) if (!canContact(ability, occupant)) return false;
 		var lifts = new ArrayList<Impulse>(occupants.size());
 		for (Entity occupant : occupants) {
 			Impulse next = proposeVelocity(ability, occupant, impulse.clone());
@@ -1600,7 +1649,9 @@ public class GeneralMethods {
 			// A later event may mutate a vector retained by a listener.
 			lifts.add(new Impulse(occupant, next.velocity().clone()));
 		}
-		for (Impulse lift : lifts) if (!allowed.test(lift.affected(), lift.velocity())) return false;
+		for (Impulse lift : lifts) {
+			if (!canContact(ability, lift.affected()) || !allowed.test(lift.affected(), lift.velocity())) return false;
+		}
 		if (!commit.getAsBoolean()) return false;
 		lifts.forEach(Impulse::apply);
 		return true;

@@ -56,16 +56,16 @@ public class BendingManager implements Runnable {
 
 	public void handleDayNight() {
 		for (final World world : Bukkit.getServer().getWorlds()) {
-			if (ConfigManager.ownerSettings().getStringList("Properties.DisabledWorlds").contains(world.getName())) {
-				continue;
-			}
-
 			WorldTimeEvent.Time from = this.times.get(world);
 
 			WorldTimeEvent.Time to = ElementalAbility.isDay(world) ? WorldTimeEvent.Time.DAY :
 					(ElementalAbility.isNight(world) ? WorldTimeEvent.Time.NIGHT :
 							(ElementalAbility.isDusk(world) ? WorldTimeEvent.Time.DUSK : WorldTimeEvent.Time.DAWN));
 
+			// Only a transition can publish an event. Keep disabled worlds at their last observed phase.
+			if (from == to || ConfigManager.ownerSettings().getStringList("Properties.DisabledWorlds").contains(world.getName())) {
+				continue;
+			}
 			if (from == null) { //If the time is null, the server/plugin probably just started, so set the previous time to the previous one
 				int ord = to.ordinal() - 1;
 				if (ord < 0) ord = WorldTimeEvent.Time.values().length - 1;

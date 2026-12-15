@@ -76,7 +76,10 @@ public class DarkBlast extends DarkAbility {
                     || range <= 0 || blastRadius <= 0 || initialBlastSpeed <= 0) return;
             if (DarkInputs.begin(this, 256)) {
                 bPlayer.addCooldown(this);
-                if (!isRemoved()) core = createCore();
+                if (!isRemoved()) {
+                    core = createCore();
+                    if (core != null) core.launch(this, direction);
+                }
             }
         }
     }
@@ -151,7 +154,7 @@ public class DarkBlast extends DarkAbility {
             return;
         }
 
-        for (Entity target : ProjectileContact.between(previous, blast, ProjectileContact.radius(blastRadius, CORE_RADIUS))) {
+        for (Entity target : ProjectileContact.between(this, previous, blast, ProjectileContact.radius(blastRadius, CORE_RADIUS))) {
             if (target instanceof LivingEntity living && DarkInputs.opponent(this, living)) {
                 if (!DamageHandler.damageEntityConfirmed(living, damage, this)) continue;
                 player.getWorld().spawnParticle(Particle.DRAGON_BREATH, target.getLocation().add(0, 1, 0), 10, 0, 0, 0,0,  0.2f);
@@ -182,7 +185,7 @@ public class DarkBlast extends DarkAbility {
                 return;
             }
 
-            for (Entity target : ProjectileContact.between(previous, blast, ProjectileContact.radius(blastRadius, CORE_RADIUS))) {
+            for (Entity target : ProjectileContact.between(this, previous, blast, ProjectileContact.radius(blastRadius, CORE_RADIUS))) {
                 if (target instanceof LivingEntity living && DarkInputs.opponent(this, living)) {
                     this.target = living;
                     break;
@@ -202,7 +205,11 @@ public class DarkBlast extends DarkAbility {
         if (!hasReached) {
             Location previous = location.clone();
             this.blast = Methods.advanceLocationToPoint(vector, location, target.getEyeLocation(), this.finalBlastSpeed);
-            if (!homingLaunched && !isRemoved()) core = createCore();
+            if (!homingLaunched && !isRemoved()) {
+                core = createCore();
+                if (core != null) core.launch(this, vector);
+                if (isRemoved()) return;
+            }
             homingLaunched = true;
 
             if (blocked(blast)) { remove(); return; }

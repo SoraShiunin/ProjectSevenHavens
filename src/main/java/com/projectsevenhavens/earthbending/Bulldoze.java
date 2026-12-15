@@ -1,5 +1,6 @@
 package com.projectsevenhavens.earthbending;
 
+import com.projectsevenhavens.interaction.DisplayMotion;
 import org.bukkit.Location;
 import org.bukkit.Sound;
 import org.bukkit.entity.BlockDisplay;
@@ -20,6 +21,7 @@ import com.projectsevenhavens.wilds.Wilds;
 
 /** Hold to sight a passage and choose its length, then advance a rounded face on release. */
 public final class Bulldoze extends EarthAbility {
+    private final DisplayMotion displayMotion = new DisplayMotion();
     private static final int CAP = 768;
     private TunnelCut.Source selected;
     private BlockDisplay marker;
@@ -71,6 +73,11 @@ public final class Bulldoze extends EarthAbility {
         Location at = hit == null ? cursor.clone().add(0, .66, 0)
                 : hit.getHitPosition().toLocation(player.getWorld()).subtract(direction.clone().multiply(.22));
         if (!CastChecks.permitted(this, at)) { clearMarker(); return; }
+        if (!displayMotion.due() && marker != null && marker.isValid() && marker.getWorld() == at.getWorld()) return;
+        float size = (float) (.14 + .14 * Math.min(1, length / Math.max(.1, range)));
+        var rotation = new Quaternionf().rotateY(getRunningTicks() * .13f).rotateX(.5f);
+        if (marker != null && marker.isValid() && marker.getBlock().equals(selected.before().data())
+                && !displayMotion.pose(0, marker, at, size, size, size, rotation)) return;
         if (marker == null) {
             marker = MovingBlock.spawn(this, at, selected.before().data(), .2f);
             if (marker == null) return;
@@ -81,8 +88,7 @@ public final class Bulldoze extends EarthAbility {
         }
         if (isRemoved()) { clearMarker(); return; }
         if (!marker.getBlock().equals(selected.before().data())) marker.setBlock(selected.before().data());
-        float size = (float) (.14 + .14 * Math.min(1, length / Math.max(.1, range)));
-        MovingBlock.pose(marker, size, size, size, new Quaternionf().rotateY(getRunningTicks() * .13f).rotateX(.5f));
+        MovingBlock.pose(marker, size, size, size, rotation);
     }
 
     void release() {

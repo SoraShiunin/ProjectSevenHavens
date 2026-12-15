@@ -125,16 +125,33 @@ public class CollisionManager {
 
 	private void detectCollisions() {
 		effects.beginSweep();
+		// Only passives or a single cast are common between fights. Avoid building
+		// all the class buckets on those ticks. Keep passives in real sweeps.
+		int activeCount = 0;
+		java.util.UUID owner = null;
+		boolean multipleOwners = false;
+		for (CoreAbility ability : CoreAbility.getAbilitiesByInstances()) {
+			if (ability.isRemoved()) continue;
+			if (!(ability instanceof PassiveAbility)) activeCount++;
+			// The pair loop excludes casts from the same player. Include passive owners
+			// in this check so they can still participate in a real multiplayer sweep.
+			if (!multipleOwners) {
+				Player caster = ability.getPlayer();
+				if (caster != null) {
+					if (owner == null) owner = caster.getUniqueId();
+					else multipleOwners = !owner.equals(caster.getUniqueId());
+				}
+			}
+			if (activeCount >= 2 && multipleOwners) break;
+		}
+		if (activeCount < 2 || !multipleOwners) return;
 		// Freeze membership for the tick. Addons may register new pairs, start casts or reload in an event.
 		Map<Class<?>, List<CoreAbility>> active = new HashMap<>();
-		int activeCount = 0;
 		for (CoreAbility ability : CoreAbility.getAbilitiesByInstances()) {
 			if (!ability.isRemoved()) {
-				if (!(ability instanceof PassiveAbility)) activeCount++;
 				active.computeIfAbsent(ability.getClass(), ignored -> new ArrayList<>()).add(ability);
 			}
 		}
-		if (activeCount < 2) return;
 		Map<CoreAbility, List<Location>> locations = new IdentityHashMap<>();
 		Map<List<CoreAbility>, Nearby> spatial = new IdentityHashMap<>();
 		List<Contact> contacts = new ArrayList<>();

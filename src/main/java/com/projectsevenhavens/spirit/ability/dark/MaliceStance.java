@@ -1,5 +1,8 @@
 package com.projectsevenhavens.spirit.ability.dark;
 
+import com.projectsevenhavens.interaction.DisplayMotion;
+import com.projectsevenhavens.interaction.DisplayOrigin;
+import com.projectsevenhavens.interaction.DisplaySpawn;
 import com.projectsevenhavens.spirit.utilities.SpiritPalette;
 
 import org.bukkit.Location;
@@ -21,6 +24,7 @@ import com.projectsevenhavens.spirit.ability.api.DarkAbility;
 
 /** Native adaptation of the Wilds MaliceStance entry and its cast-owned DarkFragments leak. */
 public final class MaliceStance extends DarkAbility implements StanceAbility {
+    private final DisplayMotion displayMotion = new DisplayMotion();
     private static final String PATH = "Abilities.Spirits.DarkSpirit.MaliceStance.";
     private double range;
     private Fragment[] fragments = new Fragment[0];
@@ -67,7 +71,7 @@ public final class MaliceStance extends DarkAbility implements StanceAbility {
             return;
         }
         if (age % 10 == 0) deter();
-        if (!closing && age % 2 == 0) draw();
+        if (!closing) draw();
         age++;
     }
 
@@ -92,17 +96,20 @@ public final class MaliceStance extends DarkAbility implements StanceAbility {
                 fragment.close();
                 Vector back = GeneralMethods.getBendingPosition(player).getDirection().setY(0).multiply(-1);
                 fragment.direction = back.lengthSquared() < .01 ? new Vector(0, 0, -1) : back.normalize();
-                fragment.origin = player.getLocation().add(0, 1, 0).add(fragment.direction.clone().multiply(.3));
+                fragment.origin = DisplayOrigin.body(player);
             }
-            Location at = fragment.origin.clone().add(fragment.direction.clone().multiply(frame * .035))
-                    .add(Math.sin(i * 2.4) * .15, -frame * .035, Math.cos(i * 2.4) * .15);
+            // Even the staggered fragments enter from the body, then drift back on their own path.
+            double drift = fragment.display == null ? 0 : frame * .035;
+            Location at = fragment.origin.clone().add(fragment.direction.clone().multiply(drift))
+                    .add(Math.sin(i * 2.4) * .15, -drift, Math.cos(i * 2.4) * .15);
             if (!at.getWorld().isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4)
                     || GeneralMethods.isRegionProtectedFromBuild(this, at)) { fragment.close(); continue; }
             at.setYaw(0);
             at.setPitch(0);
-            if (fragment.display == null) {
+            boolean spawn = fragment.display == null;
+            if (spawn) {
                 final Material material = SpiritPalette.DARK.segment(i);
-                fragment.display = at.getWorld().spawn(at, BlockDisplay.class, visual -> {
+                fragment.display = DisplaySpawn.block(at, visual -> {
                     visual.setBlock(material.createBlockData());
                     visual.setBrightness(SpiritPalette.DARK.brightness);
                     visual.setPersistent(false);
@@ -110,19 +117,20 @@ public final class MaliceStance extends DarkAbility implements StanceAbility {
                     visual.setGravity(false);
                     visual.setShadowRadius(0);
                     visual.setShadowStrength(0);
-                    visual.setInterpolationDuration(2);
-                    visual.setTeleportDuration(2);
+                    DisplayMotion.smooth(visual);
                     visual.addScoreboardTag("psh_malice_shard");
                 });
-            } else fragment.display.teleport(at);
-            if (closing) { fragment.close(); return; }
+            } else if (age % DisplayMotion.TICKS != 0) continue;
             float size = (float) (.12 * (1 - frame / 24.0));
             Vector3f axis = new Vector3f((float) Math.sin(frame * .04 + i), .3f,
                     (float) Math.cos(frame * .04 + i)).normalize();
             Quaternionf rotation = new Quaternionf().rotateTo(new Vector3f(0, 0, 1), axis)
                     .rotateZ((float) (frame * .05 + i));
-            fragment.display.setInterpolationDelay(0);
-            fragment.display.setTransformation(new Transformation(
+            if (closing) { fragment.close(); return; }
+            if (!spawn && !displayMotion.pose(i, fragment.display, at, size, size, size, rotation)) continue;
+            if (!spawn) fragment.display.teleport(at);
+            if (closing) { fragment.close(); return; }
+            DisplayMotion.transform(fragment.display, new Transformation(
                     new Vector3f(-size / 2).rotate(rotation), rotation, new Vector3f(size), new Quaternionf()));
         }
     }

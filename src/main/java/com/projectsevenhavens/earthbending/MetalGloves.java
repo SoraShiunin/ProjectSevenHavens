@@ -100,9 +100,9 @@ public final class MetalGloves extends MetalVolley {
             super(hand, heading, reach, 1.2, Material.IRON_BLOCK, 2);
         }
 
-        @Override void draw() {
-            if (!model.piece(0, at, material, direction, .36, .34, .3)) chips(2);
-            Location cuff = at.clone().subtract(direction.clone().multiply(.16));
+        @Override void draw(Location anchor) {
+            if (!model.piece(0, anchor, material, direction, .36, .34, .3)) chips(2);
+            Location cuff = anchor.clone().subtract(direction.clone().multiply(.16));
             model.piece(1, cuff, Material.POLISHED_ANDESITE, direction, .29, .29, .12);
         }
 
@@ -157,7 +157,7 @@ public final class MetalGloves extends MetalVolley {
                 if (!follow(at.clone().add(direction.clone().multiply(speed)))) return false;
             } else if (!CastChecks.move(MetalGloves.this, caught, direction.clone().multiply(.6))) return false;
             if (!live()) return false;
-            draw();
+            draw(at);
             return true;
         }
 

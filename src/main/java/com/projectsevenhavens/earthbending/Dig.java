@@ -61,7 +61,7 @@ public final class Dig extends EarthAbility {
         var target = TunnelCut.select(this, EarthAim.target(player, 4));
         if (target == null) {
             if (paid && CastChecks.active(this))
-                CastChecks.move(this, player, GeneralMethods.getBendingEye(player).getDirection().multiply(.9));
+                CastChecks.moveSelf(this, GeneralMethods.getBendingEye(player).getDirection().multiply(.9));
             remove();
             return;
         }
@@ -77,7 +77,7 @@ public final class Dig extends EarthAbility {
         try (var cut = new TunnelCut(this)) {
             if (!cut.sphere(eye, 2.4, CAP - opened) || !paid && cut.count() == 0
                     || !CastChecks.canMove(this, player, motion)
-                    || !GeneralMethods.trySetVelocity(this, player, motion, (entity, adjusted) ->
+                    || !GeneralMethods.tryDirectMotion(this, player, motion, (entity, adjusted) ->
                             entity == player && holding() && player.getLocation().distanceSquared(last) < 1e-6
                             && adjusted.lengthSquared() > 0 && CastChecks.canMove(this, player, adjusted)
                             && cut.intact() && (paid || CastChecks.pay(this)))) {

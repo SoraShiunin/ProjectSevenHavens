@@ -379,7 +379,7 @@ public class WaterManipulation extends WaterAbility {
 				if (!this.displacing && !this.settingUp && this.collisionRadius > 0) {
 					final Location center = block.getLocation().add(.5, .5, .5);
 					int visited = 0;
-					for (final Entity entity : ProjectileContact.inBlock(block, this.collisionRadius)) {
+					for (final Entity entity : ProjectileContact.inBlock(this, block, this.collisionRadius)) {
 						if (++visited > 128) break;
 						if (!(entity instanceof LivingEntity living) || living.getWorld() != center.getWorld() || !opponent(player, entity)
 								|| RegionProtection.isRegionProtected(this, entity.getLocation())) continue;

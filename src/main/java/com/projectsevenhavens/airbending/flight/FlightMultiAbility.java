@@ -257,7 +257,7 @@ public class FlightMultiAbility extends FlightAbility implements MultiAbility {
 			if (oldMode != FlightMode.LEVITATE) {
 				final Location start = player.getLocation();
 				// Stop inherited Soar/Glide momentum once; don't overwrite controlled flight each tick.
-				GeneralMethods.trySetVelocity(this, player, new Vector(),
+				GeneralMethods.tryDirectMotion(this, player, new Vector(),
 						(affected, actual) -> actual.lengthSquared() == 0
 								&& acceptsSteering(affected, actual, start, FlightMode.LEVITATE));
 				if (isRemoved()) return;
@@ -273,7 +273,7 @@ public class FlightMultiAbility extends FlightAbility implements MultiAbility {
 			if (!hasSteeringRoute(motion)) motion.zero();
 			final Location start = player.getLocation();
 			final FlightMode steeringMode = mode;
-			if (GeneralMethods.trySetVelocity(this, player, motion,
+			if (GeneralMethods.tryDirectMotion(this, player, motion,
 					(affected, actual) -> acceptsSteering(affected, actual, start, steeringMode))) {
 				final Vector applied = player.getVelocity();
 				particles();
@@ -316,7 +316,7 @@ public class FlightMultiAbility extends FlightAbility implements MultiAbility {
     private void strike(final Vector applied) {
         if (contactDamage <= 0) return;
         final Location center = player.getLocation().add(0, 1, 0);
-        for (final Entity entity : GeneralMethods.getEntitiesAroundPoint(center, 1.3)) {
+        for (final Entity entity : GeneralMethods.getEntitiesAroundPoint(this, center, 1.3)) {
             if (!(entity instanceof LivingEntity living) || !canStrike(living, center)) continue;
             final double healthBefore = living.getHealth() + living.getAbsorptionAmount();
             DamageHandler.damageEntity(entity, contactDamage, this);

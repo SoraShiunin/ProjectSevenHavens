@@ -269,7 +269,7 @@ public class AirBurst extends AirAbility {
 			}
 			if (isRemoved() || player.getWorld() != castWorld) return;
 		}
-		for (Entity entity : com.projectsevenhavens.GeneralMethods.getEntitiesAroundPoint(waveOrigin, waveRadius + 2)) {
+		for (Entity entity : com.projectsevenhavens.GeneralMethods.getEntitiesAroundPoint(this, waveOrigin, waveRadius + 2)) {
 			if (!(entity instanceof org.bukkit.entity.LivingEntity living) || entity == player || waveHits.contains(entity.getUniqueId())) continue;
 			if (!AirWallImpact.allowed(this, living)) continue;
             if (entity instanceof Player other && (com.projectsevenhavens.command.Commands.invincible.contains(other.getName())

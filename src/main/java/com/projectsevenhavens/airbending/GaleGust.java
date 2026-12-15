@@ -96,7 +96,7 @@ public final class GaleGust extends AirAbility {
             if (!GustContact.clear(this, point, next, .1) || reactAt(next, motion)) { ended = true; break; }
             Location from = point;
             point = next;
-            for (var body : ProjectileContact.between(from, next, radius)) {
+            for (var body : ProjectileContact.between(this, from, next, radius)) {
                 if (!(body instanceof LivingEntity living) || living == player || attempted.contains(living.getEntityId())
                         || !ProjectileContact.overlapsSphere(next, radius, living.getBoundingBox())
                         || !GustContact.exposed(this, point, living)) continue;

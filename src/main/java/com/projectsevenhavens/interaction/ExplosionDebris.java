@@ -26,7 +26,7 @@ import com.projectsevenhavens.util.BlockSource;
 /**
  * Cosmetic fragments only. A crater supplies the old face of each successfully emptied
  * cell. An impact without a crater sprays much smaller chips without borrowing terrain.
- * All debris shares one tick loop and outlives the resolved attack by at most 14 ticks.
+ * Explosion debris lives up to 14 ticks. Released wall chips share the budget and finish a longer arc.
  */
 public final class ExplosionDebris {
     private static final int MAX_CHUNKS = 20, CHIPS = 14, LIMIT = 320;
@@ -180,6 +180,16 @@ public final class ExplosionDebris {
         return new Vector(speed * Math.cos(angle), lift, speed * Math.sin(angle));
     }
 
+    /** Take over an existing chip after a brief movement burst, without spawning another entity. */
+    public static boolean releaseChip(CoreAbility cast, BlockDisplay chip, Vector impulse) {
+        if (!chip.isValid() || FLYING.size() >= LIMIT) return false;
+        Location point = chip.getLocation();
+        var debris = new ExplosionDebris(cast, point, chip.getBlock().getMaterial());
+        if (!debris.permitted(point) || !point.getBlock().isPassable()) return false;
+        FLYING.add(new Fragment(debris, chip, impulse, chip.getTransformation().getScale().x(), FragmentKind.WALL_KICK));
+        return true;
+    }
+
     private void launch(Location point, BlockData data, boolean chip) {
         var random = ThreadLocalRandom.current();
         float size = (float) (chip ? random.nextDouble(.07, .16) : random.nextDouble(.72, .94));
@@ -187,18 +197,17 @@ public final class ExplosionDebris {
         Location at = new Location(point.getWorld(), point.getX(), point.getY(), point.getZ());
         BlockDisplay display;
         try {
-            display = at.getWorld().spawn(at, BlockDisplay.class, part -> {
+            display = DisplaySpawn.block(at, part -> {
                 part.setPersistent(false);
                 part.setGravity(false);
                 part.setInvulnerable(true);
-                part.setTeleportDuration(1);
-                part.setInterpolationDuration(1);
+                DisplayMotion.smooth(part);
                 // Leave terrain chunks on client-side world lighting, including in caves and at night.
                 if (chip) part.setBrightness(CHIP_LIGHT);
                 part.addScoreboardTag("psh.debris");
                 part.setBlock(data);
                 MovingBlock.pose(part, size, size, size, new Quaternionf());
-            });
+            }, true);
         } catch (IllegalArgumentException | IllegalStateException | UnsupportedOperationException unavailable) {
             return; // A world that refuses displays must not abort the underlying ability.
         }
@@ -207,27 +216,33 @@ public final class ExplosionDebris {
             display.remove();
             return;
         }
-        FLYING.add(new Fragment(this, display, motion, size, chip));
+        FLYING.add(new Fragment(this, display, motion, size, chip ? FragmentKind.CHIP : FragmentKind.CHUNK));
     }
+
+    private enum FragmentKind { CHUNK, CHIP, WALL_KICK }
 
     private static final class Fragment {
         private final ExplosionDebris source;
         private final BlockDisplay display;
         private final Vector motion;
+        private final DisplayMotion tumble = new DisplayMotion();
+        private Location position;
         private final float size, spin;
-        private final boolean chip;
+        private final boolean chip, wallKick;
         private final Vector3f tumbleAxis;
         private final int life;
         private int age;
 
-        Fragment(ExplosionDebris source, BlockDisplay display, Vector motion, float size, boolean chip) {
+        Fragment(ExplosionDebris source, BlockDisplay display, Vector motion, float size, FragmentKind kind) {
             this.source = source;
             this.display = display;
+            this.position = display.getLocation();
             this.motion = motion;
             this.size = size;
-            this.chip = chip;
+            this.chip = kind != FragmentKind.CHUNK;
+            this.wallKick = kind == FragmentKind.WALL_KICK;
             var random = ThreadLocalRandom.current();
-            life = chip ? random.nextInt(8, 12) : random.nextInt(12, 15);
+            life = wallKick ? 24 : chip ? random.nextInt(8, 12) : random.nextInt(12, 15);
             spin = (float) (chip ? random.nextDouble(.14, .42)
                     : random.nextDouble(.29, .59) * (random.nextBoolean() ? 1 : -1));
             // Each chunk rolls about its own fixed axis, roughly across its direction of travel.
@@ -277,26 +292,35 @@ public final class ExplosionDebris {
             // Fragments can be created during ability progress or by a later input event.
             // Count real renderer steps so both retire on the same schedule.
             if (++age >= life || !display.isValid() || display.getWorld() != source.center.getWorld()) return false;
-            Location here = display.getLocation();
+            // Physics always advances from the last simulated position, even on quiet frames.
+            Location here = position;
             if (!source.permitted(here) || !here.getBlock().isPassable()) return false;
             Vector step = clear(here, motion) ? motion : redirect(here);
             if (step == null) return false;
             Location next = here.clone().add(step);
             if (!source.permitted(next) || !next.getBlock().isPassable()) return false;
-            if (!display.teleport(next) || !display.isValid() || source.created != generation
-                    || display.getWorld() != next.getWorld() || display.getLocation().distanceSquared(next) > .001)
-                return false;
-            if (chip) {
+            position = next;
+            if (source.created != generation || !display.isValid()) return false;
+            if (wallKick) {
+                // A gentler arc keeps the kick in view for about a second without extending the boost.
+                motion.setX(motion.getX() * .91).setZ(motion.getZ() * .91);
+                motion.setY(motion.getY() * .96 - .017);
+            } else if (chip) {
                 motion.multiply(.95);
                 motion.setY(motion.getY() - .057);
             } else {
                 motion.setX(motion.getX() * .90).setZ(motion.getZ() * .90);
                 motion.setY(motion.getY() * .97 - .116);
             }
-            float scale = size * Math.min(1, (life - age) / 4f);
+            if (age % DisplayMotion.TICKS != 0) return true;
+            float scale = size * Math.min(1, (life - age) / (wallKick ? 6f : 4f));
             float turn = age * spin;
             Quaternionf rotation = chip ? new Quaternionf().rotateXYZ(turn, .7f * turn, -.4f * turn)
                     : new Quaternionf().rotationAxis(turn, tumbleAxis);
+            if (!tumble.pose(0, display, next, scale, scale, scale, rotation)) return true;
+            if (!display.teleport(next) || !display.isValid() || source.created != generation
+                    || display.getWorld() != next.getWorld() || display.getLocation().distanceSquared(next) > .001)
+                return false;
             MovingBlock.pose(display, scale, scale, scale, rotation);
             return true;
         }

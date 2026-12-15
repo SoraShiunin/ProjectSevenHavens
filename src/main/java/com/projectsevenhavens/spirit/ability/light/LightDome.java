@@ -1,5 +1,7 @@
 package com.projectsevenhavens.spirit.ability.light;
 
+import com.projectsevenhavens.interaction.DisplayMotion;
+import com.projectsevenhavens.interaction.DisplaySpawn;
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.LightAbility;
@@ -12,6 +14,8 @@ import org.bukkit.entity.Player;
 import org.bukkit.potion.PotionEffectTypeCategory;
 
 public final class LightDome extends LightAbility {
+    private final DisplayMotion displayMotion = new DisplayMotion();
+    private final DisplayMotion.Path corners = new DisplayMotion.Path(2);
     private static final String PATH = "Abilities.Spirits.LightSpirit.LightDome.";
     private static final int RELEASE_TICKS = 12;
     private static final double BASE_RADIUS = .12;
@@ -52,7 +56,7 @@ public final class LightDome extends LightAbility {
         // A BlockDisplay has no alpha channel. Six blank, fixed text backgrounds
         // tint the actual cleanse boundary without a glass texture or an opaque wall.
         for (int i = 0; i < faces.length; i++) {
-            TextDisplay face = center.getWorld().spawn(center, TextDisplay.class, entity -> {
+            TextDisplay face = DisplaySpawn.text(center, entity -> {
                 entity.setText(" ");
                 entity.setDefaultBackground(false);
                 entity.setBackgroundColor(tint(OPACITY));
@@ -62,8 +66,7 @@ public final class LightDome extends LightAbility {
                 entity.setShadowRadius(0);
                 entity.setInvulnerable(true);
                 entity.setBrightness(SpiritPalette.LIGHT.brightness);
-                entity.setTeleportDuration(1);
-                entity.setInterpolationDuration(1);
+                DisplayMotion.smooth(entity);
             });
             if (isRemoved() || !face.isValid()) { face.remove(); remove(); return; }
             faces[i] = face;
@@ -188,24 +191,32 @@ public final class LightDome extends LightAbility {
     }
 
     private void draw() {
+        boolean draw = displayMotion.due();
         float r = (float) Math.max(.001, radius);
+        if (draw) {
+            // The six planes share a center. Opposite corners capture growth as well as travel.
+            corners.put(0, center.clone().add(r, r, r));
+            corners.put(1, center.clone().subtract(r, r, r));
+            draw = corners.draw(2) || released >= 0;
+        }
         // A space plus the background border occupies 6 x 10 font pixels at 40 px/block.
         // Anchor all six planes at the center, so drawing never loads a neighboring chunk.
         for (int i = 0; i < faces.length; i++) {
             TextDisplay face = faces[i];
+            if (!draw && face != null && face.isValid() && face.getWorld() == center.getWorld()) continue;
             if (face == null || !face.isValid() || !face.teleport(center) || closing || !face.isValid()
                     || face.getWorld() != center.getWorld() || face.getLocation().distanceSquared(center) > .01) {
                 remove();
                 return;
             }
+            corners.interpolate(face);
             var transform = face.getTransformation();
             var rotation = transform.getLeftRotation();
             if (i < 4) rotation.rotationY((float) (Math.PI * .5 * i));
             else rotation.rotationX((float) (i == 4 ? Math.PI * .5 : -Math.PI * .5));
             rotation.transform(transform.getTranslation().set(0, -r, r));
             transform.getScale().set(80 * r / 6, 8 * r, 1);
-            face.setInterpolationDelay(0);
-            face.setTransformation(transform);
+            DisplayMotion.transform(face, transform);
         }
     }
 

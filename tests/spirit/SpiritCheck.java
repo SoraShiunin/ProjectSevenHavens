@@ -18,6 +18,7 @@ import com.projectsevenhavens.spirit.ability.dark.DarkBeamCharge;
 import com.projectsevenhavens.spirit.ability.dark.Intoxicate;
 import com.projectsevenhavens.spirit.ability.dark.Sap;
 import com.projectsevenhavens.spirit.ability.dark.Shackle;
+import com.projectsevenhavens.spirit.ability.dark.Strike;
 import com.projectsevenhavens.spirit.ability.light.Alleviate;
 import com.projectsevenhavens.spirit.ability.light.EnergyTransfer;
 import com.projectsevenhavens.spirit.ability.light.Enlightenment;
@@ -126,7 +127,7 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
 
     private void tick() {
         try {
-            check(++clock <= 1710 && local(one) && local(two) && Bukkit.getOnlinePlayers().size() == 2, "timeout or player change");
+            check(++clock <= 1730 && local(one) && local(two) && Bukkit.getOnlinePlayers().size() == 2, "timeout or player change");
             if (clock - pursuitTicks < steps.element().at()) return;
             if ("Calling hit".equals(steps.element().name())) {
                 phase = "Calling hit";
@@ -752,6 +753,81 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
         }
     }
 
+    private List<BlockDisplay> strikeLinks() {
+        return home.getWorld().getEntitiesByClass(BlockDisplay.class).stream().filter(BlockDisplay::isValid)
+                .sorted(Comparator.comparingInt(Entity::getEntityId)).toList();
+    }
+
+    private Vector strikeTip(List<BlockDisplay> links) {
+        check(!links.isEmpty() && two.getBoundingBox().contains(face(links.getFirst(), 0)), "Strike base detached");
+        Vector tip = null;
+        for (int i = 0; i < links.size(); i++) {
+            var link = links.get(i);
+            check(link.getBlock().getMaterial() == SpiritPalette.DARK.segment(i) && !link.isPersistent()
+                    && link.getInterpolationDuration() == 3 && link.getTeleportDuration() == 3,
+                    "changed Strike appearance or timing");
+            if (link.getTransformation().getScale().z() == 0) {
+                check(tip != null && link.getLocation().toVector().distance(tip) < .02, "unfolded away from tip");
+                continue;
+            }
+            if (tip != null) check(face(link, 0).distance(tip) < .035, "Strike gap before link " + i);
+            tip = face(link, 1);
+        }
+        check(tip != null, "invisible Strike");
+        return tip;
+    }
+
+    private void extendingStrike() {
+        after(1, "Strike free reach", () -> {
+            check(two.teleport(home.clone().add(4, 0, 0)), "clear Strike lane");
+            bind(two, "Strike", 4);
+            var shot = new Strike(two);
+            check(shot.isStarted() && !shot.isCollidable(), "Strike committed before acquiring a target");
+        });
+        var opening = new ArrayList<BlockDisplay>();
+        var starts = new ArrayList<Vector>();
+        after(4, "Strike folds its next links at the tip", () -> {
+            opening.addAll(strikeLinks());
+            var tip = strikeTip(opening);
+            long folded = opening.stream().filter(d -> d.getTransformation().getScale().z() == 0).count();
+            check(folded == 3 && opening.size() > folded + 1, "Strike expected three folded links, got " + folded);
+            for (var link : opening) starts.add(link.getLocation().toVector());
+            check(tip.getZ() > home.getZ() + 2, "short Strike");
+        });
+        after(2, "Strike stays connected between samples", () -> {
+            check(strikeLinks().equals(opening) && opening.getLast().getTransformation().getScale().z() == 0,
+                    "Strike spawned in front of the extending tip");
+        });
+        after(1, "Strike extends from the tip without sliding the base", () -> {
+            var links = strikeLinks();
+            var tip = strikeTip(links);
+            check(links.containsAll(opening) && opening.getLast().getTransformation().getScale().z() > 0
+                    && tip.getZ() > home.getZ() + 3.8, "Strike replaced its tip instead of extending it");
+            for (int i = 0; i < 3; i++)
+                check(starts.get(i).distance(opening.get(i).getLocation().toVector()) < .001, "base moved " + i);
+        });
+        after(2, "Strike turn", () -> {
+            var at = two.getLocation();
+            at.setYaw(-90);
+            check(two.teleport(at), "Strike turn refused");
+        });
+        after(1, "Strike bends through a turn", () -> {
+            var tip = strikeTip(strikeLinks()).subtract(two.getLocation().toVector());
+            check(tip.getX() > .25 && tip.getZ() > 1, "Strike snapped straight or ignored the turn " + tip);
+        });
+        after(6, "Strike straightens and clears the whole cord", () -> {
+            var links = strikeLinks();
+            var tip = strikeTip(links).subtract(two.getLocation().toVector());
+            var shot = CoreAbility.getAbility(two, Strike.class);
+            check(shot != null && !shot.isCollidable() && tip.getX() > 8 && Math.abs(tip.getZ()) < .05,
+                    "Strike did not settle on the new heading " + tip);
+            shot.remove();
+            check(links.stream().noneMatch(Entity::isValid) && !BendingPlayer.getBendingPlayer(two).isOnCooldown("Strike"),
+                    "missed Strike left links or charged cooldown");
+            check(two.teleport(home.clone().add(4, 0, 0)), "restore Strike lane");
+        });
+    }
+
     private void plan() {
         after(20, "fixture", this::setup);
         after(1, "Lumen-only RadiantCorruption recipe", this::radiantRecipe);
@@ -762,6 +838,32 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
             cancelCharge("Alleviate", Alleviate.class, SpiritPalette.LIGHT);
         });
         after(1, "immediate Shelter contact and release", this::immediateShelter);
+        after(1, "Shackle display reaches its moving tip", () -> {
+            var bp = BendingPlayer.getBendingPlayer(two);
+            bp.removeCooldown("Shackle");
+            bind(two, "Shackle", 4);
+            aim(two, one);
+            var shot = new Shackle(two);
+            check(shot.isStarted() && !shot.isRemoved(), "open Shackle refused");
+            shot.progress();
+            var links = home.getWorld().getEntitiesByClass(BlockDisplay.class).stream()
+                    .filter(d -> d.isValid() && d.getTransformation().getScale().x() == .12f).toList();
+            check(links.stream().anyMatch(d -> two.getBoundingBox().contains(d.getLocation().toVector()))
+                    && links.stream().anyMatch(d -> d.getLocation().add(d.getLocation().getDirection()
+                            .multiply(d.getTransformation().getScale().z())).distance(shot.getLocation()) < .04),
+                    "Shackle rope detached at launch or tip");
+        });
+        after(7, "Shackle captures with coils and clears both strands", () -> {
+            var shot = CoreAbility.getAbility(two, Shackle.class);
+            var parts = home.getWorld().getEntitiesByClass(BlockDisplay.class).stream()
+                    .filter(BlockDisplay::isValid).toList();
+            check(shot != null && parts.stream().anyMatch(d -> d.getTransformation().getScale().x() == .12f)
+                    && parts.stream().filter(d -> d.getTransformation().getScale().x() == .075f
+                            && d.getLocation().distance(one.getLocation()) < 1).count() >= 3, "missing Shackle coils");
+            shot.remove();
+            check(parts.stream().noneMatch(Entity::isValid), "Shackle displays survived release");
+        });
+        extendingStrike();
         conversion(true,1,false);
         conversion(false,9,false);
         conversion(true,9,true);
@@ -917,7 +1019,7 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
         var parts = tagged("psh.beam");
         var colors = List.of(palette.core, palette.body, palette.accent);
         check(!cast.isRemoved() && parts.stream().allMatch(d -> !d.isPersistent()
-                && d.getTeleportDuration() == 0 && d.getInterpolationDuration() == 0
+                && d.getTeleportDuration() == 3 && d.getInterpolationDuration() == 3
                 && colors.contains(d.getBlock().getMaterial()) && d.getBrightness() != null
                 && d.getBrightness().getSkyLight() == palette.brightness.getSkyLight()
                 && d.getBrightness().getBlockLight() == palette.brightness.getBlockLight()),
@@ -936,14 +1038,17 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
                 var tip = face(span, 1);
                 var head = face(core.get(i), 1);
                 var axis = head.clone().subtract(face(core.get(i), 0)).normalize();
+                if (i == 0) check(one.getBoundingBox().contains(start), color + " starts outside caster " + start);
                 check((previous == null ? start.distance(origin) < 1 : start.distance(previous) < .08)
                         && tip.dot(axis) > start.dot(axis), color + " detached span at " + start + " after " + previous);
                 if (color == palette.core) {
-                    if (i == 0) check(start.distance(origin.clone().add(aim.clone().multiply(.45))) < .03,
-                            "base did not turn with the caster");
+                    if (i == 0) {
+                        var torso = one.getLocation().add(0, Math.min(1, one.getHeight() * .6), 0).toVector();
+                        check(start.distance(torso) < .03, "detached core at " + start + " expected " + torso);
+                    }
                     if (straight || i == 0) {
                         var offset = tip.clone().subtract(origin);
-                        check(axis.dot(aim) > .999 && offset.getCrossProduct(aim).length() < .05,
+                        check((i == 0 ? offset.dot(aim) > .45 : axis.dot(aim) > .999) && offset.getCrossProduct(aim).length() < .05,
                                 "stale core after turn " + offset);
                     }
                 } else {
@@ -994,6 +1099,14 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
 
     private CoreAbility activeBeam;
     private Vector firstKnot, oldTip;
+    private List<BeamPose> heldBeam;
+    private record BeamPose(int id, Material color, Vector start, Vector tip) {}
+
+    private List<BeamPose> beamPose() {
+        return tagged("psh.beam").stream()
+                .map(p -> new BeamPose(p.getEntityId(), p.getBlock().getMaterial(), face(p, 0), face(p, 1)))
+                .sorted(Comparator.comparingInt(BeamPose::id)).toList();
+    }
     private int beamHits;
     private double hitHealth;
     private Cow oldLane;
@@ -1053,7 +1166,7 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
             check(activeBeam.getLocation().getZ() > home.getZ() + 7, "open beam stopped short");
             firstKnot = wovenBeam(activeBeam, palette, south, true);
         });
-        after(1, name + " animated winding", () -> {
+        after(4, name + " animated winding", () -> {
             check(firstKnot.distance(wovenBeam(activeBeam, palette, south, true)) > .0001,
                     "stationary beam texture across frames");
             oldTip = activeBeam.getLocation().toVector();
@@ -1067,7 +1180,12 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
         for (int frame = 1; frame <= 4; frame++) {
             int turnTick = frame;
             after(1, name + " connected bend frame " + frame, () -> {
-                var knot = wovenBeam(activeBeam, palette, east, false);
+                if (turnTick == 1 || turnTick == 4) {
+                    var knot = wovenBeam(activeBeam, palette, east, false);
+                    if (turnTick == 4) check(firstKnot.distance(knot) > .0001, "frozen winding during turn");
+                    firstKnot = knot;
+                    heldBeam = beamPose();
+                } else check(heldBeam.equals(beamPose()), "partial display update on turn tick " + turnTick);
                 var core = strand(tagged("psh.beam"), palette.core);
                 var tip = activeBeam.getLocation().toVector();
                 var last = core.getLast();
@@ -1080,8 +1198,7 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
                     check(beamHits == 1 && original.getHealth() < 10, "missed target around cover, hits=" + beamHits);
                     original.remove();
                     cover(light ? 1 : 3, 2, false);
-                } else check(firstKnot.distance(knot) > .0001, "frozen winding during turn");
-                firstKnot = knot;
+                }
                 oldTip = tip;
                 if (turnTick == 4) {
                     var wall = home.clone().add(6, 1, 0).getBlock();
@@ -1098,6 +1215,10 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
             beamImpact(impact, palette.accent, Material.SEA_LANTERN);
             check(oldLane.getHealth() == 10, "detached damage on abandoned lane");
             oldLane.remove();
+            heldBeam = beamPose();
+        });
+        after(1, name + " hold the clipped frame until the next sample", () -> {
+            check(heldBeam.equals(beamPose()), "static wall moved the clipped display early");
             // Reverse the bend. Now only the arc crosses the obstacle, the direct sightline is clear.
             cover(light ? 5 : 2, light ? 3 : 5, true);
             // Light's open arc passes (6.2, 2.83). Offset the cow within its half-width so both
@@ -1394,6 +1515,7 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
         if (restorePvp) home.getWorld().setPVP(true);
         if (party != null) { party.unregister(); party = null; }
         RegionProtection.unloadPlugin(this);
+        for (var strike : List.copyOf(CoreAbility.getAbilities(two, Strike.class))) strike.remove();
         if (calling != null && !calling.isRemoved()) calling.remove();
         if (secondCalling != null && !secondCalling.isRemoved()) secondCalling.remove();
         var light = CoreAbility.getAbility(two, LightForm.class);

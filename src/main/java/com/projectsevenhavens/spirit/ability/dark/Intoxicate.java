@@ -1,5 +1,8 @@
 package com.projectsevenhavens.spirit.ability.dark;
 
+import com.projectsevenhavens.interaction.DisplayMotion;
+import com.projectsevenhavens.interaction.DisplayOrigin;
+import com.projectsevenhavens.interaction.DisplaySpawn;
 import com.projectsevenhavens.spirit.utilities.SpiritPalette;
 
 import java.util.ArrayList;
@@ -30,6 +33,7 @@ import com.projectsevenhavens.spirit.utilities.Methods;
 
 /** Wilds' selected Intoxicate handler (Intoxicate2Session): repeated free-aim pulses. */
 public class Intoxicate extends DarkAbility {
+    private final DisplayMotion displayMotion = new DisplayMotion();
     final DarkInputs.Binding binding = DarkInputs.Binding.take(player);
     private static final String CONFIG = "Abilities.Spirits.DarkSpirit.Intoxicate.";
     private static final Particle.DustOptions DUST = new Particle.DustOptions(Color.fromRGB(0x4f00cf), 1.5f);
@@ -111,9 +115,10 @@ public class Intoxicate extends DarkAbility {
                 return;
             }
         }
+        boolean launching = traveled == 0;
         traveled += step;
         world.spawnParticle(Particle.DUST, location, 2, .03, .03, .03, 0, DUST);
-        drawShards();
+        drawShards(launching);
         if (traveled >= Math.min(32, range)) finishPulse();
     }
 
@@ -148,31 +153,38 @@ public class Intoxicate extends DarkAbility {
     private void effect(LivingEntity target, PotionEffectType type, int ticks) {
         if (!closing && ticks > 0 && DarkInputs.opponent(this, target)) target.addPotionEffect(new PotionEffect(type, ticks, 1));
     }
-    private void drawShards() {
+    private void drawShards(boolean launching) {
+        if (!displayMotion.due() && !shards.isEmpty()) return;
+        Location anchor = launching ? DisplayOrigin.body(player) : location;
+        if (launching && !com.projectsevenhavens.interaction.CastChecks.permitted(this, anchor)) return;
         Vector side = vector.clone().crossProduct(Math.abs(vector.getY()) > .95 ? new Vector(0,0,1) : new Vector(0,1,0)).normalize();
         Vector up = side.clone().crossProduct(vector);
         double angle = traveled * 2.2;
         Vector offset = side.multiply(.14 * Math.cos(angle)).add(up.multiply(.14 * Math.sin(angle)));
         for (int i = 0; i < 3; i++) {
-            Location at = location.clone();
-            if (i > 0) at.subtract(vector.clone().multiply(Math.min(.23, traveled))).add(offset.clone().multiply(i == 1 ? 1 : -1));
+            Location at = anchor.clone();
+            if (i > 0) at.subtract(vector.clone().multiply(launching ? 0 : Math.min(.23, traveled)))
+                    .add(offset.clone().multiply(i == 1 ? 1 : -1));
             at.setDirection(vector);
             if (shards.size() <= i) {
-                var shard = at.getWorld().spawn(at, org.bukkit.entity.BlockDisplay.class);
+                var shard = DisplaySpawn.pending(at);
                 if (closing) { shard.remove(); return; }
                 shard.setPersistent(false);
+                DisplayMotion.smooth(shard);
                 shard.setBlock(SpiritPalette.DARK.segment(i).createBlockData());
                 shard.setBrightness(SpiritPalette.DARK.brightness);
                 shards.add(shard);
             }
             var shard = shards.get(i);
-            shard.teleport(at);
-            if (closing) return;
             float width = i == 0 ? .13f : .08f, length = i == 0 ? .38f : .21f;
             var rotation = new org.joml.Quaternionf().rotateZ((float)(i == 2 ? -angle : angle));
-            shard.setTransformation(new org.bukkit.util.Transformation(rotation.transform(new org.joml.Vector3f(-width/2,-width/2,-length/2)),
+            if (!displayMotion.pose(i, shard, at, width, width, length, rotation)) continue;
+            shard.teleport(at);
+            if (closing) return;
+            DisplayMotion.transform(shard, new org.bukkit.util.Transformation(rotation.transform(new org.joml.Vector3f(-width/2,-width/2,-length/2)),
                     rotation, new org.joml.Vector3f(width,width,length), new org.joml.Quaternionf()));
         }
+        if (launching) displayMotion.launched();
     }
 
     @Override public void handleCollision(Collision collision) {

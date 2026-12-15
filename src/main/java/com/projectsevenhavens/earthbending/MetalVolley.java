@@ -24,6 +24,7 @@ import com.projectsevenhavens.airbending.AirMovementRoute;
 import com.projectsevenhavens.airbending.AirShield;
 import com.projectsevenhavens.event.AbilityCollisionEvent;
 import com.projectsevenhavens.interaction.CastChecks;
+import com.projectsevenhavens.interaction.DisplayOrigin;
 import com.projectsevenhavens.interaction.ElementalPart;
 import com.projectsevenhavens.interaction.SourceExit;
 import com.projectsevenhavens.util.BlockSource;
@@ -63,7 +64,8 @@ abstract class MetalVolley extends MetalAbility {
         try {
             for (Head head : volley) {
                 if (!head.clearStart()) return false;
-                head.draw();
+                head.draw(DisplayOrigin.body(player));
+                head.model.launched();
             }
             if (!CastChecks.active(this) || !bPlayer.canBend(this) || !before.equals(player.getLocation())) return false;
             for (Head head : volley) if (!head.clearStart()) return false;
@@ -105,7 +107,7 @@ abstract class MetalVolley extends MetalAbility {
                     && Wilds.hostile(MetalVolley.this, living);
         }
 
-        abstract void draw();
+        abstract void draw(Location anchor);
         abstract boolean hit(Entity entity);
         void blocked(Location point) {}
         boolean limit() { return false; }
@@ -117,7 +119,7 @@ abstract class MetalVolley extends MetalAbility {
             for (int x = Location.locToBlock(area.getMinX()) >> 4; x <= Location.locToBlock(area.getMaxX()) >> 4; x++)
                 for (int z = Location.locToBlock(area.getMinZ()) >> 4; z <= Location.locToBlock(area.getMaxZ()) >> 4; z++)
                     if (!at.getWorld().isChunkLoaded(x, z)) return null;
-            return ProjectileContact.between(at, end, getCollisionRadius());
+            return ProjectileContact.between(MetalVolley.this, at, end, getCollisionRadius());
         }
 
         boolean step() {
@@ -133,7 +135,7 @@ abstract class MetalVolley extends MetalAbility {
                     return false;
                 }
                 if (reactAt(next, ElementalPart.METAL_SHOT, delta) || !live()) return false;
-                for (Entity target : nearby == null ? ProjectileContact.between(at, next, getCollisionRadius()) : nearby) {
+                for (Entity target : nearby == null ? ProjectileContact.between(MetalVolley.this, at, next, getCollisionRadius()) : nearby) {
                     if (target == player || target instanceof Display || target.getWorld() != at.getWorld()) continue;
                     double contact = ProjectileContact.entryDistanceSquared(at, next, getCollisionRadius(), target.getBoundingBox());
                     if (!Double.isFinite(contact) || !eligible(target) || !live()) continue;
@@ -147,7 +149,7 @@ abstract class MetalVolley extends MetalAbility {
             traveled += length;
             if (traveled + 1e-8 >= range) return limit();
             if (!live()) return false;
-            draw();
+            draw(at);
             return live();
         }
 

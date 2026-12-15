@@ -71,7 +71,7 @@ public class Soar extends SpiritAbility {
             } else {
                 var velocity = GeneralMethods.getBendingPosition(player).getDirection().multiply(Math.clamp(speed, 0, 3));
                 if (!Dash.clearRoute(this, player, velocity)
-                        || !GeneralMethods.trySetVelocity(this, player, velocity, (affected, actual) ->
+                        || !GeneralMethods.tryDirectMotion(this, player, velocity, (affected, actual) ->
                             affected == player && !isRemoved() && player.isOnline() && !player.isDead()
                                     && player.isSneaking() && ownsSelectedCast()
                                     && Dash.clearRoute(this, player, actual) && !isRemoved())) {

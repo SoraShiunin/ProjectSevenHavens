@@ -194,7 +194,7 @@ public class IceBullet extends IceAbility implements ComboAbility {
 			display = ProjectileVisual.create(ProjectileVisual.Shape.ICE,
 					getConfig().getBoolean("Abilities.Water.IceBullet.BlockDisplays",
 							getConfig().getBoolean("Abilities.Water.IceBlast.BlockDisplays", true)));
-			if (display != null) display.move(at, heading);
+			if (display != null) display.launch(IceBullet.this, heading);
 		}
 
 		// Invoked only for an actual shape overlap, never for a border or unloaded chunk.

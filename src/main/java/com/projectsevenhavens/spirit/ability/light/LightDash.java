@@ -59,7 +59,7 @@ public class LightDash extends LightAbility {
             Vector motion = velocity();
             if (!Dash.clearRoute(this, player, motion)) return;
             bPlayer.addCooldown("LightDash", cooldown);
-            GeneralMethods.trySetVelocity(this, player, motion, (affected, actual) ->
+            GeneralMethods.tryDirectMotion(this, player, motion, (affected, actual) ->
                     affected == player && !isRemoved() && player.isOnline() && !player.isDead()
                             && player.getWorld() == location.getWorld() && !CoreAbility.hasAbility(player, Levitation.class)
                             && com.projectsevenhavens.airbending.AirMovementRoute.permitted(this, player.getLocation(), actual)

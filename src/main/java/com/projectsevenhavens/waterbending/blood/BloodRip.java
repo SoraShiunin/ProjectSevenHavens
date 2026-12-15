@@ -1,5 +1,6 @@
 package com.projectsevenhavens.waterbending.blood;
 
+import com.projectsevenhavens.interaction.DisplayMotion;
 import org.bukkit.Color;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -102,20 +103,22 @@ public final class BloodRip extends BloodAbility {
         Location hand = player.getLocation().add(-side.getZ() * .55, 1.3, side.getX() * .55).add(aim.multiply(.75));
         hand.setYaw(0);
         hand.setPitch(0);
-        if (CastChecks.permitted(this, hand)) {
-            var part = charge.place(0, hand, Material.REDSTONE_BLOCK);
+        if (!CastChecks.permitted(this, hand)) charge.hide(0);
+        else if (charge.due(0)) {
+            float size = (float) (.065 + .095 * amount);
+            Quaternionf rotation = new Quaternionf().rotateY(age * .14f).rotateZ(.7854f);
+            var part = charge.pose(0, hand, Material.REDSTONE_BLOCK, size, size, size, rotation)
+                    ? charge.place(0, hand, Material.REDSTONE_BLOCK) : null;
             if (part != null) {
-                part.setBrightness(new Display.Brightness(15, 15));
-                part.setTeleportDuration(1);
-                part.setInterpolationDuration(1);
-                part.setShadowRadius(0);
-                float size = (float) (.065 + .095 * amount);
-                Quaternionf rotation = new Quaternionf().rotateY(age * .14f).rotateZ(.7854f);
-                part.setTransformation(new Transformation(rotation.transform(new Vector3f(-size / 2)), rotation,
+                if (part.getTeleportDuration() == 0) {
+                    part.setBrightness(new Display.Brightness(15, 15));
+                    DisplayMotion.smooth(part);
+                    part.setShadowRadius(0);
+                }
+                DisplayMotion.transform(part, new Transformation(rotation.transform(new Vector3f(-size / 2)), rotation,
                         new Vector3f(size), new Quaternionf()));
-                part.setInterpolationDelay(0);
             }
-        } else charge.hide(0);
+        }
         if (age % 8 == 0 && !closing) {
             var dust = new Particle.DustOptions(Color.fromRGB((int) Math.round(255 * amount), 0, 0), 1);
             if (CastChecks.permitted(this, hand)) world.spawnParticle(Particle.DUST, hand, 1, 0, 0, 0, 0, dust);

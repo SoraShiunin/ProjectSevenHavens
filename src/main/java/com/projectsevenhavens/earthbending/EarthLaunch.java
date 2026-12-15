@@ -1,5 +1,6 @@
 package com.projectsevenhavens.earthbending;
 
+import com.projectsevenhavens.interaction.DisplayMotion;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -29,6 +30,7 @@ import com.projectsevenhavens.wilds.Wilds;
 
 /** Charge an exposed patch, then deliver one grounded radial impulse. The rising caps are cosmetic. */
 public final class EarthLaunch extends StoneCast {
+    private final DisplayMotion displayMotion = new DisplayMotion();
     private record Rising(Location base, BlockDisplay model) {}
     private final List<Rising> rocks = new ArrayList<>();
     private final List<BlockDisplay> chargePieces = new ArrayList<>();
@@ -98,15 +100,17 @@ public final class EarthLaunch extends StoneCast {
             sound(origin, Sound.BLOCK_AMETHYST_BLOCK_CHIME, .6f, .6f);
         }
         if (getRunningTicks() % 5 == 0) SourceFocus.earth(player, source, source.getType());
-        if (getRunningTicks() % 2 != 0) return;
-        double reach = Math.clamp(radius, .1, 16);
-        // Keep the growing charge readable without spraying the entire ring every tick.
-        for (int i = 0; i < 8 && !isRemoved(); i++) {
-            double angle = Math.PI * i / 4 + getRunningTicks() * .025;
-            Location rim = origin.clone().add(reach * Math.cos(angle), 0, reach * Math.sin(angle));
-            if (!ready && unobstructed(origin, rim)) dust(rim, 1 + (int) (fraction * 2), .08, .05 + fraction * .15);
+        if (getRunningTicks() % 2 == 0) {
+            double reach = Math.clamp(radius, .1, 16);
+            // Keep the growing charge readable without spraying the entire ring every tick.
+            for (int i = 0; i < 8 && !isRemoved(); i++) {
+                double angle = Math.PI * i / 4 + getRunningTicks() * .025;
+                Location rim = origin.clone().add(reach * Math.cos(angle), 0, reach * Math.sin(angle));
+                if (!ready && unobstructed(origin, rim)) dust(rim, 1 + (int) (fraction * 2), .08, .05 + fraction * .15);
+            }
+            if (!ready) dust(origin, 3 + (int) (fraction * 6), reach * .35, .05);
         }
-        if (!ready) dust(origin, 3 + (int) (fraction * 6), reach * .35, .05);
+        if (getRunningTicks() % DisplayMotion.TICKS != 0) return;
         for (int i = 0; i < 5 && !isRemoved(); i++) {
             double angle = i * Math.PI * .4 + getRunningTicks() * .11;
             Location at = origin.clone().add(Math.cos(angle) * .32, .03 + (.1 + .06 * Math.sin(angle * 2)) * fraction,
@@ -115,7 +119,8 @@ public final class EarthLaunch extends StoneCast {
                 BlockDisplay chip = show(at, snapshot.data(), .12f);
                 if (chip == null) break;
                 chargePieces.add(chip);
-            } else if (!MovingBlock.move(this, chargePieces.get(i), at)) {
+            } else if (!MovingBlock.move(this, chargePieces.get(i), at,
+                    displayMotion.position(i, chargePieces.get(i), at))) {
                 hide(chargePieces.remove(i));
                 break;
             }
@@ -180,9 +185,11 @@ public final class EarthLaunch extends StoneCast {
         long age = getCurrentTick() - fired;
         if (age >= 14 || !CastChecks.maintain(this, false)) { remove(); return; }
         double rise = 1.2 * (age <= 6 ? age / 6d : (14 - age) / 8d);
-        for (Rising rock : rocks) {
+        for (int i = 0; i < rocks.size(); i++) {
+            Rising rock = rocks.get(i);
             Location next = rock.base.clone().add(0, rise, 0);
-            if (!CastChecks.permitted(this, rock.base) || !MovingBlock.move(this, rock.model, next)) {
+            boolean draw = age % DisplayMotion.TICKS == 0 && displayMotion.position(i, rock.model, next);
+            if (!CastChecks.permitted(this, rock.base) || !MovingBlock.move(this, rock.model, next, draw)) {
                 remove();
                 return;
             }

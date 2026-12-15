@@ -67,6 +67,7 @@ public class LightShot extends LightAbility {
             player.getWorld().playSound(location, Sound.ENTITY_EVOKER_CAST_SPELL, .5f, 2);
             crystal = ProjectileVisual.create(ProjectileVisual.Shape.LIGHT,
                     SpiritModule.getConfig().getBoolean("Abilities.Spirits.LightSpirit.LightShot.BlockDisplays", true));
+            if (crystal != null) crystal.launch(this, direction);
         }
     }
     @Override

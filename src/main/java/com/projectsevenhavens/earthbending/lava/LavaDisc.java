@@ -1,5 +1,6 @@
 package com.projectsevenhavens.earthbending.lava;
 
+import com.projectsevenhavens.interaction.DisplayMotion;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -160,7 +161,7 @@ public final class LavaDisc extends LavaCast {
     private boolean sweep(Vector step, boolean attack) {
         int count = Math.max(1, (int) Math.ceil(step.length() / .1));
         Vector delta = step.clone().multiply(1d / count);
-        List<Entity> targets = attack ? new ArrayList<>(ProjectileContact.between(point, point.clone().add(step), radius))
+        List<Entity> targets = attack ? new ArrayList<>(ProjectileContact.between(this, point, point.clone().add(step), radius))
                 : List.of();
         for (int i = 0; i < count; i++) {
             Location next = point.clone().add(delta);
@@ -248,24 +249,26 @@ public final class LavaDisc extends LavaCast {
         if (model != null) {
             Location center = new Location(point.getWorld(), point.getX(), point.getY(), point.getZ());
             for (int i = 0; i < PARTS; i++) {
+                if (!model.due(i)) continue;
                 boolean ember = i >= 12;
                 double z = ember ? r * .42 : (i - 5.5) * r / 6;
                 float length = (float) (ember ? .22 * r : 2 * Math.sqrt(r * r - z * z));
                 Vector3f scale = new Vector3f(length, ember ? .12f : .115f, (float) (ember ? r * .45 : r / 6));
                 Quaternionf rotation = new Quaternionf().rotateY(spin + (ember ? (float) ((i - 12) * Math.PI / 2) : 0));
-                var display = model.place(i, center, ember ? Material.SHROOMLIGHT : Material.MAGMA_BLOCK);
+                var material = ember ? Material.SHROOMLIGHT : Material.MAGMA_BLOCK;
+                var pivot = rotation.transform(new Vector3f(0, 0, (float) z));
+                if (!model.offsetPose(i, center, pivot, material, scale.x, scale.y, scale.z, rotation)) continue;
+                var display = model.place(i, center, material);
                 if (display == null || isRemoved()) { closeModel(); break; }
                 if (display.getTeleportDuration() == 0) {
                     display.setGravity(false);
                     display.setInvulnerable(true);
-                    display.setTeleportDuration(1);
-                    display.setInterpolationDuration(1);
+                    DisplayMotion.smooth(display);
                     display.setBrightness(new Display.Brightness(15, 13));
                     display.setShadowRadius(0);
                 }
                 var offset = new Vector3f(scale).mul(-.5f).add(0, 0, (float) z);
-                display.setTransformation(new Transformation(rotation.transform(offset), rotation, scale, new Quaternionf()));
-                display.setInterpolationDelay(0);
+                DisplayMotion.transform(display, new Transformation(rotation.transform(offset), rotation, scale, new Quaternionf()));
             }
         }
         if (isRemoved()) return;

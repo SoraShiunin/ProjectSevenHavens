@@ -1,5 +1,6 @@
 package com.projectsevenhavens.earthbending;
 
+import com.projectsevenhavens.interaction.DisplayMotion;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
@@ -200,13 +201,14 @@ public final class ShapeTerrain {
         if (model == null || !CastChecks.permitted(cast, at.getLocation().add(.5, .5, .5)) || preview != model)
             return false;
         try {
+            if (!model.due(0) || !model.pose(0, at.getLocation(), selected.getMaterial(), 1, 1, 1, null)) return true;
             var part = model.place(0, at.getLocation(), selected.getMaterial());
             if (part == null || preview != model || cast.isRemoved()) return false;
             part.setBlock(selected.clone());
             part.setGravity(false);
             part.setInvulnerable(true);
             part.setBrightness(new Display.Brightness(12, 14));
-            part.setTeleportDuration(1);
+            if (part.getTeleportDuration() == 0) part.setTeleportDuration(DisplayMotion.TICKS);
             part.setShadowRadius(0);
             return true;
         } catch (IllegalArgumentException | IllegalStateException | UnsupportedOperationException unavailable) {

@@ -65,7 +65,7 @@ public final class AirGlide extends AirAbility {
         Vector motion = GeneralMethods.getBendingEye(player).getDirection().multiply(Math.clamp(speed, 0, 3)).setY(-fall);
         Location here = player.getLocation();
         if (!CastChecks.canMove(this, player, motion)
-                || !GeneralMethods.trySetVelocity(this, player, motion, (target, adjusted) ->
+                || !GeneralMethods.tryDirectMotion(this, player, motion, (target, adjusted) ->
                 target == player && !waiting && airborne() && CastChecks.maintain(this, false)
                         && here.getWorld() == player.getWorld() && here.distanceSquared(player.getLocation()) < .000001
                         && AirInput.slots(this) != 0 && CastChecks.canMove(this, player, adjusted)

@@ -544,7 +544,7 @@ public class AirBreath extends AirAbility {
     private void handleKnockback(BreathContext breathContext) {
         Set<Entity> entitiesInCone = new HashSet<>();
 
-        for (Entity entity : GeneralMethods.getEntitiesAroundPoint(breathContext.mouthLocation(), breathContext.reach() + 2)) {
+        for (Entity entity : GeneralMethods.getEntitiesAroundPoint(this, breathContext.mouthLocation(), breathContext.reach() + 2)) {
             if (entity == player || entity instanceof Projectile || entity.hasMetadata("BendingImmunity")) continue;
             if (Commands.invincible.contains(entity.getName())) continue;
             if (RegionProtection.isRegionProtected(this, entity.getLocation())) continue;
@@ -661,7 +661,7 @@ public class AirBreath extends AirAbility {
 
     private boolean push(Entity body, Vector impulse) {
         if (closing || !body.isValid() || body.getWorld() != channelWorld || !Double.isFinite(impulse.lengthSquared())) return false;
-        return GeneralMethods.trySetVelocity(this, body, impulse, (affected, actual) ->
+        return GeneralMethods.tryDirectMotion(this, body, impulse, (affected, actual) ->
                 affected == body && !closing && player.isOnline() && player.getWorld() == channelWorld
                         && body.isValid() && !body.isDead() && body.getWorld() == channelWorld
                         && (body == player || !body.hasMetadata("BendingImmunity"))
@@ -730,7 +730,7 @@ public class AirBreath extends AirAbility {
      * Projectiles fired by the bender themselves are ignored.
      */
     private void handleProjectileRedirect(BreathContext breathContext) {
-        for (Entity entity : GeneralMethods.getEntitiesAroundPoint(breathContext.mouthLocation(), breathContext.reach() + 2)) {
+        for (Entity entity : GeneralMethods.getEntitiesAroundPoint(this, breathContext.mouthLocation(), breathContext.reach() + 2)) {
             if (!(entity instanceof Projectile projectile)) continue;
             if (!AirWallImpact.opposingProjectile(this, projectile)) continue;
             if (RegionProtection.isRegionProtected(this, entity.getLocation())) continue;

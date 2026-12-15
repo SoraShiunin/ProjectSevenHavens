@@ -519,7 +519,7 @@ public class MetalClips extends MetalAbility {
 			attractLooseIngots(extended);
 			if (isRemoved()) return;
 			if (extended && magnetRange > 0) {
-				for (Entity entity : GeneralMethods.getEntitiesAroundPoint(player.getLocation(), magnetRange)) {
+				for (Entity entity : GeneralMethods.getEntitiesAroundPoint(this, player.getLocation(), magnetRange)) {
 					if (isRemoved() || !namedMagnet()) return;
 					if (entity instanceof LivingEntity living) lootMetal(living);
 				}

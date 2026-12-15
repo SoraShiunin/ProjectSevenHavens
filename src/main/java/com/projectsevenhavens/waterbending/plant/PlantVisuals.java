@@ -1,5 +1,6 @@
 package com.projectsevenhavens.waterbending.plant;
 
+import com.projectsevenhavens.interaction.DisplayMotion;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.entity.Display;
@@ -31,7 +32,7 @@ final class PlantVisuals implements AutoCloseable {
     }
 
     void stem(Location from, Location to, float width) {
-        draw(from, Material.MOSS_BLOCK, TetherPath.rod(to.toVector().subtract(from.toVector()), width, .03f));
+        draw(from, Material.MOSS_BLOCK, TetherPath.rod(from, to, width, .03f));
     }
 
     boolean leaf(Location node, Vector direction, double length, double width, double roll, Material material) {
@@ -60,20 +61,23 @@ final class PlantVisuals implements AutoCloseable {
         Location at = anchor.clone();
         at.setYaw(0);
         at.setPitch(0);
-        var display = pieces.place(used++, at, material);
+        int index = used++;
+        if (!pieces.due(index)) return true;
+        var size = shape.getScale();
+        if (!pieces.pose(index, DisplayMotion.center(at, shape), material,
+                size.x, size.y, size.z, shape.getLeftRotation())) return true;
+        var display = pieces.place(index, at, material);
         if (display == null || closed) return false;
         if (display.getBlock().getMaterial() != material) display.setBlock(material.createBlockData());
         if (display.getTeleportDuration() == 0) {
             display.addScoreboardTag("psh_plant_growth");
             display.setInvulnerable(true);
             display.setGravity(false);
-            display.setTeleportDuration(1);
-            display.setInterpolationDuration(1);
+            DisplayMotion.smooth(display);
             display.setShadowRadius(0);
             display.setBrightness(LIGHT);
         }
-        display.setTransformation(shape);
-        display.setInterpolationDelay(0);
+        DisplayMotion.transform(display, shape);
         return true;
     }
 

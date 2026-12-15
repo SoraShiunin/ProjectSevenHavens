@@ -23,7 +23,45 @@ import com.projectsevenhavens.spirit.ability.dark.HuntStance;
 public final class Stamina {
     private static final Map<UUID, State> STATES = new HashMap<>();
     private static long tick;
-    private static final Map<UUID, org.bukkit.boss.BossBar> bars = new HashMap<>();
+    private static final Map<UUID, Meter> bars = new HashMap<>();
+
+    // These private bars have a single writer. CraftBossBar.getTitle() converts the full
+    // chat component back into legacy text, even for an idle player at full stamina.
+    private static final class Meter {
+        final org.bukkit.boss.BossBar bar = Bukkit.createBossBar("", BarColor.GREEN, org.bukkit.boss.BarStyle.SOLID);
+        private Player viewer;
+        private String title;
+        private int displayed, capacity;
+        private BarColor color;
+        private boolean exhausted;
+
+        void update(double current, double maximum, long tiredTicks) {
+            double target = current / maximum;
+            double previous = bar.getProgress();
+            double delta = target - previous;
+            double next = target == 0 || Math.abs(delta) < .001 ? target : previous + delta * .4;
+            if (previous != next) bar.setProgress(next);
+            boolean tired = tiredTicks > 0;
+            BarColor tint = meterColor(target, tired);
+            if (color != tint && bar.getColor() != tint) bar.setColor(tint);
+            int amount = (int) Math.ceil(current), total = (int) Math.ceil(maximum);
+            if (!tired && !exhausted && color == tint && displayed == amount && capacity == total) return;
+            if (!tired && StaminaTitle.set(bar, meterText(tint), amount, total)) {
+                title = null;
+            } else {
+                String text = UiColors.TEXT + "Stamina: " + meterText(tint) + amount
+                        + UiColors.DIVIDER + " / " + UiColors.MUTED + total;
+                if (tired) text += UiColors.DOT + UiColors.NEGATIVE + String.format(java.util.Locale.ROOT,
+                        "Exhausted %.1fs", tiredTicks / 20.0);
+                if (!text.equals(title)) bar.setTitle(text);
+                title = text;
+            }
+            color = tint;
+            displayed = amount;
+            capacity = total;
+            exhausted = tired;
+        }
+    }
     private static final NamespacedKey HIDE_BAR = new NamespacedKey("projectsevenhavens", "hide_stamina_bar");
     private static final NamespacedKey SAVED_STAMINA = new NamespacedKey("projectsevenhavens", "stamina_remaining");
     private static final NamespacedKey SAVED_REGENERATION = new NamespacedKey("projectsevenhavens", "stamina_regeneration_at");
@@ -43,7 +81,7 @@ public final class Stamina {
     }
 
     public static void clear() {
-        bars.values().forEach(org.bukkit.boss.BossBar::removeAll);
+        bars.values().forEach(meter -> meter.bar.removeAll());
         bars.clear();
         STATES.clear();
     }
@@ -56,8 +94,8 @@ public final class Stamina {
     public static void leave(Player player) {
         UUID id = player.getUniqueId();
         State state = STATES.remove(id);
-        var bar = bars.remove(id);
-        if (bar != null) bar.removeAll();
+        var meter = bars.remove(id);
+        if (meter != null) meter.bar.removeAll();
         if (state == null || !enabled()) return;
         var data = player.getPersistentDataContainer();
         long now = System.currentTimeMillis();
@@ -79,6 +117,10 @@ public final class Stamina {
         UUID id = player.getUniqueId();
         State state = STATES.get(id);
         if (state != null || !enabled()) return state;
+        return restore(player, id);
+    }
+
+    private static State restore(Player player, UUID id) {
         var data = player.getPersistentDataContainer();
         Double saved = data.get(SAVED_STAMINA, PersistentDataType.DOUBLE);
         if (saved == null) return null;
@@ -89,7 +131,7 @@ public final class Stamina {
         data.remove(SAVED_EXHAUSTION);
         long now = System.currentTimeMillis();
         double elapsed = Math.max(0, now - Math.max(restoreAt, exhaustedUntil)) / 1000.0;
-        state = new State();
+        State state = new State();
         state.remaining = Double.isFinite(saved)
                 ? Math.clamp(saved + elapsed * amount("RegenerationPerSecond"), 0, maximum()) : maximum();
         state.recoverAt = ticksUntil(restoreAt, now);
@@ -98,31 +140,36 @@ public final class Stamina {
         return state;
     }
 
-    private static void updateBars() {
-        boolean visible = ConfigManager.staminaConfig.get().getBoolean("ShowBossBar");
+    private static void updateBars(double limit) {
+        if (!ConfigManager.staminaConfig.get().getBoolean("ShowBossBar")) {
+            bars.values().forEach(meter -> meter.bar.removeAll());
+            bars.clear();
+            return;
+        }
         bars.entrySet().removeIf(entry -> {
-            Player player = Bukkit.getPlayer(entry.getKey());
-            if (visible && player != null && wantsBar(player)) return false;
-            entry.getValue().removeAll();
+            if (entry.getValue().viewer == Bukkit.getPlayer(entry.getKey())) return false;
+            entry.getValue().bar.removeAll();
             return true;
         });
-        if (!visible) return;
         for (Player player : Bukkit.getOnlinePlayers()) {
-            if (!wantsBar(player)) continue;
-            var bar = bars.computeIfAbsent(player.getUniqueId(), id -> Bukkit.createBossBar("", BarColor.GREEN, org.bukkit.boss.BarStyle.SOLID));
-            if (!bar.getPlayers().contains(player)) bar.addPlayer(player);
-            double current = remaining(player);
-            double target = current / maximum();
-            double delta = target - bar.getProgress();
-            bar.setProgress(target == 0 || Math.abs(delta) < .001 ? target : bar.getProgress() + delta * .4);
-            boolean tired = exhausted(player);
-            BarColor color = meterColor(target, tired);
-            if (bar.getColor() != color) bar.setColor(color);
-            String title = UiColors.TEXT + "Stamina: " + meterText(color) + (int)Math.ceil(current)
-                    + UiColors.DIVIDER + " / " + UiColors.MUTED + (int)Math.ceil(maximum());
-            if (tired) title += UiColors.DOT + UiColors.NEGATIVE + String.format(java.util.Locale.ROOT,
-                    "Exhausted %.1fs", (STATES.get(player.getUniqueId()).exhaustedUntil - tick) / 20.0);
-            if (!title.equals(bar.getTitle())) bar.setTitle(title);
+            UUID id = player.getUniqueId();
+            if (!wantsBar(player)) {
+                Meter hidden = bars.remove(id);
+                if (hidden != null) hidden.bar.removeAll();
+                continue;
+            }
+            var meter = bars.computeIfAbsent(id, ignored -> new Meter());
+            State state = STATES.get(id); // tick has already restored every online player.
+            double current = state == null ? limit : Math.min(state.remaining, limit);
+            long tiredTicks = state != null && state.exhaustedUntil > tick
+                    && !player.hasPermission(BYPASS_PERMISSION) ? state.exhaustedUntil - tick : 0;
+            // The first add already includes progress, style and title. Prepare those values
+            // before attaching the viewer so a new or re-enabled bar needs only one packet.
+            meter.update(current, limit, tiredTicks);
+            if (meter.viewer != player) {
+                meter.bar.addPlayer(player);
+                meter.viewer = player;
+            }
         }
     }
 
@@ -243,12 +290,18 @@ public final class Stamina {
     }
 
     private static boolean spend(Player player, double cost) {
-        if (exhausted(player)) return false;
+        // All callers already checked enabled and bypass. Restore before testing exhaustion.
+        State state = state(player);
+        if (state != null && state.exhaustedUntil > tick) return false;
+        if (cost == 0) return true;
         cost *= com.projectsevenhavens.spirit.ability.dark.HuntStance.activeCostMultiplier(player);
         if (cost == 0) {
             return true;
         }
-        State state = STATES.computeIfAbsent(player.getUniqueId(), id -> new State());
+        if (state == null) {
+            state = new State();
+            STATES.put(player.getUniqueId(), state);
+        }
         state.remaining = Math.min(state.remaining, maximum());
         FileConfiguration config = ConfigManager.staminaConfig.get();
         if (state.remaining + 1e-9 < cost) {
@@ -309,7 +362,9 @@ public final class Stamina {
         double regeneration = amount("RegenerationPerSecond") / 20;
         long delay = Math.clamp(ConfigManager.staminaConfig.get().getLong("RegenerationDelayTicks"), 0, Integer.MAX_VALUE);
         for (Player player : Bukkit.getOnlinePlayers()) {
-            State state = state(player);
+            UUID id = player.getUniqueId();
+            State state = STATES.get(id);
+            if (state == null) state = restore(player, id);
             if (state == null) continue;
             // A cast may legally spend the last point. Apply its penalty on the following tick,
             // once, so the accepted action can finish and the recovery deadline can still expire.
@@ -328,7 +383,7 @@ public final class Stamina {
                 STATES.remove(player.getUniqueId());
             }
         }
-        updateBars();
+        updateBars(maximum);
     }
     private static double amount(String path) {
         double value = ConfigManager.staminaConfig.get().getDouble(path);

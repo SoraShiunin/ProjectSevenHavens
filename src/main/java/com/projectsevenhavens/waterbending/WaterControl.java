@@ -254,7 +254,7 @@ public final class WaterControl extends RiverCast implements ComboAbility {
             Vector motion = current.destination().clone().subtract(feet.toVector());
             if (motion.lengthSquared() < .000001) continue;
             motion.normalize().multiply(Math.min(1, speed));
-            if (CastChecks.canMove(this, target, motion) && GeneralMethods.trySetVelocity(this, target, motion,
+            if (CastChecks.canMove(this, target, motion) && GeneralMethods.tryDirectMotion(this, target, motion,
                     (affected, actual) -> affected == target && actual.lengthSquared() > .000001 && controlling()
                     && current.layer().surface() == ElementalPart.HELD_WATER && mayCarry(target)
                     && target.getLocation().equals(feet) && CastChecks.canMove(this, target, actual))) {

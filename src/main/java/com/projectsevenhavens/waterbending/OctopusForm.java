@@ -332,7 +332,7 @@ public class OctopusForm extends WaterAbility {
 	private void affect(final Location location, final Location origin, final Set<UUID> contacted) {
 		if (!loaded(location) || GeneralMethods.isRegionProtectedFromBuild(this, location)
 				|| AirShield.blocksAttack(this, this.player.getEyeLocation(), location)) return;
-		for (final Entity entity : GeneralMethods.getEntitiesAroundPoint(location, this.attackRange)) {
+		for (final Entity entity : GeneralMethods.getEntitiesAroundPoint(this, location, this.attackRange)) {
 			if (!this.strikeHeld(origin)) return;
 			if (!(entity instanceof LivingEntity living) || contacted.contains(living.getUniqueId()) || !this.mayStrikeTarget(living)
 					|| !loaded(living.getLocation()) || GeneralMethods.isObstructed(location, living.getLocation())) continue;

@@ -469,7 +469,7 @@ public class SurgeWave extends WaterAbility {
 				}
 
 				ContactFields.waterScreen(this, waveBlocks.keySet());
-				for (final Entity entity : GeneralMethods.getEntitiesAroundPoint(this.location, 2 * this.currentRadius + 2)) {
+				for (final Entity entity : GeneralMethods.getEntitiesAroundPoint(this, this.location, 2 * this.currentRadius + 2)) {
 					if (!(entity instanceof LivingEntity target) || !canContact(target)) continue;
 					final Location feet = target.getLocation();
 					boolean touchingWater = false;
@@ -713,6 +713,8 @@ public class SurgeWave extends WaterAbility {
 	public void setProgressing(final boolean progressing) {
 		this.progressing = progressing;
 	}
+
+	@Override public boolean allowsSelfContact() { return canHitSelf; }
 
 	public boolean isCanHitSelf() {
 		return this.canHitSelf;

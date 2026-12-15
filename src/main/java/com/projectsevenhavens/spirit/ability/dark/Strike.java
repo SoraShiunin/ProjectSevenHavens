@@ -1,10 +1,19 @@
 package com.projectsevenhavens.spirit.ability.dark;
 
+import com.projectsevenhavens.airbending.AirMovementRoute;
+import com.projectsevenhavens.airbending.AirShield;
+import com.projectsevenhavens.interaction.BeamBend;
+import com.projectsevenhavens.interaction.CastChecks;
+import com.projectsevenhavens.interaction.DisplayMotion;
+import com.projectsevenhavens.interaction.DisplayOrigin;
+import com.projectsevenhavens.interaction.DisplaySpawn;
 import com.projectsevenhavens.spirit.utilities.SpiritPalette;
+import com.projectsevenhavens.util.TetherPath;
 
 import org.bukkit.Location;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
+import org.bukkit.entity.BlockDisplay;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
@@ -21,6 +30,13 @@ import com.projectsevenhavens.spirit.ability.api.DarkAbility;
 import com.projectsevenhavens.spirit.ability.light.Shelter;
 
 public class Strike extends DarkAbility {
+    private static final int MAX_LINKS = 24;
+    private static final double EXTENSION = .55;
+    private final BeamBend bend = new BeamBend();
+    private final DisplayMotion displayMotion = new DisplayMotion();
+    private final DisplayMotion.Path cord = new DisplayMotion.Path(MAX_LINKS + 1);
+    private final java.util.List<BlockDisplay> tendril = new java.util.ArrayList<>();
+    private int visible;
 
     final DarkInputs.Binding binding = DarkInputs.Binding.take(player);
     private LivingEntity target;
@@ -60,22 +76,34 @@ public class Strike extends DarkAbility {
         this.location = GeneralMethods.getBendingEye(player);
     }
 
-    private final java.util.List<org.bukkit.entity.BlockDisplay> tendril = new java.util.ArrayList<>();
+    // Fix spacing for the entire cast. A longer reach adds length at the tip, never at the player.
+    private double spacing() { return Math.max(.6, Math.min(24, range) / MAX_LINKS); }
+
+    private int links(double distance) {
+        return Math.clamp((int) Math.ceil(distance / spacing() - 1e-8), 1, MAX_LINKS);
+    }
 
     private boolean acquire(Location eye, double reach) {
         if (getRunningTicks() > 60) return false;
-        Vector direction = eye.getDirection();
-        double distance = Math.min(reach, .6 + getRunningTicks() * .55);
-        location = eye.clone().add(direction.clone().multiply(distance));
+        double distance = Math.min(reach, .6 + getRunningTicks() * EXTENSION);
+        bend.sample(eye.getDirection());
+        int count = links(distance);
+        Location root = DisplayOrigin.body(player);
+        cord.put(0, root);
+        location = eye;
+        for (int i = 0; i < count; i++) {
+            double from = i * spacing(), to = Math.min(distance, from + spacing());
+            Vector step = bend.direction((from + to) / (2 * distance)).multiply(to - from);
+            Location next = location.clone().add(step);
+            if (!AirMovementRoute.clear(this, location, step, .15)
+                    || AirShield.blocksAttack(this, location, next) || isRemoved()) return false;
+            location = next;
+            // Keep the eye trace clear of the caster. Ease the first few visible links up from the torso.
+            double drop = (eye.getY() - root.getY()) * Math.max(0, 1 - to / 3) * Math.min(1, distance - to);
+            cord.put(i + 1, next.clone().subtract(0, drop, 0));
+        }
         var world = eye.getWorld();
-        if (!world.isChunkLoaded(location.getBlockX() >> 4, location.getBlockZ() >> 4)
-                || GeneralMethods.isRegionProtectedFromBuild(this, location)
-                || com.projectsevenhavens.airbending.AirShield.blocksAttack(this, eye, location)
-                || !com.projectsevenhavens.airbending.AirMovementRoute.clear(this, eye, direction.clone().multiply(distance), .15)
-                || isRemoved())
-            return false;
-        drawTendril(location);
-        if (isRemoved()) return false;
+        if (!CastChecks.permitted(this, location)) return false;
         double search = Math.min(2, radius) + .5;
         Vector zone = location.toVector();
         target = world.getNearbyEntities(location, search, search, search).stream()
@@ -84,7 +112,7 @@ public class Strike extends DarkAbility {
                 .filter(e -> e.getBoundingBox().getCenter().distanceSquared(zone) <= Math.pow(Math.max(radius, e.getWidth() / 2), 2)
                         && e.getBoundingBox().getCenter().distanceSquared(eye.toVector()) <= Math.pow(reach + 2, 2))
                 .min(java.util.Comparator.comparingDouble(e -> e.getBoundingBox().getCenter().distanceSquared(zone))).orElse(null);
-        if (target == null) return true;
+        if (target == null) return drawTendril(count, links(Math.min(reach, distance + DisplayMotion.TICKS * EXTENSION)));
         if (isRemoved() || !com.projectsevenhavens.ability.util.Stamina.spend(this, false)) return false;
         committed = true;
         acquired = getRunningTicks();
@@ -133,7 +161,7 @@ public class Strike extends DarkAbility {
             remove();
             return;
         }
-        if (!GeneralMethods.trySetVelocity(this, player, motion, (affected, actual) -> {
+        if (!GeneralMethods.tryDirectMotion(this, player, motion, (affected, actual) -> {
             if (affected != player || closing || !binding.valid(this) || !player.isOnline() || player.isDead()
                     || bPlayer.getCurrentSlot() + 1 != binding.slot() || !DarkInputs.opponent(this, target)) return false;
             Location from = player.getLocation().add(0, .9, 0);
@@ -142,42 +170,76 @@ public class Strike extends DarkAbility {
                     && !com.projectsevenhavens.airbending.AirShield.blocksAttack(this, from, destination)
                     && !Shelter.blocksAttack(this, destination) && !closing;
         })) { remove(); return; }
-        if (!isRemoved()) drawTendril(location);
+        if (!isRemoved() && !drawAttached(location)) remove();
     }
 
-    private void drawTendril(Location tip) {
-        Location body = player.getLocation().add(0, 1, 0);
-        Vector span = tip.toVector().subtract(body.toVector());
-        double length = Math.min(span.length(), (getRunningTicks() + 1) * .45);
-        if (length < .0001) return;
-        span.normalize().multiply(length);
-        int pieces = Math.clamp((int) Math.ceil(length / .6), 1, 24);
-        Location previous = body;
-        for (int i = 0; i < pieces; i++) {
-            double fraction = (i + 1.0) / pieces;
-            Location next = body.clone().add(span.clone().multiply(fraction)).subtract(0,
-                    Math.sin(Math.PI * fraction) * Math.min(.8, length * .085), 0);
-            Vector link = next.toVector().subtract(previous.toVector());
-            Location anchor = previous.clone().setDirection(link);
-            if (i == tendril.size()) {
-                var display = anchor.getWorld().spawn(anchor, org.bukkit.entity.BlockDisplay.class);
-                if (isRemoved()) { display.remove(); return; }
-                display.setBlock(SpiritPalette.DARK.segment(i).createBlockData());
-                display.setBrightness(SpiritPalette.DARK.brightness);
-                display.setPersistent(false);
-                tendril.add(display);
-            }
-            var display = tendril.get(i);
-            display.teleport(anchor);
-            if (isRemoved()) return;
-            float width = i == pieces - 1 ? .12F : .22F;
-            display.setTransformation(new org.bukkit.util.Transformation(new org.joml.Vector3f(-width / 2, -width / 2, 0),
-                    new org.joml.Quaternionf(), new org.joml.Vector3f(width, width, (float) link.length() + .025F),
-                    new org.joml.Quaternionf()));
-            previous = next;
+    /** Once attached the far end stays on the victim, and slack is reeled in as the caster approaches. */
+    private boolean drawAttached(Location tip) {
+        Location root = DisplayOrigin.body(player);
+        Vector span = tip.toVector().subtract(root.toVector());
+        double length = span.length();
+        if (length < .0001) return false;
+        int count = links(length);
+        cord.put(0, root);
+        for (int i = 1; i < count; i++) {
+            double t = i * spacing() / length;
+            cord.put(i, root.clone().add(span.clone().multiply(t)).subtract(0,
+                    Math.sin(Math.PI * t) * Math.min(.8, length * .085), 0));
         }
-        while (tendril.size() > pieces) tendril.remove(tendril.size() - 1).remove();
+        cord.put(count, tip);
+        return drawTendril(count, count);
     }
+
+    private boolean drawTendril(int count, int reserve) {
+        for (int i = 0; i <= count; i++) {
+            Location joint = cord.at(i);
+            joint.setYaw(0);
+            joint.setPitch(0);
+            if (!CastChecks.permitted(this, joint)) return false;
+        }
+        if (!displayMotion.due() || !cord.draw(count + 1)) return true;
+
+        // A newly spawned, full-size link pops into view. Fold the next sample's links at
+        // the tip first, so their lengths and positions interpolate from the same joint.
+        Location tip = cord.at(count);
+        var folded = TetherPath.rod(cord.at(count - 1), tip, .12f, .025f);
+        folded.getScale().zero();
+        folded.getTranslation().zero(); // Unroll along the tangent, even when facing sideways.
+        int keep = Math.max(visible, reserve);
+        while (tendril.size() > keep) tendril.removeLast().remove();
+        while (tendril.size() < keep) {
+            int index = tendril.size();
+            Location at = index < count ? cord.at(index) : tip;
+            var link = DisplaySpawn.block(at, part -> {
+                part.setBlock(SpiritPalette.DARK.segment(index).createBlockData());
+                part.setBrightness(SpiritPalette.DARK.brightness);
+                part.setPersistent(false);
+                DisplayMotion.smooth(part);
+                part.setTransformation(index < count
+                        ? TetherPath.rod(at, cord.at(index + 1), index == count - 1 ? .12f : .22f, .025f)
+                        : folded);
+            });
+            if (isRemoved() || closing || !link.isValid()) {
+                link.remove();
+                return false;
+            }
+            tendril.add(link);
+        }
+        for (int i = 0; i < keep; i++) {
+            var link = tendril.get(i);
+            Location at = i < count ? cord.at(i) : tip;
+            if (!link.isValid() || link.getWorld() != at.getWorld()) return false;
+            cord.interpolate(link);
+            if (link.getLocation().distanceSquared(at) > 1e-8 && (!link.teleport(at) || closing
+                    || !link.isValid() || link.getWorld() != at.getWorld()
+                    || link.getLocation().distanceSquared(at) > .001)) return false;
+            float width = i == count - 1 ? .12f : .22f;
+            DisplayMotion.transform(link, i < count ? TetherPath.rod(at, cord.at(i + 1), width, .025f) : folded);
+        }
+        visible = count;
+        return true;
+    }
+
     @Override
     public void remove() {
         if (closing || isRemoved()) return;

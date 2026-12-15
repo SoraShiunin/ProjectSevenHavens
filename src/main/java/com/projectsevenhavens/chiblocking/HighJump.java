@@ -87,7 +87,7 @@ public class HighJump extends ChiAbility {
 				? AvatarState.referenceValue(bPlayer, "Height", getConfig().getDouble(path + ".Height")) : height;
 		motion.setY(Math.clamp(vertical, 0, 2.5));
 		if (!allowsLaunch(origin, motion)) return false;
-		if (!GeneralMethods.trySetVelocity(this, player, motion, (affected, velocity) ->
+		if (!GeneralMethods.tryDirectMotion(this, player, motion, (affected, velocity) ->
                 affected == player && allowsLaunch(origin, velocity) && bPlayer.canBendIgnoreCooldowns(this)
                 && player.isOnGround() == ground && (!bPlayer.isOnCooldown(key) || sharedCooldown && followUp)
                 && (chained ? Stamina.spendForAction(this, "FollowUp") : Stamina.spend(this, false)))) return false;

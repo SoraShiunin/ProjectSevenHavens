@@ -4,13 +4,16 @@ import com.projectsevenhavens.ProjectSevenHavens;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.block.BlockState;
 import org.bukkit.block.data.BlockData;
 import org.bukkit.block.data.Levelled;
 import org.bukkit.block.data.Waterlogged;
 import org.bukkit.entity.Player;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -28,6 +31,29 @@ public class LightManager {
         int level(long now) {
             if (now < until) return brightness;
             return (int) Math.max(0L, brightness - 1L - (now - until) / 50L);
+        }
+    }
+
+    // Keep a batch strictly within one viewer, one section and one call to tick/restart.
+    // Spigot packs all positions in a section into a single client update. These are
+    // snapshots for the wire only. Never call BlockState.update() on a light override.
+    private record Section(Player viewer, int x, int y, int z) {}
+
+    private static final class Updates {
+        private final Map<Section, List<BlockState>> groups = new HashMap<>();
+
+        void add(Player viewer, Location at, BlockState state) {
+            var section = new Section(viewer, at.getBlockX() >> 4, at.getBlockY() >> 4, at.getBlockZ() >> 4);
+            groups.computeIfAbsent(section, ignored -> new ArrayList<>()).add(state);
+        }
+
+        void flush() {
+            groups.forEach((section, states) -> {
+                if (states.size() == 1) {
+                    BlockState state = states.getFirst();
+                    section.viewer.sendBlockChange(state.getLocation(), state.getBlockData());
+                } else section.viewer.sendBlockChanges(states);
+            });
         }
     }
 
@@ -75,10 +101,11 @@ public class LightManager {
         long now = System.currentTimeMillis();
         long until = now + Math.min(Math.max(0L, expiry), Long.MAX_VALUE - now);
         double range = Bukkit.getViewDistance() * 16.0;
+        Map<UUID, Light> viewers = null;
         for (Player viewer : observers) {
             if (!visible(viewer, cell, range) || viewer.isDead()) continue;
-            Light light = cells.computeIfAbsent(cell, key -> new HashMap<>())
-                    .computeIfAbsent(viewer.getUniqueId(), id -> new Light());
+            if (viewers == null) viewers = cells.computeIfAbsent(cell, key -> new HashMap<>());
+            Light light = viewers.computeIfAbsent(viewer.getUniqueId(), id -> new Light());
             if (light.level(now) <= brightness || until >= light.until) {
                 light.brightness = brightness;
                 light.until = until;
@@ -90,6 +117,7 @@ public class LightManager {
         if (cells.isEmpty()) return;
         long now = System.currentTimeMillis();
         double range = Bukkit.getViewDistance() * 16.0;
+        Updates updates = cells.size() > 1 ? new Updates() : null;
         var entries = cells.entrySet().iterator();
         while (entries.hasNext()) {
             var entry = entries.next();
@@ -100,6 +128,8 @@ public class LightManager {
             }
             var block = at.getBlock();
             boolean water = block.getType() == Material.WATER;
+            boolean open = water || block.isEmpty();
+            BlockState[] snapshots = null;
             var viewers = entry.getValue().entrySet().iterator();
             while (viewers.hasNext()) {
                 var view = viewers.next();
@@ -109,29 +139,44 @@ public class LightManager {
                     continue;
                 }
                 Light light = view.getValue();
-                int level = (water || block.isEmpty()) && visible(player, at, range) ? light.level(now) : 0;
+                int level = open && visible(player, at, range) ? light.level(now) : 0;
                 if (level != light.sent) {
-                    player.sendBlockChange(at, level == 0 ? block.getBlockData() : levels[water ? 1 : 0][level]);
+                    if (updates == null || !open) {
+                        player.sendBlockChange(at, level == 0 ? block.getBlockData() : levels[water ? 1 : 0][level]);
+                    } else {
+                        if (snapshots == null) snapshots = new BlockState[16];
+                        if (snapshots[level] == null) {
+                            BlockState state = block.getState();
+                            if (level > 0) state.setBlockData(levels[water ? 1 : 0][level]);
+                            snapshots[level] = state;
+                        }
+                        updates.add(player, at, snapshots[level]);
+                    }
                     light.sent = level;
                 }
                 if (level == 0) viewers.remove();
             }
             if (entry.getValue().isEmpty()) entries.remove();
         }
+        if (updates != null) updates.flush();
     }
 
     /** Restore even partially faded overrides before reload or disable. */
     public void restart() {
+        Updates updates = new Updates();
         cells.forEach((at, viewers) -> {
             if (!loaded(at)) return;
-            BlockData data = at.getBlock().getBlockData();
+            var block = at.getBlock();
+            var state = cells.size() > 1 && (block.isEmpty() || block.getType() == Material.WATER) ? block.getState() : null;
             viewers.forEach((id, light) -> {
                 Player viewer = Bukkit.getPlayer(id);
                 if (light.sent != 0 && viewer != null && viewer.getWorld() == at.getWorld()) {
-                    viewer.sendBlockChange(at, data);
+                    if (state == null) viewer.sendBlockChange(at, block.getBlockData());
+                    else updates.add(viewer, at, state);
                 }
             });
         });
+        updates.flush();
         cells.clear();
     }
 

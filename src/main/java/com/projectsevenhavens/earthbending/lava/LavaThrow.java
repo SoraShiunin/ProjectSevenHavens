@@ -166,7 +166,7 @@ public final class LavaThrow extends LavaCast {
     }
 
     private boolean hit(Block cell) {
-        for (var entity : ProjectileContact.inBlock(cell, .5)) {
+        for (var entity : ProjectileContact.inBlock(this, cell, .5)) {
             if (!(entity instanceof LivingEntity living) || !Wilds.hostile(this, living)) continue;
             if (isRemoved()) return true;
             if (DamageHandler.damageEntityConfirmed(living, number("damage", 3.5, 0, 100), this)) {

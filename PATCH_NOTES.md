@@ -1,5 +1,26 @@
 # ProjectSevenHavens patch notes
 
+## Version 1.1.1 · 15 December 2026 · Spigot 26.3
+
+### Casting and visuals
+
+- **Suffocate** can start charging again when you aim at a valid target. Release Sneak early to cancel without spending stamina or starting the cooldown.
+- **Shockwave and other attacks** ignore the caster and visual effects when checking for a hit. An opponent standing right beside you can still be hit.
+- **Strike** extends from the tip and curves as you aim. **DarkBeam** and **LightningStream** now start closer to your body so there’s no gap in front of you.
+- **WallRun** leaves visible chips of the wall behind for longer after a boost.
+- **SandDome** now uses sand dust alone for its swirling effect. **Shackle** keeps its visible tether without the extra particles.
+
+### Server performance
+
+- The plugin skips unnecessary work while players are idle and sends fewer repeated updates for stamina, lighting and ability effects. Tornado and Shockwave also do less work each tick.
+- Moving displays generally update every three ticks. Pieces that barely move can wait six ticks. The client smooths the motion between updates. Fast turns can briefly get ahead of the picture. Hit detection and targeting still follow the ability itself.
+
+### Updating from 1.1
+
+Stop the server and replace the old plugin JAR with `ProjectSevenHavens-1.1.1.jar`. Keep your existing plugin folder and database. Start the server and check `/b version` for `1.1.1`. No client changes are needed.
+
+---
+
 **Version 1.1 · 15 December 2026 · Spigot 26.3**
 
 Changes since [v1.0, released 12 December 2026](https://github.com/SoraShiunin/ProjectSevenHavens/releases/tag/v1.0).

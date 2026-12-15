@@ -52,7 +52,8 @@ public class Extraction extends MetalAbility {
 	}
 
 	public static boolean isSourceFenced(Location location) {
-		return journal != null && location != null && location.getWorld().isChunkLoaded(location.getBlockX() >> 4, location.getBlockZ() >> 4)
+		return journal != null && journal.hasSources() && location != null
+				&& location.getWorld().isChunkLoaded(location.getBlockX() >> 4, location.getBlockZ() >> 4)
 				&& journal.fenced(location.getBlock());
 	}
 

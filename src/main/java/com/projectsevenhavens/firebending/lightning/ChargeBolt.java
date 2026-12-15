@@ -19,6 +19,7 @@ import com.projectsevenhavens.firebending.FireBlast;
 import com.projectsevenhavens.firebending.FireJet;
 import com.projectsevenhavens.firebending.FireShield;
 import com.projectsevenhavens.interaction.CastChecks;
+import com.projectsevenhavens.interaction.DisplayOrigin;
 import com.projectsevenhavens.interaction.ElementalPart;
 import com.projectsevenhavens.util.BlockSource;
 import com.projectsevenhavens.util.ChatUtil;
@@ -148,6 +149,7 @@ public final class ChargeBolt extends LightningAbility {
 
     private final class Spark {
         private Location point;
+        private final Location visualOrigin = DisplayOrigin.body(player);
         private final Vector direction;
         private final double reach;
         private double traveled;
@@ -175,7 +177,7 @@ public final class ChargeBolt extends LightningAbility {
                         || !BlockSource.clearAim(point, direction, distance, null)
                         || AirShield.blocksAttack(ChargeBolt.this, point, next) || FireShield.isWithinShield(next, player)
                         || Conduction.redirect(ChargeBolt.this, next) || reactAt(next, BOLT, motion)) return false;
-                for (var entity : ProjectileContact.between(point, next, Lightning.ARC_RADIUS)) {
+                for (var entity : ProjectileContact.between(ChargeBolt.this, point, next, Lightning.ARC_RADIUS)) {
                     if (!(entity instanceof LivingEntity target) || !Wilds.hostile(ChargeBolt.this, target)
                             || !canAffectTarget(ChargeBolt.this, target)) continue;
                     Vector toBody = target.getBoundingBox().getCenter().subtract(point.toVector());
@@ -191,8 +193,8 @@ public final class ChargeBolt extends LightningAbility {
             }
             double tail = Math.min(4, traveled);
             Location from = point.clone().subtract(direction.clone().multiply(tail));
-            if (!BlockSource.clearAim(from, direction, tail, null)) from = previous;
-            visual.line(from, point, getCurrentTick());
+            if (!BlockSource.clearAim(from, direction, tail, null)) visual.line(previous, point, getCurrentTick());
+            else visual.line(from, point, getCurrentTick(), traveled <= 4 ? visualOrigin : null);
             // Keep each head visible even when the shared stroke pool is full.
             if (!isRemoved()) playLightningbendingParticle(point, 0, 0, 0);
             return traveled < reach;

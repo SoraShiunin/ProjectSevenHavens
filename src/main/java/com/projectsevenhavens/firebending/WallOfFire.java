@@ -183,7 +183,7 @@ public class WallOfFire extends FireAbility implements ContactFields.Receiver {
 		if (active.isEmpty() || !loadedWallPoint(origin)) return;
 		double radius = Math.max(height, width) + 1;
 		int seen = 0;
-		for (final Entity entity : GeneralMethods.getEntitiesAroundPoint(origin, Math.min(40, radius * 2 + 1))) {
+		for (final Entity entity : GeneralMethods.getEntitiesAroundPoint(this, origin, Math.min(40, radius * 2 + 1))) {
 			if (isRemoved()) return;
 			if (entity == player || !(entity instanceof LivingEntity target)) continue;
 			if (++seen > 128) break;

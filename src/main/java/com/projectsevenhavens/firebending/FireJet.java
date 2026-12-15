@@ -133,7 +133,7 @@ public class FireJet extends FireAbility {
 		var world = player.getWorld();
 		Location start = player.getLocation();
 		FireAbility previous = boostOwner;
-		return GeneralMethods.trySetVelocity(this, player, velocity, (affected, actual) ->
+		return GeneralMethods.tryDirectMotion(this, player, velocity, (affected, actual) ->
 				affected == player && boostOwner == previous && !isRemoved() && !payer.isRemoved()
 				&& player.getWorld() == world && player.isOnline() && !player.isDead()
 				&& player.getLocation().distanceSquared(start) < .000001 && getAbility(player, FireJet.class) == this
@@ -167,7 +167,7 @@ public class FireJet extends FireAbility {
 
 	private boolean applyMotion(Vector velocity, FireAbility owner) {
 		Location start = player.getLocation();
-		return GeneralMethods.trySetVelocity(this, player, velocity, (affected, applied) ->
+		return GeneralMethods.tryDirectMotion(this, player, velocity, (affected, applied) ->
 				affected == player && carrierEligible() && boostOwner == owner
 						&& player.getLocation().distanceSquared(start) < .000001
 						&& canTravel(this, player, applied)

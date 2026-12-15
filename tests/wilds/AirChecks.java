@@ -342,20 +342,23 @@ final class AirChecks {
                     && q.two.hasPotionEffect(PotionEffectType.BLINDNESS)
                     && q.two.hasPotionEffect(PotionEffectType.NAUSEA), "missing sonic effects, hp=" + q.two.getHealth());
         });
+        q.once("chips hold their initial display for the first two steps", () ->
+            chips.forEach((piece, start) -> q.require(piece.isValid()
+                    && piece.getLocation().distanceSquared(start) < .000001, "early chip motion")));
         q.once("sonic chips disperse after contact", () -> {
-            // Two steps of the original compact pop, including drag and gravity.
+            // Three steps of the original compact pop, including drag and gravity.
             double farthest = 0;
             for (var entry : chips.entrySet()) {
                 BlockDisplay piece = entry.getKey();
                 Vector travel = piece.getLocation().subtract(entry.getValue()).toVector();
                 double across = Math.hypot(travel.getX(), travel.getZ());
-                q.require(piece.isValid() && across >= .253 && across <= .761
-                        && travel.getY() >= .254 && travel.getY() <= .685, "invalid chip trajectory " + travel);
+                q.require(piece.isValid() && across >= .370 && across <= 1.113
+                        && travel.getY() >= .288 && travel.getY() <= .917, "invalid chip trajectory " + travel);
                 farthest = Math.max(farthest, across);
             }
-            q.log("SONIC_CHIPS count=" + chips.size() + " maxSidewaysAtTick2=" + farthest);
+            q.log("SONIC_CHIPS count=" + chips.size() + " maxSidewaysAtTick3=" + farthest);
         });
-        q.until("sonic chips retire within fourteen ticks", 12, () -> {
+        q.until("sonic chips retire within fourteen ticks", 11, () -> {
             if (q.displays() != 0) return false;
             q.require(chips.keySet().stream().noneMatch(BlockDisplay::isValid), "sonic chip escaped cleanup");
             clear("SonicBlast");

@@ -1,5 +1,6 @@
 package com.projectsevenhavens.spirit.ability.dark.combo;
 
+import com.projectsevenhavens.interaction.DisplayMotion;
 import com.projectsevenhavens.spirit.utilities.SpiritPalette;
 
 import java.util.ArrayList;
@@ -180,11 +181,15 @@ public class Pandemonium extends DarkAbility implements ComboAbility {
                 continue;
             }
             at.setDirection(radial);
-            var shard = shards.place(i, at, SpiritPalette.DARK.segment(i));
-            if (shard == null) continue;
+            if (!shards.due(i)) continue;
             float length = (float) Math.clamp(size * .28, .12, .7);
             var rotation = new org.joml.Quaternionf().rotateZ((float) (angle * .3));
-            shard.setTransformation(new org.bukkit.util.Transformation(
+            var material = SpiritPalette.DARK.segment(i);
+            if (!shards.pose(i, at, material, .14f, .26f, length, rotation)) continue;
+            var shard = shards.place(i, at, material);
+            if (shard == null) continue;
+            if (shard.getTeleportDuration() == 0) DisplayMotion.smooth(shard);
+            DisplayMotion.transform(shard, new org.bukkit.util.Transformation(
                     rotation.transform(new org.joml.Vector3f(-.07f, -.13f, -length / 2)), rotation,
                     new org.joml.Vector3f(.14f, .26f, length), new org.joml.Quaternionf()));
         }

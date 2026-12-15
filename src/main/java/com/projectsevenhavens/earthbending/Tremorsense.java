@@ -518,10 +518,13 @@ public class Tremorsense extends EarthAbility {
 
 	public static void manage(final Server server) {
 		for (final Player player : server.getOnlinePlayers()) {
-
-			if (canTremorSense(player) && !hasAbility(player, Tremorsense.class)) {
-				new Tremorsense(player, false);
-			}
+			// Check the cheap physical conditions before resolving passive permissions.
+			if (!player.isOnGround() || hasAbility(player, Tremorsense.class)) continue;
+			Location feet = player.getLocation();
+			if (!loaded(feet)) continue;
+			if (!player.isSneaking() && !player.hasPotionEffect(PotionEffectType.BLINDNESS)
+					&& feet.getBlock().getLightLevel() >= (byte) getConfig().getInt("Abilities.Earth.Tremorsense.LightThreshold")) continue;
+			if (canTremorSense(player)) new Tremorsense(player, false);
 		}
 	}
 

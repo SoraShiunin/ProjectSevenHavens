@@ -1,5 +1,7 @@
 package com.projectsevenhavens.waterbending.ice;
 
+import com.projectsevenhavens.interaction.DisplayMotion;
+import com.projectsevenhavens.interaction.DisplaySpawn;
 import com.projectsevenhavens.util.ProjectileContact;
 
 import com.projectsevenhavens.waterbending.WaterPace;
@@ -38,6 +40,7 @@ import com.projectsevenhavens.util.TempBlock;
 import com.projectsevenhavens.util.TempPotionEffect;
 
 public class IceBlast extends IceAbility {
+	private final DisplayMotion displayMotion = new DisplayMotion();
 
 	private static final int PREPARATION_TICKS = 200;
 	private static final double SHARD_RADIUS = .325;
@@ -131,9 +134,10 @@ public class IceBlast extends IceAbility {
 
 	private void showIce() {
 		if (isRemoved() || !getConfig().getBoolean("Abilities.Water.IceBlast.BlockDisplays", true)) return;
-		final BlockDisplay preview = location.getWorld().spawn(location.clone().subtract(SHARD_RADIUS, SHARD_RADIUS, SHARD_RADIUS), BlockDisplay.class, entity -> {
+		final BlockDisplay preview = DisplaySpawn.block(location.clone().subtract(SHARD_RADIUS, SHARD_RADIUS, SHARD_RADIUS), entity -> {
 			entity.setPersistent(false);
 			entity.setBlock(Material.BLUE_ICE.createBlockData());
+			entity.setTeleportDuration(DisplayMotion.TICKS);
 			var transform = entity.getTransformation();
 			transform.getScale().set((float) (2 * SHARD_RADIUS));
 			entity.setTransformation(transform);
@@ -145,7 +149,8 @@ public class IceBlast extends IceAbility {
 
 	private void moveIce() {
 		final BlockDisplay shard = display;
-		if (shard != null && (!shard.isValid() || !shard.teleport(location.clone().subtract(SHARD_RADIUS, SHARD_RADIUS, SHARD_RADIUS)))) {
+		if (shard != null && (!shard.isValid() || displayMotion.due() && displayMotion.position(0, shard, location)
+				&& !shard.teleport(location.clone().subtract(SHARD_RADIUS, SHARD_RADIUS, SHARD_RADIUS)))) {
 			display = null;
 			shard.remove();
 		}
@@ -396,7 +401,7 @@ public class IceBlast extends IceAbility {
 				if (reactAt(next, direction)) { remove(); return; }
 				Location previous = location;
 				location = next;
-				for (Entity entity : ProjectileContact.between(previous, next, ProjectileContact.radius(collisionRadius, SHARD_RADIUS))) {
+				for (Entity entity : ProjectileContact.between(this, previous, next, ProjectileContact.radius(collisionRadius, SHARD_RADIUS))) {
 					if (!(entity instanceof LivingEntity living) || !hostile(living)) continue;
 					Vector line = living.getEyeLocation().toVector().subtract(location.toVector());
 					if (line.lengthSquared() > .001 && location.getWorld().rayTraceBlocks(location, line.clone().normalize(), line.length(), org.bukkit.FluidCollisionMode.NEVER, true) != null) continue;

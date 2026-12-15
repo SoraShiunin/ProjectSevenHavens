@@ -260,7 +260,7 @@ public final class IceWall extends IceAbility {
         BoundingBox bounds = BoundingBox.of(cells.getFirst(), cells.getFirst());
         cells.forEach(bounds::union);
         // Nearby bodies get a real fragment from an exposed face, never an instant area hit.
-        for (var entity : origin.getWorld().getNearbyEntities(bounds.expand(2.5), GeneralMethods.getEntityFilter())) {
+        for (var entity : origin.getWorld().getNearbyEntities(bounds.expand(2.5), GeneralMethods.getLivingEntityFilter())) {
             if (!(entity instanceof LivingEntity target)) continue;
             if (++examined > 128 || isRemoved()) break;
             if (!Wilds.hostile(this, target)) continue;

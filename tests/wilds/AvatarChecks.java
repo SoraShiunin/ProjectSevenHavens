@@ -47,6 +47,7 @@ final class AvatarChecks {
     private EnergyBeam beam, opposed;
     private Cow witness, turnedTarget;
     private Vector lastTip, firstKnot;
+    private List<BeamPose> heldBeam;
     private Map<BlockDisplay, Location> fragments;
     private boolean fragmentsMoved;
     private Profile target;
@@ -148,6 +149,11 @@ final class AvatarChecks {
                 () -> shown(Material.BLUE_CONCRETE) && shown(Material.WHITE_STAINED_GLASS)
                         && shown(Material.COARSE_DIRT)
                         && (shown(Material.LIGHT_BLUE_CONCRETE) || shown(Material.ORANGE_CONCRETE)));
+        q.once("stream strands share a root inside the caster", () -> {
+            long attached = q.world.getEntitiesByClass(BlockDisplay.class).stream()
+                    .filter(d -> d.isValid() && q.one.getBoundingBox().contains(end(d, 1))).count();
+            q.require(attached >= 4, "detached stream strands, roots=" + attached);
+        });
         sphereDrain("detached shots finish", 22);
         q.once("stream cleanup preserves saved hotbar", () -> {
             sphereRestored();
@@ -402,6 +408,15 @@ final class AvatarChecks {
                 .filter(part -> part.isValid() && part.getBlock().getMaterial() == type).toList();
     }
 
+    record BeamPose(int id, Material material, Vector start, Vector tip) {}
+
+    static List<BeamPose> beamPose(WildsCheck q) {
+        return q.world.getEntitiesByClass(BlockDisplay.class).stream()
+                .filter(p -> p.isValid() && p.getScoreboardTags().contains("psh.beam"))
+                .map(p -> new BeamPose(p.getEntityId(), p.getBlock().getMaterial(), end(p, 0), end(p, 1)))
+                .sorted(Comparator.comparingInt(BeamPose::id)).toList();
+    }
+
     // Sample the transformed face centers. Entity positions alone cannot detect gaps or misaligned spans.
     static Vector end(BlockDisplay part, int z) {
         var transform = part.getTransformation();
@@ -410,12 +425,16 @@ final class AvatarChecks {
         return part.getLocation().toVector().add(new Vector(offset.x(), offset.y(), offset.z()));
     }
 
+    static Vector renderedCenter(BlockDisplay part) {
+        return end(part, 0).midpoint(end(part, 1));
+    }
+
     // Both lanes run in positive X/Z. Their diagonal orders every span even during a corner.
     private Vector braid(Vector aim, boolean straight) {
         var origin = beam.getLocation().toVector();
         var path = beam.getLocations();
         var cores = beamParts(Material.SEA_LANTERN).stream()
-                .sorted(Comparator.comparingDouble(c -> c.getLocation().getX() + c.getLocation().getZ())).toList();
+                .sorted(Comparator.comparingDouble(c -> renderedCenter(c).dot(new Vector(1, 0, 1)))).toList();
         var ribbons = beamParts(Material.BLUE_CONCRETE);
         q.require(cores.size() == beam.pulseCount() && cores.size() >= 2 && ribbons.size() == 2 * cores.size()
                         && q.displays() == 3 * cores.size() + chips().size(),
@@ -434,16 +453,19 @@ final class AvatarChecks {
                     "detached or stale beam from " + start + " to " + tip + " after " + previous);
             tangent = axis;
             previous = tip;
-            var center = core.getLocation().toVector();
+            var center = start.clone().midpoint(tip);
             var pair = ribbons.stream().filter(r -> end(r, 0).distance(start) < .15
                     && end(r, 1).distance(tip) < .15).toList();
             q.require(pair.size() == 2, "missing braid pair at " + center);
             if (i == 0) knot = end(pair.getFirst(), 0).subtract(start);
-            for (var part : List.of(core, pair.getFirst(), pair.getLast()))
+            for (var part : List.of(core, pair.getFirst(), pair.getLast())) {
                 q.require(!part.isPersistent() && part.getScoreboardTags().contains("psh.beam")
                         && part.getBrightness() != null && part.getBrightness().getBlockLight() == 15
-                        && part.getTeleportDuration() == 0 && part.getInterpolationDuration() == 0,
-                        "unexpected, unlit or independently interpolated beam piece");
+                        && part.getTeleportDuration() == 3 && part.getInterpolationDuration() == 3,
+                        "unexpected lighting or mismatched beam interpolation");
+                q.require(renderedCenter(part).distance(part.getLocation().toVector()) <= .500001,
+                        "beam anchor drifted away from the rendered span");
+            }
             for (var part : pair) {
                 var tail = end(part, 0);
                 double extent = end(part, 1).distance(tip) + .5 * part.getTransformation().getScale().x();
@@ -452,8 +474,8 @@ final class AvatarChecks {
                         "loose or broken strand at " + tail);
             }
             strandTips = pair.stream().map(part -> end(part, 1)).toList();
-            var first = pair.getFirst().getLocation().toVector();
-            var last = pair.getLast().getLocation().toVector();
+            var first = renderedCenter(pair.getFirst());
+            var last = renderedCenter(pair.getLast());
             var across = first.clone().subtract(last).normalize();
             if (initial == null) initial = across;
             else if (Math.abs(across.dot(initial)) < .95) turns = true;
@@ -507,8 +529,8 @@ final class AvatarChecks {
             q.sneak(q.one, true);
             beam = q.active(EnergyBeam.class);
         });
-        q.until("turn a full channel past the near corner", 11, () -> {
-            if (beam.pulseCount() < 10) return false;
+        q.until("turn a full channel past the near corner", 13, () -> {
+            if (beam.pulseCount() < 10 || q.elapsed < 11) return false;
             Vector sight = witness.getBoundingBox().getCenter().subtract(beam.getLocation().toVector());
             var obstruction = q.world.rayTraceBlocks(beam.getLocation(), sight.clone().normalize(), sight.length());
             q.require(obstruction != null && q.b(8, 1, 6).equals(obstruction.getHitBlock())
@@ -548,9 +570,12 @@ final class AvatarChecks {
         q.until("turn east with four connected spans still travelling south", 6, () -> {
             if (beam.pulseCount() < 4) return false;
             q.require(beam.pulseCount() == 4 && witness.getHealth() == before, "premature beam contact");
-            braid(new Vector(0, 0, 1), true);
+            firstKnot = braid(new Vector(0, 0, 1), true);
+            q.require(beamParts(Material.BLUE_CONCRETE).stream().anyMatch(p ->
+                            renderedCenter(p).distance(p.getLocation().toVector()) > .01),
+                    "the winding braid never carried motion in a transform");
             lastTip = beam.getLocations().getLast().toVector();
-            firstKnot = null;
+            heldBeam = beamPose(q);
             q.aim(q.one, q.one.getEyeLocation().add(7, 0, 0));
             return true;
         });
@@ -560,7 +585,11 @@ final class AvatarChecks {
                 var path = beam.getLocations();
                 q.require(q.active(EnergyBeam.class) == beam && path.size() == count,
                         "turn reset or duplicated the beam, pulses=" + path.size());
-                var knot = braid(new Vector(1, 0, 0), false);
+                if (count == 7) {
+                    var knot = braid(new Vector(1, 0, 0), false);
+                    q.require(firstKnot.distance(knot) > .01, "frozen winding on the turned base");
+                    heldBeam = beamPose(q);
+                } else q.require(heldBeam.equals(beamPose(q)), "partial beam update at pulse " + count);
                 var tip = path.getLast().toVector();
                 q.require(tip.getX() > lastTip.getX() + .5
                         && tip.getZ() > beam.getLocation().getZ() + 1
@@ -568,18 +597,16 @@ final class AvatarChecks {
                         && path.stream().allMatch(at -> Math.abs(at.getY() - tip.getY()) < .001)
                         && witness.getHealth() == before && turnedTarget.getHealth() == before,
                         "stale or snapped curve " + lastTip + " -> " + tip);
-                if (firstKnot != null) q.require(Math.abs(firstKnot.normalize().dot(knot.clone().normalize())) < .99,
-                        "frozen winding on the turned base");
                 lastTip = tip;
-                firstKnot = knot;
             });
         }
         q.once("fifth frame aligns and hits the new lane once", () -> {
-            braid(new Vector(1, 0, 0), true);
+            q.require(heldBeam.equals(beamPose(q)), "off-frame hit moved the braid early");
             q.require(q.hits("EnergyBeam", turnedTarget) == 1 && turnedTarget.getHealth() < before,
                     "missed or repeated contact on alignment");
         });
         q.once("the abandoned path cannot deal detached damage", () -> {
+            braid(new Vector(1, 0, 0), true);
             q.require(q.hits("EnergyBeam", witness) == 0 && witness.getHealth() == before, "old lane took damage");
             q.put(q.b(10, 2, 4), Material.STONE);
         });
@@ -660,10 +687,8 @@ final class AvatarChecks {
             q.punch(q.one);
             q.require(q.active(EnergyBeam.class) == beam && "GREEN".equals(beam.color()), "cycle replaced the beam");
         });
-        q.once("new green pulses follow earlier blue ones", () -> {
-            q.require(beamParts(Material.GREEN_CONCRETE).size() >= 2 && !beamParts(Material.BLUE_CONCRETE).isEmpty(),
-                    "missing old blue or new green pulse");
-        });
+        q.until("new green pulses follow earlier blue ones on the next display frame", 3,
+                () -> beamParts(Material.GREEN_CONCRETE).size() >= 2 && !beamParts(Material.BLUE_CONCRETE).isEmpty());
         q.until("green restores the injured target", 12, () -> witness.getHealth() > 8);
         q.once("release stops emission", () -> q.sneak(q.one, false));
         q.until("release retires every display and charges recovery", 4, () -> beam.isRemoved()

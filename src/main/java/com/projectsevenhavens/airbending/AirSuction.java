@@ -444,6 +444,8 @@ public class AirSuction extends AirAbility {
 		this.cooldown = cooldown;
 	}
 
+	@Override public boolean allowsSelfContact() { return canAffectSelf; }
+
 	public void setCanEffectSelf(final boolean affect) {
 		this.canAffectSelf = affect;
 	}

@@ -1,5 +1,6 @@
 package com.projectsevenhavens.earthbending;
 
+import com.projectsevenhavens.interaction.DisplayMotion;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -26,6 +27,7 @@ import com.projectsevenhavens.util.TempBlock;
 
 /** Three strips hinge around their far upper edge. Only the settled face becomes shared cover. */
 public final class EarthFold extends EarthAbility {
+    private final DisplayMotion displayMotion = new DisplayMotion();
     private static final String CONFIG = "Abilities.Earth.EarthFold.";
     private static final int ROTATION_TICKS = 8;
     private record Tile(Block from, Block to, BlockData data, TempBlock prior, double arm) {}
@@ -147,6 +149,7 @@ public final class EarthFold extends EarthAbility {
             return;
         }
         if (frame < ROTATION_TICKS) {
+            boolean draw = displayMotion.due();
             double fraction = ++frame / (double) ROTATION_TICKS;
             double theta = Math.PI * .5 * fraction * (2 - fraction);
             double cos = Math.cos(theta), sin = Math.sin(theta);
@@ -157,8 +160,9 @@ public final class EarthFold extends EarthAbility {
                         .add(forward.clone().multiply(tile.arm * (1 - cos) - .5 * sin))
                         .add(0, .5 * (1 - cos) + tile.arm * sin, 0);
                 BlockDisplay display = displays.get(n);
-                if (!MovingBlock.move(this, display, center)) { remove(); return; }
-                MovingBlock.pose(display, .98f, .98f, .98f, tilt);
+                boolean publish = draw && displayMotion.pose(n, display, center, .98f, .98f, .98f, tilt);
+                if (!MovingBlock.move(this, display, center, publish)) { remove(); return; }
+                if (publish) MovingBlock.pose(display, .98f, .98f, .98f, tilt);
             }
             return;
         }
@@ -193,6 +197,9 @@ public final class EarthFold extends EarthAbility {
             EarthLayers.rollback(changes);
         }
     }
+
+    // The chosen sheet carries its riders, including a player deliberately standing on it.
+    @Override public boolean allowsSelfContact() { return true; }
 
     public boolean isSettled() { return settled && !isRemoved(); }
     @Override public String getName() { return "EarthFold"; }

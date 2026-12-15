@@ -45,7 +45,7 @@ public final class FlyingKick extends ChiAbility implements ComboAbility {
         if (speed <= 0 || damage <= 0 || !CastChecks.canMove(this, player, motion)) return;
         start(false);
         if (!CastChecks.active(this)) return;
-        if (!Double.isFinite(damage) || damage <= 0 || !GeneralMethods.trySetVelocity(this, player, motion, (body, adjusted) ->
+        if (!Double.isFinite(damage) || damage <= 0 || !GeneralMethods.tryDirectMotion(this, player, motion, (body, adjusted) ->
                 body == player && adjusted.lengthSquared() > 1e-8 && grounded()
                 && bPlayer.canBendIgnoreBinds(this) && CastChecks.canMove(this, player, adjusted)
                 && CastChecks.active(this) && player.getWorld() == world

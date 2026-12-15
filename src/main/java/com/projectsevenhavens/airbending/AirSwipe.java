@@ -240,7 +240,7 @@ public class AirSwipe extends AirAbility {
     }
 
     private void affectPeople(Location from, Location location, Vector direction) {
-        final List<Entity> targets = ProjectileContact.between(from, location, ProjectileContact.radius(radius, .4)).stream()
+        final List<Entity> targets = ProjectileContact.between(this, from, location, ProjectileContact.radius(radius, .4)).stream()
                 .filter(entity -> entity != this.player && !entity.isDead() && (entity instanceof LivingEntity
                         || entity instanceof org.bukkit.entity.Item || entity instanceof org.bukkit.entity.FallingBlock))
                 .filter(entity -> !(entity instanceof LivingEntity living) || AirWallImpact.allowed(this, living))

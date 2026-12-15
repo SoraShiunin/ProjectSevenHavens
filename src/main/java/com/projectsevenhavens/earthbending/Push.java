@@ -173,7 +173,7 @@ public final class Push extends EarthAbility {
         }
         boolean clear = stone.center.distanceSquared(end) + 1e-8 >= step * step;
         stone.center = end;
-        return clear && stone.display.teleport(stone.center);
+        return clear && stone.updateDisplay();
     }
 
     private void retire(Stone stone) {

@@ -124,7 +124,7 @@ public class AirStream extends AirAbility implements ComboAbility {
 		currentLoc = next;
 
 		affectedEntities.removeIf(entity -> !canCarry(entity));
-		for (Entity entity : ProjectileContact.between(from, currentLoc, ProjectileContact.radius(captureRadius, RING_RADIUS))) {
+		for (Entity entity : ProjectileContact.between(this, from, currentLoc, ProjectileContact.radius(captureRadius, RING_RADIUS))) {
 			if (affectedEntities.size() >= 64) break;
 			if (canCarry(entity) && !affectedEntities.contains(entity)) {
 				affectedEntities.add(entity);

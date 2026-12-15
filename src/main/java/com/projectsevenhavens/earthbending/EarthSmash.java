@@ -545,7 +545,7 @@ public class EarthSmash extends EarthAbility {
 				this.location.add(0, -1, 0);
 
 				// Move any entities that are above the rock.
-				final List<Entity> entities = GeneralMethods.getEntitiesAroundPoint(this.location, this.liftRange);
+				final List<Entity> entities = GeneralMethods.getEntitiesAroundPoint(this, this.location, this.liftRange);
 				for (final Entity entity : entities) {
                     if (entity instanceof LivingEntity living) {
                         applyBoulderImpulse(living, living.getVelocity().add(new Vector(0, liftKnockup, 0)));
@@ -671,7 +671,7 @@ public class EarthSmash extends EarthAbility {
                 .setY(Math.clamp(requested.getY(), -4, 4))
                 .setZ(Math.clamp(requested.getZ(), -4, 4));
         if (permitsBoulderImpulse(target, bounded)) {
-            GeneralMethods.trySetVelocity(this, target, requested,
+            GeneralMethods.tryDirectMotion(this, target, requested,
                     (affected, motion) -> affected == target && permitsBoulderImpulse(target, motion));
         }
     }
@@ -681,6 +681,7 @@ public class EarthSmash extends EarthAbility {
         if (isRemoved() || location == null || !player.isOnline() || player.isDead()
                 || !target.isValid() || target.isDead() || !Double.isFinite(distance) || distance < .00001
                 || target.getWorld() != location.getWorld() || player.getWorld() != target.getWorld()) return false;
+        if (target == player && state != State.FLYING) return false;
         if (target != player && target instanceof Player other
                 && (other.getGameMode() == GameMode.CREATIVE || other.getGameMode() == GameMode.SPECTATOR)) return false;
         final Location start = target.getLocation();
@@ -854,7 +855,7 @@ public class EarthSmash extends EarthAbility {
 	 * already been shot.
 	 */
 	public void shootingCollisionDetection() {
-		final List<Entity> entities = GeneralMethods.getEntitiesAroundPoint(this.location, this.hitRadius);
+		final List<Entity> entities = GeneralMethods.getEntitiesAroundPoint(this, this.location, this.hitRadius);
 		if (entities.isEmpty()) return;
 		var pieces = currentBlocks.stream().map(this::shotPieceCell).map(org.bukkit.util.BoundingBox::of).toList();
 		for (final Entity entity : entities) {

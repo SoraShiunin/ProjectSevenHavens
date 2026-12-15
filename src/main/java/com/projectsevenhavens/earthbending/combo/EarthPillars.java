@@ -1,5 +1,7 @@
 package com.projectsevenhavens.earthbending.combo;
 
+import com.projectsevenhavens.interaction.DisplayMotion;
+import com.projectsevenhavens.interaction.DisplaySpawn;
 import com.projectsevenhavens.board.BendingBoardManager;
 
 import java.util.ArrayList;
@@ -64,6 +66,7 @@ public class EarthPillars extends EarthAbility implements ComboAbility {
 	public boolean consumesSustainedStamina() { return !firstTime && finishedAt < 0; }
 
 	private final class Pillar {
+		private final DisplayMotion motion = new DisplayMotion();
 		private final Block floor;
 		private final LivingEntity target;
 		private final BlockData cover;
@@ -136,8 +139,9 @@ public class EarthPillars extends EarthAbility implements ComboAbility {
 				if (age % 2 == 0) castWorld.spawnParticle(Particle.BLOCK, top, 5, .3, .1, .3, 0, source.getFirst());
 				return;
 			}
+			if (display != null && display.isValid() && age % DisplayMotion.TICKS != 0) return;
 			if (display == null) {
-				display = castWorld.spawn(base.subtract(.375, 0, .375), BlockDisplay.class);
+				display = DisplaySpawn.pending(base.clone().subtract(.375, 0, .375));
 				if (isRemoved() || !display.isValid()) {
 					display.remove();
 					finished = true;
@@ -145,13 +149,14 @@ public class EarthPillars extends EarthAbility implements ComboAbility {
 				}
 				display.setPersistent(false);
 				display.setBlock(source.getFirst());
-				display.setInterpolationDuration(1);
+				display.setInterpolationDuration(DisplayMotion.TICKS);
 			}
 			if (!display.isValid()) { finished = true; return; }
+			float h = (float) Math.max(.05, height);
+			if (!motion.pose(0, display, base.add(0, h / 2, 0), .75f, h, .75f, null)) return;
 			var transform = display.getTransformation();
-			transform.getScale().set(.75f, (float) Math.max(.05, height), .75f);
-			display.setInterpolationDelay(0);
-			display.setTransformation(transform);
+			transform.getScale().set(.75f, h, .75f);
+			DisplayMotion.transform(display, transform);
 		}
 
 		private void rise() {
@@ -380,7 +385,7 @@ public class EarthPillars extends EarthAbility implements ComboAbility {
 		if (firstTime) {
 			if (!supported() || !Double.isFinite(radius) || radius <= 0) { remove(); return; }
 			var columns = new java.util.HashSet<Block>();
-			for (Entity entity : GeneralMethods.getEntitiesAroundPoint(center, Math.clamp(radius, 0, moveTerrain ? 32 : 16))) {
+			for (Entity entity : GeneralMethods.getEntitiesAroundPoint(this, center, Math.clamp(radius, 0, moveTerrain ? 32 : 16))) {
 				if (!(entity instanceof LivingEntity target) || !target.isOnGround() || !validTarget(target)) continue;
 				Block floor = target.getLocation().getBlock().getRelative(BlockFace.DOWN);
 				if (!atTargetFloor(target, floor) || moveTerrain && columns.contains(floor)) continue;

@@ -122,10 +122,12 @@ public class AirShield extends AirAbility {
     /** Segment check for streams whose head can cross a small shield in a single tick. */
     public static boolean blocksAttack(CoreAbility attack, Location from, Location to) {
         if (from.getWorld() != to.getWorld()) return false;
-        Vector delta = to.toVector().subtract(from.toVector());
+        var shields = getAbilities(AirShield.class);
+        if (shields.isEmpty()) return false;
+        Vector delta = new Vector(to.getX() - from.getX(), to.getY() - from.getY(), to.getZ() - from.getZ());
         double lengthSquared = delta.lengthSquared();
         if (lengthSquared < .000001) return blocksAttack(attack, to);
-        for (AirShield shield : getAbilities(AirShield.class)) {
+        for (AirShield shield : shields) {
             if (shield.getPlayer() == attack.getPlayer() || shield.getPlayer().getWorld() != to.getWorld()) continue;
             Vector offset = shield.getPlayer().getLocation().toVector().subtract(from.toVector());
             double t = Math.clamp(offset.dot(delta) / lengthSquared, 0, 1);

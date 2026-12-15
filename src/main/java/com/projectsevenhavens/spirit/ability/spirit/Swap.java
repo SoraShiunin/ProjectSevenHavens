@@ -169,7 +169,7 @@ public class Swap extends SpiritAbility {
 
         private LivingEntity contact(Location destination, double step) {
             double reach = ProjectileContact.radius(radius, PORTAL_RADIUS);
-            for (var entity : ProjectileContact.between(point, destination, reach)) {
+            for (var entity : ProjectileContact.between(Swap.this, point, destination, reach)) {
                 if (!(entity instanceof LivingEntity candidate) || candidate == player
                         || !SpiritRelocation.opponent(Swap.this, candidate)) continue;
                 var offset = candidate.getBoundingBox().getCenter().subtract(point.toVector());

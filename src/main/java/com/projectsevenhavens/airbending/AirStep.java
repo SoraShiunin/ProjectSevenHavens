@@ -34,7 +34,7 @@ public final class AirStep extends AirAbility {
             Vector motion = player.getVelocity().setY(0);
             if (motion.lengthSquared() > .64) motion.normalize().multiply(.8);
             motion.setY(Math.clamp(power, .1, 1.6));
-            if (!CastChecks.canMove(this, player, motion) || !GeneralMethods.trySetVelocity(this, player, motion,
+            if (!CastChecks.canMove(this, player, motion) || !GeneralMethods.tryDirectMotion(this, player, motion,
                     (target, adjusted) -> target == player && adjusted.getY() > 0 && !SPENT.contains(player)
                             && airborne(player) && origin.getWorld() == player.getWorld()
                             && origin.distanceSquared(player.getLocation()) < .000001

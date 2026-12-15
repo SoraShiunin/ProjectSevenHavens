@@ -137,7 +137,7 @@ public final class SelfScale extends SpiritAbility {
                 if (jumpedAt >= 0 || !player.isOnGround() || bPlayer.isOnCooldown(JUMP)) return;
                 Vector velocity = horizontal(GeneralMethods.getBendingEye(player).getDirection()).multiply(.4)
                         .setY(number("JumpVelocity", 1.6, .5, 3));
-                if (!GeneralMethods.trySetVelocity(this, player, velocity, (affected, impulse) -> affected == player
+                if (!GeneralMethods.tryDirectMotion(this, player, velocity, (affected, impulse) -> affected == player
                         && live() && AirMovementRoute.permitted(this, player.getLocation(), impulse) && !isRemoved()
                         && Stamina.spendForAction(this, "Jump"))) return;
                 bPlayer.addCooldown(JUMP, integer("JumpCooldown", 8000, 0, 60000), false);

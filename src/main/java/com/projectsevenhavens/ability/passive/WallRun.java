@@ -1,5 +1,6 @@
 package com.projectsevenhavens.ability.passive;
 
+import com.projectsevenhavens.interaction.DisplayMotion;
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.Element;
 import com.projectsevenhavens.GeneralMethods;
@@ -7,8 +8,10 @@ import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.PassiveAbility;
 import com.projectsevenhavens.ability.util.PassiveManager;
 import com.projectsevenhavens.airbending.Suffocate;
+import com.projectsevenhavens.airbending.AirMovementRoute;
 import com.projectsevenhavens.avatar.AvatarState;
 import com.projectsevenhavens.configuration.ConfigManager;
+import com.projectsevenhavens.interaction.ExplosionDebris;
 import com.projectsevenhavens.interaction.MovingBlock;
 import com.projectsevenhavens.region.RegionProtection;
 import com.projectsevenhavens.util.MovementHandler;
@@ -29,11 +32,14 @@ import java.util.List;
 
 /** Aim-directed physical wall burst, ported from the original WallRun behavior. */
 public final class WallRun extends CoreAbility implements PassiveAbility {
+    private final DisplayMotion displayMotion = new DisplayMotion();
     private static final String CONFIG = "Abilities.Global.Passive.WallRun.";
     private static final BlockFace[] SIDES = {BlockFace.NORTH, BlockFace.EAST, BlockFace.SOUTH, BlockFace.WEST};
     private final World originWorld;
     private final BlockDisplay[] chips = new BlockDisplay[3];
     private Block contact;
+    private int normalX, normalZ;
+    private double alongWall;
 
     public WallRun(final Player player) {
         super(player);
@@ -89,6 +95,8 @@ public final class WallRun extends CoreAbility implements PassiveAbility {
         final Location at = player.getLocation();
         final int duration = Math.clamp(getConfig().getInt(CONFIG + "DurationTicks", 2), 1, 40);
         if (age > duration || !canMove(at)) {
+            // The boost may end after just one step off the wall. Let the kick finish independently.
+            releaseChips();
             remove();
             return;
         }
@@ -96,7 +104,7 @@ public final class WallRun extends CoreAbility implements PassiveAbility {
         final double speed = Double.isFinite(configuredSpeed) ? Math.clamp(configuredSpeed, 0, 4) : 1.15;
         final Vector velocity = at.getDirection().multiply(speed);
         if (age > 1) bPlayer.addCooldown("WallRun", getCooldown());
-        if (!acceptsBurst(player, at, velocity) || !GeneralMethods.trySetVelocity(this, player, velocity,
+        if (!acceptsBurst(player, at, velocity) || !GeneralMethods.tryDirectMotion(this, player, velocity,
                 (affected, actual) -> acceptsBurst(affected, at, actual))) {
             if (!isRemoved()) remove();
             return;
@@ -107,37 +115,66 @@ public final class WallRun extends CoreAbility implements PassiveAbility {
             originWorld.spawnParticle(Particle.CRIT, at, 4, .4, .4, .4, 0);
             originWorld.spawnParticle(Particle.BLOCK, at, 3, .4, .4, .4, .1, data);
             originWorld.spawnParticle(Particle.CLOUD, at, 5, .4, .4, .4, 0);
-            scatter(at, data, age);
+            scatter(at, data, age, velocity);
         } else clearChips();
     }
 
     /** A shallow fan on the exposed side of the wall. Reuse it even on longer configured runs. */
-    private void scatter(Location feet, BlockData data, long age) {
+    private void scatter(Location feet, BlockData data, long age, Vector velocity) {
         int nx = feet.getBlockX() - contact.getX(), nz = feet.getBlockZ() - contact.getZ();
+        normalX = nx;
+        normalZ = nz;
+        alongWall = Math.clamp(velocity.getX() * nz - velocity.getZ() * nx, -1, 1);
         float yaw = (float) Math.atan2(nx, nz);
-        double x = nx == 0 ? Math.clamp(feet.getX(), contact.getX() + .26, contact.getX() + .74) : contact.getX() + .5;
-        double z = nz == 0 ? Math.clamp(feet.getZ(), contact.getZ() + .26, contact.getZ() + .74) : contact.getZ() + .5;
-        double y = Math.clamp(feet.getY() + .12, contact.getY() + .18, contact.getY() + .78);
-        double kick = (age % 2 == 0) ? .06 : 0;
+        double x = nx == 0 ? Math.clamp(feet.getX(), contact.getX() + .32, contact.getX() + .68) : contact.getX() + .5;
+        double z = nz == 0 ? Math.clamp(feet.getZ(), contact.getZ() + .32, contact.getZ() + .68) : contact.getZ() + .5;
+        double y = Math.clamp(feet.getY() + .48, contact.getY() + .34, contact.getY() + .74);
+        double kick = (age % 2 == 0) ? .035 : 0;
         for (int i = 0; i < chips.length; i++) {
-            double side = (i - 1) * (.16 + kick);
-            double outward = .60 + kick + (i == 1 ? .04 : 0);
+            double side = (i - 1) * (.27 + kick);
+            double outward = .73 + kick + (i == 1 ? .07 : 0);
             Location center = new Location(originWorld, x + nx * outward + nz * side,
-                    y + (i == 1 ? .10 : -.06) - kick, z + nz * outward - nx * side);
-            float size = i == 1 ? .16f : .10f;
+                    y + (i == 1 ? .17 : -.09) - kick, z + nz * outward - nx * side);
+            // The low chips fall behind the camera almost immediately. Kick one along the wall
+            // into the runner's peripheral view, falling back to the contact face in tight spaces.
+            if (i == 2 && (age == 1 || displayMotion.due())) {
+                Vector look = feet.getDirection();
+                double lead = (look.getX() * nz - look.getZ() * nx) * 1.75 + .38 * Math.abs(look.getY());
+                Location ahead = new Location(originWorld, x + nx * outward + nz * lead,
+                        feet.getY() + player.getEyeHeight() + 1.75 * look.getY() - .56, z + nz * outward - nx * lead);
+                Vector travel = ahead.toVector().subtract(center.toVector());
+                if (AirMovementRoute.clear(this, center, travel, .13)
+                        && originWorld.getWorldBorder().isInside(ahead)) center = ahead;
+            }
+            float size = i == 1 ? .32f : .23f;
             BlockDisplay chip = chips[i];
+            boolean draw = displayMotion.due() || chip == null;
+            var rotation = draw ? new Quaternionf().rotateY(yaw).rotateZ((float) (side * 3 + age * .28)).rotateX(.38f) : null;
+            draw = draw && (chip == null || !chip.getBlock().equals(data)
+                    || displayMotion.pose(i, chip, center, size, size, size, rotation));
             if (chip == null) {
                 chip = MovingBlock.spawn(this, center, data, size);
                 if (chip == null) return;
                 chips[i] = chip;
                 chip.addScoreboardTag("psh_wallrun");
                 chip.setShadowRadius(0);
-            } else if (!MovingBlock.move(this, chip, center)) {
+            } else if (!MovingBlock.move(this, chip, center, draw)) {
                 clearChips();
                 return;
-            } else if (!chip.getBlock().equals(data)) chip.setBlock(data);
-            MovingBlock.pose(chip, size, size * .72f, size * .6f, new Quaternionf()
-                    .rotateY(yaw).rotateZ((float) (side * 3 + age * .28)).rotateX(.38f));
+            } else if (!draw) continue;
+            else if (!chip.getBlock().equals(data)) chip.setBlock(data);
+            MovingBlock.pose(chip, size, size, size, rotation);
+        }
+    }
+
+    private void releaseChips() {
+        for (int i = 0; i < chips.length; i++) {
+            if (chips[i] == null) continue;
+            double along = .38 * alongWall + .14 * (i - 1);
+            double away = i == 1 ? .085 : .05;
+            Vector impulse = new Vector(normalX * away + normalZ * along, i == 1 ? .28 : .21,
+                    normalZ * away - normalX * along);
+            if (ExplosionDebris.releaseChip(this, chips[i], impulse)) chips[i] = null;
         }
     }
 

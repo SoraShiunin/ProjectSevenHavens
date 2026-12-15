@@ -65,7 +65,7 @@ public final class FireSki extends FireAbility {
         start(false);
         if (!isStarted() || isRemoved()) return;
         // The regular activation cost deliberately skips hidden children.
-        if (!GeneralMethods.trySetVelocity(this, player, velocity(feet), (affected, applied) ->
+        if (!GeneralMethods.tryDirectMotion(this, player, velocity(feet), (affected, applied) ->
 				affected == player && !isRemoved() && player.getWorld() == flightWorld && player.isOnline()
 				&& !player.isDead() && !player.isOnGround() && player.isSneaking() && player.getLocation().distanceSquared(feet) < .000001
 				&& player.hasPermission("bending.ability.FireSki") && bPlayer.canBend(jetAbility)
@@ -97,7 +97,7 @@ public final class FireSki extends FireAbility {
 
     private boolean applyMotion(Vector motion) {
         final Location start = player.getLocation();
-        return GeneralMethods.trySetVelocity(this, player, motion, (affected, applied) ->
+        return GeneralMethods.tryDirectMotion(this, player, motion, (affected, applied) ->
                 affected == player && flying && !isRemoved() && player.getWorld() == flightWorld
                         && player.isOnline() && !player.isDead() && !player.isOnGround()
                         && player.getLocation().distanceSquared(start) < .000001

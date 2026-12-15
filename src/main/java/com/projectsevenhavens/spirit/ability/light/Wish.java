@@ -1,5 +1,6 @@
 package com.projectsevenhavens.spirit.ability.light;
 
+import com.projectsevenhavens.interaction.DisplayMotion;
 import com.projectsevenhavens.spirit.utilities.SpiritPalette;
 
 import org.bukkit.Particle;
@@ -230,14 +231,18 @@ public class Wish extends LightAbility {
             }
             point.setYaw(0);
             point.setPitch(0);
-            var fragment = fragments.place(i, point, SpiritPalette.LIGHT.core);
-            if (fragment == null) continue;
+            if (!released && !fragments.due(i)) continue;
             float width = released ? .065F : .12F;
             float height = released ? 6 : .12F;
             Quaternionf rotation = released ? new Quaternionf()
                     : new Quaternionf().rotationYXZ((float) angle, (float) -Math.atan(.4), (float) angle);
+            var material = SpiritPalette.LIGHT.core;
+            if (!released && !fragments.pose(i, point, material, width, height, width, rotation)) continue;
+            var fragment = fragments.place(i, point, material);
+            if (fragment == null) continue;
             Vector3f offset = rotation.transform(new Vector3f(-width / 2, -height / 2, -width / 2));
-            fragment.setTransformation(new Transformation(offset, rotation, new Vector3f(width, height, width), new Quaternionf()));
+            if (fragment.getTeleportDuration() == 0) DisplayMotion.smooth(fragment);
+            DisplayMotion.transform(fragment, new Transformation(offset, rotation, new Vector3f(width, height, width), new Quaternionf()));
         }
     }
 

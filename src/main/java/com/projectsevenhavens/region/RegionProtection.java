@@ -96,13 +96,16 @@ public class RegionProtection {
      * @return True if the region is protected by other plugins
      */
     public static boolean isRegionProtected(@NotNull Player player, @Nullable Location location, @Nullable CoreAbility ability) {
-        final String playerName = player.getName();
-        final Block block = location != null ? location.getBlock() : player.getLocation().getBlock();
-        if (com.projectsevenhavens.earthbending.metal.Extraction.isSourceFenced(block.getLocation())) {
+        // Visuals check many samples per tick. Resolve the block only when the journal or a
+        // protection cache needs it. The source fence must still run before the cache.
+        final Location at = location != null ? location : player.getLocation();
+        if (com.projectsevenhavens.earthbending.metal.Extraction.isSourceFenced(at)) {
             return true;
         }
         if (PROTECTIONS.isEmpty()) return false;
         if (cacheMillis == 0) return isRegionProtectedCached(player, location, ability);
+        final String playerName = player.getName();
+        final Block block = at.getBlock();
         final var blockMap = BLOCK_CACHE.computeIfAbsent(playerName, name -> new ConcurrentHashMap<>());
         final var entry = blockMap.get(block);
         long now = System.currentTimeMillis();

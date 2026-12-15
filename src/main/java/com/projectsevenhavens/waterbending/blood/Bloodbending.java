@@ -239,7 +239,7 @@ public class Bloodbending extends BloodAbility {
 		if (this.bPlayer.isAvatarState()) {
 			final ArrayList<Entity> entities = new ArrayList<>();
 
-			for (final Entity entity : GeneralMethods.getEntitiesAroundPoint(this.player.getLocation(), this.range)) {
+			for (final Entity entity : GeneralMethods.getEntitiesAroundPoint(this, this.player.getLocation(), this.range)) {
 				if (!eligible(entity)) continue;
 				if (!TARGETED_ENTITIES.containsKey(entity)) {
 					if (TARGETED_ENTITIES.size() >= 1024 || TARGETED_ENTITIES.putIfAbsent(entity, player) != null) continue;

@@ -1,5 +1,6 @@
 package com.projectsevenhavens.firebending;
 
+import com.projectsevenhavens.interaction.DisplayMotion;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Particle;
@@ -14,6 +15,7 @@ import com.projectsevenhavens.interaction.MovingBlock;
 
 /** A selected heat technique charges once and enters recovery only after a paid use. */
 abstract class HeatTechnique extends FireAbility {
+    private final DisplayMotion displayMotion = new DisplayMotion();
     private boolean committed;
     private BlockDisplay spark;
     private boolean displayed;
@@ -34,6 +36,9 @@ abstract class HeatTechnique extends FireAbility {
     /** One small, lit ember follows the charge. Particles remain if displays are vetoed. */
     protected final void ember(Location at) {
         if (!CastChecks.active(this) || !CastChecks.permitted(this, at)) return;
+        if (!displayMotion.due() && spark != null && spark.isValid() && spark.getWorld() == at.getWorld()) return;
+        var rotation = new Quaternionf().rotateY(getRunningTicks() * .28f).rotateZ(.7f);
+        if (!displayMotion.pose(0, spark, at, .10f, .14f, .10f, rotation)) return;
         if (!displayed) {
             displayed = true;
             Material material = getFireType() == Material.SOUL_FIRE ? Material.SEA_LANTERN : Material.SHROOMLIGHT;
@@ -45,7 +50,7 @@ abstract class HeatTechnique extends FireAbility {
             retireEmber();
             return;
         }
-        MovingBlock.pose(spark, .10f, .14f, .10f, new Quaternionf().rotateY(getRunningTicks() * .28f).rotateZ(.7f));
+        MovingBlock.pose(spark, .10f, .14f, .10f, rotation);
     }
 
     protected final void retireEmber() {

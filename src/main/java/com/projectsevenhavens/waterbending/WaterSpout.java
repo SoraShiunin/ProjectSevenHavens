@@ -129,7 +129,7 @@ public class WaterSpout extends WaterAbility {
 					&& !GeneralMethods.isRegionProtectedFromBuild(this, eye.clone().add(push))
 					&& clearTravelPath(eye, push, .3)
 					&& clearTravelPath(feet.clone().add(0, .31, 0), push, .25)) {
-				if (GeneralMethods.trySetVelocity(this, player, push, (entity, actual) ->
+				if (GeneralMethods.tryDirectMotion(this, player, push, (entity, actual) ->
 						entity == player && player.getWorld() == castWorld && player.isOnline() && !player.isDead()
 						&& Double.isFinite(actual.lengthSquared())
 						&& !GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation().add(actual))
@@ -291,7 +291,7 @@ public class WaterSpout extends WaterAbility {
                 || !clearTravelPath(feet.clone().add(0, .31, 0), motion, .25)) return false;
 		player.setAllowFlight(true);
 		player.setFlying(true);
-		return GeneralMethods.trySetVelocity(this, player, motion, (target, actual) ->
+		return GeneralMethods.tryDirectMotion(this, player, motion, (target, actual) ->
 				target == player && !isRemoved() && player.getWorld() == castWorld
 				&& Double.isFinite(actual.lengthSquared())
 				&& clearTravelPath(player.getEyeLocation(), actual, .3)

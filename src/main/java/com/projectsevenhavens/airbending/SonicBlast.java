@@ -1,5 +1,6 @@
 package com.projectsevenhavens.airbending;
 
+import com.projectsevenhavens.interaction.DisplayMotion;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
@@ -31,6 +32,7 @@ import com.projectsevenhavens.wilds.Wilds;
 
 /** A charged pressure pulse. Its disorientation requires a confirmed damaging contact. */
 public final class SonicBlast extends SoundAbility {
+    private final DisplayMotion displayMotion = new DisplayMotion();
     private static final ElementalPart PULSE = ElementalPart.of(ElementalPart.Matter.AIR, ElementalPart.State.LAUNCHED);
     private static final Set<UUID> OPENING = new HashSet<>();
     private final BlockDisplay[] notes = new BlockDisplay[4];
@@ -125,6 +127,7 @@ public final class SonicBlast extends SoundAbility {
                 clearNote(i);
                 continue;
             }
+            boolean draw = displayMotion.due() && displayMotion.position(i, notes[i], at);
             if (notes[i] == null) {
                 Material material = i % 2 == 0 ? Material.SEA_LANTERN : Material.LIGHT_BLUE_STAINED_GLASS;
                 BlockDisplay note = MovingBlock.spawn(this, at, material.createBlockData(), .095f);
@@ -133,7 +136,7 @@ public final class SonicBlast extends SoundAbility {
                     note.addScoreboardTag("psh_sonic_charge");
                     notes[i] = note;
                 }
-            } else if (!MovingBlock.move(this, notes[i], at)) clearNote(i);
+            } else if (!MovingBlock.move(this, notes[i], at, draw)) clearNote(i);
             if (isRemoved()) return;
         }
         if (age >= charge && age % 3 == 0) GustContact.cloud(player.getLocation().add(0, 1, 0), 5, .5);
@@ -158,7 +161,7 @@ public final class SonicBlast extends SoundAbility {
                 Location at = GustContact.orbit(point, side, up, i * Math.PI / 9, radius);
                 if (GustContact.visible(this, point, at)) GustContact.cloud(at, 1, 0);
             }
-            for (var body : ProjectileContact.between(from, next, radius)) {
+            for (var body : ProjectileContact.between(this, from, next, radius)) {
                 if (!(body instanceof LivingEntity living) || living == player
                         || !ProjectileContact.overlapsSphere(next, radius, living.getBoundingBox())
                         || !GustContact.exposed(this, point, living)) continue;

@@ -626,6 +626,8 @@ public class AirBlast extends AirAbility {
 		this.canCoolLava = canCoolLava;
 	}
 
+	@Override public boolean allowsSelfContact() { return isFromOtherOrigin; }
+
 	public boolean isFromOtherOrigin() {
 		return this.isFromOtherOrigin;
 	}

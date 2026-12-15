@@ -59,7 +59,7 @@ public class DarkDash extends DarkAbility {
             Vector motion = velocity();
             if (!Dash.clearRoute(this, player, motion)) return;
             bPlayer.addCooldown("DarkDash", cooldown);
-            if (isRemoved() || !GeneralMethods.trySetVelocity(this, player, motion, (affected, actual) ->
+            if (isRemoved() || !GeneralMethods.tryDirectMotion(this, player, motion, (affected, actual) ->
                     affected == player && selectedAtOrigin(location.getWorld()) && bPlayer.canBendIgnoreBindsCooldowns(this)
                             && Dash.clearRoute(this, player, actual) && !isRemoved())) return;
             location.getWorld().playSound(location, Sound.ENTITY_ELDER_GUARDIAN_HURT, 1.5F, 0.5F);

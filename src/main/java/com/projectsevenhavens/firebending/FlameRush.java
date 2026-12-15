@@ -146,7 +146,7 @@ public final class FlameRush extends FlameCast implements ComboAbility {
     private void damage(Location from, Location to) {
         double reach = launched ? getCollisionRadius() : Math.max(.25, radius);
         int checked = 0;
-        for (var entity : ProjectileContact.between(from, to, reach)) {
+        for (var entity : ProjectileContact.between(this, from, to, reach)) {
             if (++checked > 128 || isRemoved() || hit.size() >= 256) break;
             if (!(entity instanceof LivingEntity target) || hit.contains(target.getUniqueId())) continue;
             Vector travel = to.toVector().subtract(from.toVector());

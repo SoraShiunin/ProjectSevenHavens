@@ -1,5 +1,7 @@
 package com.projectsevenhavens.chiblocking;
 
+import com.projectsevenhavens.interaction.DisplayMotion;
+import com.projectsevenhavens.interaction.DisplayOrigin;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -130,6 +132,10 @@ public final class Bola extends ChiAbility {
     }
 
     private final class Rope {
+        private final DisplayMotion displayMotion = new DisplayMotion();
+        private boolean wrapPending;
+        private final DisplayMotion.Path band = new DisplayMotion.Path(1);
+        private final DisplayMotion.Path flight = new DisplayMotion.Path(2);
         private final BlockDisplay[] parts = new BlockDisplay[8];
         private final Vector direction;
         private final Vector across;
@@ -160,11 +166,14 @@ public final class Bola extends ChiAbility {
             if (models >= 32) return false;
             models++;
             reserved = true;
+            Location root = DisplayOrigin.body(player);
             for (int i = 0; i < parts.length; i++) {
                 Location point = point(i);
                 if (!clear(point, i < 6 ? .05 : .11)) return false;
                 var material = i < 6 ? Material.STRIPPED_DARK_OAK_LOG : Material.IRON_BLOCK;
-                var piece = MovingBlock.spawn(Bola.this, point, material.createBlockData(), .1f);
+                // The rope unfurls from the torso. Its full sweep above still checks clearance.
+                Location launch = root.clone().add(point.toVector().subtract(center.toVector()).multiply(.31));
+                var piece = MovingBlock.spawn(Bola.this, launch, material.createBlockData(), .1f);
                 if (piece == null) return false;
                 parts[i] = piece;
                 piece.setBrightness(new Display.Brightness(i < 6 ? 9 : 12, 14));
@@ -236,9 +245,17 @@ public final class Bola extends ChiAbility {
                 if (first != null) return catchTarget(first);
             }
             traveled += distance;
+            boolean draw = displayMotion.due();
+            if (draw) {
+                // Both weights define the whole rotating line, including the six links.
+                flight.put(0, point(6));
+                flight.put(1, point(7));
+                draw = flight.draw(2);
+            }
             for (int i = 0; i < parts.length; i++) {
-                if (!MovingBlock.move(Bola.this, parts[i], point(i)) || closed) return false;
-                pose(parts[i], axis, i < 6 ? .1f : .22f, i < 6 ? .23f : .22f);
+                if (draw) flight.interpolate(parts[i]);
+                if (!MovingBlock.move(Bola.this, parts[i], point(i), draw) || closed) return false;
+                if (draw) pose(parts[i], axis, i < 6 ? .1f : .22f, i < 6 ? .23f : .22f);
             }
             return true;
         }
@@ -258,6 +275,7 @@ public final class Bola extends ChiAbility {
             bound = victim;
             center = victim.getLocation();
             until = getRunningTicks() + duration;
+            for (var part : parts) DisplayMotion.smooth(part);
             if (!wrap()) return false;
             if (victim instanceof Player target) {
                 slow = new StanceEffects(duration);
@@ -294,8 +312,15 @@ public final class Bola extends ChiAbility {
                     || bound.getLocation().distanceSquared(center) > 16
                     || bound.getLocation().distanceSquared(player.getLocation()) > 64 * 64) return false;
             if (npcSlow != null) npcSlow.maintain(bound, PotionEffectType.SLOWNESS, slowLevel);
-            if (bound.getLocation().distanceSquared(center) < .000001) return true;
-            center = bound.getLocation();
+            if (bound.getLocation().distanceSquared(center) >= .000001) {
+                center = bound.getLocation();
+                wrapPending = true;
+            }
+            if (!wrapPending || !displayMotion.due()) return true;
+            band.put(0, center);
+            if (!band.draw(1)) return true;
+            for (var part : parts) band.interpolate(part);
+            wrapPending = false;
             return wrap();
         }
 

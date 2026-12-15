@@ -14,9 +14,9 @@ mvn -version
 mvn -B -ntp clean package
 ```
 
-Install the shaded `target/ProjectSevenHavens-<version>.jar` on a test server. Do not install `original-*.jar`. The POM pins a Spigot API snapshot and declares optional integration APIs as provided dependencies. The [1.1 release](https://github.com/SoraShiunin/ProjectSevenHavens/releases/tag/v1.1) includes the ready-to-install JAR.
+Install the shaded `target/ProjectSevenHavens-<version>.jar` on a test server. Do not install `original-*.jar`. The POM pins a Spigot API snapshot and declares optional integration APIs as provided dependencies. The [latest release](https://github.com/SoraShiunin/ProjectSevenHavens/releases/latest) includes the ready-to-install JAR.
 
-### Building 1.1 with a new Maven cache
+### Building 1.1.x with a new Maven cache
 
 The repositories in `pom.xml` did not supply two historical integration APIs during release verification. A fresh build succeeded after adding **LWC 2.2.5** (`com.griefcraft:lwc:2.2.5`) and **Residence 5.0.1.0** (`com.bekvon.bukkit:residence:5.0.1.0`) to the local Maven cache. Both are compile-time dependencies. Neither is bundled in the release or required for normal play.
 
@@ -49,7 +49,7 @@ To run just these two checks without Node, compile each harness against the pack
 - **Stamina** needs a separate directory. Before its first boot, copy [the migration fixture](../tests/stamina/migration.yml) to `plugins/ProjectSevenHavens/config.yml`. It sets the old version marker and a custom AirBlast range of 17.75. The check verifies that migration preserves this value before it exercises stamina. An empty config would generate the normal 10.0 range and fail the fixture check.
 - Both harnesses shut down the server. Check the log markers and read any exceptions. The stamina harness uses synthetic players. It cannot verify packet handling, the rendered HUD or MySQL.
 
-See the [1.1 release](https://github.com/SoraShiunin/ProjectSevenHavens/releases/tag/v1.1) for the tested artifact and checksum. The [1.0 verification record](november18-parity.md#verification) and [Wave 173 baseline](avatarwilds-parity.md#verification-record) cover earlier builds.
+See the [latest release](https://github.com/SoraShiunin/ProjectSevenHavens/releases/latest) for the tested artifact and checksum. The [1.0 verification record](november18-parity.md#verification) and [Wave 173 baseline](avatarwilds-parity.md#verification-record) cover earlier builds.
 
 ## Issues and pull requests
 
@@ -116,10 +116,13 @@ The EnergyBeam, Stream and TideParcel cards in `language.yml` refresh independen
 
 ### Projectile and particle effects
 
-Use the visible attack shape for direct hits. A neighboring target should be safe until part of its body enters that shape.
+Use the visible attack shape for direct hits. A neighboring target should be safe until part of its body enters that shape. A visual can start inside the caster without triggering the attack.
 
-- For real block shots, check the exact cell with `ProjectileContact.inBlock`. For a multi-block wave or arm, check only the cells the cast still owns and shows.
-- For a moving display, use `ProjectileContact.between` with half its visible width. This covers the path between frames, including a target that starts inside the shot. Use `overlapsSphere` for round bursts.
+- Pass the cast to contact queries. They skip the current caster and display entities before selecting the first hit. Another player sharing the same space remains a valid target from the first tick.
+- For real block shots, use `ProjectileContact.inBlock(cast, cell, radius)`. For a multi-block wave or arm, check only the cells the cast still owns and shows.
+- For a moving display, use `ProjectileContact.between(cast, from, to, halfWidth)` with half its visible width. This covers the path between frames. For round bursts, get candidates with `GeneralMethods.getEntitiesAroundPoint(cast, center, radius)` and check the shape with `overlapsSphere`.
+- Use `GeneralMethods.trySetVelocity` for knockback. Use `CastChecks.moveSelf` or `GeneralMethods.tryDirectMotion` for deliberate movement and `DamageHandler.damageSelf` for an explicit cost or backlash. Only opt into `allowsSelfContact()` when the mechanic calls for it, such as riding a selected earth column.
+- Solid terrain still has to respect the caster's body. If the owner occupies a rising attack cell, skip that cell and keep the rest of the wave moving.
 - For EnergyBeam, LightBeam and DarkBeam, test hits, clashes and obstructions along the same bend the player sees. A straight line between hand and tip can cross a wall or miss a target that the curve reaches.
 - Keep terrain clearance, aiming, shield interception, clashes and deliberate splash radii separate. Smaller configured hitboxes still apply. Keep permissions, team checks, protection and damage cancellation in the ability.
 - Test a close miss and a direct hit on the same path. Place the bystander after aiming so the test measures contact.
@@ -138,7 +141,15 @@ These three models share a limit of 256 display entities. A shot that cannot res
 
 LightShot's display switch also controls its impact flash. The shot ends on impact and applies its effects once. Up to 16 flashes can expand at once, each with at most 12 pieces for eight ticks. Reload and shutdown clear them immediately.
 
-Shelter, Alleviate and Light and Dark Spirit charges use the same lit material palettes as their other effects. Each cast reuses its own pieces and removes them on cancellation or completion. WallRun takes its chips from the actual wall block, including its orientation. All of these visuals leave terrain unchanged.
+Shelter, Alleviate and Light and Dark Spirit charges use the same lit material palettes as their other effects. Each cast reuses its own pieces and removes them on cancellation or completion. WallRun takes its chips from the actual wall block, including its orientation. After a normal boost the chips continue their arc for up to 24 ticks. Canceling the boost removes them immediately. All of these visuals leave terrain unchanged.
+
+Moving displays normally send a new pose every three server ticks. At 20 ticks per second that is 150 ms between samples. A fast turn or projectile can move ahead of its picture. Keep the simulation position on the ability and use it for hits, targeting and protection checks. A display's location describes the last visual sample.
+
+Share one `DisplayMotion` clock across the pieces of a model. Use `DisplayMotion.smooth` for movement and shape interpolation, or just the relevant duration for a single moving property. Keep new casts, obstruction clipping, readiness colors, cancellation and removal responsive between samples. Effects that already update less often can keep their timing. Lightning keeps its sharp changes in stroke length. The three-tick interval applies to moving displays and leaves particles, real blocks and native entities on their own schedules.
+
+For new block displays, use `MovingBlock.spawn` for centered animated models or `DisplaySpawn.block` for a custom initializer. On Spigot 26.3 the tracker sends a snapshot of the initial appearance to each viewer. The helper drops the duplicate pending fields before the entity enters the world. It keeps explicit animation starts and all later changes, including changes by spawn event listeners. Other server implementations use ordinary Bukkit spawning. Keep changes that belong on a later tick outside the initializer.
+
+When checking a server upgrade, compare the initial appearance, movement, animation starts and removal for both an existing viewer and one who arrives after the effect starts. Keep map downloads from the late arrival separate from bandwidth measurements.
 
 ## Fresh player storage
 

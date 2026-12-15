@@ -40,7 +40,7 @@ final class AvatarContact {
         if (velocity.lengthSquared() > 25) velocity.normalize().multiply(4.99);
         if (!CastChecks.canMove(owner, target, velocity)) return;
         Location before = target.getLocation();
-        GeneralMethods.trySetVelocity(owner, target, velocity, (actual, adjusted) ->
+        GeneralMethods.tryDirectMotion(owner, target, velocity, (actual, adjusted) ->
                 actual == target && CastChecks.active(owner) && movable(target)
                         && (target == owner.getPlayer() || enemy(owner, contact, target))
                         && target.getLocation().equals(before) && CastChecks.canMove(owner, target, adjusted));

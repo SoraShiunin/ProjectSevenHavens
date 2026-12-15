@@ -1,0 +1,5 @@
+name: DisplayCoverage
+main: checks.DisplayCoverage
+version: '1'
+api-version: '1.21.11'
+depend: [ProjectSevenHavens]

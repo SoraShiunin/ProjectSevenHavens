@@ -154,15 +154,23 @@ public class WaterBubble extends WaterAbility {
 			return true;
 		});
 		int extent = (int)Math.ceil(radius);
+		var world = center.getWorld();
+		int baseX = center.getBlockX(), baseZ = center.getBlockZ();
+		int bottom = Math.max(world.getMinHeight(), center.getBlockY() - extent);
+		int top = Math.min(world.getMaxHeight() - 1, center.getBlockY() + extent);
+		// Reject outside cell centers before fetching block wrappers. Keep the same
+		// x/z/y visit order and every check on water that could actually be displaced.
 		for (int x = -extent; x <= extent; x++) {
+			double dx = baseX + x + .5 - center.getX();
 			for (int z = -extent; z <= extent; z++) {
-				if (!center.getWorld().isChunkLoaded((center.getBlockX() + x) >> 4, (center.getBlockZ() + z) >> 4)) continue;
-				for (int y = -extent; y <= extent; y++) {
-					int height = center.getBlockY() + y;
-					if (height < center.getWorld().getMinHeight() || height >= center.getWorld().getMaxHeight()) continue;
-					Block block = center.getBlock().getRelative(x, y, z);
-					if (isRemoved() || center.getWorld() != player.getWorld()) return;
-					if (waterOrigins.containsKey(block) || block.getLocation().add(.5, .5, .5).distanceSquared(center) > squared
+				double dz = baseZ + z + .5 - center.getZ();
+				if (dx * dx + dz * dz > squared || !world.isChunkLoaded((baseX + x) >> 4, (baseZ + z) >> 4)) continue;
+				for (int height = bottom; height <= top; height++) {
+					double dy = height + .5 - center.getY();
+					if (dx * dx + dy * dy + dz * dz > squared) continue;
+					if (isRemoved() || world != player.getWorld()) return;
+					Block block = world.getBlockAt(baseX + x, height, baseZ + z);
+					if (waterOrigins.containsKey(block)
 							|| !isWater(block) || TempBlock.isTempBlock(block) || block.getState() instanceof org.bukkit.block.TileState
 							|| com.projectsevenhavens.region.RegionProtection.isRegionProtected(this, block.getLocation())) continue;
 					var data = block.getBlockData();

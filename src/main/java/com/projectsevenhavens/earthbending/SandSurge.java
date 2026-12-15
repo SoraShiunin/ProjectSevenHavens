@@ -1,5 +1,6 @@
 package com.projectsevenhavens.earthbending;
 
+import com.projectsevenhavens.interaction.DisplayMotion;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -42,6 +43,7 @@ import com.projectsevenhavens.wilds.Wilds;
 
 /** Full-sized loose sand erupts from an intact line. One punch redirects the surviving bodies. */
 public final class SandSurge extends SandAbility {
+    private final DisplayMotion displayMotion = new DisplayMotion();
     private static final double STEP = .75, HALF = .5, SELECT_RANGE = 10;
     private static final ElementalPart SHOT =
             ElementalPart.of(ElementalPart.Matter.SAND, ElementalPart.State.LAUNCHED);
@@ -52,6 +54,7 @@ public final class SandSurge extends SandAbility {
 
     private static final class Grain {
         final BlockDisplay display;
+        final DisplayMotion travel = new DisplayMotion();
         Location point;
         Vector velocity;
         double traveled;
@@ -165,7 +168,7 @@ public final class SandSurge extends SandAbility {
 
     private void hit(Location from, Location to) {
         double extent = ProjectileContact.radius(collisionRadius, HALF);
-        for (var body : ProjectileContact.between(from, to, extent)) {
+        for (var body : ProjectileContact.between(this, from, to, extent)) {
             if (isRemoved()) return;
             if (!(body instanceof LivingEntity living) || !Wilds.hostile(this, living)
                     || !touched.add(living.getUniqueId())) continue;
@@ -194,7 +197,8 @@ public final class SandSurge extends SandAbility {
                     || isRemoved() || !pieces.contains(piece)) return false;
             end = next;
         }
-        if (end == from || !MovingBlock.move(this, piece.display, end) || !pieces.contains(piece)
+        boolean draw = displayMotion.due() && piece.travel.position(0, piece.display, end);
+        if (end == from || !MovingBlock.move(this, piece.display, end, draw) || !pieces.contains(piece)
                 || !GeneralMethods.projectileClear(end.getWorld(), end.toVector(), HALF)) return false;
         piece.point = end;
         if (launched >= 0) piece.traveled += from.distance(end);

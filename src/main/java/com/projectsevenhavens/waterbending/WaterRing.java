@@ -1,5 +1,6 @@
 package com.projectsevenhavens.waterbending;
 
+import com.projectsevenhavens.interaction.DisplayMotion;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
@@ -40,6 +41,7 @@ import com.projectsevenhavens.waterbending.util.WaterSourceVolume;
 
 /** Four independent portions. A portion can leave the reserve exactly once, by guard or launch. */
 public final class WaterRing extends WaterAbility implements ContactFields.Receiver {
+    private final DisplayMotion displayMotion = new DisplayMotion();
     private static final String CONFIG = "Abilities.Water.WaterRing.";
     private static final double ORBIT = 2.2;
     private static final double GUARD = ORBIT + .35;
@@ -325,13 +327,20 @@ public final class WaterRing extends WaterAbility implements ContactFields.Recei
     private void render(Portion p, double theta) {
         boolean shot = p.heading != null;
         if (p.frozen) {
-            if (p.display == null || !p.display.isValid())
-                p.display = MovingBlock.spawn(this, p.point, Material.BLUE_ICE.createBlockData(), .3f);
-            else if (!MovingBlock.move(this, p.display, p.point)) p.hideIce();
-            Quaternionf angle = shot ? new Quaternionf().rotateY((float) Math.atan2(p.heading.getX(), p.heading.getZ()))
-                    .rotateX((float) -Math.asin(Math.clamp(p.heading.getY(), -1, 1)))
-                    : new Quaternionf().rotateY((float) -theta).rotateZ((float) (Math.sin(theta * 2) * .28));
-            if (p.display != null) MovingBlock.pose(p.display, .25f, .25f, shot ? .72f : .54f, angle.rotateZ(.7854f));
+            boolean spawn = p.display == null || !p.display.isValid();
+            boolean draw = displayMotion.due() || spawn;
+            float depth = shot ? .72f : .54f;
+            Quaternionf angle = null;
+            if (draw) {
+                angle = shot ? new Quaternionf().rotateY((float) Math.atan2(p.heading.getX(), p.heading.getZ()))
+                        .rotateX((float) -Math.asin(Math.clamp(p.heading.getY(), -1, 1)))
+                        : new Quaternionf().rotateY((float) -theta).rotateZ((float) (Math.sin(theta * 2) * .28));
+                angle.rotateZ(.7854f);
+                draw = displayMotion.pose(p.side, p.display, p.point, .25f, .25f, depth, angle);
+            }
+            if (spawn) p.display = MovingBlock.spawn(this, p.point, Material.BLUE_ICE.createBlockData(), .3f);
+            else if (!MovingBlock.move(this, p.display, p.point, draw)) p.hideIce();
+            if (draw && p.display != null) MovingBlock.pose(p.display, .25f, .25f, depth, angle);
         } else p.hideIce();
         if (!isRemoved()) p.point.getWorld().spawnParticle(p.frozen ? Particle.SNOWFLAKE : Particle.SPLASH, p.point, shot ? 5 : 2,
                 .11,.11,.11,.01);

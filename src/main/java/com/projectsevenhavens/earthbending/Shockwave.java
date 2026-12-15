@@ -1,5 +1,7 @@
 package com.projectsevenhavens.earthbending;
 
+import com.projectsevenhavens.interaction.DisplayMotion;
+import com.projectsevenhavens.interaction.DisplaySpawn;
 import com.projectsevenhavens.board.BendingBoardManager;
 import com.projectsevenhavens.BendingListener;
 import com.projectsevenhavens.BendingPlayer;
@@ -47,9 +49,12 @@ public class Shockwave extends EarthAbility {
 
 	private boolean charged;
 	private record Ray(Location position, Vector heading) {}
-	private record Crest(BlockDisplay display, int born) {}
+	private record Crest(BlockDisplay display, int born, Ray ray) {}
 	private final List<Ray> rays = new ArrayList<>();
 	private final List<Crest> crests = new ArrayList<>();
+	// Each ray can reuse only its own just-expired crest, and only on the same tick.
+	// Ray.position is mutable, so key by identity.
+	private final Map<Ray, BlockDisplay> expired = new java.util.IdentityHashMap<>();
 	private final Set<UUID> hit = new HashSet<>();
 	private boolean released;
 	private static final double WAVE_STEP = .375;
@@ -289,15 +294,57 @@ public class Shockwave extends EarthAbility {
 		waveTick++;
 		crests.removeIf(crest -> {
 			int age = waveTick - crest.born();
-			if (age >= 8) { crest.display().remove(); return true; }
+			if (age >= 8) {
+				expired.put(crest.ray(), crest.display());
+				return true;
+			}
+			// A new display starts as air. Match that one-frame gap before moving
+			// the old one, so it never sweeps sideways between successive crests.
+			if (age == 7 && waveTick * WAVE_STEP < Math.min(32, range) && crest.display().isValid()) {
+				crest.display().setBlock(org.bukkit.Material.AIR.createBlockData());
+			}
+			// A crest lives eight ticks. Its only two updates move .46 and .11 blocks,
+			// both above the quiet limit. No per-crest tracking allocation is needed.
+			if (age % DisplayMotion.TICKS != 0) return false;
 			var transform = crest.display().getTransformation();
 			transform.getTranslation().y = (float) Math.sin(age * Math.PI / 8) * .5f;
-			crest.display().setInterpolationDelay(0);
-			crest.display().setTransformation(transform);
+			if (age == DisplayMotion.TICKS && crest.display().getInterpolationDuration() == 0)
+				crest.display().setInterpolationDuration(DisplayMotion.TICKS);
+			DisplayMotion.transform(crest.display(), transform);
 			return false;
 		});
-		rays.removeIf(ray -> !advanceRay(ray));
+		try {
+			rays.removeIf(ray -> !advanceRay(ray));
+		} finally {
+			discardExpired();
+		}
 		if (rays.isEmpty() && crests.isEmpty()) remove();
+	}
+
+	private void discardExpired() {
+		if (expired.isEmpty()) return;
+		expired.values().forEach(BlockDisplay::remove);
+		expired.clear();
+	}
+
+	private boolean emitCrest(Ray ray, Location at, Block ground) {
+		Location base = at.clone().subtract(.325, 0, .325);
+		BlockDisplay display = expired.get(ray);
+		boolean reused = display != null && display.isValid() && display.getWorld() == base.getWorld()
+				&& display.getBlock().getMaterial().isAir() && display.teleport(base);
+		if (isRemoved()) return false;
+		if (!reused) display = DisplaySpawn.pending(base);
+		if (isRemoved() || !display.isValid()) { display.remove(); return false; }
+		if (reused) expired.remove(ray);
+		else display.setPersistent(false);
+		crests.add(new Crest(display, waveTick, ray));
+		display.setInterpolationDuration(reused ? 0 : DisplayMotion.TICKS);
+		var transform = display.getTransformation();
+		transform.getTranslation().zero();
+		transform.getScale().set(.65f, .28f, .65f);
+		display.setTransformation(transform);
+		display.setBlock(ground.getBlockData());
+		return true;
 	}
 
 	private boolean advanceRay(Ray ray) {
@@ -321,18 +368,10 @@ public class Shockwave extends EarthAbility {
 		at.add(step);
 		if (waveTick % 2 == 0) {
 			if (getConfig().getBoolean("Abilities.Earth.Shockwave.BlockDisplays", true)) {
-				BlockDisplay display = at.getWorld().spawn(at.clone().subtract(.325, 0, .325), BlockDisplay.class);
-				if (isRemoved() || !display.isValid()) { display.remove(); return false; }
-				display.setPersistent(false);
-				display.setBlock(ground.getBlockData());
-				var transform = display.getTransformation();
-				transform.getScale().set(.65f, .28f, .65f);
-				display.setTransformation(transform);
-				display.setInterpolationDuration(1);
-				crests.add(new Crest(display, waveTick));
+				if (!emitCrest(ray, at, ground)) return false;
 			} else at.getWorld().spawnParticle(Particle.BLOCK, at, 4, .25, .15, .25, 0, ground.getBlockData());
 		}
-		for (var entity : GeneralMethods.getEntitiesAroundPoint(at, 1.2)) {
+		for (var entity : GeneralMethods.getEntitiesAroundPoint(this, at, 1.2)) {
 			if (!(entity instanceof LivingEntity victim) || entity.equals(player) || hit.contains(entity.getUniqueId())
 					|| Math.abs(entity.getLocation().getY() - at.getY()) >= 1.2
 					|| GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation())
@@ -385,6 +424,7 @@ public class Shockwave extends EarthAbility {
 
 	@Override
 	public void remove() {
+		discardExpired();
 		for (Crest crest : crests) crest.display().remove();
 		crests.clear();
 		super.remove();

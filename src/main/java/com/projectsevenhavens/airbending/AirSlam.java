@@ -50,7 +50,7 @@ public final class AirSlam extends AirAbility implements ComboAbility {
         if (!CastChecks.active(this)) return;
         range = Math.clamp(range, 0, 32);
         Location end = eye.clone().add(eye.getDirection().multiply(range));
-        for (var entity : ProjectileContact.between(eye, end, .15)) {
+        for (var entity : ProjectileContact.between(this, eye, end, .15)) {
             if (entity instanceof LivingEntity living && GustContact.movable(this, living)
                     && GustContact.exposed(this, eye, living)) {
                 target = living;
@@ -110,7 +110,7 @@ public final class AirSlam extends AirAbility implements ComboAbility {
     /** At most one secondary body impact, even if the victim sweeps through a crowd. */
     private void checkCollision(Location center) {
         int count = 0;
-        for (var entity : ProjectileContact.between(previous, center, 2)) {
+        for (var entity : ProjectileContact.between(this, previous, center, 2)) {
             if (++count > 128 || isRemoved()) return;
             if (!(entity instanceof LivingEntity other) || other == target || !GustContact.movable(this, other)
                     || !GustContact.exposed(this, center, other)) continue;

@@ -214,7 +214,7 @@ public abstract class EarthAbility extends ElementalAbility {
 				return false;
 			} else if (this.isTransparent(affectedblock)) {
 				if (throwplayer) {
-					for (final Entity entity : GeneralMethods.getEntitiesAroundPoint(affectedblock.getLocation(), 1.75)) {
+					for (final Entity entity : GeneralMethods.getEntitiesAroundPoint(this, affectedblock.getLocation(), 1.75)) {
 						if (entity instanceof LivingEntity) {
 							final LivingEntity lentity = (LivingEntity) entity;
 							if (lentity.getEyeLocation().getBlockX() == affectedblock.getX() && lentity.getEyeLocation().getBlockZ() == affectedblock.getZ()) {

@@ -19,6 +19,8 @@ To select suites, append their names to the command. For example, `node tests/sp
 
 For broad changes, use `node tests/spigot.cjs projectile earth full` to run the two named suites first and the rest once. The runner reports each suite's elapsed time with `TIME`, including any required restart. If a fixture reports a failure, look for `FIXTURE` and the first matching Java file and line under `SOURCE`. Other checks continue. Use the final `RESULT` lines and exit status to decide whether the build passed.
 
+The Node runner defaults to one server at a time. Set `PSH_TEST_WORKERS` to a positive integer to run independent suites together. The runner caps this at six, allows two logical processors and 2 GiB of free memory per worker, and reserves 4 GiB for other programs. A single worker still runs on smaller machines. The named priorities enter the queue first. Each suite has a distinct port, database, world and pair of test clients. Each restart finishes both phases in its own directory before that worker takes another suite. Set `PSH_TEST_WORKERS=1` for timing investigations.
+
 The server accepts two offline identities on `127.0.0.1` only. Both are allowlisted. RCON, query and transfers are disabled. The runner grants operator status only where a fixture requires it. Use a private test machine. The checks can edit inventories, permissions, terrain, health and database records. Keep all generated data out of Git.
 
 ## Coverage

@@ -139,7 +139,7 @@ abstract class LavaFront extends LavaCast {
         } else {
             point.getWorld().spawnParticle(Particle.FLAME, point, 5, .2, .26, .2, .02);
         }
-        for (var target : ProjectileContact.inBlock(cell, .5)) {
+        for (var target : ProjectileContact.inBlock(this, cell, .5)) {
             if (target instanceof LivingEntity living && owned(ground.block())) contact(living, damage);
         }
     }

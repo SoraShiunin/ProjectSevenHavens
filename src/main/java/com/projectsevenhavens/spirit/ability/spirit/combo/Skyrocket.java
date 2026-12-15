@@ -96,7 +96,7 @@ public final class Skyrocket extends SpiritAbility implements ComboAbility {
     }
 
     private boolean push(LivingEntity target, Vector motion) {
-        return mayMove(target, motion) && GeneralMethods.trySetVelocity(this, target, motion,
+        return mayMove(target, motion) && GeneralMethods.tryDirectMotion(this, target, motion,
                 (affected, actual) -> affected == target && (target == player || canHit(target)) && mayMove(target, actual));
     }
 

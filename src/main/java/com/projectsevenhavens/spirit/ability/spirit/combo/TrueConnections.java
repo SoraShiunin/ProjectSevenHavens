@@ -96,7 +96,7 @@ public final class TrueConnections extends SpiritAbility implements ComboAbility
 	public static boolean lendsElement(Player recipient, CoreAbility ability, boolean allowAdmission) {
         if (recipient == null || ability == null || !Bukkit.isPrimaryThread() || ability instanceof PassiveAbility) return false;
         int bit = BASIC.indexOf(ability.getElement());
-        if (clearing || bit < 0) return false;
+        if (clearing || bit < 0 || !TetherAbility.hasIncoming(recipient)) return false;
         int mask = enabledElements();
         if ((mask & (1 << bit)) == 0) return false;
         long before = generation;
@@ -154,6 +154,9 @@ public final class TrueConnections extends SpiritAbility implements ComboAbility
 
     public static void pulse() {
         if (clearing || !Bukkit.isPrimaryThread()) return;
+        var recipients = TetherAbility.connectedRecipients();
+        // A broken link still needs its glow and borrowed elements revoked this tick.
+        if (recipients.isEmpty() && JOINED.isEmpty()) return;
         int mask = enabledElements();
         if (mask == 0) {
             if (!JOINED.isEmpty()) clearConnections();
@@ -161,7 +164,7 @@ public final class TrueConnections extends SpiritAbility implements ComboAbility
         }
         long before = generation;
         var candidates = new HashMap<Player, TetherAbility>();
-        for (Player target : TetherAbility.connectedRecipients()) {
+        for (Player target : recipients) {
             var light = connectionSource(target);
             if (light != null) candidates.put(target, light);
         }

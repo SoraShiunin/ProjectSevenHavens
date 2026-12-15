@@ -1,5 +1,6 @@
 package com.projectsevenhavens.earthbending;
 
+import com.projectsevenhavens.interaction.DisplayMotion;
 import java.util.List;
 
 import org.bukkit.Location;
@@ -107,9 +108,13 @@ public final class EarthShard extends StoneVolley {
         if (!intact(shard)) return false;
         double rise = Math.clamp(shard.height - shard.at.getY(), -.25, .25);
         Location next = shard.at.clone().add(0, rise, 0);
-        if (!SourceExit.clear(this, shard.at, next, RADIUS) || !MovingBlock.move(this, shard.display, next)) return false;
+        boolean sample = displayMotion.due();
+        var spin = sample ? new Quaternionf().rotateY((shard.age + 1) * .025f) : null;
+        boolean draw = sample && shard.travel.pose(0, shard.display, next, .7f, .7f, .7f, spin);
+        if (!SourceExit.clear(this, shard.at, next, RADIUS) || !MovingBlock.move(this, shard.display, next, draw)) return false;
         shard.at = next;
-        MovingBlock.pose(shard.display, .7f, .7f, .7f, new Quaternionf().rotateY(++shard.age * .025f));
+        shard.age++;
+        if (draw) MovingBlock.pose(shard.display, .7f, .7f, .7f, spin);
         return true;
     }
 
@@ -133,6 +138,8 @@ public final class EarthShard extends StoneVolley {
                 DynamicSources.remember(this, shard.source, shard.data.getMaterial());
                 EarthLayers.recoverSources(shard.layers);
                 shard.velocity = direction.clone().multiply(SPEED);
+                shard.travel.forget(0);
+                DisplayMotion.smooth(shard.display);
                 MovingBlock.pose(shard.display, .7f, .7f, .7f, new Quaternionf());
                 sound(shard.at, isMetal(shard.data.getMaterial()) ? Sound.BLOCK_ANVIL_HIT : Sound.BLOCK_STONE_BREAK, .5f, 1.1f);
             }

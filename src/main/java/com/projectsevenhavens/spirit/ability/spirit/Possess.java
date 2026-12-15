@@ -321,7 +321,7 @@ public class Possess extends SpiritAbility {
         resolving = true;
         try {
             if (Double.isFinite(selfDamage) && selfDamage > 0 && !GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation()))
-                DamageHandler.damageEntity(player, player, selfDamage, new PossessRecoil(this), true);
+                DamageHandler.damageSelf(new PossessRecoil(this), selfDamage, true);
             if (target.getWorld() == castWorld) {
                 castWorld.playSound(target.getEyeLocation(), Sound.ENTITY_VEX_DEATH, 1F, 1.5F);
                 castWorld.spawnParticle(Particle.END_ROD, target.getBoundingBox().getCenter().toLocation(castWorld), 16, .4, .4, .4, 0);

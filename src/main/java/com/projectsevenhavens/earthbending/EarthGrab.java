@@ -241,7 +241,7 @@ public class EarthGrab extends EarthAbility {
 
 		this.origin.getWorld().spawnParticle(Particle.BLOCK, this.origin, 27, 0.2, 0.5, 0.2, 0, this.origin.getBlock().getRelative(BlockFace.DOWN).getBlockData(), true);
 		playEarthbendingSound(this.origin);
-		for (final Entity entity : ProjectileContact.between(previous, origin, .4)) {
+		for (final Entity entity : ProjectileContact.between(this, previous, origin, .4)) {
 			if (entity instanceof LivingEntity && entity.isValid() && entity.getEntityId() != this.player.getEntityId()) {
 				final Block support = loadedBlock(entity.getLocation().subtract(0, 1, 0));
 				if (support == null || !this.isEarthbendable(support)
@@ -411,7 +411,7 @@ public class EarthGrab extends EarthAbility {
 		}
 
 		final double reach = Math.min(range, 80);
-		final List<Entity> ents = GeneralMethods.getEntitiesAroundPoint(center, reach);
+		final List<Entity> ents = GeneralMethods.getEntitiesAroundPoint(this, center, reach);
 		if (ents.stream().noneMatch(entity -> !entity.equals(this.player))) {
 			this.remove();
 			return;
