@@ -38,13 +38,17 @@ final class Conduction {
     static void forget(Player player, Receiver receiver) { CATCHERS.remove(player, receiver); }
 
     static boolean redirect(LightningAbility cast, Location point) {
+        return redirect(cast, point, player -> true);
+    }
+
+    static boolean redirect(CoreAbility cast, Location point, Predicate<? super Player> eligible) {
         if (CATCHERS.isEmpty() || CATCHERS.size() == 1 && CATCHERS.containsKey(cast.getPlayer())) return false;
         return point.getWorld().getNearbyEntities(point, 2.5, 2.5, 2.5, e ->
                         e instanceof Player p && p != cast.getPlayer() && p.isSneaking() && CATCHERS.containsKey(p)).stream()
                 .map(Player.class::cast).sorted(Comparator.comparingDouble(p -> p.getEyeLocation().distanceSquared(point)))
                 .anyMatch(p -> {
                     var receiver = CATCHERS.get(p);
-                    return receiver != null && !cast.isRemoved() && receiver.receive(point);
+                    return receiver != null && !cast.isRemoved() && eligible.test(p) && !cast.isRemoved() && receiver.receive(point);
                 });
     }
 
@@ -74,7 +78,12 @@ final class Conduction {
     }
 
     static List<Edge> connected(LightningAbility owner, Block root, Predicate<Block> conducts, double radius, int max) {
-        if (!conducts.test(root) || !owner.allowed(center(root)) || !Double.isFinite(radius) || radius < 1 || max <= 0) return List.of();
+        return connected(owner, root, conducts, radius, max, max);
+    }
+
+    /** Follow the actual route around corners. A two-cell depth never lights a six-cell detour. */
+    static List<Edge> connected(LightningAbility owner, Block root, Predicate<Block> conducts, double radius, int max, int depth) {
+        if (depth <= 0 || !conducts.test(root) || !owner.allowed(center(root)) || !Double.isFinite(radius) || radius < 1 || max <= 0) return List.of();
         double squared = Math.pow(Math.min(radius, 16), 2);
         int limit = Math.min(max, 128);
         List<Edge> result = new ArrayList<>();
@@ -82,7 +91,8 @@ final class Conduction {
         var pending = new ArrayDeque<Block>();
         pending.add(root);
         visited.add(root);
-        while (!pending.isEmpty() && result.size() < limit && !owner.isRemoved()) {
+        int remaining = 1;
+        while (depth > 0 && !pending.isEmpty() && result.size() < limit && !owner.isRemoved()) {
             Block cell = pending.removeFirst();
             for (BlockFace face : FACES) {
                 if (result.size() >= limit) break;
@@ -92,6 +102,10 @@ final class Conduction {
                         || !conducts.test(next) || !owner.allowed(at) || AirShield.blocksAttack(owner, center(cell), at)) continue;
                 result.add(new Edge(cell, next));
                 pending.addLast(next);
+            }
+            if (--remaining == 0) {
+                remaining = pending.size();
+                depth--;
             }
         }
         return result;

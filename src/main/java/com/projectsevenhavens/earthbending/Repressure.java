@@ -1,5 +1,6 @@
 package com.projectsevenhavens.earthbending;
 
+import com.projectsevenhavens.interaction.EffectTravel;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -39,6 +40,8 @@ public final class Repressure extends EarthAbility {
     private final String timer;
     private Block origin;
     private int slot;
+    private EffectTravel.ToBlock approach;
+    private final List<Cell> plan = new ArrayList<>(9);
     private double range;
 
     public Repressure(Player player, boolean area) {
@@ -82,7 +85,6 @@ public final class Repressure extends EarthAbility {
         origin = BlockSource.aimed(player, range);
         Cell center = capture(origin);
         if (center == null) return;
-        var plan = new ArrayList<Cell>(9);
         plan.add(center);
         if (area) {
             for (int x = -1; x <= 1; x++) for (int z = -1; z <= 1; z++) {
@@ -93,6 +95,16 @@ public final class Repressure extends EarthAbility {
         }
         start(false);
         if (!CastChecks.active(this)) return;
+        approach = new EffectTravel.ToBlock(this, origin, 1);
+        if (!area) BlockSource.reserveMiningClick(player, origin);
+    }
+
+    @Override public void progress() {
+        Cell center = plan.getFirst();
+        if (!ready(true) || !TempBlock.loaded(origin) || !center.before().equals(origin.getBlockData())
+                || !approach.advance(this)) { remove(); return; }
+        origin.getWorld().spawnParticle(Particle.BLOCK, approach.head(), 3, .04, .04, .04, 0, center.before());
+        if (!approach.arrived()) return;
         var changed = new ArrayList<Cell>();
         try {
             // The aimed cell has to succeed before the surrounding patch is eligible.
@@ -108,7 +120,6 @@ public final class Repressure extends EarthAbility {
             try {
                 if (!changed.isEmpty()) {
                     ChatUtil.castStarted(this);
-                    if (!area) BlockSource.reserveMiningClick(player, origin);
                     bPlayer.addCooldown(timer, Wilds.ticks(this, area ? "area-cooldown" : "click-cooldown", 20) * 50L, true);
                     if (getCooldown() > 0) bPlayer.addCooldown(this);
                     effects(changed);
@@ -137,5 +148,5 @@ public final class Repressure extends EarthAbility {
     @Override public boolean isHarmlessAbility() { return false; }
     @Override public boolean isSneakAbility() { return true; }
     @Override public Location getLocation() { return origin == null ? null : origin.getLocation().add(.5, .5, .5); }
-    @Override public void progress() { remove(); }
+    @Override public boolean consumesSustainedStamina() { return false; }
 }

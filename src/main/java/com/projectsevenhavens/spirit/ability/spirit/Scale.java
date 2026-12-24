@@ -1,5 +1,6 @@
 package com.projectsevenhavens.spirit.ability.spirit;
 
+import com.projectsevenhavens.interaction.EffectTravel;
 import com.projectsevenhavens.util.UiColors;
 
 import com.projectsevenhavens.spirit.utilities.SpiritPalette;
@@ -38,25 +39,38 @@ public final class Scale extends SpiritAbility {
     private final long cooldown;
     private UUID mobId;
     private boolean shrink;
+    private EffectTravel.Flight signal;
+    private long changedAt;
 
     public Scale(Player player, Mob mob, boolean shrink) {
+        this(player, mob, shrink, false);
+    }
+
+    private Scale(Player player, Mob mob, boolean shrink, boolean contact) {
         super(player);
         cooldown = Math.clamp(SpiritModule.getConfig().getLong(PATH + "Cooldown", 250), 0, 60_000);
         if (bPlayer == null || !bPlayer.canBend(this) || !valid(player, mob)) return;
+        for (Scale other : getAbilities(Scale.class))
+            if (other.player == player && other.signal != null) return;
+        mobId = mob.getUniqueId();
+        this.shrink = shrink;
+        if (!contact) signal = new EffectTravel.Flight(player.getEyeLocation(), 1);
+        if (!beginSelection() || isRemoved()) return;
+        if (contact) resize(mob);
+    }
+
+    private void resize(Mob mob) {
         var config = SpiritModule.getConfig();
         double hpCost = config.getDouble(PATH + "HealthCost", 1);
         int foodCost = config.getInt(PATH + "FoodCost", 1);
         double oldHealth = player.getHealth();
         int oldFood = player.getFoodLevel();
         if (!Double.isFinite(hpCost) || hpCost < 0 || hpCost > 200 || foodCost < 0 || foodCost > 20
-                || oldHealth <= hpCost || oldFood < foodCost) return;
+                || oldHealth <= hpCost || oldFood < foodCost) { remove(); return; }
         var change = PersistentMobSize.prepare(mob, shrink, config.getDouble(PATH + "Step", .1));
-        if (change == null) return;
-        mobId = mob.getUniqueId();
-        this.shrink = shrink;
-        start();
-        if (!isStarted() || isRemoved()) return;
-        // Recheck after the activation event. Do not spend health, food or apply a stale target plan.
+        if (change == null || !valid(player, mob) || !bPlayer.canBend(this)
+                || !com.projectsevenhavens.ability.util.Stamina.spend(this, false) || isRemoved()) { remove(); return; }
+        changedAt = getRunningTicks();
         if (!bPlayer.canBend(this) || !valid(player, mob) || player.getHealth() != oldHealth || player.getFoodLevel() != oldFood) {
             remove();
             return;
@@ -109,11 +123,19 @@ public final class Scale extends SpiritAbility {
     @Override public void progress() {
         long age = getRunningTicks();
         var entity = mobId == null ? null : Bukkit.getEntity(mobId);
-        if (age > 16 || !(entity instanceof Mob mob) || !PersistentMobSize.eligible(mob)
+        if (age - changedAt > (signal == null ? 16 : 64) || !(entity instanceof Mob mob) || !PersistentMobSize.eligible(mob)
                 || mob.getWorld() != player.getWorld() || GeneralMethods.isRegionProtectedFromBuild(this, mob.getLocation())) {
             remove();
             return;
         }
+        if (signal != null) {
+            if (!valid(player, mob) || !bPlayer.canBend(this)) { remove(); return; }
+            if (!signal.deliver(this, mob, Particle.END_ROD)) return;
+            signal = null;
+            resize(mob);
+            if (isRemoved()) return;
+        }
+        age -= changedAt;
         var box = mob.getBoundingBox();
         double close = Math.clamp(age / 16d, 0, 1);
         double flow = shrink ? close : 1 - close;
@@ -173,7 +195,7 @@ public final class Scale extends SpiritAbility {
                 if (cast == null || cast.owner != owner || cast.tick != tick) return;
                 pending.remove(key);
                 if (cast.mob != null && player.isOnline() && BendingPlayer.getBendingPlayer(player) == owner && bound(player)
-                        && (cast.contact || aimed(player) == cast.mob)) new Scale(player, cast.mob, cast.shrink);
+                        && (cast.contact || aimed(player) == cast.mob)) new Scale(player, cast.mob, cast.shrink, cast.contact);
             });
         }
 

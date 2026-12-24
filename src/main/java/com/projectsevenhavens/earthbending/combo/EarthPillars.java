@@ -1,5 +1,6 @@
 package com.projectsevenhavens.earthbending.combo;
 
+import com.projectsevenhavens.interaction.EffectTravel;
 import com.projectsevenhavens.interaction.DisplayMotion;
 import com.projectsevenhavens.interaction.DisplaySpawn;
 import com.projectsevenhavens.board.BendingBoardManager;
@@ -54,6 +55,7 @@ public class EarthPillars extends EarthAbility implements ComboAbility {
 	private final List<Pillar> pillars = new ArrayList<>();
 	private boolean firstTime = true;
 	private long nextStep;
+	private long released;
 	private long finishedAt = -1;
 	private org.bukkit.World castWorld;
 	private Location center;
@@ -76,11 +78,13 @@ public class EarthPillars extends EarthAbility implements ComboAbility {
 		private int steps;
 		private int waits;
 		private boolean finished;
-		private boolean attempted;
+		private long launched = -1;
+		private final Location impact;
 		private BlockDisplay display;
 
 		private Pillar(Block floor, LivingEntity target) {
 			this.floor = floor;
+			impact = floor.getLocation().add(.5, 1.08, .5);
 			this.target = target;
 			Block above = floor.getRelative(BlockFace.UP);
 			this.cover = above.getType() == Material.SNOW ? above.getBlockData() : null;
@@ -115,8 +119,17 @@ public class EarthPillars extends EarthAbility implements ComboAbility {
 		}
 
 		private void launch() {
-			if (attempted || finished || firstTime) return;
-			attempted = true;
+			if (launched >= 0 || finished || firstTime) return;
+			double reach = EffectTravel.reach(getRunningTicks() - released, .95, 64);
+			if (reach == 0) return;
+			Location front = EffectTravel.tip(center, impact, reach);
+			if (!loaded(front) || GeneralMethods.isRegionProtectedFromBuild(EarthPillars.this, front) || isRemoved()) {
+				finished = true;
+				return;
+			}
+			castWorld.spawnParticle(Particle.BLOCK, front, 4, .11, .08, .11, .015, admitted);
+			if (front.distanceSquared(impact) > .000001) return;
+			launched = getRunningTicks();
 			// A veto or a move during either event also cancels this target's physical column.
 			finished = !supported() || !ready()
 					|| damaging && damage > 0 && !DamageHandler.damageEntityConfirmed(target, damage, EarthPillars.this)
@@ -124,8 +137,10 @@ public class EarthPillars extends EarthAbility implements ComboAbility {
 					|| knockup > 0 && !lift(target, Math.min(3, knockup), this, null);
 		}
 
-		private void animate(long age) {
-			if (finished || isRemoved()) return;
+		private void animate() {
+			if (finished || isRemoved() || launched < 0) return;
+			long age = getRunningTicks() - launched + 1;
+			if (age >= 30) { finished = true; revert(); return; }
 			Location base = floor.getLocation().add(.5, 1, .5);
 			double height = 1.6 * Math.min(1, age / 6.0) * Math.min(1, (30 - age) / 8.0);
 			Location top = base.clone().add(0, height, 0);
@@ -160,7 +175,7 @@ public class EarthPillars extends EarthAbility implements ComboAbility {
 		}
 
 		private void rise() {
-			if (finished) return;
+			if (finished || launched < 0) return;
 			Block destination = floor.getRelative(0, steps + 1, 0);
 			if (!canEdit(destination) || !openFront(destination) || !intact()) {
 				finished = true;
@@ -288,7 +303,7 @@ public class EarthPillars extends EarthAbility implements ComboAbility {
 				&& !TempBlock.isTempBlock(above) && !TempBlock.hasRecoveryRecord(above)
 				&& (supportLayer == null ? !TempBlock.isTempBlock(support) && !TempBlock.hasRecoveryRecord(support)
 						: TempBlock.get(support) == supportLayer && EarthLayers.settledSource(support))
-				&& admitted.equals(support.getBlockData()) && player.getLocation().getBlock().equals(above);
+				&& admitted.equals(support.getBlockData()) && (!firstTime || player.getLocation().getBlock().equals(above));
 	}
 
 	private boolean atTargetFloor(LivingEntity target, Block floor) {
@@ -403,6 +418,7 @@ public class EarthPillars extends EarthAbility implements ComboAbility {
 				remove();
 				return;
 			}
+			released = getRunningTicks();
 			firstTime = false;
 			if (!moveTerrain) {
 				finishedAt = now;
@@ -412,16 +428,16 @@ public class EarthPillars extends EarthAbility implements ComboAbility {
 				castWorld.spawnParticle(Particle.BLOCK, center, 12, .4, .4, .4, 0, admitted);
 			}
 			// A vetoed hit must never be followed by the physical pillar's displacement.
+		}
+		if (!moveTerrain || finishedAt < 0) {
 			for (Pillar pillar : List.copyOf(pillars)) {
 				if (isRemoved()) return;
 				pillar.launch();
 			}
-			if (!supported()) { remove(); return; }
 		}
 		if (!moveTerrain) {
-			long age = (now - finishedAt) / 50;
-			if (age >= 30) { remove(); return; }
-			for (Pillar pillar : List.copyOf(pillars)) pillar.animate(age);
+			for (Pillar pillar : List.copyOf(pillars)) pillar.animate();
+			if (pillars.stream().allMatch(pillar -> pillar.finished)) remove();
 			return;
 		}
 		if (finishedAt >= 0) {

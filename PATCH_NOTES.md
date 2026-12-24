@@ -1,5 +1,29 @@
 # ProjectSevenHavens patch notes
 
+## Version 1.2.0 · 24 December 2026 · Spigot 26.3
+
+Merry Christmas, everyone! 🎄 Thank you for playing, sharing ability ideas and telling us what felt off in a fight.
+
+### Team combos
+Invite a partner with `/b teamcombo <player>`. Once they accept, open `/b help teamcombos` to see all 16 techniques. Your link stays active between sessions until one of you leaves.
+
+- **DragonDance** — Sweep AirSwipe through your partner’s FireBlast. Steer the flame with your aim and watch the tail flare on turns.
+- **WaterSaw** — Cross two WaterManipulation streams near a source you can both bend. Hold Sneak together while the second player steers the blade. Only the teeth deal damage.
+- **PalaceBreach** — Raise two touching ridges and ride the moving wall together.
+- **UndertowRescue** — Hold Sneak on shore to send a current out to a swimming teammate. They can swim aside to opt out.
+
+Operators can use `/b teamcombo solo` to perform both roles. Combo names are now underlined in the menus.
+
+### More ways to bend
+- Try Echoes, VineSwing, IceShelf, LightningSpan, TwinCrescents and more. Use `/b help <ability>` for controls.
+- Earth and Water source markers orbit the selected block. Follow-up draws can switch to another eligible nearby material. Natural ice is reusable, while ice created by bending gets spent.
+- FlyingKick follows your foot more closely. Fire clears thin snow without creating water, and EarthSurf adjusts to your momentum.
+
+### Updating
+Stop the server, replace the previous plugin JAR with `ProjectSevenHavens-1.2.0.jar` and keep the plugin data folder. Start the server and run `/b version` to confirm 1.2.0. No client mod is required.
+
+---
+
 ## Version 1.1.1 · 15 December 2026 · Spigot 26.3
 
 ### Casting and visuals

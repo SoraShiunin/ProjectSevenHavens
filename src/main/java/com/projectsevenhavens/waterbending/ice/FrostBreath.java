@@ -1,5 +1,6 @@
 package com.projectsevenhavens.waterbending.ice;
 
+import com.projectsevenhavens.interaction.EffectTravel;
 import com.projectsevenhavens.util.ProjectileContact;
 
 import com.projectsevenhavens.waterbending.WaterPace;
@@ -224,7 +225,8 @@ public class FrostBreath extends IceAbility implements SubAbility {
                 layer.setLayers(layer.getLayers() + 1);
             }
             if (getConfig().getBoolean("Abilities.Water.FrostBreath.Snow.Lasting", true)) block.setBlockData(layer);
-            else new TempBlock(block, layer, snowDuration, this).setBendableSource(bendableSnow);
+            else new TempBlock(block, layer, snowDuration, this).setBendableSource(bendableSnow)
+                    .surface(ElementalPart.ICE, null);
             lastSnow = age;
         }
     }
@@ -256,7 +258,8 @@ public class FrostBreath extends IceAbility implements SubAbility {
         // Match each snow cloud to the visible spread without letting custom particles extend its range.
         double spread = Double.isFinite(particleExpansion) ? Math.max(0, particleExpansion) : .5;
         double reach = Math.clamp(spread * 2, .25, 1.5);
-        for (int distance = 1; distance <= Math.min(range, 16); distance++) {
+        double front = EffectTravel.reach(getRunningTicks() - firedAt, 1.25, Math.min(range, 16));
+        for (int distance = 1; distance <= front; distance++) {
             Location point = eye.clone().add(eye.getDirection().multiply(distance));
             if (!loaded(point.getBlock()) || GeneralMethods.isRegionProtectedFromBuild(this, point)
                     || AirShield.blocksAttack(this, previous, point) || !clear(previous, point)) break;
@@ -286,9 +289,8 @@ public class FrostBreath extends IceAbility implements SubAbility {
             if (isRemoved()) return;
             ground(point);
             point.getWorld().spawnParticle(Particle.SNOWFLAKE, point, particleCount, spread, spread, spread, 0);
-            for (int color : new int[]{0xdcdcdc, 0x9696ff})
-                point.getWorld().spawnParticle(Particle.DUST, point, 1, 0, 0, 0, 0,
-                        new Particle.DustOptions(Color.fromRGB(color), color == 0xdcdcdc ? .6F : .7F));
+            if ((distance + getRunningTicks()) % 3 == 0)
+                point.getWorld().spawnParticle(Particle.CLOUD, point, 1, .025, .025, .025, .003);
         }
     }
     public boolean charging() { return firedAt < 0 && !isRemoved(); }
@@ -342,11 +344,12 @@ public class FrostBreath extends IceAbility implements SubAbility {
         }
         updateHolds(tick);
         if (isRemoved()) return;
-        if (tick - firedAt >= Math.max(1, Math.round(breathDuration / 50.0))) {
+        if (tick - firedAt > Math.max(1, Math.round(breathDuration / 50.0))) {
             abilLoc = null;
             if (cuffs.isEmpty()) remove();
             return;
         }
+        if (tick == firedAt) return;
         if (!Stamina.spendForAction(this, "BreathTick") || isRemoved()) { remove(); return; }
         if (!cadence.due(tick, 50, WaterPace.ATTACK)) return;
         age++;

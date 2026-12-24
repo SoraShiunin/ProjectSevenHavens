@@ -59,6 +59,12 @@ public class ListCommand extends BendingCommand {
         return categories.getString(ability.getName().toLowerCase(Locale.ROOT), ability.isHarmlessAbility() ? "Utility" : "Combat");
     }
 
+    static TextComponent abilityLabel(CoreAbility ability) {
+        var label = UiColors.text(ability.getElement().withIcon(ability.getName()), ability.getElement().getColor());
+        if (ability instanceof ComboAbility || ability instanceof TeamComboAbility) label.setUnderlined(true);
+        return label;
+    }
+
     private static void badge(TextComponent row, String label, ChatColor color) {
         row.addExtra(UiColors.text(" · ", UiColors.DIVIDER));
         row.addExtra(UiColors.text(label, color));
@@ -228,11 +234,18 @@ public class ListCommand extends BendingCommand {
             long count = abilities.stream().filter(a -> category(a).equals(t)).count();
             if (tabs.getExtra() != null) tabs.addExtra(all ? " " : "  ");
             if (t.equals(selected)) {
-                tabs.addExtra(UiColors.selected(t + " " + count));
+                var active = UiColors.selected(t + " " + count);
+                if (t.equals("Combos")) active.setUnderlined(true);
+                tabs.addExtra(active);
             } else {
                 var tabLink = link(t, scope + " " + t + " 1 " + filter);
                 if (count == 0) tabLink.setColor(UiColors.MUTED);
-                tabLink.addExtra(UiColors.text(" " + count, count == 0 ? UiColors.DIVIDER : UiColors.TEXT));
+                var total = UiColors.text(" " + count, count == 0 ? UiColors.DIVIDER : UiColors.TEXT);
+                if (t.equals("Combos")) {
+                    tabLink.setUnderlined(true);
+                    total.setUnderlined(false);
+                }
+                tabLink.addExtra(total);
                 tabs.addExtra(tabLink);
             }
         }
@@ -243,8 +256,9 @@ public class ListCommand extends BendingCommand {
             return;
         }
         for (var a : entries.subList((page - 1) * 8, Math.min(page * 8, entries.size()))) {
-            var name = new TextComponent(a.getElement().withIcon(a.getName()));
-            name.setColor(a.getElement().getColor());
+            // Isolate name formatting from status badges and bind buttons on the same row.
+            var name = new TextComponent();
+            name.addExtra(abilityLabel(a));
             if (sender.hasPermission("bending.command.help")) {
                 name.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/b help " + a.getName()));
             }
@@ -258,6 +272,7 @@ public class ListCommand extends BendingCommand {
             if (a instanceof ComboAbility) {
                 for (String line : HelpCommand.recipeLines(a.getName())) hover.append("\n").append(line);
             }
+            if (a instanceof TeamComboAbility) badge(name, "Team Combo", UiColors.POSITIVE);
             if (bp != null && !known.test(a)) {
                 badge(name, "Unavailable", UiColors.WARNING);
             } else if (bp != null && a instanceof ComboAbility) {

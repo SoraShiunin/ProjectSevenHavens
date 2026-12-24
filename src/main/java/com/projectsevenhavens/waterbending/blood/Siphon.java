@@ -1,12 +1,12 @@
 package com.projectsevenhavens.waterbending.blood;
 
+import com.projectsevenhavens.interaction.EffectTravel;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 
-import org.bukkit.Color;
 import org.bukkit.Location;
 import org.bukkit.Particle;
 import org.bukkit.World;
@@ -26,15 +26,17 @@ import com.projectsevenhavens.util.ChatUtil;
 import com.projectsevenhavens.util.DamageHandler;
 import com.projectsevenhavens.wilds.Wilds;
 
-/** One confirmed hit grants one regeneration effect. The returning stream is purely visual. */
+/** A confirmed hit sends one stream back. Healing starts only when it reaches the caster. */
 public final class Siphon extends BloodAbility implements ComboAbility {
     private static final Set<UUID> OPENING = new HashSet<>();
-    private static final Particle.DustOptions BLUE = new Particle.DustOptions(Color.fromRGB(0x2c55db), 1);
     private LivingEntity target;
     private World world;
     private int duration;
-    private double range, length = .3;
-    private boolean landed;
+    private double range, damage;
+    private BloodTargets.Pulse outbound;
+    private EffectTravel.Flight returning;
+    private Location source;
+    private long drainedAt;
 
     public Siphon(Player player) { this(player, null); }
 
@@ -46,7 +48,7 @@ public final class Siphon extends BloodAbility implements ComboAbility {
             world = player.getWorld();
             range = Math.clamp(Wilds.number(this, "range", 6), 1, 24);
             duration = Math.clamp(Wilds.ticks(this, "duration", 34), 1, 200);
-            double damage = Math.clamp(Wilds.number(this, "damage", 3), 0, 1_000_000);
+            damage = Math.clamp(Wilds.number(this, "damage", 3), 0, 1_000_000);
             target = contact == null ? BloodTargets.focus(this, range)
                     : contact instanceof LivingEntity living ? living : null;
             if (!(damage > 0) || target == null || !validTarget()) return;
@@ -56,16 +58,21 @@ public final class Siphon extends BloodAbility implements ComboAbility {
                     || !CastChecks.active(this) || !Stamina.spend(this, false)) { remove(); return; }
             ChatUtil.castStarted(this);
             bPlayer.addCooldown(this);
-            if (!CastChecks.maintain(this, false) || !validTarget()
-                    || !DamageHandler.damageEntityConfirmed(target, damage, this)) return;
-            if (!CastChecks.maintain(this, false) || player.getWorld() != world) return;
-            landed = true;
-            int ticks = Math.clamp(Wilds.ticks(this, "regeneration", 70), 1, 1200);
-            int level = Math.clamp(Wilds.ticks(this, "regeneration-level", 3), 1, 5);
-            player.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION, ticks, level - 1));
+            if (contact == null) outbound = new BloodTargets.Pulse(this);
+            else drain();
         } finally {
             OPENING.remove(player.getUniqueId());
         }
+    }
+
+    private void drain() {
+        outbound = null;
+        source = BloodTargets.center(target);
+        if (!CastChecks.maintain(this, false) || !validTarget()
+                || !DamageHandler.damageEntityConfirmed(target, damage, this)
+                || !CastChecks.active(this) || player.getWorld() != world) { remove(); return; }
+        drainedAt = getRunningTicks();
+        returning = new EffectTravel.Flight(source, Math.max(.35, range / Math.max(1, duration - 2)));
     }
 
     private boolean validTarget() {
@@ -74,22 +81,34 @@ public final class Siphon extends BloodAbility implements ComboAbility {
     }
 
     @Override public void progress() {
-        if (!landed || getRunningTicks() > duration || !CastChecks.active(this)
-                || player.getWorld() != world || !BloodTargets.eligible(this, target)) { remove(); return; }
-        Location from = target.getLocation().add(0, 1, 0);
+        if (player.getWorld() != world || !CastChecks.maintain(this, false)) { remove(); return; }
+        if (outbound != null) {
+            if (!validTarget() || !outbound.advance(this, target, range)) { remove(); return; }
+            if (outbound.arrived()) drain();
+            return;
+        }
         Location to = player.getLocation().add(0, 1, 0);
-        Vector direction = to.toVector().subtract(from.toVector());
-        double distance = direction.length();
-        if (distance > range * 3 || !BloodTargets.clear(this, from, to)) { remove(); return; }
-        if (distance < .001) return;
-        direction.multiply(1 / distance);
-        length = Math.min(distance, length + .2);
-        for (double d = .3; d < length; d += Math.max(.3, length / 32)) {
-            if (ThreadLocalRandom.current().nextDouble() < .7) {
-                Location point = from.clone().add(direction.clone().multiply(d));
-                world.spawnParticle(Particle.DUST, point, 2, .025, .025, .025, 0, BLUE);
+        if (returning == null || getRunningTicks() - drainedAt > duration
+                || source.distanceSquared(to) > range * range * 9 || !returning.advance(this, to)) { remove(); return; }
+        Location head = returning.head();
+        world.spawnParticle(Particle.SPLASH, head, 3, .035, .035, .035, 0);
+        Vector direction = head.toVector().subtract(source.toVector());
+        double length = direction.length();
+        if (length > .001 && BloodTargets.clear(this, source, head)) {
+            direction.multiply(1 / length);
+            for (double d = .3; d < length; d += Math.max(.3, length / 32)) {
+                if (ThreadLocalRandom.current().nextDouble() < .7) {
+                    Location point = source.clone().add(direction.clone().multiply(d));
+                    world.spawnParticle(Particle.FALLING_WATER, point, 1, .025, .025, .025, 0);
+                }
             }
         }
+        if (!returning.arrived()) return;
+        returning = null;
+        int ticks = Math.clamp(Wilds.ticks(this, "regeneration", 70), 1, 1200);
+        int level = Math.clamp(Wilds.ticks(this, "regeneration-level", 3), 1, 5);
+        player.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION, ticks, level - 1));
+        remove();
     }
 
     @Override public Siphon createNewComboInstance(Player player) { return new Siphon(player); }

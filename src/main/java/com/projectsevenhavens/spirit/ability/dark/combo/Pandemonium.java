@@ -1,5 +1,6 @@
 package com.projectsevenhavens.spirit.ability.dark.combo;
 
+import com.projectsevenhavens.interaction.EffectTravel;
 import com.projectsevenhavens.interaction.DisplayMotion;
 import com.projectsevenhavens.spirit.utilities.SpiritPalette;
 
@@ -35,7 +36,7 @@ public class Pandemonium extends DarkAbility implements ComboAbility {
 	FileConfiguration config = SpiritModule.getConfig();
 	
 	private long cooldown;
-	private double radius;
+	private double radius, fullRadius;
 	private double pull;
 	private long duration;
 	private int slowPower;
@@ -74,7 +75,8 @@ public class Pandemonium extends DarkAbility implements ComboAbility {
         slowDuration = Math.clamp(effectDuration, 1, 600) * 20;
         durationTicks = Math.clamp(Math.round(duration / 50.0), 1, 1200);
 		origin = player.getLocation();
-		size = radius;
+		fullRadius = radius;
+		size = 0;
 		
         if (!SpiritFieldTargets.begin(this)) return;
         player.getWorld().playSound(player.getLocation(), Sound.BLOCK_BEACON_POWER_SELECT, 2F, .5F);
@@ -116,6 +118,8 @@ public class Pandemonium extends DarkAbility implements ComboAbility {
 	}
 	
 	private void pandemonium() {
+        radius = EffectTravel.reach(getRunningTicks(), .85, fullRadius);
+        if (radius <= 0) return;
         rotation++;
         if (rotation % 3 == 0) {
             for (LivingEntity living : SpiritFieldTargets.candidates(origin, radius, player)) {
@@ -137,14 +141,14 @@ public class Pandemonium extends DarkAbility implements ComboAbility {
                 living.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, slowDuration, slowPower));
             }
         }
-        int cycle = (int) Math.ceil(radius / .3) + 1;
+        int cycle = (int) Math.ceil(fullRadius / .3) + 1;
         if (rotation % cycle == 0) {
             size = radius;
             origin.getWorld().playSound(origin, Sound.BLOCK_BEACON_AMBIENT, 2F, .5F);
             if (rand.nextBoolean()) origin.getWorld().playSound(origin, Sound.BLOCK_PORTAL_TRAVEL, 1F, 1F);
             return;
         }
-        size = Math.max(0, radius - .3 * (rotation % cycle));
+        size = Math.min(radius, Math.max(0, fullRadius - .3 * (rotation % cycle)));
         drawShards();
         if (isRemoved() || rotation % 2 != 0) return;
         for (int degrees = -180; degrees < 180; degrees += 90) {

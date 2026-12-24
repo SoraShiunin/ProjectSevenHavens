@@ -32,11 +32,14 @@ import com.projectsevenhavens.ability.AirAbility;
 import com.projectsevenhavens.ability.FireAbility;
 import com.projectsevenhavens.ability.LightningAbility;
 import com.projectsevenhavens.ability.util.Collision;
+import com.projectsevenhavens.ability.util.TeamComboManager;
 import com.projectsevenhavens.airbending.AirShield;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.board.BendingBoardManager;
 import com.projectsevenhavens.command.Commands;
+import com.projectsevenhavens.earthbending.EarthBlast;
 import com.projectsevenhavens.firebending.util.FireDamageTimer;
+import com.projectsevenhavens.team.TeamContact;
 import com.projectsevenhavens.util.DamageHandler;
 import com.projectsevenhavens.waterbending.plant.PlantRegrowth;
 
@@ -227,16 +230,48 @@ public class FireBlast extends FireAbility {
 				return;
 			}
 			Block contact = BlockSource.fireObstacle(location, direction, step.length());
+			if (!isFireBurst && contact != null && touchesEarthBlast(this, contact, location, direction, step.length())) {
+				remove();
+				return;
+			}
+			if (isRemoved()) return;
 			if (contact == null) contact = next.getBlock();
 			if (contact != null && !contact.equals(previousCell) && !checkLocation(contact, next)) return;
 			if (isRemoved()) return;
-			if (reactAt(next, direction)) { remove(); return; }
+			if ((!isFireBurst && TeamContact.sample(this, next)) || reactAt(next, direction)) { remove(); return; }
 			previousCell = contact;
 			Location from = location;
 			location = next;
 			checkTargets(candidates, from);
 			if (isRemoved()) return;
 		}
+	}
+
+	/** Both direct and legacy EarthBlast have a solid head. Meet its exposed face before wall impact. */
+	static boolean touchesEarthBlast(FireAbility cast, Block block, Location from, Vector direction, double distance) {
+		TempBlock layer = TempBlock.get(block);
+		EarthBlast earth;
+		if (layer == null) {
+			Player partner = TeamComboManager.partner(cast.getPlayer());
+			if (partner == null) return false;
+			earth = getAbilities(partner, EarthBlast.class).stream()
+					.filter(shot -> shot.liveLegacyStone(block)).findFirst().orElse(null);
+			if (earth == null) return false;
+		} else {
+			if (!(layer.getAbility().orElse(null) instanceof EarthBlast shot)
+					|| shot.isRemoved() || !shot.isProgressing() || shot.isSettingUp() || !layer.isExposed()
+					|| !BlockSource.loaded(shot.getLocation()) || !block.equals(shot.getLocation().getBlock())) return false;
+			earth = shot;
+		}
+		var hit = block.rayTrace(from, direction, distance + 1e-6, FluidCollisionMode.NEVER);
+		if (hit == null) return false;
+		Location face = hit.getHitPosition().toLocation(from.getWorld());
+		face.subtract(direction.clone().normalize().multiply(Math.min(1e-5, from.distance(face))));
+		return CastChecks.permitted(cast, block.getLocation()) && CastChecks.permitted(earth, block.getLocation())
+				&& CastChecks.permitted(cast, face) && !AirShield.blocksAttack(cast, from, face)
+				&& !FireShield.isWithinShield(face, cast.getPlayer()) && !earth.isRemoved()
+				&& (layer == null ? earth.liveLegacyStone(block) : layer.isExposed())
+				&& TeamContact.sample(cast, face);
 	}
 
 	public boolean checkLocation(Block block) {
@@ -262,7 +297,7 @@ public class FireBlast extends FireAbility {
 				org.bukkit.block.BlockFace.NORTH, org.bukkit.block.BlockFace.SOUTH, org.bukkit.block.BlockFace.WEST, org.bukkit.block.BlockFace.EAST)) {
 			Block neighbor = block.getRelative(face);
 			if (hasLoadedPath(location, neighbor.getLocation().add(.5, .5, .5))
-					&& isSnow(neighbor)) dryProjectileBlock(neighbor, location, drying);
+					&& TerrainReactions.snow(neighbor.getType())) dryProjectileBlock(neighbor, location, drying);
 		}
 		if (!block.isPassable()) {
 			if (this.powerFurnace && block.getState() instanceof Furnace furnace) {

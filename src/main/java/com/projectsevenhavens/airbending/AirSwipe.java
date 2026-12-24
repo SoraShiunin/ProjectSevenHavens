@@ -27,6 +27,7 @@ import com.projectsevenhavens.command.Commands;
 import com.projectsevenhavens.earthbending.lava.LavaFlow;
 import com.projectsevenhavens.interaction.ContactFields;
 import com.projectsevenhavens.interaction.ElementalPart;
+import com.projectsevenhavens.team.TeamContact;
 import com.projectsevenhavens.util.DamageHandler;
 import com.projectsevenhavens.util.ProjectileContact;
 import com.projectsevenhavens.util.TempBlock;
@@ -187,6 +188,11 @@ public class AirSwipe extends AirAbility {
                     allowed = false;
                     break;
                 }
+				if (TeamContact.sample(this, location)) {
+					remove();
+					return;
+				}
+				if (isRemoved()) return;
             }
             if (!allowed) {
                 this.streams.remove(direction);

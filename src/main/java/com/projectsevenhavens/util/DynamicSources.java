@@ -35,7 +35,7 @@ public final class DynamicSources {
     private enum Area { PLAYER, PATCH, ORIGINAL }
     private static final List<Area> SEARCH = List.of(Area.PLAYER, Area.PATCH, Area.ORIGINAL);
     private record Draw(UUID world, int slot, String ability, String binding, List<String> recipe,
-                        int x, int y, int z, boolean earth, boolean lava) {}
+                        int x, int y, int z, boolean earth) {}
     private record Offset(int x, int y, int z, int distance) {}
     private static final Map<UUID, Draw> DRAWS = new HashMap<>();
     private static final List<Offset> NEARBY = offsets();
@@ -93,7 +93,7 @@ public final class DynamicSources {
             recipe = steps.stream().map(step -> step.getAbilityName()).distinct().toList();
         }
         DRAWS.put(player.getUniqueId(), new Draw(block.getWorld().getUID(), player.getInventory().getHeldItemSlot(),
-                cast.getName(), binding, recipe, block.getX(), block.getY(), block.getZ(), earth, earth && ElementalAbility.isLava(original)));
+                cast.getName(), binding, recipe, block.getX(), block.getY(), block.getZ(), earth));
     }
 
     public static boolean armed(Player player, String name) {
@@ -145,10 +145,26 @@ public final class DynamicSources {
         return next(cast, range, 96, eligible);
     }
 
-    /** Bound expensive cast-specific checks, including plans for multi-block draws. */
+    private enum Family { WATER, ICE, SNOW, PLANT, MUD, OTHER, EARTH, SAND, METAL, LAVA }
+
+    private static Family family(Material type, boolean earth) {
+        if (earth) {
+            if (ElementalAbility.isLava(type)) return Family.LAVA;
+            if (ElementalAbility.isMetal(type)) return Family.METAL;
+            if (ElementalAbility.isSand(type)) return Family.SAND;
+            return ElementalAbility.isMud(type) ? Family.MUD : Family.EARTH;
+        }
+        if (ElementalAbility.isIce(type)) return Family.ICE;
+        if (ElementalAbility.isSnow(type) || type == Material.POWDER_SNOW_CAULDRON) return Family.SNOW;
+        if (ElementalAbility.isPlantSource(type)) return Family.PLANT;
+        if (ElementalAbility.isMud(type)) return Family.MUD;
+        return type == Material.WATER || type == Material.BUBBLE_COLUMN ? Family.WATER : Family.OTHER;
+    }
+
+    /** Keep nearest-first order. A crowded patch cannot use up every other family's attempts. */
     public static Block next(CoreAbility cast, double range, int budget, Predicate<Block> eligible) {
         Player player = cast.getPlayer();
-        if (!Double.isFinite(range) || range <= 0 || !armed(player, cast.getName())) return null;
+        if (!Double.isFinite(range) || range <= 0 || budget <= 0 || !armed(player, cast.getName())) return null;
         Draw draw = DRAWS.get(player.getUniqueId());
         // Related modes such as Surge's wave and wall share a bind, each with its own intake checks.
         if (draw.earth != (cast instanceof EarthAbility)) return null;
@@ -158,6 +174,7 @@ public final class DynamicSources {
         if (!BlockSource.loaded(eye)) return null;
         var feet = player.getLocation();
         var forward = eye.getDirection().setY(0);
+        int[] attempts = new int[Family.values().length];
         // Aim is independent of the intake. Try another nearby cell before
         // reusing the last one, even if the original river is still available.
         for (Area area : SEARCH) {
@@ -167,7 +184,7 @@ public final class DynamicSources {
             int radius2 = original ? 0 : local ? 36 : 9;
             for (Offset d : NEARBY) {
                 if (d.distance > radius2) break;
-                if (cast.isRemoved() || player.getWorld() != world || budget <= 0) return null;
+                if (cast.isRemoved() || player.getWorld() != world || DRAWS.get(player.getUniqueId()) != draw) return null;
                 int bx = x + d.x, by = y + d.y, bz = z + d.z;
                 if (!original && bx == draw.x && by == draw.y && bz == draw.z
                         || by < world.getMinHeight() || by >= world.getMaxHeight() || !world.isChunkLoaded(bx >> 4, bz >> 4)) continue;
@@ -177,12 +194,14 @@ public final class DynamicSources {
                 Block candidate = world.getBlockAt(bx, by, bz);
                 Material type = candidate.getType();
                 if (type.isAir()) continue;
-                if (earth) {
-                    if (!EarthAbility.isEarthbendable(type, true, true, true)
-                            || ElementalAbility.isLava(type) != draw.lava) continue;
-                } else if (!WaterAbility.isSource(player, candidate)) continue;
+                // The new cell must pass this move's rules, regardless of what the previous shot used.
+                if (earth && !EarthAbility.isEarthbendable(type, true, true, true)) continue;
+                int family = family(type, earth).ordinal();
+                if (budget <= 0 && attempts[family] >= 3) continue;
+                if (!earth && !WaterAbility.isSource(player, candidate)) continue;
                 if (earth ? !availableEarth(eye, candidate, range) : !visible(eye, candidate, range)) continue;
                 if (!BlockSource.permitted(player, candidate)) continue;
+                attempts[family]++;
                 budget--;
                 if (eligible.test(candidate) && !cast.isRemoved()
                         && DRAWS.get(player.getUniqueId()) == draw && armed(player, cast.getName())) return candidate;

@@ -29,6 +29,7 @@ public class AirSpout extends AirAbility {
 	private int angle;
 	private long animTime;
 	private boolean controlledHover;
+	private boolean ceilingLimited;
 	private double targetY;
 	private World castWorld;
 	private int preparedSlots;
@@ -133,7 +134,10 @@ public class AirSpout extends AirAbility {
 	}
 
 	private Block getGround() {
-		final Location feet = this.player.getLocation();
+		return getGround(player.getLocation());
+	}
+
+	private Block getGround(Location feet) {
 		final World world = feet.getWorld();
 		final int x = feet.getBlockX(), z = feet.getBlockZ();
 		if (!world.isChunkLoaded(x >> 4, z >> 4)) return null;
@@ -234,8 +238,48 @@ public class AirSpout extends AirAbility {
 				forward * Math.cos(yaw) + left * Math.sin(yaw));
 		if (motion.lengthSquared() > 0) motion.normalize().multiply(.2);
 		motion.setY(Math.clamp((targetY - feet.getY()) * .5, -.4, .4));
+		ceilingLimited = false;
+		if (input.isJump() && motion.getY() > 0 && !limitAscent(motion)) return false;
 		return allowsColumnMotion(player, motion)
 				&& GeneralMethods.tryDirectMotion(this, player, motion, this::allowsColumnMotion);
+	}
+
+	/** Clamp the proposed rise before the velocity event. A denied event never gets a second try. */
+	private boolean limitAscent(Vector motion) {
+		Location eye = player.getEyeLocation(), feet = player.getLocation();
+		if (!AirMovementRoute.permitted(this, feet, motion) || !AirMovementRoute.permitted(this, eye, motion))
+			return false;
+		Vector horizontal = motion.clone().setY(0);
+		double head = Math.max(eye.getY() + .3, player.getBoundingBox().getMaxY());
+		double rise = motion.getY();
+		int samples = Math.max(1, (int) Math.ceil(motion.length() / .2));
+		for (int i = 0; i <= samples; i++) {
+			Location at = eye.clone().add(horizontal.clone().multiply(i / (double) samples));
+			double left = at.getX() - .3, right = at.getX() + .3;
+			double back = at.getZ() - .3, front = at.getZ() + .3;
+			for (int x = Location.locToBlock(left); x <= Location.locToBlock(right); x++)
+				for (int z = Location.locToBlock(back); z <= Location.locToBlock(front); z++)
+					for (int y = Location.locToBlock(head); y <= Location.locToBlock(head + motion.getY() + .1); y++) {
+						Location cell = new Location(castWorld, x + .5, y + .5, z + .5);
+						if (!motionPointAllowed(cell)) return false;
+						Block above = cell.getBlock();
+						if (!GeneralMethods.isSolid(above)) continue;
+						for (var box : above.getCollisionShape().getBoundingBoxes()) {
+							if (x + box.getMaxX() <= left || x + box.getMinX() >= right
+									|| z + box.getMaxZ() <= back || z + box.getMinZ() >= front) continue;
+							double underside = y + box.getMinY();
+							if (underside >= head - .00001) rise = Math.min(rise, Math.max(0, underside - head - .1));
+						}
+					}
+		}
+		if (rise >= motion.getY()) return true;
+		Block support = getGround(feet.clone().add(horizontal));
+		if (!isWithinMaxSpoutHeight(support, 2) || !motionPointAllowed(support.getLocation())
+				|| !allowsColumnMotion(player, horizontal)) return false;
+		motion.setY(rise);
+		targetY = feet.getY() + rise;
+		ceilingLimited = true;
+		return true;
 	}
 
 	private boolean allowsColumnMotion(final Entity affected, final Vector motion) {
@@ -283,6 +327,7 @@ public class AirSpout extends AirAbility {
 		for (int layer = 0; layer < 10; layer++) {
 			double fraction = (layer + .5) / 10;
 			double radius = .75 + 1.25 * Math.pow(1 - fraction, 1.15);
+			if (controlledHover && ceilingLimited && layer >= 8) radius *= .58;
 			Location center = new Location(castWorld, feet.getX(), ground + (lift + .9) * fraction, feet.getZ())
 					.add(sway.clone().multiply(Math.sin(Math.PI * fraction)));
 			if (motionPointAllowed(center) && reactAt(center)) return;

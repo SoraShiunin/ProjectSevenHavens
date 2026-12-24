@@ -101,7 +101,7 @@ PSH keeps the existing ability registry, global WallRun, wave-first WaterSpout, 
 
 ### Reusable ice and earth under snow
 
-**The Wave 179 build includes Wave 178.** The new ice and snow regression scenarios have yet to run.
+**Historical Wave 178–179 behavior.** The [current ice supply rules](elemental-interactions.md#repeat-draws) supersede the two ice rules below. Only natural ice remains reusable.
 
 - A single ice, packed ice, blue ice or frosted ice block can supply a whole draw, including repeated WaterManipulation shots and the full Torrent or OctopusForm ring. Icebending eligibility, protection, stamina, cooldowns and launch requirements still apply. A finite snow draw cannot spend neighboring ice.
 - This is an owner-requested departure from November's ordinary Water costs. Sourcing no longer dries the block, covers the origin with gathering water or mass-thaws a borrowed Torrent formation. A temporary ice layer retains its owner and normal lifetime. Deliberate melting, natural thaw and the original ability's expiry still apply.

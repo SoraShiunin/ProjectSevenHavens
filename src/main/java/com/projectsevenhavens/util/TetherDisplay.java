@@ -34,13 +34,22 @@ public final class TetherDisplay implements AutoCloseable {
         return draw(root, tip, age, true, held);
     }
 
+    /** Publish the final segment on the actual catch, even between motion samples. */
+    public boolean catchVine(Location root, Location hand, long age) {
+        return draw(root, hand, age, true, null, true);
+    }
+
     private boolean draw(Location from, Location to, long age, boolean plant, LivingEntity held) {
+        return draw(from, to, age, plant, held, false);
+    }
+
+    private boolean draw(Location from, Location to, long age, boolean plant, LivingEntity held, boolean catching) {
         if (closed) return false;
         Vector delta = to.toVector().subtract(from.toVector());
         double length = delta.length();
         if (length < .001 || !Double.isFinite(length)) return hide();
         // Add length only along with the rest of the stem. Show a new grip immediately.
-        sample = motion.due() || links.isEmpty() || held != null && coils.isEmpty();
+        sample = motion.due() || catching || links.isEmpty() || held != null && coils.isEmpty();
         path.follow(plant ? to.toVector() : from.toVector(), delta);
         double spacing = Math.max(plant ? .6 : .9, length / 24);
         int count = Math.clamp((int) Math.ceil(length / spacing), 1, 24);
@@ -60,7 +69,7 @@ public final class TetherDisplay implements AutoCloseable {
             Location start = stem.at(i), end = stem.at(i + 1);
             double fraction = i + 1 == count ? 1 : (i + 1) * spacing / length;
             float width = plant ? (float) (.14 - .068 * fraction) : .055f;
-            if (!piece(links, i, start, plant ? Material.MOSS_BLOCK : Material.BROWN_WOOL,
+            if (!piece(links, i, start, plant ? Material.MOSS_BLOCK : Material.STRIPPED_BAMBOO_BLOCK,
                     plant ? "psh_vine" : "psh_rope_arrow", TetherPath.rod(start, end, width, .025f)))
                 return hide();
             if (plant && i % 2 == 0 && i < count - 1
@@ -84,7 +93,7 @@ public final class TetherDisplay implements AutoCloseable {
         float size = index % 3 == 0 ? .24f : .19f;
         var shape = new Transformation(new Vector3f(-size, -.025f, 0).rotate(turn), turn,
                 new Vector3f(size, .05f, size), new Quaternionf());
-        return piece(leaves, index, knot, index % 3 == 0 ? Material.LIME_TERRACOTTA : Material.GREEN_CONCRETE_POWDER,
+        return piece(leaves, index, knot, index % 3 == 0 ? Material.FLOWERING_AZALEA_LEAVES : Material.AZALEA_LEAVES,
                 "psh_vine_leaf", shape);
     }
 

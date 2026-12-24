@@ -1,5 +1,6 @@
 package com.projectsevenhavens.spirit.ability.light;
 
+import com.projectsevenhavens.interaction.EffectTravel;
 import com.projectsevenhavens.board.BendingBoardManager;
 
 import java.util.UUID;
@@ -30,6 +31,7 @@ public final class Lumen extends LightAbility {
     private final long cooldown;
     private UUID selected;
     private boolean explicit;
+    private EffectTravel.Flight light;
 
     /** Contact, even when denied, supersedes any provisional aim from this same swing. */
     public static void discardAim(Player caster) {
@@ -68,6 +70,7 @@ public final class Lumen extends LightAbility {
         explicit = actual != null;
         if (!valid(target, explicit)) return;
         selected = target.getUniqueId();
+        if (!explicit) light = new EffectTravel.Flight(player.getEyeLocation(), 1);
         beginSelection();
     }
 
@@ -118,8 +121,12 @@ public final class Lumen extends LightAbility {
     @Override public void progress() {
         var entity = selected == null ? null : Bukkit.getEntity(selected);
         if (!(entity instanceof LivingEntity target) || !bPlayer.canBend(this) || !valid(target, explicit)
-                || target instanceof Player p && !validSaturation(p)
-                || !com.projectsevenhavens.ability.util.Stamina.spend(this, false)) {
+                || target instanceof Player p && !validSaturation(p)) {
+            remove();
+            return;
+        }
+        if (!explicit && !light.deliver(this, target, Particle.END_ROD)) return;
+        if (!com.projectsevenhavens.ability.util.Stamina.spend(this, false)) {
             remove();
             return;
         }

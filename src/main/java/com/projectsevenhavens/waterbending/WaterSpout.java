@@ -15,9 +15,13 @@ import org.bukkit.Particle;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Player;
+import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 
 import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.team.CloudBending;
+import com.projectsevenhavens.team.TeamContact;
+import com.projectsevenhavens.team.TeamLinks;
 import com.projectsevenhavens.ability.ElementalAbility;
 import com.projectsevenhavens.ability.WaterAbility;
 import com.projectsevenhavens.ability.util.CastTiming;
@@ -56,6 +60,8 @@ public class WaterSpout extends WaterAbility {
 	private double targetY;
 	private Block base;
 	private TempBlock baseBlock;
+	// Match the bounded contact history, including a solo trace after the column closes.
+	private final java.util.LinkedHashMap<Block, WaterSourceVolume.Selection> cloudSupports = new java.util.LinkedHashMap<>();
 
 	private boolean canSpoutHop;
 	private double spoutHopPower;
@@ -239,12 +245,29 @@ public class WaterSpout extends WaterAbility {
                     return true;
                 });
 				if (!moveColumn()) { remove(); return; }
+				if (TeamLinks.partner(player.getUniqueId()) != null) {
+					// The temporary water sitting over snow is not a renewable source.
+					var supply = baseBlock != null && baseBlock.getBlock().equals(base) && baseBlock.isExposed()
+							? new WaterSourceVolume.Selection(base, baseBlock.getState().getBlockData(), null)
+							: WaterSourceVolume.Selection.capture(base);
+					for (TempBlock layer : blocks) {
+						if (!layer.isExposed()) continue;
+						Block cell = layer.getBlock();
+						cloudSupports.putLast(cell, supply);
+						if (cloudSupports.size() > 160) cloudSupports.pollFirstEntry();
+						TeamContact.sample(this, cell.getLocation().add(.5, .5, .5));
+					}
+				}
 			} else {
 				this.bPlayer.addCooldown(this);
 				this.remove();
 				return;
 			}
 		}
+	}
+
+	public WaterSourceVolume.Selection cloudSupport(Block contact) {
+		return cloudSupports.get(contact);
 	}
 
 	private void releaseColumnLayer(TempBlock layer) {
@@ -260,7 +283,17 @@ public class WaterSpout extends WaterAbility {
 		this.revertBaseBlock();
 		for (final TempBlock tb : this.blocks) releaseColumnLayer(tb);
 		this.blocks.clear();
-		if (flightHeld) this.flightHandler.removeInstance(this.player, this.getName());
+		if (flightHeld) {
+			this.flightHandler.removeInstance(this.player, this.getName());
+			var cloud = getAbility(player, CloudBending.class);
+			if (cloud != null && cloud.takesColumn(this) && base != null && player.getWorld() == castWorld
+					&& !player.isFlying() && !player.isGliding() && !player.isOnGround()
+					&& !player.hasPotionEffect(PotionEffectType.SLOW_FALLING)) {
+				double drop = player.getLocation().getY() - base.getY();
+				if (drop > 3) player.addPotionEffect(new PotionEffect(PotionEffectType.SLOW_FALLING,
+						Math.clamp((int) Math.ceil(drop * 8) + 10, 1, 200), 0, true, false, false));
+			}
+		}
 		flightHeld = false;
 	}
 
@@ -357,7 +390,9 @@ public class WaterSpout extends WaterAbility {
 	}
 
 	private boolean isColumnSupport(final Block cell, final TempBlock exposed) {
+		// A column needs a continuous supply. The separate wave pays for a finite draw.
 		return (cell.getType() != Material.PACKED_ICE || this.canBendOnPackedIce)
+				&& (!WaterSourceVolume.isIceMaterial(cell.getType()) || WaterSourceVolume.reusableIce(cell))
 				&& (exposed == null || exposed.isExposed() && (exposed == this.baseBlock || isBendableWaterTempBlock(exposed)))
 				&& (isWater(cell) || isSnow(cell) && bPlayer.canIcebend() || this.isIcebendable(cell));
 	}
@@ -399,7 +434,7 @@ public class WaterSpout extends WaterAbility {
         final TempBlock exposed = TempBlock.get(support);
         if (!isColumnSupport(support, exposed)) return -1;
 
-        if (exposed == null && !isWater(support) && !WaterSourceVolume.reusableIce(support.getType())) {
+        if (exposed == null && !isWater(support) && !WaterSourceVolume.isIceMaterial(support.getType())) {
             final TempBlock baseWater = new TempBlock(support, Material.WATER.createBlockData(), this).setBendableSource(false);
 			if (!baseWater.isExposed() || isRemoved()) {
 				WaterSourceVolume.releaseLayer(baseWater);

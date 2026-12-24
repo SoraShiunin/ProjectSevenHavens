@@ -23,6 +23,7 @@ import com.projectsevenhavens.spirit.SpiritElement;
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.SpiritAbility;
 import com.projectsevenhavens.spirit.utilities.Methods;
+import com.projectsevenhavens.spirit.utilities.SpiritPalette;
 
 public class SpiritBlast extends SpiritAbility {
 
@@ -171,6 +172,7 @@ public class SpiritBlast extends SpiritAbility {
 
     private void advanceLocation() {
         var world = location.getWorld();
+        Particle trail = SpiritPalette.particleFor(spiritElement);
         double distance = Math.min(64, speed);
         int steps = Math.max(1, (int) Math.ceil(distance / .2));
         double length = distance / steps;
@@ -199,8 +201,7 @@ public class SpiritBlast extends SpiritAbility {
                 double angle = Math.toRadians(i * 120 + rotation);
                 Vector offset = direction.clone().crossProduct(new Vector(Math.cos(angle), 0, Math.sin(angle))).multiply(Math.min(radius, 8));
                 if (!AirMovementRoute.permitted(this, location, offset)) continue;
-                world.spawnParticle(Particle.DUST, location.clone().add(offset), 1, 0, 0, 0, .1,
-                        new Particle.DustOptions(spiritElement.getDustColor(), 2));
+                world.spawnParticle(trail, location.clone().add(offset), 1, 0, 0, 0, 0);
             }
             rotation = (rotation + 20) % 360;
         }

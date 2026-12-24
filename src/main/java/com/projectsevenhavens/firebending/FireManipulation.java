@@ -323,7 +323,7 @@ public class FireManipulation extends FireAbility {
 				if (y < world.getMinHeight() || y >= world.getMaxHeight()
 						|| point.distanceSquared(new Location(world, x + .5, y + .5, z + .5)) > radius * radius) continue;
 				Block block = world.getBlockAt(x, y, z);
-				if (drySeen.add(block) && block.getType() != org.bukkit.Material.POWDER_SNOW) dryContactedBlock(block, point, this);
+				if (drySeen.add(block)) dryContactedBlock(block, point, this);
 			}
 		}
 	}

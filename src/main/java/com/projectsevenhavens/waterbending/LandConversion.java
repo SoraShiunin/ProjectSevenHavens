@@ -12,7 +12,6 @@ import com.projectsevenhavens.util.UiColors;
 import com.projectsevenhavens.wilds.Wilds;
 import java.util.Comparator;
 import java.util.List;
-import org.bukkit.Color;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Particle;
@@ -123,18 +122,17 @@ abstract class LandConversion extends WaterAbility {
                     + (ready ? UiColors.DIVIDER + " | " + UiColors.POSITIVE + "Ready" : ""), player);
         }
         double angle = pace.scale(age * 50d / 180d);
-        var dust = new Particle.DustOptions(Color.fromRGB(light ? 0x9bfffa : 0xc12cb0), ready ? 1.3f : .8f);
         List<LivingEntity> targets = recipients();
-        // Stagger dust only in crowds, retaining all recipients for release.
+        // Stagger trails only in crowds, retaining all recipients for release.
         int stride = Math.max(1, Math.ceilDiv(targets.size(), 16));
         int index = 0;
         for (int i = 0; i < targets.size(); i++) {
             if (!ownsGesture()) { remove(); return; }
-            boolean dustTick = (i + age) % stride == 0;
-            if (!dustTick && index >= SHARDS) continue;
+            boolean trailTick = (i + age) % stride == 0;
+            if (!trailTick && index >= SHARDS) continue;
             Location point = targets.get(i).getLocation().add(Math.cos(angle) * .8, .4 + age % 32 / 20d, Math.sin(angle) * .8);
             if (!CastChecks.permitted(this, point)) continue;
-            if (dustTick) world.spawnParticle(Particle.DUST, point, 2, 0, 0, 0, 0, dust);
+            if (trailTick) palette.conversion(point, ready);
             if (index < SHARDS) {
                 shards.place(index++, point, ready ? palette.accent : palette.core,
                         .085f, ready ? .19f : .12f, .085f, -angle, .55);

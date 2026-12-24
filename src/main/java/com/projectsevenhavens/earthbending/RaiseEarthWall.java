@@ -127,6 +127,7 @@ public class RaiseEarthWall extends EarthAbility {
 				if (isRemoved()) break;
 				RaiseEarth column = new RaiseEarth(player, block.getLocation(), height, false,
 						getConfig().getDouble("Abilities.Earth.RaiseEarth.Speed"), cast);
+				column.wallSection(cast);
 				column.setNoiseReduction(Math.max(1, count / 2));
 			}
 		}

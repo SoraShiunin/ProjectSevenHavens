@@ -63,7 +63,7 @@ abstract class WaterLash extends RiverCast implements ContactFields.Receiver {
         } else if (whip && (isSnow(source) || source == Material.POWDER_SNOW_CAULDRON)) {
             part = ElementalPart.ICE_SHOT;
             data = Material.SNOW_BLOCK.createBlockData();
-        } else if (WaterSourceVolume.reusableIce(source)) {
+        } else if (WaterSourceVolume.isIceMaterial(source)) {
             part = ElementalPart.ICE_SHOT;
             data = (whip ? source : Material.ICE).createBlockData();
         } else {
@@ -111,6 +111,7 @@ abstract class WaterLash extends RiverCast implements ContactFields.Receiver {
                 if (this instanceof Stream && loose(entity)) CastChecks.move(this, entity, push.clone());
                 continue;
             }
+            if (this instanceof Stream stream && stream.recalling()) continue;
             if (!Wilds.hostile(this, living)
                     || !DamageHandler.damageEntityConfirmed(living, damage, this)
                     || !isCollidable() || !Wilds.hostile(this, living)) continue;

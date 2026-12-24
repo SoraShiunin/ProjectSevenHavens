@@ -4,10 +4,13 @@ import com.projectsevenhavens.board.BendingBoardManager;
 
 import java.util.LinkedHashMap;
 import java.util.ArrayList;
+import java.util.UUID;
 
 import org.bukkit.util.BoundingBox;
 import com.projectsevenhavens.ability.util.Stamina;
 import com.projectsevenhavens.interaction.Momentum;
+import com.projectsevenhavens.team.TeamContact;
+import com.projectsevenhavens.team.TeamLinks;
 import com.projectsevenhavens.util.TempBlock;
 
 import org.bukkit.Effect;
@@ -26,6 +29,7 @@ import com.projectsevenhavens.attribute.Attribute;
 
 public class Catapult extends EarthAbility {
 
+	private static final int TAKEOFF_TICKS = 16;
 	private double stageTimeMult;
 	@Attribute(Attribute.COOLDOWN)
 	private long cooldown;
@@ -44,6 +48,11 @@ public class Catapult extends EarthAbility {
 	private final org.bukkit.World castWorld;
 	private long fired = -1;
 	private Vector launchDirection;
+	private Location takeoff;
+	private UUID takeoffPartner;
+	private TempBlock originalLayer;
+	private EarthLayers.Source launchSurface;
+	private boolean airborne;
 	private LinkedHashMap<Block, ShiftCell> shiftPlan;
 
 	static Catapult pending(Player player) {
@@ -56,6 +65,9 @@ public class Catapult extends EarthAbility {
 
 	@Override
 	public boolean consumesSustainedStamina() { return fired < 0; }
+
+	@Override
+	public boolean isCollidable() { return launchSurface == null; }
 
 	public Catapult(final Player player, final boolean sneak) {
 		super(player);
@@ -194,6 +206,46 @@ public class Catapult extends EarthAbility {
 				&& block.getBlockData().equals(expected);
 	}
 
+	// A vertical launch can raise the takeoff cell by one block. Mark its exposed face
+	// only after the shift has finished, while this paid cast still owns the contact.
+	private boolean markTakeoff() {
+		if (takeoff == null || isRemoved() || !takeoffPartner.equals(TeamLinks.partner(player.getUniqueId()))) return false;
+		Block floor = loadedBlock(takeoff);
+		if (floor != null && !floor.getType().isSolid()) floor = loadedBlock(takeoff.clone().subtract(0, 1, 0));
+		if (!usableGround(floor) || isRemoved() || loadedBlock(floor.getLocation()) == null) return false;
+		// During a placement retry, unrelated terrain may have replaced the starting block.
+		TempBlock layer = TempBlock.get(floor);
+		if ((layer == null || layer.getAbility().orElse(null) != this)
+				&& (floor.getY() != takeoff.getBlockY() - 1 || layer != originalLayer
+					|| !bentBlockData.equals(floor.getBlockData()))) return false;
+		final double top = GeneralMethods.collisionTop(floor, takeoff);
+		if (!Double.isFinite(top)) return false;
+		takeoff.setY(top);
+		launchSurface = new EarthLayers.Source(floor);
+		TeamContact.sample(this, takeoff);
+		return holdsTakeoff();
+	}
+
+	// No second terrain shift or impulse. Only the unchanged face of this paid launch
+	// can be struck, and a delayed movement packet must not count as leaving the ground.
+	private boolean holdsTakeoff() {
+		if (isRemoved() || launchSurface == null || player.getWorld() != castWorld || getRunningTicks() - fired > TAKEOFF_TICKS
+				|| player.isFlying() || player.isGliding() || player.isInsideVehicle() || player.isInWater()
+				|| player.isSwimming() || player.isClimbing() || !TeamContact.awaitingStrike(this)) return false;
+		if (!player.isOnGround()) airborne = true;
+		else if (airborne || getRunningTicks() - fired > 3) return false;
+		Block floor = loadedBlock(takeoff.clone().subtract(0, .05, 0));
+		return usableGround(floor) && !isRemoved() && loadedBlock(takeoff) != null && launchSurface.matches(floor)
+				&& GeneralMethods.collisionTop(floor, takeoff) == takeoff.getY()
+				&& (floor.equals(takeoff.getBlock()) || takeoff.getBlock().isPassable() && !wet(takeoff.getBlock()));
+	}
+
+	public boolean liveTakeoff(Location hit) {
+		return holdsTakeoff() && airborne && hit.getWorld() == castWorld
+				&& hit.getBlockX() == takeoff.getBlockX() && hit.getBlockZ() == takeoff.getBlockZ()
+				&& Math.abs(hit.getY() - takeoff.getY()) < .06;
+	}
+
 	@Override
 	public void progress() {
 		if (player.getWorld() != castWorld || !this.bPlayer.canBendIgnoreBindsCooldowns(this)) {
@@ -202,7 +254,11 @@ public class Catapult extends EarthAbility {
 		}
 
 		if (fired >= 0) {
-			if (getRunningTicks() - fired > 8 || shiftEarth()) remove();
+			if (launchSurface != null) {
+				if (!holdsTakeoff()) remove();
+			} else if (getRunningTicks() - fired > 8 || shiftEarth()) {
+				if (!markTakeoff()) remove();
+			}
 			return;
 		}
 		if (!EarthInput.bound(player, castSlot, getName())) { remove(); return; }
@@ -261,6 +317,11 @@ public class Catapult extends EarthAbility {
 		}
 		fired = getRunningTicks();
 		launchDirection = direction.clone();
+		takeoffPartner = TeamLinks.partner(player.getUniqueId());
+		if (takeoffPartner != null && player.getVelocity().lengthSquared() > .0001) {
+			takeoff = origin.clone();
+			originalLayer = TempBlock.get(b);
+		}
 		bPlayer.addCooldown(this);
 		this.moveEarth(apply);
 	}

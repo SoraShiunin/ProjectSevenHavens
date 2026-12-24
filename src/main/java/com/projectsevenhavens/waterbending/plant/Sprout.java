@@ -186,7 +186,8 @@ public final class Sprout extends PlantAbility implements ContactFields.Receiver
             if (!CastChecks.permitted(this, tip) || !tip.getBlock().isPassable()) continue;
             visuals.stem(shoot.base, tip, (float) (.18 * fade));
             visuals.leaf(tip, side.setY(.28), .62 * Math.max(0, (bloom - .35) / .65) * fade,
-                    .08 * fade, Math.cos(age * .32) * .4, shoot.born % 3 == 0 ? Material.LIME_TERRACOTTA : Material.AZALEA_LEAVES);
+                    .08 * fade, Math.cos(age * .32) * .4,
+                    shoot.born % 3 == 0 ? Material.FLOWERING_AZALEA_LEAVES : Material.AZALEA_LEAVES);
             points.add(tip);
         }
         visuals.endFrame();

@@ -5,7 +5,9 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.BooleanSupplier;
+import java.util.stream.Collectors;
 
 import org.bukkit.Location;
 import org.bukkit.Particle;
@@ -32,6 +34,7 @@ import com.projectsevenhavens.util.BlockSource;
 import com.projectsevenhavens.util.ChatUtil;
 import com.projectsevenhavens.util.TempBlock;
 import com.projectsevenhavens.util.UiColors;
+import com.projectsevenhavens.waterbending.util.IceOrigin;
 import com.projectsevenhavens.wilds.Wilds;
 
 /** A single nine-slot construction session. ControlBlock never lifts the real source until placement. */
@@ -41,7 +44,8 @@ public final class ShapeTerrain {
     private static final int CONTROL = 6, UNDO = 7, EXIT = 8;
     private static final int SESSION_TICKS = 2400;
     private final CoreAbility cast;
-    private final ArrayDeque<List<Cell>> history = new ArrayDeque<>();
+    private record Edit(List<Cell> plan, Set<Block> naturalIce) {}
+    private final ArrayDeque<Edit> history = new ArrayDeque<>();
     private Player player;
     private World world;
     private Object overlay;
@@ -248,19 +252,24 @@ public final class ShapeTerrain {
             hint("No unchanged edit to undo.");
             return;
         }
-        var reversed = last.stream().map(Cell::reversed).toList();
+        var reversed = last.plan().stream().map(Cell::reversed).toList();
         if (!apply(reversed, UNDO, () -> last == history.peekLast())) hint("Undo needs the original blocks and a clear path.");
     }
 
     private boolean apply(List<Cell> plan, int mode, BooleanSupplier valid) {
         if (plan.isEmpty()) return false;
+        Set<Block> natural = mode == UNDO ? history.getLast().naturalIce() : cast instanceof IceAbility
+                ? plan.stream().map(Cell::block).filter(IceOrigin::isNatural).collect(Collectors.toSet()) : Set.of();
         boolean done = PermanentTerrain.commit(cast, plan, () -> current(mode) && valid.getAsBoolean()
                 && plan.stream().allMatch(this::permittedMaterials), () -> pay(true));
         if (!done) return false;
+        if (cast instanceof IceAbility) {
+            for (Cell cell : plan) IceOrigin.shaped(cell, mode == UNDO && natural.contains(cell.block()));
+        }
         nextChange = CoreAbility.getCurrentTick() + 4;
         if (mode == UNDO) history.removeLast();
         else {
-            history.addLast(plan);
+            history.addLast(new Edit(plan, natural));
             if (history.size() > 8) history.removeFirst();
         }
         int emitted = 0;
@@ -300,8 +309,8 @@ public final class ShapeTerrain {
         boolean discard = false;
         var it = history.descendingIterator();
         while (it.hasNext()) {
-            var plan = it.next();
-            if (!discard) discard = plan.stream().anyMatch(cell -> cell.block().equals(block));
+            var edit = it.next();
+            if (!discard) discard = edit.plan().stream().anyMatch(cell -> cell.block().equals(block));
             if (discard) it.remove();
         }
     }

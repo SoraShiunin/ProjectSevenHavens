@@ -6,6 +6,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import com.projectsevenhavens.attribute.markers.DayNightFactor;
 import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.Particle;
 import org.bukkit.block.Block;
 import org.bukkit.block.data.Waterlogged;
 import org.bukkit.entity.Player;
@@ -88,7 +89,23 @@ public class WaterBubble extends WaterAbility {
 
 	static void release(Player player) {
 		WaterBubble bubble = active(player);
-		if (bubble != null && bubble.isShift) bubble.removing = true;
+		if (bubble != null && bubble.isShift) bubble.closePocket();
+	}
+
+	private void closePocket() {
+		if (!committed || waterOrigins.isEmpty()) { remove(); return; }
+		detached = true;
+		removing = true;
+	}
+
+	private void ripple() {
+		for (int i = 0; i < 10; i++) {
+			double angle = i * Math.PI / 5;
+			double x = Math.cos(angle), z = Math.sin(angle);
+			Location edge = location.clone().add(radius * x, 0, radius * z);
+			if (com.projectsevenhavens.interaction.CastChecks.permitted(this, edge))
+				edge.getWorld().spawnParticle(Particle.SPLASH, edge, 0, -x, .1, -z, .06);
+		}
 	}
 
 	static void bindingChanged(Player player, int slot) {
@@ -118,15 +135,14 @@ public class WaterBubble extends WaterAbility {
 			remove();
 			return;
 		}
-		if (this.isShift && !this.player.isSneaking()) this.removing = true;
-
-		if ((!this.isShift && getRunningTicks() - this.lastActivationTick > Math.max(0, this.clickDuration / 50))
-				|| this.maxRadius < this.radius) {
-			this.removing = true;
+		if (!removing && (isShift && !player.isSneaking()
+				|| !isShift && getRunningTicks() - lastActivationTick > Math.max(0, clickDuration / 50)
+				|| maxRadius < radius)) {
+			closePocket();
+			if (isRemoved()) return;
 		}
 
 		if (this.removing) {
-			if (committed) detached = true;
 			this.radius -= WaterPace.UTILITY.scale(this.speed);
 
 			if (this.radius <= 0.1) {
@@ -141,8 +157,8 @@ public class WaterBubble extends WaterAbility {
 			}
 		}
 
-		final Location center = this.player.getLocation();
-		this.location = center;
+		if (!detached) location = player.getLocation();
+		final Location center = location;
 		double squared = radius * radius;
 		this.waterOrigins.entrySet().removeIf(entry -> {
 			final Block block = entry.getKey();
@@ -153,6 +169,11 @@ public class WaterBubble extends WaterAbility {
 			displacement.revertBlock();
 			return true;
 		});
+		if (detached) {
+			if (waterOrigins.isEmpty()) remove();
+			else if (getRunningTicks() % 2 == 0) ripple();
+			return;
+		}
 		int extent = (int)Math.ceil(radius);
 		var world = center.getWorld();
 		int baseX = center.getBlockX(), baseZ = center.getBlockZ();
@@ -188,7 +209,6 @@ public class WaterBubble extends WaterAbility {
                         }
 						if (isRemoved() || center.getWorld() != player.getWorld()) return;
 						committed = true;
-						if (removing) detached = true;
                     }
                     final TempBlock displacement = new TempBlock(block, data, this).setBendableSource(false);
 					if (isRemoved() || center.getWorld() != player.getWorld()) {
@@ -205,7 +225,7 @@ public class WaterBubble extends WaterAbility {
 
 	@Override
 	public Location getLocation() {
-		return this.location;
+		return location == null ? null : location.clone();
 	}
 
 	@Override

@@ -22,7 +22,6 @@ import com.projectsevenhavens.waterbending.WaterPace;
 import com.projectsevenhavens.waterbending.util.WaterSourceVolume;
 import com.projectsevenhavens.wilds.Wilds;
 import org.bukkit.Location;
-import org.bukkit.Material;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
 import org.bukkit.block.Block;
@@ -34,6 +33,7 @@ import org.joml.Quaternionf;
 /** One independently aimed, swept and retired portion of a sphere. */
 final class SphereShot implements AutoCloseable {
     private static final int TRAIL = 6;
+    private static final Mode[] STRANDS = { Mode.AIR, Mode.EARTH, Mode.FIRE, Mode.WATER };
     private final ElementSphere owner;
     private final Mode mode;
     private final SphereTerrain terrain;
@@ -69,12 +69,12 @@ final class SphereShot implements AutoCloseable {
             case WATER -> .18;
             case STREAM -> .28;
         };
-        visuals = new AvatarVisuals(owner, mode == Mode.STREAM ? 4 * TRAIL : 1);
+        visuals = new AvatarVisuals(owner, mode == Mode.STREAM ? STRANDS.length * TRAIL : 1);
         launchRoot = mode == Mode.STREAM || mode == Mode.EARTH ? DisplayOrigin.body(owner.getPlayer()) : null;
     }
 
     void launch() {
-        if (mode == Mode.EARTH) visuals.place(0, launchRoot, Material.DIRT, .45f, .45f, new Quaternionf());
+        if (mode == Mode.EARTH) visuals.place(0, launchRoot, owner.reserve(mode), .45f, .45f, new Quaternionf());
     }
 
     Location point() { return point; }
@@ -124,8 +124,9 @@ final class SphereShot implements AutoCloseable {
         if (!live()) return false;
         if (mode == Mode.EARTH) {
             velocity.setY(velocity.getY() - .04 * .75 * .75).multiply(Math.pow(.98, .75));
-            if (!visuals.place(0, point, Material.DIRT, 1, 1, new Quaternionf()))
-                point.getWorld().spawnParticle(Particle.BLOCK, point, 7, .35, .35, .35, 0, Material.DIRT.createBlockData());
+            var earth = owner.reserve(mode);
+            if (!visuals.place(0, point, earth, 1, 1, new Quaternionf()))
+                point.getWorld().spawnParticle(Particle.BLOCK, point, 7, .35, .35, .35, 0, earth);
         } else if (mode == Mode.STREAM) drawStream();
         return true;
     }
@@ -212,7 +213,7 @@ final class SphereShot implements AutoCloseable {
             }
         }
         if (!live()) return;
-        var debris = new ExplosionDebris(owner, point, stream ? Material.BLUE_CONCRETE : Material.DIRT);
+        var debris = new ExplosionDebris(owner, point, owner.reserve(stream ? Mode.WATER : Mode.EARTH).getMaterial());
         terrain.crater(point, surface, radius, stream, debris);
         if (live() && CastChecks.permitted(owner, surface) && CastChecks.permitted(owner, point)) debris.emit();
     }
@@ -223,11 +224,10 @@ final class SphereShot implements AutoCloseable {
         if (right.lengthSquared() < .0001) right = new Vector(1, 0, 0);
         right.normalize();
         Vector up = right.clone().crossProduct(direction).normalize();
-        Material[] palette = { Material.WHITE_STAINED_GLASS, Material.COARSE_DIRT,
-                blue ? Material.LIGHT_BLUE_CONCRETE : Material.ORANGE_CONCRETE, Material.BLUE_CONCRETE };
         double length = Math.min(4, distance);
         Vector toRoot = distance <= 4 ? launchRoot.toVector().subtract(point.toVector()) : null;
-        for (int strand = 0; strand < palette.length; strand++) {
+        for (int strand = 0; strand < STRANDS.length; strand++) {
+            var data = owner.reserve(STRANDS[strand]);
             Location start = point;
             for (int segment = 0; segment < TRAIL; segment++) {
                 int index = strand * TRAIL + segment;
@@ -246,8 +246,8 @@ final class SphereShot implements AutoCloseable {
                     for (int i = segment; i < TRAIL; i++) visuals.hide(strand * TRAIL + i);
                     break;
                 }
-                if (!visuals.line(index, start, end, palette[strand], .14f) && live())
-                    point.getWorld().spawnParticle(Particle.BLOCK, end, 2, .04, .04, .04, 0, palette[strand].createBlockData());
+                if (!visuals.line(index, start, end, data, .14f) && live())
+                    point.getWorld().spawnParticle(Particle.BLOCK, end, 2, .04, .04, .04, 0, data);
                 start = end;
             }
         }

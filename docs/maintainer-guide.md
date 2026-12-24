@@ -16,7 +16,7 @@ mvn -B -ntp clean package
 
 Install the shaded `target/ProjectSevenHavens-<version>.jar` on a test server. Do not install `original-*.jar`. The POM pins a Spigot API snapshot and declares optional integration APIs as provided dependencies. The [latest release](https://github.com/SoraShiunin/ProjectSevenHavens/releases/latest) includes the ready-to-install JAR.
 
-### Building 1.1.x with a new Maven cache
+### Building 1.2.x with a new Maven cache
 
 The repositories in `pom.xml` did not supply two historical integration APIs during release verification. A fresh build succeeded after adding **LWC 2.2.5** (`com.griefcraft:lwc:2.2.5`) and **Residence 5.0.1.0** (`com.bekvon.bukkit:residence:5.0.1.0`) to the local Maven cache. Both are compile-time dependencies. Neither is bundled in the release or required for normal play.
 
@@ -86,7 +86,15 @@ See [November 18 settings and costs](november18-parity.md#server-settings) befor
 
 ### New ability settings
 
-The [ability guide](ability-guide.md) covers 96 new moves and the Sound, Daggers and Energy branches. Each help card reads the server's base settings. For example, change `Abilities.Air.AirBlade.Cooldown` in milliseconds and `Stamina.Abilities.AirBlade.Activation` in stamina points. Changes to ordinary costs leave saved hotbars intact.
+The [ability guide](ability-guide.md) covers move controls and the Sound, Daggers and Energy branches. Each help card reads the server's base settings. Change `Abilities.Air.AirBlade.Cooldown` in milliseconds and `Stamina.Abilities.AirBlade.Activation` in stamina points. Changes to ordinary costs leave saved hotbars intact.
+
+Look under the parent element for each move, including `Abilities.Air.EchoCast`, `Abilities.Water.IceShelf` and `Abilities.Fire.LightningSpan`. Cooldowns are in milliseconds. In these sections, duration, warning, timeout and burn values are server ticks. Distances are blocks. LightningSpan shares Lightning’s conduction, stun and chain settings. TwinCrescents has separate damage, burn and knockback settings. Its offset controls how far the blades spread before they cross.
+
+The control update replaces matching stock text and settings once. The old charge settings for EchoCast, SlipstreamStep, VineSwing and TwinCrescents, the SlipstreamStep and TwinCrescents input timeouts and the IceShelf preview delay no longer control casting. Custom values on those retired keys are left in the file.
+
+Set `Abilities.Earth.EarthTunnel.AimGraceTicks` or `Abilities.Earth.MetalClips.ControlWindupTicks` to zero to disable the respective delay. Both default to six ticks. `Abilities.Air.AirScooter.StepLift` caps the extra rise on shallow steps at 0.25 blocks per tick. TurboJet's `BrakeMinimum` is horizontal speed in blocks per tick and `BrakeRetained` is the fraction kept after braking.
+
+On startup, missing help entries are added and matching older stock descriptions and controls are refreshed. Customized text takes priority. If a translation still tells players to punch empty air to heal themselves, update it to explain that a fresh HealingWaters cast is required.
 
 On startup the plugin replaces the previous stock EarthSphere combo with `EarthSurf:SNEAK_DOWN` followed by `EarthArmor:SNEAK_UP`. The recipe and its instructions in `language.yml` update independently if they match the previous defaults. If you customized either, check that `/b help EarthSphere` still describes your recipe.
 
@@ -139,6 +147,8 @@ Each switch below defaults to `true` in `config.yml`. Set an individual value to
 
 These three models share a limit of 256 display entities. A shot that cannot reserve all its pieces keeps its particle trail. Firing does not require an available display. Source markers are visible to the selecting player. Charge effects follow the ability's own timing, and collision particles appear on accepted clashes that call for at least one removal.
 
+Use the element’s native particles for casts, fallback effects and private solo trails. Water uses splashes and drops, ice uses snowflakes, earth sheds chips of its surface, and fire uses flames or soul flames. Use `SpiritPalette` for spirit effects. Paint keeps the player’s chosen pigment. Lightning shares one light-blue powder display renderer across its bolts. Thunderstorm marks the strike area with a ring of sparks and leaves the descending bolt to that renderer.
+
 LightShot's display switch also controls its impact flash. The shot ends on impact and applies its effects once. Up to 16 flashes can expand at once, each with at most 12 pieces for eight ticks. Reload and shutdown clear them immediately.
 
 Shelter, Alleviate and Light and Dark Spirit charges use the same lit material palettes as their other effects. Each cast reuses its own pieces and removes them on cancellation or completion. WallRun takes its chips from the actual wall block, including its orientation. After a normal boost the chips continue their arc for up to 24 ticks. Canceling the boost removes them immediately. All of these visuals leave terrain unchanged.
@@ -150,6 +160,32 @@ Share one `DisplayMotion` clock across the pieces of a model. Use `DisplayMotion
 For new block displays, use `MovingBlock.spawn` for centered animated models or `DisplaySpawn.block` for a custom initializer. On Spigot 26.3 the tracker sends a snapshot of the initial appearance to each viewer. The helper drops the duplicate pending fields before the entity enters the world. It keeps explicit animation starts and all later changes, including changes by spawn event listeners. Other server implementations use ordinary Bukkit spawning. Keep changes that belong on a later tick outside the initializer.
 
 When checking a server upgrade, compare the initial appearance, movement, animation starts and removal for both an existing viewer and one who arrives after the effect starts. Keep map downloads from the late arrival separate from bandwidth measurements.
+
+### Team Combos
+
+Team Combo Mode uses one saved link per player, independent of Minecraft scoreboard teams. Both players need `bending.command.teamcombo`, included in `bending.player`. One invites with `/b teamcombo <player>`. The other clicks **Accept** or **Decline** within 60 seconds. Acceptance covers future casts with that partner. Use `/b teamcombo` to see status or a pending invitation, and `/b teamcombo leave` to cancel an invitation, end a partnership for both players or exit solo mode.
+
+The sidebar shows **⚡ Team Combos** while the mode is active. Keep `team-links.tsv` with the plugin data. It stores one UUID pair per link and repeats the same UUID for solo mode. Links survive death, logout, world changes, reloads and restarts. Pending invitations and active casts are temporary. If the file is unreadable or has conflicting entries, Team Combo Mode stays unavailable until the file is repaired and loaded again.
+
+The [seven cross-element recipes](ability-guide.md#cross-element-recipes) use the bound moves’ normal controls, sources, weapon restrictions and cooldowns. See `/b help teamcombos` in game. Linked players must be within 12 blocks and in sight of each other when the finisher hits the opener’s live effect. Paired casts leave no combo trail. A miss leaves the casts separate. For BreakingPoint, QuickStrike must hit the ground where the Catapult player took off while that player is still airborne.
+
+After fusion, each player stays on their role slot. MoltenSiege, Cloudburst, Eclipse and BreakingPoint prompt for an ordinary follow-up punch. Sneak cancels the cast and preserves the link.
+
+Operators can enable solo mode with `/b teamcombo solo`. Only solo openers leave a visible combo trail. Each point lasts 120 ticks (six seconds at 20 TPS). Bind both moves in separate slots, cast the opener, switch to the finisher and hit your own effect or trail. Stay on the finisher for both roles’ follow-ups.
+
+Thunderstorm uses Lightning’s bolt renderer and conduction rules. Check the server’s water and metal interaction switches and the ice, copper and rod settings under `Abilities.Fire.Lightning`. The Lightning player aims three strikes, each with its own warning before the bolt falls.
+
+Set `TeamCombos.<Name>.Enabled` (default `true`), `TeamCombos.<Name>.Cooldown` in milliseconds and `Stamina.Abilities.<Name>.Activation` in points. Use the recipe name, such as `DragonDance`. Each move costs its usual stamina even if the finisher misses. On fusion, charge each player `max(0, recipe activation cost − move activation cost)`. For a solo operator, subtract both moves’ activation costs from one recipe cost. There are no refunds.
+
+#### Undertow Rescue
+
+Only the caster binds `UndertowRescue`. From the bank, aim at the linked swimmer and hold Sneak throughout the rescue. The foam picks up the swimmer automatically on arrival. The swimmer can sneak or swim sideways to opt out or leave the current.
+
+Under `Abilities.Water.UndertowRescue`, set `Charge` and `Duration` in ticks for preparation and maximum ride time. `OfferDuration` no longer applies. Pickup starts the `Cooldown` in milliseconds and charges the caster once. The default `Stamina.Abilities.UndertowRescue.Activation` cost is 28.
+
+Operators see the [solo sequence](ability-guide.md#undertow-rescue) in `/b help teamcombos` and `/b help UndertowRescue`. In solo mode, hold Sneak on the bank while aiming at open natural water clear of players. Release Sneak when the foam reaches the mark. Stay on the same slot and swim into the foam lane within 10 seconds for automatic pickup.
+
+For a new move like Undertow Rescue, implement `TeamComboAbility` and override `soloInstructions()` for both help menus. Use `TeamComboManager.connect` to reserve the linked participants for the cast. Recheck the route before payment and check `TeamComboManager.linked` and the move’s safety conditions during the ride. Call `TeamComboManager.end(this)` on removal to release the cast and preserve the saved partnership.
 
 ## Fresh player storage
 
@@ -193,6 +229,6 @@ Edit these eight names in `presets.yml` to customize the shared hotbars. Apply e
 
 Use `/b preset export <name>` to share a preset and `/b preset import <code>` to save a shared one. The load action always looks for a saved name. Viewing another player's presets with `/b preset list Alex 1` requires both `bending.command.preset.list` and `bending.command.preset.list.other`. The latter is included in `bending.admin`.
 
-The swap-hands key exchanges the nine ordinary slots with `offhand_swap`. A combo that accepts the empty-hand swap gesture consumes it before the preset exchange. The first swap stores the current set and starts with an empty hotbar. A second swap restores the stored set. An accepted exchange ends the outgoing casts, including WaterArms and Flight controls. Canceling the event or failing the incoming eligibility check leaves both sets in place.
+The swap-hands key exchanges the nine ordinary slots with `offhand_swap`. An ordinary combo that accepts the empty-hand swap gesture consumes it before the preset exchange. Team Combos leave this key available. The first swap stores the current set and starts with an empty hotbar. A second swap restores the stored set. An accepted exchange ends the outgoing casts, including WaterArms and Flight controls. Canceling the event or failing the incoming eligibility check leaves both sets in place.
 
 The reserved set counts first against `Properties.MaxPresets` and the player's preset permission. Other names follow in alphabetical order. If a limit is lowered, the player can still list, export or remove saved presets beyond it. Raising the limit restores access without recreating them.

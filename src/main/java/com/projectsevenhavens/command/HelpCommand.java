@@ -9,10 +9,12 @@ import com.projectsevenhavens.ability.AddonAbility;
 import com.projectsevenhavens.ability.ComboAbility;
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.PassiveAbility;
+import com.projectsevenhavens.ability.TeamComboAbility;
 import com.projectsevenhavens.ability.util.ComboManager;
 import com.projectsevenhavens.ability.util.Stamina;
 import com.projectsevenhavens.configuration.ConfigManager;
 import com.projectsevenhavens.object.Preset;
+import com.projectsevenhavens.team.CooperativeMove;
 import com.projectsevenhavens.util.ChatUtil;
 import com.projectsevenhavens.wilds.Wilds;
 import net.md_5.bungee.api.ChatColor;
@@ -70,8 +72,12 @@ public class HelpCommand extends BendingCommand {
         }
 
         final String arg = Wilds.canonical(args.getFirst()).toLowerCase(java.util.Locale.ROOT);
+        if (arg.equals("teamcombos") || arg.equals("teamcombo")) {
+            showTeamCombos(sender);
+            return;
+        }
         CoreAbility topic = CoreAbility.getAbility(arg);
-        boolean abilityTopic = topic != null && topic.isEnabled() && (!topic.isHiddenAbility() || topic instanceof PassiveAbility);
+        boolean abilityTopic = isHelpTopic(sender, topic);
         // The public Energy branch shares its name with the operator restore command.
         if (arg.equals("energy") && !abilityTopic) {
             BendingCommand restore = instances.get(arg);
@@ -104,7 +110,9 @@ public class HelpCommand extends BendingCommand {
 			final boolean isPassiveAbility = ability instanceof PassiveAbility;
 			
 			
-			sender.sendMessage(color + ability.getElement().getIcon() + " " + ChatColor.BOLD + ability.getName() + UiColors.MUTED + (isAddonAbility ? (isPassiveAbility ? " (Addon Passive)" : " (Addon)") : (isPassiveAbility ? " (Passive)" : "")));
+			String kind = isAddonAbility ? (isPassiveAbility ? " (Addon Passive)" : " (Addon)") : (isPassiveAbility ? " (Passive)" : "");
+			if (ability instanceof TeamComboAbility) kind = UiColors.DOT + UiColors.POSITIVE + "Team Combo";
+			sender.sendMessage(color + ability.getElement().getIcon() + " " + ChatColor.BOLD + ability.getName() + UiColors.MUTED + kind);
 			ChatUtil.sectionBreak(sender);
 			String description = ability.getDescription();
 			if (description != null && !description.isBlank()) sender.sendMessage(UiColors.TEXT + description);
@@ -112,7 +120,14 @@ public class HelpCommand extends BendingCommand {
 			if (ability.getInstructions() != null && !ability.getInstructions().isBlank()) {
 				sender.sendMessage(UiColors.TITLE + this.usage + UiColors.TEXT + ability.getInstructions());
 			}
+            showSoloSequence(sender, ability);
             showBaseCosts(sender, ability);
+            if (ability instanceof CooperativeMove recipe) {
+                showRoleBinds(sender, recipe);
+                if (sender instanceof Player) sender.spigot().sendMessage(
+                        comboLink("‹ Team Combos", "See all team recipes", "/b help teamcombos"));
+                return;
+            }
             BendingPlayer profile = sender instanceof Player viewer ? ChatUtil.viewerProfile(viewer) : null;
             for (String line : AbilityModeHelp.lines(sender, ability, profile)) sender.sendMessage(line);
 			
@@ -225,9 +240,126 @@ public class HelpCommand extends BendingCommand {
         return link;
     }
 
+    private static TextComponent comboLink(String label, String hint, String command) {
+        var link = action(label, hint, command, false);
+        link.setUnderlined(true);
+        return link;
+    }
+
     private static String browser(CommandSender sender) {
         if (!sender.hasPermission("bending.command.list")) return null;
         return sender.hasPermission("bending.command.display") ? "display" : "list";
+    }
+
+    static boolean canViewTeamMove(CommandSender sender, CoreAbility move) {
+        return !(sender instanceof Player player) || Wilds.permits(player, move)
+                && player.hasPermission("bending.ability." + move.getName());
+    }
+
+    // Both partners may look up a recipe. Only the two role abilities can be bound.
+    private static boolean isHelpTopic(CommandSender sender, CoreAbility move) {
+        return move != null && move.isEnabled() && (!move.isHiddenAbility() || move instanceof PassiveAbility
+                || move instanceof CooperativeMove && canViewTeamMove(sender, move));
+    }
+
+    private static TextComponent roleLink(String role, String name) {
+        CoreAbility ability = CoreAbility.getAbility(name);
+        if (ability == null || !ability.isEnabled() || ability.isHiddenAbility()) {
+            return UiColors.text(name + " (off)", UiColors.MUTED);
+        }
+        var link = action(ability.getElement().withIcon(name), role + " · " + ability.getElement().getDisplayName()
+                + "\nOpen ability help", "/b help " + name, false);
+        link.setColor(ability.getElement().getColor());
+        if (ability instanceof ComboAbility || ability instanceof TeamComboAbility) link.setUnderlined(true);
+        return link;
+    }
+
+    static void showRoleBinds(CommandSender sender, CooperativeMove recipe) {
+        if (!(sender instanceof Player)) {
+            sender.sendMessage(UiColors.TEXT + "Opener " + recipe.openerName() + UiColors.DOT
+                    + UiColors.TEXT + "Finisher " + recipe.finisherName());
+            return;
+        }
+        var row = UiColors.text("Bind your role  ·  Opener ", UiColors.TEXT);
+        row.addExtra(roleLink("Opener", recipe.openerName()));
+        row.addExtra(UiColors.text("  ·  Finisher ", UiColors.TEXT));
+        row.addExtra(roleLink("Finisher", recipe.finisherName()));
+        sender.spigot().sendMessage(row);
+    }
+
+    private static void showTeamCombos(CommandSender sender) {
+        sender.sendMessage(UiColors.TITLE + "⚡ Team Combos");
+        ChatUtil.sectionBreak(sender);
+        sender.sendMessage(UiColors.LINK + "/b teamcombo <player>" + UiColors.TEXT
+                + " · Invite one partner. They click Accept or Decline once. No scoreboard team needed.");
+        sender.sendMessage(UiColors.LINK + "/b teamcombo" + UiColors.TEXT + " for status"
+                + UiColors.DOT + UiColors.LINK + "/b teamcombo leave" + UiColors.TEXT + " to end the link.");
+        sender.sendMessage(UiColors.MUTED + "Your link survives death, logout, world changes, reloads and restarts."
+                + " Look for ⚡ Team Combos on your sidebar.");
+        var moves = CoreAbility.getAbilitiesByName().stream()
+                .filter(a -> a instanceof TeamComboAbility && a.isEnabled() && (!a.isHiddenAbility() || a instanceof CooperativeMove))
+                .filter(a -> canViewTeamMove(sender, a))
+                .sorted(java.util.Comparator.comparing(CoreAbility::getName)).toList();
+        if (moves.isEmpty()) sender.sendMessage(UiColors.MUTED + "No Team Combos are available to cast.");
+        for (CoreAbility move : moves) {
+            if (move instanceof CooperativeMove) continue;
+            String command = "/b help " + move.getName();
+            if (sender instanceof Player) {
+                var link = comboLink(move.getElement().withIcon(move.getName()), "View controls and costs", command);
+                link.setColor(move.getElement().getColor());
+                sender.spigot().sendMessage(link);
+            } else sender.sendMessage(UiColors.LINK + command);
+            sender.sendMessage(UiColors.TEXT + "Only the caster binds this move. Hold Sneak on the bank, aiming at your swimming partner.");
+            sender.sendMessage(UiColors.TEXT + "The foam picks them up automatically. The caster pays on pickup."
+                    + " The swimmer can sneak or swim sideways to leave.");
+            showSoloSequence(sender, move);
+        }
+        if (moves.stream().anyMatch(CooperativeMove.class::isInstance)) {
+            sender.sendMessage(UiColors.TITLE + "Team recipes" + UiColors.DOT + UiColors.TEXT + "Opener → Finisher");
+            sender.sendMessage(UiColors.TEXT + "Cast normally. For AirSweep and AirSlam, perform their usual combo sequences.");
+            sender.sendMessage(UiColors.TEXT + "Hit the opener’s live effect with the finisher. Linked pairs leave no combo trail.");
+            sender.sendMessage(UiColors.TEXT + "Stay in sight and within " + UiColors.POSITIVE + "12 blocks"
+                    + UiColors.TEXT + " of each other when the moves meet.");
+            sender.sendMessage(UiColors.TEXT + "Stay on your slots. For held combos, both hold Sneak as the moves meet. Release to stop.");
+            sender.sendMessage(UiColors.TEXT + "For other combos, punch when prompted or sneak to cancel.");
+            if (sender instanceof Player player && player.isOp()) {
+                sender.sendMessage(UiColors.LINK + "/b teamcombo solo" + UiColors.TEXT
+                        + " (OP only) · Each point on your solo trail lasts " + UiColors.POSITIVE + "6 seconds" + UiColors.TEXT + ".");
+                sender.sendMessage(UiColors.TEXT + "Hit your own effect or trail with the finisher. For matching moves, cast twice on one slot.");
+            }
+            showTeamCost(sender);
+            for (CoreAbility move : moves) {
+                if (!(move instanceof CooperativeMove recipe)) continue;
+                String command = "/b help " + recipe.getName();
+                if (sender instanceof Player) {
+                    var row = new TextComponent();
+                    row.addExtra(comboLink(recipe.getName(), "View controls, role binds and costs", command));
+                    row.addExtra(UiColors.text("  ·  ", UiColors.DIVIDER));
+                    row.addExtra(roleLink("Opener", recipe.openerName()));
+                    row.addExtra(UiColors.text(" → ", UiColors.TEXT));
+                    row.addExtra(roleLink("Finisher", recipe.finisherName()));
+                    sender.spigot().sendMessage(row);
+                } else sender.sendMessage(UiColors.LINK + command + UiColors.DOT
+                        + UiColors.TEXT + recipe.openerName() + " → " + recipe.finisherName());
+            }
+        }
+        if (sender instanceof Player) sender.spigot().sendMessage(action("‹ Help", "Open bending help", "/b help", false));
+    }
+
+    private static void showTeamCost(CommandSender sender) {
+        if (!Stamina.enabled()) return;
+        sender.sendMessage(UiColors.MUTED + "Normal costs apply even on a miss. On fusion, pay the listed stamina minus your move’s starting cost. No refunds.");
+        if (sender instanceof Player player && player.isOp()) {
+            sender.sendMessage(UiColors.MUTED + "Solo · Both starting costs count toward one activation.");
+        }
+    }
+
+    private static void showSoloSequence(CommandSender sender, CoreAbility move) {
+        if (!(move instanceof TeamComboAbility combo) || !(sender instanceof Player player) || !player.isOp()) return;
+        var instructions = combo.soloInstructions();
+        if (instructions.isEmpty()) return;
+        sender.sendMessage(UiColors.TITLE + "Solo (OP only)" + UiColors.DOT + UiColors.TEXT + instructions.getFirst());
+        for (int i = 1; i < instructions.size(); i++) sender.sendMessage(UiColors.TEXT + instructions.get(i));
     }
 
     private static final int REACTIONS_PER_PAGE = 5;
@@ -274,7 +406,7 @@ public class HelpCommand extends BendingCommand {
         menuRow(sender, "help", "Ability help", catalog == null ? "display" : catalog,
                 catalog == null ? "My binds" : "Browse abilities", "who", "Benders");
         menuRow(sender, "choose", "Choose element", "bind", "Bind an ability", "preset", "Loadouts");
-        menuRow(sender, "passive", "Passives", "toggle", "Toggle bending");
+        menuRow(sender, "passive", "Passives", "toggle", "Toggle bending", "teamcombos", "Team Combos");
         menuRow(sender, "status", "Status");
         menuRow(sender, "firecolor", "Flame color", "paintcolor", "Paint color");
         menuRow(sender, "clear", "Clear slot or all", "remove", "Remove elements");
@@ -289,10 +421,13 @@ public class HelpCommand extends BendingCommand {
         for (int i = 0; i < items.length; i += 2) {
             String name = items[i];
             String label = items[i + 1];
-            if (name.equals("interactions") || name.equals("directory")) {
+            if (name.equals("interactions") || name.equals("directory") || name.equals("teamcombos")) {
                 if (populated) row.addExtra(UiColors.text("  ·  ", UiColors.DIVIDER));
-                row.addExtra(name.equals("directory") ? pageLink(label, 1)
-                        : action(label, "Steam, conduction, defenses and more", "/b help interactions", false));
+                row.addExtra(switch (name) {
+                    case "directory" -> pageLink(label, 1);
+                    case "teamcombos" -> comboLink(label, "Pair up, browse recipes and learn Undertow Rescue", "/b help teamcombos");
+                    default -> action(label, "Steam, conduction, defenses and more", "/b help interactions", false);
+                });
                 populated = true;
                 continue;
             }
@@ -397,6 +532,14 @@ public class HelpCommand extends BendingCommand {
     private static void showBaseCosts(CommandSender sender, CoreAbility ability) {
         if (ability instanceof PassiveAbility || ability instanceof AddonAbility) return;
         var stats = new ArrayList<String>(2);
+        if (ability instanceof CooperativeMove recipe) {
+            if (Stamina.enabled()) stats.add(UiColors.SETTING + "Team stamina " + UiColors.TEXT
+                    + decimal(Stamina.activationCost(recipe)) + " each");
+            stats.add(UiColors.LINK + "Base cooldown " + UiColors.TEXT + decimal(recipe.getCooldown() / 1000.0) + "s");
+            sender.sendMessage(String.join(UiColors.DOT, stats));
+            showTeamCost(sender);
+            return;
+        }
         if (Stamina.enabled() && ConfigManager.staminaConfig.get().get("Abilities." + ability.getName() + ".Activation") instanceof Number) {
             double rate = Stamina.sustainCost(ability);
             stats.add(UiColors.SETTING + "Stamina " + UiColors.TEXT + decimal(Stamina.activationCost(ability))
@@ -507,11 +650,11 @@ public class HelpCommand extends BendingCommand {
         for (Element sub : Element.getAllSubElements()) list.add(sub.getName());
         list.add(Element.GLOBAL.getName());
 		list.add("interactions");
+		list.add("teamcombos");
 
         instances.values().stream().filter(command -> command.visibleTo(sender))
                 .flatMap(command -> Arrays.stream(command.getAliases())).sorted().forEach(list::add);
-        CoreAbility.getAbilitiesByName().stream().filter(CoreAbility::isEnabled)
-                .filter(a -> !a.isHiddenAbility() || a instanceof PassiveAbility)
+        CoreAbility.getAbilitiesByName().stream().filter(a -> isHelpTopic(sender, a))
                 .map(CoreAbility::getName).distinct().sorted().forEach(list::add);
         return list.stream().distinct().toList();
 	}

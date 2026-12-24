@@ -43,10 +43,8 @@ public class PlantRegrowth extends PlantAbility {
 	private static final Map<Block, Block> DEBITING = new java.util.HashMap<>();
 	private static final java.util.Set<Block> INVALIDATED = new java.util.HashSet<>();
 	private static final int MAX_PENDING_CELLS = 1024;
-	private record DryCell(Cell cell, Claim claim, long due) {}
 	private record Drying(java.util.UUID world, long until) {}
-	private static final java.util.PriorityQueue<DryCell> PENDING =
-			new java.util.PriorityQueue<>(java.util.Comparator.comparingLong(DryCell::due));
+	private static final java.util.PriorityQueue<Long> PENDING = new java.util.PriorityQueue<>();
 	private static final java.util.Map<CoreAbility, Drying> DRYING = new java.util.WeakHashMap<>();
 	private static final java.util.Map<CoreAbility, java.util.LinkedHashMap<Cell, Claim>> EXTRACTED =
 			new java.util.WeakHashMap<>();
@@ -194,11 +192,14 @@ public class PlantRegrowth extends PlantAbility {
 			cells.put(cell, claim);
 			if (cells.size() > 512) cells.pollFirstEntry();
 			long due = now + 1 + index++ / 2;
-			if (PENDING.size() >= MAX_PENDING_CELLS) {
-				emitDrying(block);
-				continue;
+			// A patch has a single visual cue. Keep the two-cells-per-tick payment timing.
+			if (index == 1 && ConfigManager.ownerSettings().getBoolean("Abilities.Water.DriedBlocks.Enabled")
+					&& ConfigManager.ownerSettings().getBoolean("Abilities.Water.DriedBlocks.Particles")) {
+				com.projectsevenhavens.util.SourceFocus.water(ability.getPlayer(), block, claim.original.getMaterial(),
+						Math.max(6, Math.ceilDiv(written.size(), 2)));
 			}
-			PENDING.add(new DryCell(cell, claim, due));
+			if (PENDING.size() >= MAX_PENDING_CELLS) continue;
+			PENDING.add(due);
 			Drying last = DRYING.get(ability);
 			if (last == null || last.until() < due) DRYING.put(ability, new Drying(cell.world(), due));
 		}
@@ -206,11 +207,7 @@ public class PlantRegrowth extends PlantAbility {
 
 	public static void progressDrying() {
 		long now = getCurrentTick();
-		while (!PENDING.isEmpty() && PENDING.peek().due() <= now) {
-			var pending = PENDING.remove();
-			Block block = pending.cell().loadedBlock();
-			if (block != null && pending.claim().current()) emitDrying(block);
-		}
+		while (!PENDING.isEmpty() && PENDING.peek() <= now) PENDING.remove();
 		if (lastParkedTick == now) return;
 		lastParkedTick = now;
 		long millis = System.currentTimeMillis();
@@ -252,7 +249,7 @@ public class PlantRegrowth extends PlantAbility {
 
     public static boolean canDrain(CoreAbility ability, Block source) {
 		if (!available(source) || RegionProtection.isRegionProtected(ability, source.getLocation()) || !loaded(source)
-				|| WaterSourceVolume.reusableIce(source.getType())) return false;
+				|| WaterSourceVolume.isIceMaterial(source.getType())) return false;
         Block root = rootOf(source);
         if (!root.equals(source) && (!available(root) || RegionProtection.isRegionProtected(ability, root.getLocation())
                 || !loaded(root))) return false;
@@ -486,8 +483,7 @@ public class PlantRegrowth extends PlantAbility {
 				|| !ConfigManager.ownerSettings().getBoolean("Abilities.Water.DriedBlocks.Particles")) return;
 		Location at = block.getLocation().add(.5, 1.04, .5);
 		block.getWorld().spawnParticle(Particle.SPLASH, at, 6, .32, .09, .32, .02);
-		block.getWorld().spawnParticle(Particle.DUST, at, 4, .35, .13, .35, 0,
-				new Particle.DustOptions(org.bukkit.Color.fromRGB(96, 191, 230), .75f));
+		block.getWorld().spawnParticle(Particle.FALLING_WATER, at, 3, .35, .13, .35, 0);
 	}
 	private BlockData dryData() {
 		if (this.data instanceof org.bukkit.block.data.Waterlogged wet && wet.isWaterlogged()) {

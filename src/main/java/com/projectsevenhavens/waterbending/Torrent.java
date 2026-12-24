@@ -6,9 +6,11 @@ import com.projectsevenhavens.airbending.AirShield;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 import com.projectsevenhavens.attribute.markers.DayNightFactor;
@@ -31,6 +33,7 @@ import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.command.Commands;
 import com.projectsevenhavens.interaction.CastChecks;
 import com.projectsevenhavens.interaction.ElementalPart;
+import com.projectsevenhavens.team.TeamContact;
 import com.projectsevenhavens.util.BlockSource;
 import com.projectsevenhavens.util.ClickType;
 import com.projectsevenhavens.util.DamageHandler;
@@ -52,12 +55,14 @@ public class Torrent extends WaterAbility {
 	private boolean formed;
 	private boolean launch;
 	private boolean launching;
+	private boolean crosshairOnly;
 	private boolean freeze;
     private boolean portable;
     private boolean returnableWater;
     private boolean supplied;
     private boolean recoverOnEnd;
     private long frozenAt;
+    private final Set<Block> frozenOnce = new HashSet<>();
     private Location gatheringPoint;
 	private WaterSourceVolume.Selection selected;
 	private int ownerSlot;
@@ -224,8 +229,10 @@ public class Torrent extends WaterAbility {
     private void growFreeze() {
         if (layer >= maxLayer) return;
         int radius = ++layer;
-        for (Block block : GeneralMethods.getBlocksAroundPoint(location, radius)) {
-			if (!loaded(block.getLocation()) || block.getType() == Material.ICE || TempBlock.isTempBlock(block) || !block.isPassable()
+        for (Block block : ImpactIce.nearestFirst(location, radius)) {
+            // Each radius revisits the interior. Never replace ice already drawn from this freeze.
+            if (frozenOnce.contains(block) || !loaded(block.getLocation()) || block.getType() == Material.ICE
+                    || TempBlock.isTempBlock(block) || !block.isPassable()
                     || block.getState() instanceof org.bukkit.block.TileState
                     || block.getLocation().add(.5, .5, .5).distanceSquared(player.getLocation()) < 2.25
                     || GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())) continue;
@@ -234,8 +241,18 @@ public class Torrent extends WaterAbility {
                     entity -> entity instanceof LivingEntity).isEmpty()) continue;
             TempBlock ice = new TempBlock(block, Material.ICE.createBlockData(), this).setCanSuffocate(false)
                 .surface(ElementalPart.ICE, Torrent::thaw);
+            if (!ice.isExposed()) {
+                WaterSourceVolume.releaseLayer(ice);
+                continue;
+            }
+            frozenOnce.add(block);
             FROZEN_BLOCKS.put(ice, Pair.of(player, getId()));
             ice.setRevertTask(() -> FROZEN_BLOCKS.remove(ice));
+            // Count every successful placement for the entire cast, even if it has since thawed.
+            if (frozenOnce.size() >= WaterSourceVolume.RING_UNITS) {
+                layer = maxLayer;
+                break;
+            }
         }
     }
 
@@ -423,12 +440,20 @@ public class Torrent extends WaterAbility {
 			blocks.clear();
 			launching = true;
 			launch = formed = false;
+			if (crosshairOnly) {
+				// Keep the entire cue inside the visible, permitted head cell.
+				Location center = layer.getBlock().getLocation().add(.5, .5, .5);
+				Vector step = GeneralMethods.getBendingEye(player).getDirection().multiply(.2);
+				for (int i = -2; i <= 2; i++)
+					center.getWorld().spawnParticle(Particle.BUBBLE, center.clone().add(step.clone().multiply(i)), 2, .02, .02, .02, 0);
+			}
 			return true;
 		}
 		return false;
 	}
 
 	private Location throwAim() {
+		if (crosshairOnly) return crosshairAim();
 		Location eye = GeneralMethods.getBendingEye(player);
 		if (!BlockSource.loaded(eye)) return null;
 		Vector look = eye.getDirection();
@@ -444,7 +469,10 @@ public class Torrent extends WaterAbility {
 			target = living;
 			closest = distance;
 		}
-		if (target != null) return target.getLocation();
+		return target != null ? target.getLocation() : crosshairAim();
+	}
+
+	private Location crosshairAim() {
 		return BlockSource.projectileBlockAim(player, range,
 				layer -> layer.getBlock().getType() == Material.WATER && launchedBlocks.contains(layer));
 	}
@@ -481,6 +509,7 @@ public class Torrent extends WaterAbility {
 			if (!loaded(point)) continue;
 			TempBlock segment = TempBlock.get(point.getBlock());
 			if (segment == null || !launchedBlocks.contains(segment) || !segment.isExposed()) continue;
+			if (supplied && segment.getAbility().orElse(null) == this) TeamContact.sample(this, point);
 			Vector direction = i == 0 ? step : stream.get(i - 1).toVector().subtract(point.toVector());
 			if (direction.lengthSquared() > 0) direction.normalize();
 			for (Entity entity : point.getWorld().getNearbyEntities(org.bukkit.util.BoundingBox.of(segment.getBlock()), GeneralMethods.getLivingEntityFilter())) {
@@ -565,6 +594,7 @@ public class Torrent extends WaterAbility {
 			if (!loaded(point)) continue;
 			TempBlock layer = TempBlock.get(point.getBlock());
 			if (layer == null || !blocks.contains(layer) || !layer.isExposed()) continue;
+			if (formed && supplied && layer.getAbility().orElse(null) == this) TeamContact.sample(this, point);
 			for (Entity entity : entities) {
 				if (!(entity instanceof LivingEntity living) || entity.getWorld() != point.getWorld()
 						|| affected.contains(entity.getUniqueId()) || !entity.getBoundingBox().overlaps(org.bukkit.util.BoundingBox.of(layer.getBlock()))
@@ -628,7 +658,10 @@ public class Torrent extends WaterAbility {
     private void use() {
 		if (launching || launch) {
 			if (bPlayer.canIcebend()) freeze = true;
-		} else launch = true;
+		} else {
+			crosshairOnly = player.getCurrentInput().isBackward();
+			launch = true;
+		}
 	}
 
 	private void deflect(final Entity entity) {
@@ -1002,6 +1035,10 @@ public class Torrent extends WaterAbility {
 
 	public static double getCleanupRange() {
 		return CLEANUP_RANGE;
+	}
+
+	public static boolean ownsFrozen(TempBlock layer) {
+		return layer != null && FROZEN_BLOCKS.containsKey(layer);
 	}
 
 	public static Map<TempBlock, Player> getFrozenBlocks() {

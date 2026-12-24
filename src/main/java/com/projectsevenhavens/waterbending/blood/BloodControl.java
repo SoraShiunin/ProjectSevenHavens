@@ -62,6 +62,7 @@ public final class BloodControl extends BloodAbility implements MultiAbility {
     }
 
     private final Map<UUID, Hold> holds = new LinkedHashMap<>();
+    private final Map<LivingEntity, BloodTargets.Pulse> incoming = new LinkedHashMap<>();
     private final BloodMap map = new BloodMap();
     private final BloodFormation formation = new BloodFormation(this);
     private World world;
@@ -193,11 +194,25 @@ public final class BloodControl extends BloodAbility implements MultiAbility {
     }
 
     private void add() {
-        if (lastAdd == getCurrentTick() || holds.size() >= Math.clamp(Wilds.ticks(this, "targets", 8), 1, 8)
+        if (lastAdd == getCurrentTick() || holds.size() + incoming.size() >= Math.clamp(Wilds.ticks(this, "targets", 8), 1, 8)
                 || OWNERS.size() >= 128) return;
         lastAdd = getCurrentTick();
-        LivingEntity target = BloodTargets.select(this, range, body -> !held(body) && controllable(body));
+        LivingEntity target = BloodTargets.select(this, range, body -> !held(body) && !incoming.containsKey(body) && controllable(body));
         if (target == null || !CastChecks.canMove(this, target, new Vector())) return;
+        incoming.put(target, new BloodTargets.Pulse(this));
+    }
+
+    private void advancePulses() {
+        for (LivingEntity target : List.copyOf(incoming.keySet())) {
+            var pulse = incoming.get(target);
+            if (pulse == null || !active()) return;
+            if (mode() != Mode.Add || contest != null || !enabled(Mode.Add) || !controllable(target)
+                    || held(target) || !pulse.advance(this, target, range + .45)) incoming.remove(target);
+            else if (pulse.arrived() && incoming.remove(target, pulse) && OWNERS.size() < 128) capture(target);
+        }
+    }
+
+    private void capture(LivingEntity target) {
         // An addon may veto or redirect the arresting impulse. Only a valid original body costs stamina.
         Location from = target.getLocation();
         if (!GeneralMethods.trySetVelocity(this, target, new Vector(), (actual, velocity) ->
@@ -339,6 +354,8 @@ public final class BloodControl extends BloodAbility implements MultiAbility {
     @Override public void progress() {
         int duration = Wilds.ticks(this, "duration", 0);
         if (!active() || duration > 0 && getRunningTicks() >= duration) { remove(); return; }
+        if (!incoming.isEmpty()) advancePulses();
+        if (closing || isRemoved()) return;
         for (Hold hold : List.copyOf(holds.values())) if (!valid(hold)) release(hold.body);
         if (!holds.isEmpty() && !Stamina.spendAmount(this, Math.clamp(Wilds.number(this, "active-stamina", 50), 0, 50) / 20)) {
             remove();
@@ -383,11 +400,13 @@ public final class BloodControl extends BloodAbility implements MultiAbility {
 
     public void switched(int nextSlot) {
         if (nextSlot != Mode.Mapping.ordinal()) map.clear();
+        if (nextSlot != Mode.Add.ordinal()) incoming.clear();
     }
 
     @Override public void remove() {
         if (closing || isRemoved()) return;
         closing = true;
+        incoming.clear();
         try {
             map.clear();
             for (Hold hold : List.copyOf(holds.values())) release(hold.body);

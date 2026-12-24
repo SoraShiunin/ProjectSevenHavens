@@ -4,10 +4,12 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.bukkit.Location;
+import org.bukkit.FluidCollisionMode;
 import org.bukkit.Material;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
 import org.bukkit.block.Block;
+import org.bukkit.block.BlockFace;
 import org.bukkit.block.data.BlockData;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
@@ -37,6 +39,9 @@ public final class SandDome extends SandAbility {
             ElementalPart.of(ElementalPart.Matter.SAND, ElementalPart.State.SETTLED);
     private final List<TempBlock> shell = new ArrayList<>();
     private boolean committed, hardening, hardened, collapsing;
+    private record Exit(TempBlock bottom, TempBlock top, BlockFace inward, long ready) {}
+    private Exit exit;
+    private boolean opened;
     @Attribute(Attribute.RADIUS) private double radius;
     @Attribute(Attribute.CHARGE_DURATION) private int formation;
     @Attribute(Attribute.COOLDOWN) private long cooldown;
@@ -144,8 +149,12 @@ public final class SandDome extends SandAbility {
     }
 
     void harden() {
-        if (!committed || hardening || collapsing || hardened || !player.isSneaking() || getRunningTicks() < formation
-                || !CastChecks.maintain(this, true) || !inside()) return;
+        if (!committed || hardening || collapsing || !player.isSneaking() || getRunningTicks() < formation
+                || !CastChecks.maintain(this, true) || !CastChecks.bound(this, slot) || !inside()) return;
+        if (hardened) {
+            if (!opened && exit == null) markExit();
+            return;
+        }
         hardening = true;
         List<TempBlock> staged = new ArrayList<>();
         try {
@@ -215,9 +224,67 @@ public final class SandDome extends SandAbility {
         }
     }
 
+    private void markExit() {
+        Block hit = BlockSource.aimed(player, radius + 1);
+        if (hit == null || hit.getY() < center.getBlockY() || hit.getY() > center.getBlockY() + 1) return;
+        Location eye = GeneralMethods.getBendingEye(player);
+        var ray = hit.rayTrace(eye, eye.getDirection(), radius + 1, FluidCollisionMode.NEVER);
+        if (ray == null || ray.getHitBlockFace() == null || ray.getHitBlockFace().getModY() != 0) return;
+        Block low = hit.getRelative(0, center.getBlockY() - hit.getY(), 0);
+        var candidate = new Exit(TempBlock.get(low), TempBlock.get(low.getRelative(BlockFace.UP)),
+                ray.getHitBlockFace(), getRunningTicks() + 6);
+        if (validExit(candidate)) {
+            exit = candidate;
+            warnExit();
+        }
+    }
+
+    private boolean releasable(TempBlock layer) {
+        if (layer == null || !shell.contains(layer) || layer.getAbility().orElse(null) != this) return false;
+        Block block = layer.getBlock();
+        return CastChecks.permitted(this, block.getLocation()) && layer.isExposed()
+                && TempBlock.getAll(block).size() == 1 && layer.getState().getType().isAir();
+    }
+
+    private boolean validExit(Exit gap) {
+        if (!releasable(gap.bottom()) || !releasable(gap.top())) return false;
+        Block low = gap.bottom().getBlock();
+        Block floor = low.getRelative(BlockFace.DOWN);
+        if (!CastChecks.permitted(this, floor.getLocation()) || !floor.getType().isSolid()
+                || Math.abs(GeneralMethods.collisionTop(floor, low.getLocation().add(.5, 0, .5)) - low.getY()) > .001)
+            return false;
+        for (BlockFace face : List.of(gap.inward(), gap.inward().getOppositeFace())) {
+            Location side = low.getLocation().add(.5 + face.getModX(), 0, .5 + face.getModZ());
+            if (!CastChecks.permitted(this, side) || !side.getBlock().isPassable()
+                    || !CastChecks.permitted(this, side.add(0, 1, 0)) || !side.getBlock().isPassable()) return false;
+        }
+        return true;
+    }
+
+    private void warnExit() {
+        double y = .2 + (exit.ready() - getRunningTicks()) * .27;
+        for (int side : new int[]{-1, 1}) {
+            Location point = exit.bottom().getBlock().getLocation().add(.5 + .55 * side * exit.inward().getModX(),
+                    y, .5 + .55 * side * exit.inward().getModZ());
+            dust(point, .12);
+        }
+    }
+
+    private void progressExit() {
+        if (!validExit(exit)) { exit = null; return; }
+        if (getRunningTicks() < exit.ready()) { warnExit(); return; }
+        Exit gap = exit;
+        exit = null;
+        opened = true;
+        for (TempBlock layer : List.of(gap.top(), gap.bottom())) {
+            if (shell.remove(layer)) EarthLayers.retire(layer);
+        }
+    }
+
     void collapse() {
         if (collapsing || !committed || isRemoved()) return;
         collapsing = true;
+        exit = null;
         height = radius * Math.min(1, getRunningTicks() / (double) formation);
         bPlayer.addCooldown(this);
     }
@@ -248,6 +315,7 @@ public final class SandDome extends SandAbility {
             collapse();
         if (isRemoved()) return;
         if (collapsing) dissolve();
+        else if (exit != null) progressExit();
         else if (!hardened) {
             long sinceFormation = getRunningTicks() - formation;
             if ((getRunningTicks() % 2 == 0 || sinceFormation >= 0 && sinceFormation % 3 == 0)

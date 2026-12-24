@@ -3,6 +3,7 @@ package com.projectsevenhavens.waterbending.passive;
 import com.projectsevenhavens.waterbending.WaterPace;
 
 import org.bukkit.Location;
+import org.bukkit.Particle;
 import com.projectsevenhavens.waterbending.WaterSpoutWave;
 import org.bukkit.entity.Player;
 
@@ -27,6 +28,7 @@ public class FastSwim extends WaterAbility implements PassiveAbility {
 	private long duration;
 	private long holdBeganAt = -1;
 	private boolean allowWaterArms;
+	private boolean level;
 
 	public FastSwim(final Player player) {
 		super(player);
@@ -64,6 +66,8 @@ public class FastSwim extends WaterAbility implements PassiveAbility {
 		}
 		final long now = CoreAbility.getCurrentTick();
 		if (this.holdBeganAt < 0) this.holdBeganAt = now;
+		boolean wasLevel = level;
+		level = false;
 		if (CoreAbility.hasAbility(player, WaterSpout.class) || CoreAbility.hasAbility(player, WaterSpoutWave.class)) return;
 		if (this.duration > 0 && now - this.holdBeganAt > CastTiming.ticksFromMillis(this.duration)) {
 			this.finishHold();
@@ -81,14 +85,28 @@ public class FastSwim extends WaterAbility implements PassiveAbility {
 		final double speed = WaterPace.UTILITY.scale(Math.clamp(swimSpeed, 0, 3));
 		if (!(speed > 0)) return;
 		final var motion = eye.getDirection().multiply(speed);
+		// Near open air, retain full pitch control so a swimmer can surface.
+		Location above = eye.clone().add(0, 1, 0);
+		boolean horizontal = Math.abs(eye.getPitch()) <= (wasLevel ? 10 : 6)
+				&& com.projectsevenhavens.util.BlockSource.loaded(above)
+				&& isWater(eye.getBlock()) && isWater(above.getBlock());
+		if (horizontal) motion.setY(0);
 		final Location destination = player.getLocation().add(motion);
 		final var world = player.getWorld();
 		if (destination.getBlockY() < world.getMinHeight() || destination.getBlockY() >= world.getMaxHeight()
 				|| !world.isChunkLoaded(destination.getBlockX() >> 4, destination.getBlockZ() >> 4)
 				|| RegionProtection.isRegionProtected(this, destination)) return;
-		if (WaterSpout.clearTravelPath(eye, motion, .2)) GeneralMethods.tryDirectMotion(this, player, motion,
+		if (WaterSpout.clearTravelPath(eye, motion, .2) && GeneralMethods.tryDirectMotion(this, player, motion,
 				(entity, actual) -> entity == player && !isRemoved() && player.getWorld() == world
-						&& allowedSwim(actual));
+						&& allowedSwim(actual))) {
+			level = horizontal;
+			if (level && now % 4 == 0) {
+				Location wake = eye.clone().subtract(motion.clone().normalize().multiply(.38));
+				if (com.projectsevenhavens.util.BlockSource.loaded(wake) && isWater(wake.getBlock())
+						&& !RegionProtection.isRegionProtected(this, wake))
+					world.spawnParticle(Particle.BUBBLE, wake, 3, .15, .02, .15, 0);
+			}
+		}
 	}
 
 	private boolean allowedSwim(org.bukkit.util.Vector motion) {
@@ -106,6 +124,7 @@ public class FastSwim extends WaterAbility implements PassiveAbility {
 	}
 
 	private void finishHold() {
+		level = false;
 		if (this.isRemoved()) return;
 		final boolean held = this.holdBeganAt >= 0;
 		this.holdBeganAt = -1;

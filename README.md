@@ -12,9 +12,9 @@ ProjectSevenHavens is an independent Minecraft Java server plugin that adds elem
 - **Use Chi mobility.** Carry an arrow, bind RopeArrow and throw it toward a ledge. Hold sneak to pull yourself up.
 - **Play as a spirit.** Explore Light, Dark, or neutral spirit styles with their own active abilities, passives, and combos.
 
-[**Watch the 15-second gameplay trailer**](https://github.com/user-attachments/assets/ffdaefa0-c4a8-40d9-93eb-3ca3f27837d8) · [Download version 1.1.1](https://github.com/SoraShiunin/ProjectSevenHavens/releases/tag/v1.1.1) · [Installation](#installation)
+[**Watch the 15-second gameplay trailer**](https://github.com/user-attachments/assets/ffdaefa0-c4a8-40d9-93eb-3ca3f27837d8) · [Download version 1.2.0](https://github.com/SoraShiunin/ProjectSevenHavens/releases/tag/v1.2.0) · [Installation](#installation)
 
-**Version 1.1.1** fixes Suffocate, prevents attacks from hitting their own caster at launch and makes Strike easier to follow. It also cuts down on repeated visual updates. [Read the patch notes](PATCH_NOTES.md) for the full list and upgrade steps.
+**Version 1.2.0** adds 16 [team combos](docs/ability-guide.md#team-combos). Invite a partner with `/b teamcombo <player>` and cross your bending moves to create a fire dragon, steer a water saw or ride a wall of earth. [Read the patch notes](PATCH_NOTES.md) for the full list and upgrade steps.
 
 ## In-game previews
 
@@ -39,8 +39,8 @@ Hover over WhistleCall in the Air menu to see how it works. Hold Sneak to call y
 Use **Spigot 26.3** with **Java 25**. Players can use a vanilla client. The plugin works without a resource pack or extra plugins.
 
 1. Stop your server. If you’re upgrading, save your plugin data and database first.
-2. Download `ProjectSevenHavens-1.1.1.jar` from [Releases](https://github.com/SoraShiunin/ProjectSevenHavens/releases/tag/v1.1.1). Replace any older ProjectSevenHavens JAR in `plugins/` so only one copy remains.
-3. Start the server and run `/b version` to confirm 1.1.1. Open `/elements` to choose a style and `/b help` to explore its moves.
+2. Download `ProjectSevenHavens-1.2.0.jar` from [Releases](https://github.com/SoraShiunin/ProjectSevenHavens/releases/tag/v1.2.0). Replace any older ProjectSevenHavens JAR in `plugins/` so only one copy remains.
+3. Start the server and run `/b version` to confirm 1.2.0. Open `/elements` to choose a style and `/b help` to explore its moves.
 
 Start in a test world. A few moves make permanent terrain edits, and pending plant or dried-block regrowth can be lost when the server shuts down.
 
@@ -49,7 +49,7 @@ Start in a test world. A few moves make permanent terrain edits, and pending pla
 | I want to… | Go here |
 | --- | --- |
 | **Try a build** | [GitHub Releases](https://github.com/SoraShiunin/ProjectSevenHavens/releases). Use the installation steps and tested versions listed for that release. |
-| **Learn a move** | [Guide to 96 new abilities](docs/ability-guide.md). Find the controls, combo steps, costs and requirements for each move, including the Sound, Daggers and Energy branches. |
+| **Learn a move** | [Ability guide](docs/ability-guide.md). Find the controls, combo steps, costs and requirements for each move, including the Sound, Daggers and Energy branches. |
 | **Follow development** | [Discord announcements](https://discord.com/channels/1580510587480309822/1580511017731887135) or [GitHub pull requests](https://github.com/SoraShiunin/ProjectSevenHavens/pulls). Discord channel links are for server members. |
 | **Contribute or build from source** | [Contributor guide](CONTRIBUTING.md). See the [maintainer guide](docs/maintainer-guide.md) for tests and configuration. |
 | **Report a bug** | [GitHub Issues](https://github.com/SoraShiunin/ProjectSevenHavens/issues/new) or [Discord #issues](https://discord.com/channels/1580510587480309822/1580511661293572217). Include your Minecraft, server, Java, and plugin versions, plus steps to reproduce and what you expected to happen. Remove secrets from logs before posting. |

@@ -62,6 +62,7 @@ air-avatar-defaults:
 
   Abilities.Air.AirScooter.ShowSitting: false
   Abilities.Air.AirScooter.Speed: 0.9
+  Abilities.Air.AirScooter.StepLift: 0.25
   Abilities.Air.AirScooter.MaxHeightFromGround: 10.0
   Abilities.Air.AirScooter.Duration: 0
   Abilities.Air.AirScooter.Interval: 100
@@ -257,6 +258,23 @@ air-avatar-defaults:
   Abilities.Air.Tailwind.SourceCooldown: 20
   Abilities.Air.Tailwind.Speed: 9
   Abilities.Air.Tailwind.Combination: ['AirBlast:SNEAK_DOWN', 'AirBurst:SNEAK_UP']
+
+  Abilities.Air.EchoCast.Enabled: true
+  Abilities.Air.EchoCast.Cooldown: 5000
+  Abilities.Air.EchoCast.Range: 12
+  Abilities.Air.EchoCast.Hearing: 8
+
+  Abilities.Air.LandingDraft.Enabled: true
+  Abilities.Air.LandingDraft.Cooldown: 8000
+  Abilities.Air.LandingDraft.Charge: 8
+  Abilities.Air.LandingDraft.Duration: 60
+  Abilities.Air.LandingDraft.Radius: 1.5
+  Abilities.Air.LandingDraft.Range: 8
+  Abilities.Air.LandingDraft.MaximumReduction: 6
+
+  Abilities.Air.SlipstreamStep.Enabled: true
+  Abilities.Air.SlipstreamStep.Cooldown: 4000
+  Abilities.Air.SlipstreamStep.Distance: 2.5
 
   Abilities.Air.SonicBlast.Enabled: true
   Abilities.Air.SonicBlast.Cooldown: 1000
@@ -516,6 +534,7 @@ earth-chi-defaults:
   Abilities.Earth.EarthTunnel.MaxRadius: 1
   Abilities.Earth.EarthTunnel.Interval: 50
   Abilities.Earth.EarthTunnel.BlocksPerInterval: 1
+  Abilities.Earth.EarthTunnel.AimGraceTicks: 6
   Abilities.Earth.EarthTunnel.Revert: true
   Abilities.Earth.EarthTunnel.RevertCheckTime: 120000
   Abilities.Earth.EarthTunnel.Cooldown: 0
@@ -561,6 +580,7 @@ earth-chi-defaults:
   Abilities.Earth.MetalClips.ClipsRequired: 4
   Abilities.Earth.MetalClips.ControlSpeed: 0.6
   Abilities.Earth.MetalClips.ControlRange: 20
+  Abilities.Earth.MetalClips.ControlWindupTicks: 6
   Abilities.Earth.MetalClips.Crush.Damage: 1
   Abilities.Earth.MetalClips.Crush.Cooldown: 2000
   Abilities.Earth.MetalClips.ThrowEnabled: true
@@ -838,12 +858,12 @@ earth-chi-defaults:
   Abilities.Earth.LavaDisc.ContinueOnHit: 0
   Abilities.Earth.LavaDisc.Damage: 4
   Abilities.Earth.LavaDisc.FlightDuration: 20
-  Abilities.Earth.LavaDisc.Formation: 20
+  Abilities.Earth.LavaDisc.Formation: 12
   Abilities.Earth.LavaDisc.Lifetime: 400
   Abilities.Earth.LavaDisc.Radius: 0.8
   Abilities.Earth.LavaDisc.Range: 20
   Abilities.Earth.LavaDisc.Recalls: 3
-  Abilities.Earth.LavaDisc.SelectRange: 4
+  Abilities.Earth.LavaDisc.SelectRange: 6
   Abilities.Earth.LavaDisc.Speed: 1
   Abilities.Earth.LavaDisc.TrailDamage: 4
 
@@ -1310,8 +1330,38 @@ fire-defaults:
   Abilities.Fire.TurboJet.Enabled: true
   Abilities.Fire.TurboJet.Cooldown: 800
   Abilities.Fire.TurboJet.Lift: 0.45
+  Abilities.Fire.TurboJet.BrakeMinimum: 0.25
+  Abilities.Fire.TurboJet.BrakeRetained: 0.45
   Abilities.Fire.TurboJet.Speed: 1.5
   Abilities.Fire.TurboJet.Combination: ['HeatControl:SNEAK_DOWN', 'Jets:SNEAK_UP']
+
+  Abilities.Fire.EmberTrace.Enabled: true
+  Abilities.Fire.EmberTrace.Cooldown: 5000
+  Abilities.Fire.EmberTrace.Charge: 8
+  Abilities.Fire.EmberTrace.Range: 4
+  Abilities.Fire.EmberTrace.Cells: 3
+  Abilities.Fire.EmberTrace.Delay: 6
+  Abilities.Fire.EmberTrace.Interval: 4
+  Abilities.Fire.EmberTrace.Height: 0.9
+  Abilities.Fire.EmberTrace.Damage: 3
+
+  Abilities.Fire.LightningSpan.Enabled: true
+  Abilities.Fire.LightningSpan.Cooldown: 5000
+  Abilities.Fire.LightningSpan.Range: 12
+  Abilities.Fire.LightningSpan.Length: 10
+  Abilities.Fire.LightningSpan.Timeout: 80
+  Abilities.Fire.LightningSpan.Warning: 8
+  Abilities.Fire.LightningSpan.Radius: 0.35
+  Abilities.Fire.LightningSpan.Damage: 4
+
+  Abilities.Fire.TwinCrescents.Enabled: true
+  Abilities.Fire.TwinCrescents.Cooldown: 5000
+  Abilities.Fire.TwinCrescents.Range: 10
+  Abilities.Fire.TwinCrescents.Offset: 1.35
+  Abilities.Fire.TwinCrescents.Speed: 0.8
+  Abilities.Fire.TwinCrescents.Damage: 6
+  Abilities.Fire.TwinCrescents.Burn: 40
+  Abilities.Fire.TwinCrescents.Knockback: 0.55
 
   Abilities.Fire.ChargeBolt.Enabled: true
   Abilities.Fire.ChargeBolt.Cooldown: 2000
@@ -2544,6 +2594,37 @@ water-defaults:
   Abilities.Water.FlashFreeze.FreezeDuration: 13
   Abilities.Water.FlashFreeze.Combination: ['WaterManipulation:LEFT_CLICK', 'PhaseChange:SNEAK_DOWN']
 
+  Abilities.Water.IceShelf.Enabled: true
+  Abilities.Water.IceShelf.Cooldown: 10000
+  Abilities.Water.IceShelf.SelectRange: 10
+  Abilities.Water.IceShelf.Range: 8
+  Abilities.Water.IceShelf.Timeout: 120
+  Abilities.Water.IceShelf.Duration: 80
+
+  Abilities.Water.UndertowRescue.Enabled: true
+  Abilities.Water.UndertowRescue.Cooldown: 9000
+  Abilities.Water.UndertowRescue.Charge: 10
+  Abilities.Water.UndertowRescue.Duration: 24
+  Abilities.Water.UndertowRescue.Range: 7
+  Abilities.Water.UndertowRescue.Speed: 0.35
+
+  Abilities.Water.SweatLash.Enabled: true
+  Abilities.Water.SweatLash.Cooldown: 20000
+  Abilities.Water.SweatLash.Charge: 30
+  Abilities.Water.SweatLash.ReadyDuration: 40
+  Abilities.Water.SweatLash.Range: 3.5
+  Abilities.Water.SweatLash.Speed: 0.65
+  Abilities.Water.SweatLash.Push: 0.65
+  Abilities.Water.SweatLash.MinimumFood: 12
+  Abilities.Water.SweatLash.FoodCost: 4
+
+  Abilities.Water.VineSwing.Enabled: true
+  Abilities.Water.VineSwing.Cooldown: 5000
+  Abilities.Water.VineSwing.Range: 12
+  Abilities.Water.VineSwing.MinimumRange: 2
+  Abilities.Water.VineSwing.Speed: 0.9
+  Abilities.Water.VineSwing.Duration: 50
+
   Abilities.Water.IceClaws.Enabled: true
   Abilities.Water.IceClaws.Cooldown: 500
   Abilities.Water.IceClaws.Charge: 4
@@ -2690,6 +2771,40 @@ water-defaults:
   Abilities.Water.Siphon.Regeneration: 70
   Abilities.Water.Siphon.RegenerationLevel: 3
   Abilities.Water.Siphon.Combination: ['HealingWaters:LEFT_CLICK', 'Bloodbending:LEFT_CLICK']
+
+team-combo-defaults:
+  TeamCombos.DragonDance.Enabled: true
+  TeamCombos.DragonDance.Cooldown: 12000
+  TeamCombos.TidalFault.Enabled: true
+  TeamCombos.TidalFault.Cooldown: 10000
+  TeamCombos.MoltenSiege.Enabled: true
+  TeamCombos.MoltenSiege.Cooldown: 14000
+  TeamCombos.Cloudburst.Enabled: true
+  TeamCombos.Cloudburst.Cooldown: 10000
+  TeamCombos.Eclipse.Enabled: true
+  TeamCombos.Eclipse.Cooldown: 12000
+  TeamCombos.BreakingPoint.Enabled: true
+  TeamCombos.BreakingPoint.Cooldown: 9000
+  TeamCombos.Thunderstorm.Enabled: true
+  TeamCombos.Thunderstorm.Cooldown: 15000
+  TeamCombos.CloudBending.Enabled: true
+  TeamCombos.CloudBending.Cooldown: 12000
+  TeamCombos.WaterSaw.Enabled: true
+  TeamCombos.WaterSaw.Cooldown: 12000
+  TeamCombos.Slurry.Enabled: true
+  TeamCombos.Slurry.Cooldown: 12000
+  TeamCombos.SiegePillar.Enabled: true
+  TeamCombos.SiegePillar.Cooldown: 12000
+  TeamCombos.PalaceBreach.Enabled: true
+  TeamCombos.PalaceBreach.Cooldown: 15000
+  TeamCombos.AirNation.Enabled: true
+  TeamCombos.AirNation.Cooldown: 20000
+  TeamCombos.CycloneShield.Enabled: true
+  TeamCombos.CycloneShield.Cooldown: 16000
+  TeamCombos.Colossus.Enabled: true
+  TeamCombos.Colossus.Cooldown: 18000
+  TeamCombos.BeifongAssault.Enabled: true
+  TeamCombos.BeifongAssault.Cooldown: 14000
 
 # Earlier generated values for the one-time November stamina migration.
 historical-stamina-defaults:
@@ -2977,6 +3092,9 @@ stamina:
     MaliceStance:
       Activation: 80.0
       PerSecond: 4.0
+    Echoes:
+      Activation: 40.0
+      PerSecond: 0.0
     Sap:
       Activation: 16.0
       PerSecond: 16.0
@@ -3278,6 +3396,86 @@ stamina:
       PerSecond: 0.0
     Tailwind:
       Activation: 24.0
+      PerSecond: 0.0
+    EchoCast:
+      Activation: 16.0
+      PerSecond: 0.0
+    LandingDraft:
+      Activation: 22.0
+      PerSecond: 0.0
+    SlipstreamStep:
+      Activation: 16.0
+      PerSecond: 0.0
+    EmberTrace:
+      Activation: 18.0
+      PerSecond: 0.0
+    LightningSpan:
+      Activation: 32.0
+      PerSecond: 0.0
+    TwinCrescents:
+      Activation: 28.0
+      PerSecond: 0.0
+    IceShelf:
+      Activation: 18.0
+      PerSecond: 0.0
+    VineSwing:
+      Activation: 22.0
+      PerSecond: 0.0
+    Tremorsense:
+      Listen: 12.0
+    UndertowRescue:
+      Activation: 28.0
+      PerSecond: 0.0
+    DragonDance:
+      Activation: 30.0
+      PerSecond: 0.0
+    TidalFault:
+      Activation: 28.0
+      PerSecond: 0.0
+    MoltenSiege:
+      Activation: 34.0
+      PerSecond: 0.0
+    Cloudburst:
+      Activation: 24.0
+      PerSecond: 0.0
+    Eclipse:
+      Activation: 28.0
+      PerSecond: 0.0
+    BreakingPoint:
+      Activation: 24.0
+      PerSecond: 0.0
+    Thunderstorm:
+      Activation: 34.0
+      PerSecond: 0.0
+    CloudBending:
+      Activation: 28.0
+      PerSecond: 0.0
+    WaterSaw:
+      Activation: 30.0
+      PerSecond: 0.0
+    Slurry:
+      Activation: 28.0
+      PerSecond: 0.0
+    SiegePillar:
+      Activation: 30.0
+      PerSecond: 0.0
+    PalaceBreach:
+      Activation: 34.0
+      PerSecond: 0.0
+    AirNation:
+      Activation: 38.0
+      PerSecond: 0.0
+    CycloneShield:
+      Activation: 34.0
+      PerSecond: 0.0
+    Colossus:
+      Activation: 36.0
+      PerSecond: 0.0
+    BeifongAssault:
+      Activation: 32.0
+      PerSecond: 0.0
+    SweatLash:
+      Activation: 26.0
       PerSecond: 0.0
     SonicBlast:
       Activation: 32.0

@@ -45,7 +45,7 @@ function selectSuites(args) {
 const selected = selectSuites(process.argv.slice(2));
 const displayCoverage = process.env.PSH_TEST_DISPLAY_COVERAGE === '1';
 const target = path.resolve(__dirname, '../target');
-const pluginVersion = '1.1.1';
+const pluginVersion = '1.2.0';
 const plugin = path.join(target, `ProjectSevenHavens-${pluginVersion}.jar`);
 const javaArgs = [
   '-Xms192M', '-Xmx1088M', '-XX:+UseSerialGC', '-XX:ActiveProcessorCount=3', '-XX:TieredStopAtLevel=1',

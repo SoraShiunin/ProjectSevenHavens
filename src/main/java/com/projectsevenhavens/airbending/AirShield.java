@@ -7,6 +7,7 @@ import com.projectsevenhavens.configuration.ConfigManager;
 import com.projectsevenhavens.interaction.ContactFields;
 import com.projectsevenhavens.interaction.ElementalPart;
 import com.projectsevenhavens.region.RegionProtection;
+import com.projectsevenhavens.team.CycloneShield;
 import org.bukkit.Effect;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -17,6 +18,8 @@ import org.bukkit.entity.Player;
 import org.bukkit.util.Vector;
 
 import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.team.TeamContact;
+import com.projectsevenhavens.team.TeamLinks;
 import com.projectsevenhavens.ability.AirAbility;
 import com.projectsevenhavens.ability.CoreAbility;
 
@@ -112,6 +115,7 @@ public class AirShield extends AirAbility {
 
     /** Attack probes in collidable beams and contact effects respect the live shield radius. */
     public static boolean blocksAttack(CoreAbility attack, Location contact) {
+        if (CycloneShield.blocksAttack(attack, contact, contact)) return true;
         for (AirShield shield : getAbilities(AirShield.class)) {
             if (shield.getPlayer() != attack.getPlayer() && shield.contains(contact)
                     && !RegionProtection.isRegionProtected(attack, contact)) return true;
@@ -122,6 +126,7 @@ public class AirShield extends AirAbility {
     /** Segment check for streams whose head can cross a small shield in a single tick. */
     public static boolean blocksAttack(CoreAbility attack, Location from, Location to) {
         if (from.getWorld() != to.getWorld()) return false;
+        if (CycloneShield.blocksAttack(attack, from, to)) return true;
         var shields = getAbilities(AirShield.class);
         if (shields.isEmpty()) return false;
         Vector delta = new Vector(to.getX() - from.getX(), to.getY() - from.getY(), to.getZ() - from.getZ());
@@ -218,8 +223,28 @@ public class AirShield extends AirAbility {
 		return AirMovementRoute.permitted(this, start, impulse);
     }
 
+	/** A rising funnel intersects the dome even between rotating particle streams. */
+	private void sampleDome(Location origin) {
+		if (TeamLinks.partner(player.getUniqueId()) == null || !(radius > 0 && radius <= 12)) return;
+		// Cap the grid at 6 rings (at most 136 points) even on enlarged shields.
+		double spacing = Math.max(1.4, radius / 6);
+		int rings = Math.min(6, (int) Math.ceil(radius / spacing));
+		for (int ring = 0; ring <= rings; ring++) {
+			double width = radius * ring / rings;
+			double height = Math.sqrt(Math.max(0, radius * radius - width * width));
+			int samples = Math.max(1, (int) Math.ceil(2 * Math.PI * width / spacing));
+			for (int i = 0; i < samples; i++) {
+				double angle = 2 * Math.PI * i / samples;
+				Location point = origin.clone().add(width * Math.cos(angle), height, width * Math.sin(angle));
+				if (loadedAt(point) && point.getBlock().isPassable()
+						&& !GeneralMethods.isRegionProtectedFromBuild(this, point)) TeamContact.sample(this, point);
+			}
+		}
+	}
+
 	private void rotateShield() {
 		final Location origin = this.player.getLocation();
+		sampleDome(origin);
 		int considered = 0;
         for (final Entity entity : origin.getWorld().getNearbyEntities(origin, radius + 1, radius + 1, radius + 1)) {
             if (++considered > 128) break;

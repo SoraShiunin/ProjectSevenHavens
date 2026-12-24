@@ -11,7 +11,6 @@ import com.projectsevenhavens.chiblocking.Smokescreen;
 import com.projectsevenhavens.configuration.ConfigManager;
 
 import com.projectsevenhavens.region.RegionProtection;
-import org.bukkit.Color;
 import org.bukkit.Effect;
 import org.bukkit.FluidCollisionMode;
 import org.bukkit.GameMode;
@@ -21,6 +20,7 @@ import org.bukkit.Particle;
 import org.bukkit.Server;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
+import org.bukkit.block.data.BlockData;
 import org.bukkit.block.data.type.Slab;
 import org.bukkit.entity.ArmorStand;
 import org.bukkit.entity.LivingEntity;
@@ -32,13 +32,14 @@ import com.projectsevenhavens.ability.AddonAbility;
 import com.projectsevenhavens.ability.EarthAbility;
 import com.projectsevenhavens.ability.ElementalAbility;
 import com.projectsevenhavens.ability.PassiveAbility;
+import com.projectsevenhavens.ability.util.Stamina;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.earthbending.metal.MetalClips;
+import com.projectsevenhavens.util.BlockSource;
 
 public class Tremorsense extends EarthAbility {
 
-	private static final Particle.DustOptions FOOTSTEP = new Particle.DustOptions(Color.fromRGB(214, 174, 108), .65f);
-	private static final Particle.DustOptions ACTIVITY = new Particle.DustOptions(Color.fromRGB(242, 135, 58), .8f);
+	private static final BlockData FOOTSTEP = Material.SANDSTONE.createBlockData();
 	private long senseUntil = -1;
 	private long sneakSince = -1;
 	private int senseDuration;
@@ -70,10 +71,15 @@ public class Tremorsense extends EarthAbility {
 	private boolean canBreak = false;
 	private Block breakBlock;
 	private boolean glowing;
+	private GroundListening listening;
 
-	public Tremorsense(final Player player, final boolean clicked) {
+	private Tremorsense(final Player player) {
 		super(player);
 		castWorld = player.getWorld();
+	}
+
+	public Tremorsense(final Player player, final boolean clicked) {
+		this(player);
 
 		if (this.bPlayer == null || (clicked ? !this.bPlayer.canBendIgnoreBinds(this) : !this.canGlow())) return;
 
@@ -93,6 +99,51 @@ public class Tremorsense extends EarthAbility {
 				if (alreadySensing) this.remove();
 			}
 		}
+	}
+
+	/** Looking down at the support reserves Sneak for the listening stance. */
+	public static boolean listeningAim(Player player) {
+		return GroundListening.aim(player) != null;
+	}
+
+	public static boolean tryListen(Player player) {
+		Tremorsense sense = getAbility(player, Tremorsense.class);
+		if (sense != null && sense.listening != null) return true;
+		if (!player.isSneaking()) return false;
+		Block floor = GroundListening.aim(player);
+		if (floor == null) return false;
+		BlockSource.reserveMiningClick(player, floor);
+		if (sense == null) sense = new Tremorsense(player);
+		sense.beginListening(floor);
+		return true;
+	}
+
+	private void beginListening(Block floor) {
+		if (bPlayer == null || bPlayer.isOnCooldown(GroundListening.COOLDOWN) || !bPlayer.canBend(this)) return;
+		if (!isStarted()) {
+			setFields();
+			start(false);
+		}
+		if (!isStarted() || isRemoved() || listening != null) return;
+		GroundListening attempt = new GroundListening(this, floor);
+		if (!attempt.valid() || !floor.equals(GroundListening.aim(player))) return;
+		listening = attempt;
+		if (!Stamina.spendForAction(this, "Listen")) { listening = null; return; }
+		contacts.clear();
+		pulses.clear();
+		senseUntil = sneakSince = -1;
+		bPlayer.addCooldown(GroundListening.COOLDOWN,
+				Math.max(0, getConfig().getLong(GroundListening.CONFIG + "Cooldown", 6000)));
+		if (listening == attempt && attempt.valid()) attempt.dust();
+	}
+
+	public static void interruptListen(Player player) {
+		Tremorsense sense = getAbility(player, Tremorsense.class);
+		if (sense != null) sense.listening = null;
+	}
+
+	void footstep(Player actor, Location from, Location to) {
+		if (listening != null && actor != player) listening.step(actor, from, to);
 	}
 
 	private void setFields() {
@@ -261,11 +312,11 @@ public class Tremorsense extends EarthAbility {
 			if (at.getWorld() != feet.getWorld() || !this.player.canSee(target) || !target.getTrackedBy().contains(this.player)
 					|| !EarthAim.loaded(at) || RegionProtection.isRegionProtected(this, at)) continue;
 			var id = target.getUniqueId();
-			if (grounded(target, at) && (contacts.size() < 64 || contacts.containsKey(id))) contacts.put(id, now + senseDuration);
-			if (!contacts.containsKey(id)) continue;
+			if (!grounded(target, at) || contacts.size() >= 64 && !contacts.containsKey(id)) continue;
 			final Location marker = at.clone().add(0, .12, 0);
 			if (!clearSight(marker) || !this.player.hasLineOfSight(target) || this.isRemoved()) continue;
-			this.player.spawnParticle(Particle.DUST, marker, 1, .08, .02, .08, 0, FOOTSTEP);
+			contacts.put(id, now + senseDuration);
+			this.player.spawnParticle(Particle.BLOCK, marker, 1, .08, .02, .08, 0, FOOTSTEP);
 			shown++;
 		}
 	}
@@ -297,7 +348,7 @@ public class Tremorsense extends EarthAbility {
 					|| cast.getPlayer() != owner || isRemoved() || player.getWorld() != castWorld
 					|| !observable(owner) || held != null && !observable(held)
 					|| !player.hasPotionEffect(PotionEffectType.BLINDNESS)) continue;
-			player.spawnParticle(Particle.DUST, marker, 1, .07, .06, .07, 0, ACTIVITY);
+			player.spawnParticle(Particle.DUST_PLUME, marker, 1, .07, .06, .07, 0);
 			shown.add(cell);
 		}
 	}
@@ -309,7 +360,7 @@ public class Tremorsense extends EarthAbility {
 				&& player.getWorld() == castWorld && actor.getWorld() == castWorld && player.hasLineOfSight(actor);
 	}
 
-	private boolean observable(LivingEntity actor) {
+	boolean observable(LivingEntity actor) {
 		return actor.getWorld() == castWorld && !(actor instanceof ArmorStand) && !actor.isInvisible()
 				&& !actor.isDead() && !actor.hasMetadata("NPC")
 				&& (!(actor instanceof Player other) || other.getGameMode() != GameMode.CREATIVE && other.getGameMode() != GameMode.SPECTATOR)
@@ -318,8 +369,20 @@ public class Tremorsense extends EarthAbility {
 
 	void receive(Player actor, Location origin, TremorEvents.Kind kind) {
 		if (!senseWaves || pulses.size() >= 4 || isRemoved() || !isStarted() || getRunningTicks() > senseUntil
-				|| currentRange <= 0 || origin.getWorld() != castWorld || castWorld != player.getWorld()
-				|| actor != player && !contacts.containsKey(actor.getUniqueId())
+				|| currentRange <= 0 || origin.getWorld() != castWorld || castWorld != player.getWorld()) return;
+		if (kind == TremorEvents.Kind.FALL || kind == TremorEvents.Kind.MOVE) {
+			if (!grounded(actor, actor.getLocation())) return;
+			if (kind == TremorEvents.Kind.FALL && actor != player) {
+				// A long descent may outlast contact memory. Only fresh, visible footing can renew it.
+				var id = actor.getUniqueId();
+				if (contacts.size() >= 64 && !contacts.containsKey(id)
+						|| !visibleActor(actor, player.getLocation(), currentRange * currentRange)) return;
+				contacts.put(id, getRunningTicks() + senseDuration);
+			}
+			origin = origin.clone();
+			origin.setY(origin.getBlockY());
+		}
+		if (actor != player && !contacts.containsKey(actor.getUniqueId())
 				|| !canObserve(actor, origin, kind) || isRemoved() || pulses.size() >= 4) return;
 		pulses.add(new TerrainPulse(actor, origin, kind));
 	}
@@ -401,7 +464,7 @@ public class Tremorsense extends EarthAbility {
 			if (here == Surface.BLOCKED) return false;
 			if (here == Surface.SOLID && drawn.size() < 64 && drawn.add(point.getBlock())) {
 				Location marker = point.getBlock().getLocation().add(.5, 1.04, .5);
-				if (clearSight(marker) && !isRemoved()) player.spawnParticle(Particle.DUST, marker, 1, 0, 0, 0, 0, FOOTSTEP);
+				if (clearSight(marker) && !isRemoved()) player.spawnParticle(Particle.BLOCK, marker, 1, 0, 0, 0, 0, FOOTSTEP);
 			}
 			if (!contour) return true;
 			Surface above = surface(point.clone().add(0, 1, 0));
@@ -495,6 +558,7 @@ public class Tremorsense extends EarthAbility {
 
 	@Override
 	public void remove() {
+		listening = null;
 		super.remove();
 		contacts.clear();
 		pulses.clear();
@@ -503,6 +567,16 @@ public class Tremorsense extends EarthAbility {
 
 	@Override
 	public void progress() {
+		if (listening != null) {
+			GroundListening attempt = listening;
+			if (!attempt.valid()) listening = null;
+			else if (attempt.done()) {
+				String cue = attempt.cue();
+				if (listening == attempt && !isRemoved()) player.sendMessage(com.projectsevenhavens.Element.EARTH.getColor() + cue);
+				listening = null;
+			}
+			return;
+		}
 		final Location feet = this.player.getLocation();
 		if (player.getWorld() != castWorld || !this.canGlow() || !EarthAim.loaded(feet)
 				|| RegionProtection.isRegionProtected(this, feet)) {

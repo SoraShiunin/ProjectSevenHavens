@@ -1,5 +1,6 @@
 package com.projectsevenhavens.spirit.ability.dark.combo;
 
+import com.projectsevenhavens.interaction.EffectTravel;
 import com.projectsevenhavens.interaction.DisplayMotion;
 import com.projectsevenhavens.interaction.DisplayOrigin;
 import com.projectsevenhavens.interaction.DisplaySpawn;
@@ -45,6 +46,7 @@ public final class Overtake extends DarkAbility implements ComboAbility {
     private static final int MAX_LEASES = 128;
     private static final Map<UUID, Link> CONTROLLED = new HashMap<>();
     private final Map<UUID, Link> links = new LinkedHashMap<>();
+    private final Map<Mob, EffectTravel.Flight> incoming = new LinkedHashMap<>();
     private double range, targetRange;
     private int age;
     private long durationMillis;
@@ -178,12 +180,28 @@ public final class Overtake extends DarkAbility implements ComboAbility {
         for (Mob mob : candidates) {
             if (isRemoved()) return;
             if (!validMob(mob, selection) || closing || CONTROLLED.size() >= MAX_LEASES) continue;
+            incoming.put(mob, new EffectTravel.Flight(DisplayOrigin.body(player), .85));
+        }
+        if (incoming.isEmpty()) remove();
+    }
+
+    private void extend() {
+        for (Mob mob : List.copyOf(incoming.keySet())) {
+            var flight = incoming.get(mob);
+            if (closing || flight == null) return;
+            if (getRunningTicks() > 80 || !validMob(mob, range) || CONTROLLED.size() >= MAX_LEASES
+                    || CONTROLLED.containsKey(mob.getUniqueId())
+                    || !flight.advance(this, mob.getBoundingBox().getCenter().toLocation(castWorld))) {
+                incoming.remove(mob);
+                continue;
+            }
+            castWorld.spawnParticle(org.bukkit.Particle.WITCH, flight.head(), 3, .04, .04, .04, .001);
+            if (!flight.arrived() || incoming.remove(mob) != flight || closing) continue;
             Link link = new Link(mob);
             if (CONTROLLED.putIfAbsent(mob.getUniqueId(), link) != null) continue;
             links.put(mob.getUniqueId(), link);
             if (player.equals(mob.getTarget())) mob.setTarget(null);
         }
-        if (links.isEmpty()) remove();
     }
 
     private static double finite(double n, double fallback, double min, double max) {
@@ -227,6 +245,9 @@ public final class Overtake extends DarkAbility implements ComboAbility {
             return;
         }
         // Debit every held lease before any mob can act or retarget this tick.
+        if (!incoming.isEmpty()) extend();
+        if (closing || isRemoved()) return;
+        if (links.isEmpty() && !incoming.isEmpty()) return;
         if (links.isEmpty() || !Stamina.spendForAction(this, "PerMobPerTick", links.size())) { remove(); return; }
         for (Link link : new ArrayList<>(links.values())) {
             if (closing) return;
@@ -258,13 +279,14 @@ public final class Overtake extends DarkAbility implements ComboAbility {
                 if (existing != null && !link.targetAllowed(existing)) link.mob.setTarget(null);
             }
         }
-        if (links.isEmpty()) remove();
+        if (links.isEmpty() && incoming.isEmpty()) remove();
         age++;
     }
 
     @Override public void remove() {
         if (closing || isRemoved()) return;
         closing = true;
+        incoming.clear();
         List.copyOf(links.values()).forEach(Link::close);
         links.clear();
         if (isStarted()) bPlayer.addCooldown(this);

@@ -69,6 +69,10 @@ public final class EarthInput {
 	}
 
 	public static void originalBindingChanged(Player player, int slot, String old, String replacement) {
+		if ("MetalClips".equalsIgnoreCase(old) && !"MetalClips".equalsIgnoreCase(replacement)) {
+			var clips = CoreAbility.getAbility(player, com.projectsevenhavens.earthbending.metal.MetalClips.class);
+			if (clips != null) clips.cancelWindup(slot - 1);
+		}
 		EarthSurf surf = CoreAbility.getAbility(player, EarthSurf.class);
 		if (surf != null && surf.slot == slot && !"EarthSurf".equalsIgnoreCase(replacement)) surf.remove();
 		Pull pull = CoreAbility.getAbility(player, Pull.class);
@@ -96,6 +100,10 @@ public final class EarthInput {
 	}
 
 	public static void slotChanged(Player player, int selected) {
+		if (selected != player.getInventory().getHeldItemSlot()) {
+			var clips = CoreAbility.getAbility(player, com.projectsevenhavens.earthbending.metal.MetalClips.class);
+			if (clips != null) clips.cancelWindup(player.getInventory().getHeldItemSlot());
+		}
 		EarthSurf surf = CoreAbility.getAbility(player, EarthSurf.class);
 		if (surf != null && surf.slot != selected + 1) surf.remove();
 		for (EarthBlast blast : CoreAbility.getAbilities(player, EarthBlast.class))

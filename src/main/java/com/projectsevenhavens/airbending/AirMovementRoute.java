@@ -112,6 +112,16 @@ public final class AirMovementRoute {
     }
 
     private static boolean clear(CoreAbility ability, Player rider, Location start, Vector motion, double radius, boolean gust) {
+        return clear(ability, rider, start, motion, radius, gust, null);
+    }
+
+    /** A supply line can leave its solid source cell, but no other collision is exempt. */
+    public static boolean clearFromSource(CoreAbility ability, Player rider, Location start, Vector motion, double radius) {
+        return loaded(start) && clear(ability, rider, start, motion, radius, false, start.getBlock());
+    }
+
+    private static boolean clear(CoreAbility ability, Player rider, Location start, Vector motion, double radius,
+                                 boolean gust, org.bukkit.block.Block source) {
         if (start == null || motion == null) return false;
         var world = start.getWorld();
         double length = motion.lengthSquared();
@@ -136,6 +146,7 @@ public final class AirMovementRoute {
                     for (int y = Math.max(world.getMinHeight(), (int) Math.floor(box.getMinY()) - 1); y <= Math.floor(box.getMaxY()); y++) {
                         if (y < world.getMinHeight() || y >= world.getMaxHeight()) return false;
                         var block = world.getBlockAt(x, y, z);
+                        if (source != null && source.equals(block)) continue;
                         // Bukkit collision shapes are relative to the block, including individual stair steps.
                         if (block.getCollisionShape().overlaps(box.clone().shift(-x, -y, -z))) return false;
                     }

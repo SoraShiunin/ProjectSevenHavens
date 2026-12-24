@@ -1,5 +1,6 @@
 package com.projectsevenhavens.spirit.ability.light;
 
+import com.projectsevenhavens.interaction.EffectTravel;
 import com.projectsevenhavens.board.BendingBoardManager;
 
 import java.util.HashMap;
@@ -39,7 +40,7 @@ import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 import org.bukkit.util.Vector;
 
-/** The registered Wilds Shelter variant picks its recipient immediately and can retarget. */
+/** A protective shell forms when its light reaches the selected recipient. */
 public final class Shelter extends LightAbility {
     private static final String CONFIG = "Abilities.Spirits.LightSpirit.Shelter.";
     private static final int CAP = 128;
@@ -53,6 +54,8 @@ public final class Shelter extends LightAbility {
     private boolean self, committed, knockedOut, blockArrows, removeIfFar, removeOnDamage, retargeting;
     private UUID recipient;
     private Location center;
+    private EffectTravel.Flight light;
+    private long formed;
     private double push, removeRange, hostileDamage, darkDamage, allDamage;
     @Attribute(Attribute.RADIUS) private double radius;
     @Attribute(Attribute.RANGE) private double range;
@@ -117,6 +120,7 @@ public final class Shelter extends LightAbility {
             remove();
             return;
         }
+        if (!self) light = new EffectTravel.Flight(player.getEyeLocation(), 1);
         committed = true;
         retargetAt = retargetDelay;
         player.getWorld().playSound(player.getLocation(), Sound.BLOCK_PORTAL_TRAVEL, .1f, 2f);
@@ -180,12 +184,12 @@ public final class Shelter extends LightAbility {
 
     /** Read the live recipient position for a barrier contact between ordinary progress calls. */
     public boolean protects(Location at) {
-        if (at == null || !committed || knockedOut || recipient == null || !ownsCast()
+        if (at == null || light != null || !committed || knockedOut || recipient == null || !ownsCast()
                 || self && !player.isSneaking() || getRunningTicks() >= Math.clamp(duration, 50, 60_000) / 50
                 || !allowed(at) || !bPlayer.canBendIgnoreBindsCooldowns(this)) return false;
         Entity current = Bukkit.getEntity(recipient);
         if (!(current instanceof LivingEntity living) || !locate(living)) return false;
-        double size = finite(radius, .1, 12, 3);
+        double size = shellSize();
         return committed && !isRemoved() && !knockedOut && center.distanceSquared(at) <= size * size;
     }
 
@@ -225,7 +229,7 @@ public final class Shelter extends LightAbility {
     }
 
     private void retarget() {
-        if (retargeting || self || !committed || knockedOut || getRunningTicks() < retargetAt || retargets >= 16
+        if (retargeting || light != null || self || !committed || knockedOut || getRunningTicks() < retargetAt || retargets >= 16
                 || getRunningTicks() >= Math.clamp(duration, 50, 60_000) / 50) return;
         retargeting = true;
         try {
@@ -234,6 +238,7 @@ public final class Shelter extends LightAbility {
             if (target == null || target.getUniqueId().equals(recipient) || !locate(target)
                     || !committed || knockedOut || !ownsCast()) return;
             recipient = target.getUniqueId();
+            light = new EffectTravel.Flight(player.getEyeLocation(), 1);
             retargetAt = getRunningTicks() + retargetDelay;
             retargets++;
             shell.clear();
@@ -251,8 +256,15 @@ public final class Shelter extends LightAbility {
             remove();
             return;
         }
-        double size = finite(radius, .1, 12, 3);
-        if (age % 2 == 0) draw(size, age);
+        if (light != null) {
+            if (center.distanceSquared(player.getEyeLocation()) > (range + 1) * (range + 1)) { remove(); return; }
+            if (!light.deliver(this, center, Particle.END_ROD)) return;
+            light = null;
+            formed = age;
+        }
+        double size = shellSize();
+        if (size <= 0) return;
+        if (age == formed || age % 2 == 0) draw(size, age);
         if (isRemoved() || !committed) return;
         if (blockArrows) catchArrows(target, size);
         int scanned = 0;
@@ -354,8 +366,13 @@ public final class Shelter extends LightAbility {
         super.remove();
     }
     @Override public long getCooldown() { return cooldown; }
-    @Override public Location getLocation() { return center == null ? null : center.clone(); }
-    @Override public double getCollisionRadius() { return radius; }
+    private double shellSize() {
+        return light != null ? 0 : EffectTravel.reach(getRunningTicks() - formed + 1, 1, finite(radius, .1, 12, 3));
+    }
+
+    @Override public Location getLocation() { return light != null ? light.head() : center == null ? null : center.clone(); }
+    @Override public double getCollisionRadius() { return shellSize(); }
+    @Override public boolean isCollidable() { return light == null && committed && !isRemoved(); }
     @Override public String getName() { return "Shelter"; }
     @Override public String getAbilityType() { return DEFENSE; }
     @Override public boolean isExplosiveAbility() { return false; }
@@ -368,7 +385,7 @@ public final class Shelter extends LightAbility {
         public void onDamage(EntityDamageEvent event) {
             if (event.getFinalDamage() <= 0) return;
             for (Shelter shelter : getAbilities(Shelter.class)) {
-                if (shelter.committed && shelter.removeOnDamage
+                if (shelter.committed && shelter.light == null && shelter.removeOnDamage
                         && event.getEntity().getUniqueId().equals(shelter.recipient)) shelter.knockedOut = true;
             }
         }

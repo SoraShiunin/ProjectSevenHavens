@@ -15,6 +15,8 @@ import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.util.Vector;
 
 import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.team.TeamContact;
+import com.projectsevenhavens.team.TeamLinks;
 import com.projectsevenhavens.interaction.ElementalPart;
 import com.projectsevenhavens.ProjectSevenHavens;
 import com.projectsevenhavens.ability.AirAbility;
@@ -215,7 +217,21 @@ public class AirSweep extends AirAbility implements ComboAbility {
                 && com.projectsevenhavens.airbending.AirMovementRoute.clearGust(this, from, motion, .05)
                 && !com.projectsevenhavens.airbending.AirShield.blocksAttack(this, from, from.clone().add(motion))
                 && !com.projectsevenhavens.firebending.FireShield.isWithinShield(from.clone().add(motion), player)
-                && !reactAlong(from, motion);
+                && !reactAlong(from, motion) && !meetsSpout(from, motion);
+    }
+
+    private boolean meetsSpout(Location from, Vector motion) {
+        if (TeamLinks.partner(player.getUniqueId()) == null) return false;
+        int samples = Math.max(1, (int) Math.ceil(motion.length() * 2));
+        Vector step = motion.clone().multiply(1.0 / samples);
+        Location point = from.clone();
+        for (int i = 0; i < samples; i++) {
+            if (TeamContact.sample(this, point.add(step))) {
+                remove();
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Draw the same cleared span that can hit, even when a gust crosses several cells in one tick. */

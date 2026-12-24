@@ -1,5 +1,6 @@
 package com.projectsevenhavens.firebending;
 
+import com.projectsevenhavens.interaction.EffectTravel;
 import java.util.Locale;
 import java.util.TreeSet;
 import java.util.stream.Collectors;
@@ -26,6 +27,7 @@ public final class ChiReading extends HeatTechnique {
     private final double range;
     private LivingEntity target;
     private long readAt = -1;
+    private EffectTravel.Flight spark;
 
     public ChiReading(Player player) {
         super(player);
@@ -40,6 +42,7 @@ public final class ChiReading extends HeatTechnique {
                     entity -> entity instanceof LivingEntity living && observable(living));
             if (hit != null && hit.getHitEntity() instanceof LivingEntity living) {
                 target = living;
+                spark = new EffectTravel.Flight(eye, 1);
                 start(false);
             }
         });
@@ -65,6 +68,7 @@ public final class ChiReading extends HeatTechnique {
         }
         long age = getRunningTicks();
         if (readAt < 0) {
+            if (!spark.deliver(this, target, flame())) return;
             if (age < charge) {
                 double angle = age * .35;
                 Location point = target.getLocation().add(Math.cos(angle) * .45, 1, Math.sin(angle) * .45);

@@ -168,6 +168,19 @@ public final class BeamRope implements AutoCloseable {
     }
 
     private boolean line(int index, Location from, Location to, Material material, float width) {
+        return line(index, from, to, material, width, width, null);
+    }
+
+    /** A flat ribbon or tooth on an unbraided rope. The supplied frame follows the span along local Z. */
+    public boolean ribbon(Location from, Location to, Material material, float width, float height, Quaternionf frame) {
+        if (closed || cursor >= parts.length || from.getWorld() != to.getWorld()) return false;
+        int index = cursor++;
+        if (line(index, from, to, material, width, height, frame)) return true;
+        hide(index);
+        return false;
+    }
+
+    private boolean line(int index, Location from, Location to, Material material, float width, float height, Quaternionf frame) {
         if (closed || !CastChecks.permitted(owner, from) || !CastChecks.permitted(owner, to)) return false;
         Vector delta = difference(to, from);
         double length = delta.length();
@@ -201,14 +214,17 @@ public final class BeamRope implements AutoCloseable {
                 part.addScoreboardTag("psh.beam");
             }
             delta.multiply(1 / length);
-            Quaternionf rotation = new Quaternionf().rotationTo(0, 0, 1,
+            Quaternionf rotation = frame != null ? frame : new Quaternionf().rotationTo(0, 0, 1,
                     (float) delta.getX(), (float) delta.getY(), (float) delta.getZ());
             float span = (float) length + .01f;
             if (part.getWorld() != center.getWorld()) return false;
-            if (lane == 0) centerline.interpolate(part);
+            if (frame != null) {
+                if (!motion.pose(index, part, center, width, height, span, rotation)
+                        && part.getBlock().getMaterial() == material) return true;
+            } else if (lane == 0) centerline.interpolate(part);
             else if (planned) (lane == 1 ? left : rightStrand).interpolate(part);
             var transform = part.getTransformation();
-            var corner = rotation.transform(new Vector3f(-width / 2, -width / 2, -span / 2));
+            var corner = rotation.transform(new Vector3f(-width / 2, -height / 2, -span / 2));
             part.getLocation(position);
             Location anchor = center;
             if (!fresh && synchronizedMotion(part)) anchor = anchor(center, corner, transform.getTranslation());
@@ -218,7 +234,7 @@ public final class BeamRope implements AutoCloseable {
                     || !CastChecks.active(owner) || (anchor != position
                     && part.getLocation(position).distanceSquared(anchor) > .001)) return false;
             if (part.getBlock().getMaterial() != material) part.setBlock(material.createBlockData());
-            MovingBlock.pose(part, width, width, span, rotation, transform, corner);
+            MovingBlock.pose(part, width, height, span, rotation, transform, corner);
             return true;
         } catch (IllegalArgumentException | IllegalStateException | UnsupportedOperationException unavailable) {
             return false;

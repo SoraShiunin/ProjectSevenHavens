@@ -17,6 +17,7 @@ import org.bukkit.util.Vector;
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.AirAbility;
 import com.projectsevenhavens.attribute.Attribute;
+import com.projectsevenhavens.interaction.CastChecks;
 import com.projectsevenhavens.interaction.ElementalPart;
 
 public class AirScooter extends AirAbility {
@@ -33,6 +34,8 @@ public class AirScooter extends AirAbility {
 	@Attribute(Attribute.HEIGHT)
 	private double maxHeightFromGround;
 	private Block floorblock;
+	private double surfaceY, stepLift;
+	private boolean waterRide;
 	private int rideTicks;
 	private int preparedSlots;
 	private World ridingWorld;
@@ -57,6 +60,7 @@ public class AirScooter extends AirAbility {
 		}
 
 		this.speed = Math.clamp(getConfig().getDouble("Abilities.Air.AirScooter.Speed"), .05, 3);
+		this.stepLift = CastChecks.number("Abilities.Air.AirScooter.StepLift", .25, 0, .25);
 		this.interval = getConfig().getDouble("Abilities.Air.AirScooter.Interval");
 		this.radius = getConfig().getDouble("Abilities.Air.AirScooter.Radius");
 		this.cooldown = getConfig().getLong("Abilities.Air.AirScooter.Cooldown");
@@ -148,11 +152,59 @@ public class AirScooter extends AirAbility {
 		for (int i = 0; i <= Math.clamp(this.maxHeightFromGround, 0, 32) && y - i >= world.getMinHeight(); i++) {
 			if (y - i >= world.getMaxHeight()) continue;
 			final Block block = world.getBlockAt(x, y - i, z);
-			if (supportsScooter(block)) {
-				this.floorblock = block;
-				return;
-			}
+			this.waterRide = AirSpout.waterLike(block);
+			if (!this.waterRide && !GeneralMethods.isSolid(block)) continue;
+			this.surfaceY = this.waterRide ? block.getY() + 1 : GeneralMethods.collisionTop(block, eye);
+			if (!Double.isFinite(this.surfaceY)) continue;
+			this.floorblock = block;
+			return;
 		}
+	}
+
+	private boolean hover(Vector velocity) {
+		Location feet = player.getLocation();
+		double gap = feet.getY() - surfaceY;
+		velocity.setY(gap > 1.75 ? -.25 : gap < 1 ? .25 : 0);
+		Vector forward = velocity.clone().setY(0).multiply(1.2);
+		if (waterRide) {
+			// Retain the original waterline and shoreline transitions.
+			Block next = loadedBlock(floorblock.getLocation().add(.5, 0, .5).add(forward));
+			if (next == null || next.getY() + 1 >= ridingWorld.getMaxHeight()) return false;
+			if (!supportsScooter(next)) velocity.setY(velocity.getY() - .1);
+			else if (supportsScooter(next.getRelative(BlockFace.UP))) velocity.setY(velocity.getY() + .7);
+			return true;
+		}
+		Location ahead = feet.clone().add(forward);
+		ahead.setY(floorblock.getY());
+		if (!CastChecks.permitted(this, ahead) || ahead.getBlockY() + 1 >= ridingWorld.getMaxHeight()) return false;
+		Block low = ahead.getBlock(), high = low.getRelative(BlockFace.UP);
+		// A floating ledge or ceiling is not a step. Descents follow the surface under the rider.
+		if (!GeneralMethods.isSolid(low)) return true;
+		double next = GeneralMethods.collisionTop(low, ahead);
+		if (!Double.isFinite(next)) return true;
+		if (GeneralMethods.isSolid(high) && next >= high.getY() - .0001) {
+			if (!CastChecks.permitted(this, high.getLocation())) return false;
+			next = Math.max(next, GeneralMethods.collisionTop(high, ahead));
+		}
+		double rise = next - surfaceY;
+		if (rise <= .0001 || rise > 1.0001) return true;
+		if (rise <= .5001) {
+			if (gap - rise < 1) velocity.setY(Math.max(velocity.getY(), Math.min(stepLift, 1 + rise - gap)));
+			else if (gap - rise <= 1.75) velocity.setY(0);
+		} else {
+			velocity.setY(velocity.getY() + .7);
+		}
+		return true;
+	}
+
+	private boolean clearLift(Vector motion) {
+		if (waterRide || motion.getY() <= 0) return true;
+		int steps = (int) Math.ceil(motion.length() / .25);
+		for (int i = 1; i <= steps; i++) {
+			var box = player.getBoundingBox().shift(motion.clone().multiply(i / (double) steps)).expand(-.0001);
+			if (!CastChecks.clearBody(this, player, box, null)) return false;
+		}
+		return true;
 	}
 
 	@Override
@@ -195,32 +247,9 @@ public class AirScooter extends AirAbility {
 			if (reactAt(player.getLocation())) return;
 			this.spinScooter();
 		}
-		/*
-		 * Checks for how far the ground is away from the player it elevates or
-		 * lowers the player based on their distance from the ground.
-		 */
-		final double distance = this.player.getLocation().getY() - this.floorblock.getY();
-		
-		if (distance > 2.75) {
-			velocity.setY(-.25);
-		} else if (distance < 2) {
-			velocity.setY(.25);
-		} else {
-			velocity.setY(0);
-		}
-
-		final Vector v = velocity.clone().setY(0);
-		Location ahead = this.floorblock.getLocation().add(.5, 0, .5).add(v.multiply(1.2));
-		if (!ahead.getWorld().isChunkLoaded(ahead.getBlockX() >> 4, ahead.getBlockZ() >> 4)
-				|| ahead.getBlockY() + 1 >= ahead.getWorld().getMaxHeight()) {
+		if (!hover(velocity)) {
 			remove();
 			return;
-		}
-		final Block b = ahead.getBlock();
-		if (!supportsScooter(b)) {
-			velocity.add(new Vector(0, -0.1, 0));
-		} else if (supportsScooter(b.getRelative(BlockFace.UP))) {
-			velocity.add(new Vector(0, 0.7, 0));
 		}
 
 		Location eye = player.getEyeLocation();
@@ -238,7 +267,8 @@ public class AirScooter extends AirAbility {
 						&& player.isOnline() && player.getWorld() == ridingWorld && !player.isSneaking()
 						&& AirInput.retains(this, preparedSlots) && (useslime ? player.getVehicle() == slime : !player.isInsideVehicle()) && bPlayer.canBendIgnoreBindsCooldowns(this)
 						&& AirMovementRoute.permitted(this, player.getLocation(), actual)
-						&& AirMovementRoute.clear(this, player.getEyeLocation(), actual, .3))) {
+						&& AirMovementRoute.clear(this, player.getEyeLocation(), actual, .3)
+						&& clearLift(actual))) {
 			remove();
 			return;
 		}

@@ -1,5 +1,6 @@
 package com.projectsevenhavens.spirit.ability.light.combo;
 
+import com.projectsevenhavens.interaction.EffectTravel;
 import java.util.ArrayList;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -32,7 +33,7 @@ public class RadiantCorruption extends LightAbility implements ComboAbility {
     @Attribute(Attribute.DAMAGE)
     private double radiantcorruptionMobDamage;
     @Attribute(Attribute.RADIUS)
-    private double radius;
+    private double radius, fullRadius;
     private int effectInt;
     @Attribute(Attribute.COOLDOWN)
     private long cooldown;
@@ -56,6 +57,7 @@ public class RadiantCorruption extends LightAbility implements ComboAbility {
         this.cooldown = SpiritModule.getConfig().getLong("Abilities.Spirits.LightSpirit.Combo.RadiantCorruption.Cooldown");
         this.duration = SpiritModule.getConfig().getLong("Abilities.Spirits.LightSpirit.Combo.RadiantCorruption.Duration");
         this.radius = Math.clamp(SpiritModule.getConfig().getDouble("Abilities.Spirits.LightSpirit.Combo.RadiantCorruption.Radius"), 0, 24);
+        fullRadius = radius;
         this.effectInt = SpiritModule.getConfig().getInt("Abilities.Spirits.LightSpirit.Combo.RadiantCorruption.EffectInterval");
         this.playerDamage = SpiritModule.getConfig().getDouble("Abilities.Spirits.LightSpirit.Combo.RadiantCorruption.playerDamage");
         this.radiantcorruptionMobDamage = SpiritModule.getConfig().getDouble("Abilities.Spirits.LightSpirit.Combo.RadiantCorruption.radiantcorruptionMobDamage");
@@ -73,8 +75,10 @@ public class RadiantCorruption extends LightAbility implements ComboAbility {
             remove();
             return;
         }
+        radius = EffectTravel.reach(getRunningTicks(), .8, fullRadius);
+        if (radius <= 0) return;
         SpiritFieldTargets.lightRing(this, circleCenter, radius, true);
-        radius = Math.min(24, radius + .05);
+        fullRadius = Math.min(24, fullRadius + .05);
         if (!isRemoved()) grabEntities();
     }
 

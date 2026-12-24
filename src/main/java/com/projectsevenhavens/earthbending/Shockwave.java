@@ -34,6 +34,7 @@ import org.bukkit.util.Vector;
 import com.projectsevenhavens.ability.EarthAbility;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.interaction.ExplosionDebris;
+import com.projectsevenhavens.team.TeamContact;
 
 public class Shockwave extends EarthAbility {
 
@@ -52,6 +53,7 @@ public class Shockwave extends EarthAbility {
 	private record Crest(BlockDisplay display, int born, Ray ray) {}
 	private final List<Ray> rays = new ArrayList<>();
 	private final List<Crest> crests = new ArrayList<>();
+	private Set<Ripple> ripples;
 	// Each ray can reuse only its own just-expired crest, and only on the same tick.
 	// Ray.position is mutable, so key by identity.
 	private final Map<Ray, BlockDisplay> expired = new java.util.IdentityHashMap<>();
@@ -73,7 +75,17 @@ public class Shockwave extends EarthAbility {
 	private double knockback;
 	final int castSlot;
 
-	boolean charging() { return !released; }
+	public boolean charging() { return !released; }
+
+	public boolean movesTerrain() { return ripples != null; }
+
+	// A terrain wave stays registered only to own its paid children and end them together.
+	@Override public boolean consumesSustainedStamina() { return !movesTerrain(); }
+	@Override public boolean isCollidable() { return !movesTerrain(); }
+
+	void rippleEnded(Ripple ripple) {
+		if (ripples.remove(ripple) && ripples.isEmpty()) remove();
+	}
 
 	public Shockwave(final Player player, final boolean fall) {
 		this(player, fall, fall ? player.getFallDistance() : 0);
@@ -126,7 +138,7 @@ public class Shockwave extends EarthAbility {
 	@Override
 	public void progress() {
 		if (released) {
-			advance();
+			if (!movesTerrain()) advance();
 			return;
 		}
 		if (!EarthInput.bound(player, castSlot, getName()) || !this.bPlayer.canBendIgnoreBindsCooldowns(this)) {
@@ -263,6 +275,7 @@ public class Shockwave extends EarthAbility {
 		released = true;
 		bPlayer.addCooldown(this);
 		boolean moveBlocks = getConfig().getBoolean("Abilities.Earth.Shockwave.MoveTerrain");
+		if (moveBlocks) ripples = new HashSet<>();
 		double angularStep = Math.max(1, 360 / (2 * Math.PI * Math.clamp(range, .1, 128)) - 1);
 		int count = moveBlocks
 				? (cone ? Math.max(2, (int) Math.ceil(2 * Math.toDegrees(angle) / angularStep) + 1)
@@ -277,13 +290,19 @@ public class Shockwave extends EarthAbility {
 		for (int i = 0; i < count; i++) {
 			double theta = cone ? facing - angle + i * 2 * angle / (count - 1) : i * 2 * Math.PI / count;
 			Vector heading = new Vector(Math.cos(theta), 0, Math.sin(theta));
-			if (moveBlocks) new Ripple(player, heading, false, visited, lastHit);
-			else rays.add(new Ray(origin.clone(), heading));
+			if (moveBlocks) {
+				Ripple ripple = new Ripple(player, heading, this, visited, lastHit);
+				if (isRemoved()) {
+					if (ripple.isStarted()) ripple.remove();
+					return;
+				}
+				if (ripple.isStarted() && !ripple.isRemoved()) ripples.add(ripple);
+			} else rays.add(new Ray(origin.clone(), heading));
 		}
 		if (isStarted() && !isRemoved() && material.isSolid()
 				&& !com.projectsevenhavens.airbending.AirShield.blocksAttack(this, origin))
 			ExplosionDebris.burst(this, origin, material);
-		if (moveBlocks) remove();
+		if (moveBlocks && ripples.isEmpty()) remove();
 	}
 
 	private void advance() {
@@ -370,6 +389,7 @@ public class Shockwave extends EarthAbility {
 			if (getConfig().getBoolean("Abilities.Earth.Shockwave.BlockDisplays", true)) {
 				if (!emitCrest(ray, at, ground)) return false;
 			} else at.getWorld().spawnParticle(Particle.BLOCK, at, 4, .25, .15, .25, 0, ground.getBlockData());
+			TeamContact.sample(this, next.add(0, .15, 0), ray.heading());
 		}
 		for (var entity : GeneralMethods.getEntitiesAroundPoint(this, at, 1.2)) {
 			if (!(entity instanceof LivingEntity victim) || entity.equals(player) || hit.contains(entity.getUniqueId())
@@ -424,10 +444,12 @@ public class Shockwave extends EarthAbility {
 
 	@Override
 	public void remove() {
+		if (isRemoved()) return;
 		discardExpired();
 		for (Crest crest : crests) crest.display().remove();
 		crests.clear();
 		super.remove();
+		if (movesTerrain()) for (Ripple ripple : List.copyOf(ripples)) ripple.remove();
 	}
 
 	@Override

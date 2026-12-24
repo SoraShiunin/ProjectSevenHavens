@@ -20,6 +20,7 @@ import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.PassiveAbility;
 import com.projectsevenhavens.configuration.ConfigManager;
 import com.projectsevenhavens.object.Preset;
+import com.projectsevenhavens.team.CooperativeMove;
 
 /**
  * Executor for /b bind. Extends {@link BendingCommand}.
@@ -57,6 +58,12 @@ public class BindCommand extends BendingCommand {
 		final CoreAbility coreAbil = CoreAbility.getAbility(args.get(0));
 		if (coreAbil == null || !coreAbil.isEnabled()) {
 			ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.abilityDoesntExist.replace("{ability}", args.get(0)));
+			return;
+		} else if (coreAbil instanceof CooperativeMove recipe && sender.hasPermission("bending.command.help")
+				&& HelpCommand.canViewTeamMove(sender, recipe)) {
+			ChatUtil.sendBrandingMessage(sender, UiColors.TEXT + recipe.getName() + " is a Team Combo."
+					+ UiColors.DOT + UiColors.LINK + "/b help " + recipe.getName());
+			HelpCommand.showRoleBinds(sender, recipe);
 			return;
 		} else if (coreAbil instanceof PassiveAbility || coreAbil.isHiddenAbility()
 				|| coreAbil instanceof ComboAbility && !ComboManager.canDebugBind((Player) sender, coreAbil)) {

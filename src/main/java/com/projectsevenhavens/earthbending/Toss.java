@@ -5,8 +5,10 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 
 import org.bukkit.Location;
+import org.bukkit.Particle;
 import org.bukkit.Sound;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
@@ -24,6 +26,9 @@ import com.projectsevenhavens.wilds.Wilds;
 
 /** A single ordinary impulse per grounded foe. Native falls and collisions remain in control. */
 public final class Toss extends StoneCast implements ComboAbility {
+    private static final int WINDUP = 8;
+    private record Mark(UUID id, Block floor, EarthLayers.Source material) {}
+    private final List<Mark> marks = new ArrayList<>();
     private record Throw(LivingEntity target, Location feet, Block floor, Vector velocity) {}
     @Attribute(Attribute.COOLDOWN) private long cooldown;
     @Attribute(Attribute.RADIUS) private double radius;
@@ -42,7 +47,7 @@ public final class Toss extends StoneCast implements ComboAbility {
         reach = Math.clamp(Wilds.number(this, "select-range", 15), 1, 32);
         limit = Wilds.flag(this, "limit-targets", false) ? Math.clamp(Wilds.ticks(this, "max-targets", 10), 1, 64) : 64;
         stepTicks = Math.max(1, (int) Math.round(20 / Math.clamp(Wilds.number(this, "speed", 10), 1, 20)));
-        open(this::throwTargets);
+        open(this::markTargets);
     }
 
     private Block aim() {
@@ -64,11 +69,13 @@ public final class Toss extends StoneCast implements ComboAbility {
         if (destination == null || !EarthColumnGuard.canReadDryCell(this, destination)
                 || !destination.getType().isSolid() || !snapshot.matches(destination)) return false;
         Block above = destination.getRelative(BlockFace.UP);
-        return EarthColumnGuard.canReadDryCell(this, above) && EarthLayers.openSurface(this, above);
+        Block head = above.getRelative(BlockFace.UP);
+        return EarthColumnGuard.canReadDryCell(this, above) && EarthLayers.openSurface(this, above)
+                && EarthColumnGuard.canReadDryCell(this, head) && EarthLayers.openSurface(this, head);
     }
 
     private Throw plan(LivingEntity target) {
-        if (!Wilds.hostile(this, target)) return null;
+        if (!target.isOnGround() || !Wilds.hostile(this, target)) return null;
         Location feet = target.getLocation();
         Block floor = contact(target);
         double reach = Math.clamp(radius, 1, 16);
@@ -93,7 +100,7 @@ public final class Toss extends StoneCast implements ComboAbility {
         });
     }
 
-    private boolean throwTargets() {
+    private boolean markTargets() {
         destination = aim();
         if (destination == null || !CastChecks.permitted(this, destination.getLocation())) return false;
         snapshot = new EarthLayers.Source(destination);
@@ -106,17 +113,52 @@ public final class Toss extends StoneCast implements ComboAbility {
         var candidates = here.getWorld().getNearbyEntities(here, area, area, area).stream()
                 .filter(LivingEntity.class::isInstance).map(LivingEntity.class::cast)
                 .sorted(Comparator.comparingDouble(t -> t.getLocation().distanceSquared(here))).toList();
-        int launched = 0;
         for (LivingEntity target : candidates) {
-            if (isRemoved() || launched >= limit || !landing()) break;
+            if (isRemoved() || marks.size() >= limit) break;
             Throw action = plan(target);
-            if (action == null || !launch(action)) continue;
-            launched++;
+            if (action != null) marks.add(new Mark(target.getUniqueId(), action.floor, new EarthLayers.Source(action.floor)));
+        }
+        if (marks.isEmpty() || isRemoved()) return false;
+        warn(true);
+        return true;
+    }
+
+    private void warn(boolean sound) {
+        Set<Block> shown = new HashSet<>();
+        for (Mark mark : marks) {
+            if (!shown.add(mark.floor) || !EarthColumnGuard.canCaptureDrySource(this, mark.floor)
+                    || !mark.material.matches(mark.floor)) continue;
+            Location at = mark.floor.getLocation().add(.5, 1.04, .5);
+            if (!CastChecks.permitted(this, at)) continue;
+            if (sound) sound(at, Sound.BLOCK_STONE_HIT, .55f, .65f);
+            for (int i = 0; i < 10; i++) {
+                double angle = i * Math.TAU / 10;
+                at.getWorld().spawnParticle(Particle.BLOCK, at.clone().add(Math.cos(angle) * .43, 0,
+                        Math.sin(angle) * .43), 1, 0, 0, 0, 0, mark.material.data());
+            }
+        }
+    }
+
+    private void throwTargets() {
+        for (Mark mark : List.copyOf(marks)) {
+            if (isRemoved() || !landing()) break;
+            if (!(org.bukkit.Bukkit.getEntity(mark.id) instanceof LivingEntity target)
+                    || target.getWorld() != origin.getWorld() || !BlockSource.loaded(mark.floor.getLocation())
+                    || !mark.material.matches(mark.floor)) continue;
+            Throw action = plan(target);
+            if (action == null || !action.floor.equals(mark.floor) || !launch(action)) continue;
             ramps(action);
         }
-        if (!committed || isRemoved()) return false;
-        bPlayer.addCooldown(this);
-        return !isRemoved();
+        marks.clear();
+        if (committed) bPlayer.addCooldown(this);
+        if (!committed || ramps.isEmpty()) remove();
+    }
+
+    private boolean stillMarked(Mark mark) {
+        return org.bukkit.Bukkit.getEntity(mark.id) instanceof LivingEntity target
+                && target.getWorld() == origin.getWorld() && target.isValid() && !target.isDead() && target.isOnGround()
+                && BlockSource.loaded(mark.floor.getLocation()) && mark.floor.equals(contact(target))
+                && mark.material.matches(mark.floor);
     }
 
     private void ramps(Throw action) {
@@ -139,11 +181,20 @@ public final class Toss extends StoneCast implements ComboAbility {
     }
 
     @Override public void progress() {
-        if (!CastChecks.maintain(this, false) || ramps.isEmpty() || getRunningTicks() > 45L * stepTicks) {
+        if (!committed) {
+            if (!CastChecks.active(this) || !bPlayer.canBendIgnoreBinds(this) || !bPlayer.canCurrentlyBendWithWeapons()
+                    || origin.getWorld() != player.getWorld() || !landing()) { remove(); return; }
+            marks.removeIf(mark -> !stillMarked(mark));
+            if (marks.isEmpty()) { remove(); return; }
+            if (getRunningTicks() >= WINDUP) input(this::throwTargets);
+            else if (getRunningTicks() == WINDUP / 2) warn(false);
+            return;
+        }
+        if (!CastChecks.maintain(this, false) || ramps.isEmpty() || getRunningTicks() - WINDUP > 45L * stepTicks) {
             remove();
             return;
         }
-        if (getRunningTicks() % stepTicks != 0) return;
+        if ((getRunningTicks() - WINDUP) % stepTicks != 0) return;
         for (EarthColumnShift ramp : List.copyOf(ramps)) {
             if (isRemoved()) return;
             if (ramp.advance() == EarthColumnShift.Result.STOP || ramp.complete()) {
@@ -158,6 +209,7 @@ public final class Toss extends StoneCast implements ComboAbility {
         if (isRemoved()) return;
         try { super.remove(); }
         finally {
+            marks.clear();
             for (EarthColumnShift ramp : ramps) ramp.close();
             ramps.clear();
         }

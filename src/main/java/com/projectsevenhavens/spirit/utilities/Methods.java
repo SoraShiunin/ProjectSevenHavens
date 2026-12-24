@@ -12,7 +12,6 @@ import java.util.UUID;
 import com.projectsevenhavens.spirit.SpiritModule;
 import org.bukkit.Location;
 import org.bukkit.Particle;
-import org.bukkit.Particle.DustOptions;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.util.Vector;
@@ -133,18 +132,20 @@ public class Methods {
         }
     }
 
+    private static Particle aura(Element element) {
+        if (element == SpiritElement.DARK) return Particle.WITCH;
+        if (element == SpiritElement.LIGHT || element == SpiritElement.PRIMAL) return Particle.ENCHANT;
+        return Particle.ENCHANTED_HIT;
+    }
+
     private static void agilityTrail(Location at, CoreAbility ability, Element element, int count, double radius) {
-        Particle kind = element == SpiritElement.DARK ? Particle.WITCH :
-                element == SpiritElement.LIGHT || element == SpiritElement.PRIMAL ? Particle.ENCHANT : Particle.ENCHANTED_HIT;
-        int color = element == SpiritElement.DARK || element == SpiritElement.PRIMAL ? 0x4f00cf :
-                element == SpiritElement.LIGHT ? 0xfffa63 : 0x408fff;
-        at.getWorld().spawnParticle(kind, at, count, radius, radius, radius, 0);
-        var dust = new DustOptions(org.bukkit.Color.fromRGB(color), 2f);
+        at.getWorld().spawnParticle(aura(element), at, count, radius, radius, radius, 0);
+        Particle trail = SpiritPalette.particleFor(element);
         for (int i = 0; i < count; i++) {
             double angle = i * 2.3999632297 + ability.getRunningTicks() * .1;
             Location point = at.clone().add(Math.cos(angle) * radius, (i % 3 - 1) * radius * .6, Math.sin(angle) * radius);
             if (!com.projectsevenhavens.GeneralMethods.isRegionProtectedFromBuild(ability, point))
-                point.getWorld().spawnParticle(Particle.DUST, point, 1, 0, 0, 0, 0, dust);
+                point.getWorld().spawnParticle(trail, point, 1, 0, 0, 0, 0);
         }
     }
 
@@ -294,20 +295,9 @@ public class Methods {
      * @param amount The amount of particles to display.
      */
     public static void playSpiritParticles(SpiritElement spiritType, Location location, double x, double y, double z, double speed, int amount) {
-        /*DustOptions teal = new DustOptions(Color.fromRGB(0, 176, 180), 1),
-                white = new DustOptions(Color.fromRGB(255, 255,255), 1),
-                black = new DustOptions(Color.fromRGB(0, 0, 0), 1);*/
-
-        if (spiritType == SpiritElement.NEUTRAL) {
-            location.getWorld().spawnParticle(Particle.ENCHANTED_HIT, location, amount, x, y, z, speed);
-        } else if (spiritType == SpiritElement.DARK) {
-            location.getWorld().spawnParticle(Particle.WITCH, location, amount, x, y, z, speed);
-        } else if (spiritType == SpiritElement.LIGHT) {
-            location.getWorld().spawnParticle(Particle.ENCHANT, location, amount, x, y, z, speed);
-        }	else if (spiritType == SpiritElement.PRIMAL) {
-            location.getWorld().spawnParticle(Particle.ENCHANT, location, amount, x, y, z, speed);
-        }
-        location.getWorld().spawnParticle(Particle.DUST, location, amount, x, y, z, speed, new DustOptions(spiritType.getDustColor(), 2));
+        var world = location.getWorld();
+        world.spawnParticle(aura(spiritType), location, amount, x, y, z, speed);
+        world.spawnParticle(SpiritPalette.particleFor(spiritType), location, amount, x, y, z, speed);
     }
 
     /**

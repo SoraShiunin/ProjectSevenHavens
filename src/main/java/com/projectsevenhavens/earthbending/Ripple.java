@@ -29,6 +29,7 @@ import com.projectsevenhavens.ability.AirAbility;
 import com.projectsevenhavens.ability.EarthAbility;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.command.Commands;
+import com.projectsevenhavens.team.TeamContact;
 import com.projectsevenhavens.util.DamageHandler;
 import com.projectsevenhavens.util.TempBlock;
 
@@ -36,10 +37,12 @@ public class Ripple extends EarthAbility {
 
 	private static final Map<Integer[], Block> BLOCKS = new ConcurrentHashMap<Integer[], Block>();
 
-	private boolean chargeActivation = true;
+	private final Shockwave wave;
+
+	public boolean belongsTo(Shockwave parent) { return wave != null && wave == parent; }
 
 	@Override
-	public boolean consumesSustainedStamina() { return chargeActivation; }
+	public boolean consumesSustainedStamina() { return wave == null; }
 
 	private Set<Block> visited = new HashSet<>();
 	private Map<UUID, Long> lastHit = new HashMap<>();
@@ -64,12 +67,12 @@ public class Ripple extends EarthAbility {
 	private ArrayList<Entity> entities = new ArrayList<Entity>();
 
 	public Ripple(final Player player, final Vector direction) {
-		this(player, direction, true, new HashSet<>(), new HashMap<>());
+		this(player, direction, null, new HashSet<>(), new HashMap<>());
 	}
 
-	Ripple(Player player, Vector direction, boolean chargeActivation, Set<Block> visited, Map<UUID, Long> lastHit) {
+	Ripple(Player player, Vector direction, Shockwave wave, Set<Block> visited, Map<UUID, Long> lastHit) {
 		super(player);
-		this.chargeActivation = chargeActivation;
+		this.wave = wave;
 		this.visited = visited;
 		this.lastHit = lastHit;
 		this.setNoiseReduction(3);
@@ -78,6 +81,7 @@ public class Ripple extends EarthAbility {
 
 	public Ripple(final Player player, final Location origin, final Vector direction) {
 		super(player);
+		this.wave = null;
 		this.initialize(player, origin, direction);
 	}
 
@@ -99,7 +103,7 @@ public class Ripple extends EarthAbility {
 		this.maxStep = this.locations.size();
 
 		if (!this.locations.isEmpty()) {
-			this.start(chargeActivation);
+			this.start(wave == null);
 		}
 	}
 
@@ -170,6 +174,9 @@ public class Ripple extends EarthAbility {
 			if (!available(tail) || !EarthLayers.place(Ripple.this, tail, Material.AIR.createBlockData(), changes)) return false;
 			phase++;
 			Location at = front.getLocation().add(.5, .5, .5);
+			// Only a completed rise contributes a contact, just above the new solid face.
+			if (wave != null) TeamContact.sample(wave, at.clone().add(0, .65, 0), direction);
+			if (isRemoved()) return false;
 			at.getWorld().playSound(at, Sound.BLOCK_GRAVEL_BREAK, 1, 1);
 			for (Entity entity : GeneralMethods.getEntitiesAroundPoint(Ripple.this, at, 2)) {
 				if (entity.getLocation().distanceSquared(at) <= 4) affect(entity);
@@ -219,6 +226,7 @@ public class Ripple extends EarthAbility {
 		if (isRemoved()) return;
 		super.remove();
 		while (!crests.isEmpty()) crests.removeLast().close();
+		if (wave != null) wave.rippleEnded(this);
 	}
 
 	private void initializeLocations() {

@@ -221,7 +221,7 @@ public class ComboManager {
 						|| RECENTLY_USED.get(player.getName()) != inputs || inputs.isEmpty() || inputs.getLast() != info
 						|| CoreAbility.getAbility(player, FireShield.class) != shield) return false;
 				if (COMBO_ABILITIES.get(candidate.getName()) != candidate) continue;
-				if (activate(player, candidate.getComboType(), shield, victim)) {
+				if (activate(player, candidate.getComboType(), shield, victim, info.use)) {
 					consume(inputs, info);
 					return true;
 				}
@@ -281,7 +281,7 @@ public class ComboManager {
 			if (step.use == null || !step.use.valid(player, step.getAbilityName())
 					|| RegionProtection.isRegionProtected(player, step.use.block().getLocation(), combo.getName())) return false;
 			if (ice && Wilds.flag((IceWalk)kind, "block-use-ice", true)
-					&& !WaterSourceVolume.reusableIce(step.use.block().getType())) return false;
+					&& !WaterSourceVolume.isIceMaterial(step.use.block().getType())) return false;
 			if (crevice && !com.projectsevenhavens.ability.EarthAbility.isEarthbendable(player, combo.getName(), step.use.block())) return false;
 		}
 		return true;
@@ -311,17 +311,20 @@ public class ComboManager {
 					|| profile != BendingPlayer.getBendingPlayer(player) || !owner.getName().equals(profile.getBoundAbilityName())
 					|| COMBO_ABILITIES.get(owner.getName()) != combo || CoreAbility.getAbility(player, FireShield.class) != shield) return false;
 			RECENTLY_USED.remove(player.getName());
-			return activate(player, combo.getComboType(), shield, victim);
+			return activate(player, combo.getComboType(), shield, victim, null);
 		} finally {
 			STARTING.remove(player.getUniqueId());
 		}
 	}
 
-	private static boolean activate(Player player, Object kind, FireShield shield, Entity victim) {
+	private static boolean activate(Player player, Object kind, FireShield shield, Entity victim, BlockUse finalUse) {
 		if (kind instanceof PrimalLink2 merge) return merge.offer(player);
 		var held = kind instanceof Overtake ? CoreAbility.getAbility(player, Overtake.class) : null;
 		Object instance;
-		if (kind instanceof Immobilize && victim != null) {
+		if (kind instanceof IceWalk && finalUse != null) {
+			// Bind the passage to the accepted click, including its original natural block data.
+			instance = new IceWalk(player, new WaterSourceVolume.Selection(finalUse.block(), finalUse.expected(), null));
+		} else if (kind instanceof Immobilize && victim != null) {
 			instance = new Immobilize(player, victim);
 		} else if (kind instanceof WeakeningJab && victim != null) {
 			instance = new WeakeningJab(player, victim);

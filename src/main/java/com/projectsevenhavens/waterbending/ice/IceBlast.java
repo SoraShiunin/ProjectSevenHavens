@@ -105,7 +105,8 @@ public class IceBlast extends IceAbility {
 		if (sourceBlock == null) {
 			WaterSourceVolume.shortDraw(this, null);
 			return;
-		} else if (GeneralMethods.isRegionProtectedFromBuild(this, sourceBlock.getLocation())) {
+		} else if (GeneralMethods.isRegionProtectedFromBuild(this, sourceBlock.getLocation())
+				|| WaterSourceVolume.isIceMaterial(sourceBlock.getType()) && !WaterSourceVolume.canSelect(this, sourceBlock, 2)) {
 			return;
 		} else {
 			this.prepare(sourceBlock);
@@ -123,7 +124,7 @@ public class IceBlast extends IceAbility {
 			try {
 				this.start(false);
 				if (isStarted() && !isRemoved() && prepared) {
-					if (readySource()) showIce();
+					if (readySource()) playFocusWaterEffect(player, selection);
 					else remove();
 				}
 			} finally {
@@ -310,6 +311,7 @@ public class IceBlast extends IceAbility {
 		this.settingUp = false;
 		this.prepared = false;
 		this.location = sourceCenter;
+		showIce();
 	}
 
 	private static boolean isLoaded(final Location at) {
@@ -363,8 +365,7 @@ public class IceBlast extends IceAbility {
 			if (!readySource()) {
 				remove();
 			} else if (getRunningTicks() % 4 == 0) {
-				location.getWorld().spawnParticle(Particle.BLOCK, location, 2, .08, .08, .08, 0,
-						Material.PACKED_ICE.createBlockData());
+				playFocusWaterEffect(player, selection);
 			}
 			return;
 		}

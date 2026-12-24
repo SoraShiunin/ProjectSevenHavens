@@ -16,6 +16,7 @@ import com.projectsevenhavens.spirit.ability.light.LightBeam;
 import com.projectsevenhavens.spirit.ability.light.LightBeamCharge;
 import com.projectsevenhavens.spirit.ability.light.Shelter;
 import com.projectsevenhavens.spirit.utilities.Methods;
+import com.projectsevenhavens.team.TeamContact;
 import com.projectsevenhavens.util.DamageHandler;
 import com.projectsevenhavens.util.ProjectileContact;
 import com.projectsevenhavens.waterbending.SurgeWall;
@@ -55,6 +56,7 @@ public final class SpiritBeam {
     private final BeamRope rope;
     private final BeamBend bend = new BeamBend();
     private List<Span> path = List.of();
+    private int firstTip;
     private BoundingBox bounds, clashBounds;
     private boolean struckWall;
     private int nextChips;
@@ -262,6 +264,11 @@ public final class SpiritBeam {
         if (!ready()) return;
         // A stopped origin can clash but cannot render or hit.
         if (spans.isEmpty()) spans.add(new Span(start, end, aim, 0));
+        // The tip can advance several blocks in a tick. Skip the rope behind its old reach,
+        // but always offer the new clipped end when the beam turns or shortens.
+        int covered = path.size();
+        if (covered > 0 && path.getLast().length < 1) covered--;
+        firstTip = Math.min(covered, spans.size() - 1);
         path = spans;
         bounds = BoundingBox.of(start, end);
         for (Span span : spans) bounds.union(span.bounds);
@@ -285,6 +292,10 @@ public final class SpiritBeam {
                 beam.fail(failure);
             }
         }
+        // Publish dark tips first so simultaneous releases can meet in either tick order.
+        // Unconverted beams still participate in the ordinary opposing-beam clash.
+        sampleTips(frame, DarkBeam.class);
+        sampleTips(frame, LightBeam.class);
         for (int i = 0; i < frame.size(); i++) {
             final SpiritBeam first = frame.get(i);
             try {
@@ -300,6 +311,25 @@ public final class SpiritBeam {
         for (SpiritBeam beam : frame) {
             try {
                 if (beam.readyToResolve()) beam.displayAndHit();
+            } catch (RuntimeException failure) {
+                beam.fail(failure);
+            }
+        }
+    }
+
+    private static void sampleTips(List<SpiritBeam> frame, Class<? extends SpiritAbility> type) {
+        for (SpiritBeam beam : frame) {
+            if (!type.isInstance(beam.ability) || beam.damage <= 0 || beam.path.isEmpty()
+                    || beam.path.getFirst().length == 0) continue;
+            try {
+                if (!beam.readyToResolve()) continue;
+                for (int i = beam.firstTip; i < beam.path.size(); i++) {
+                    if (TeamContact.sample(beam.ability, beam.path.get(i).to)) {
+                        if (!beam.ability.isRemoved()) beam.ability.remove();
+                        break;
+                    }
+                    if (!beam.ready() || !beam.retainsOrigin()) break;
+                }
             } catch (RuntimeException failure) {
                 beam.fail(failure);
             }
@@ -547,8 +577,7 @@ public final class SpiritBeam {
                 Span span = path.get(i);
                 if (!rope.segment(i == 0 ? root : span.from, span.to, palette.core, palette.body, palette.accent, width * .5)
                         && ready() && (age + i) % 2 == 0) {
-                    span.to.getWorld().spawnParticle(Particle.DUST, span.to, 2, .06, .06, .06, 0,
-                            new Particle.DustOptions(palette.color, .8f));
+                    span.to.getWorld().spawnParticle(palette.particle, span.to, 2, .06, .06, .06, 0);
                 }
             }
         } finally {

@@ -192,8 +192,10 @@ public final class FireSki extends FireAbility {
 
     private void igniteBelow(Location feet) {
         Location center = feet.clone().add(0, -1, 0);
-        if (isIce(center.getBlock()) && FireBlast.hasLoadedPath(feet, center))
+        if (FireBlast.hasLoadedPath(feet, center)) {
+            if (TerrainReactions.snow(feet.getBlock().getType())) TerrainReactions.thaw(this, feet.getBlock());
             TerrainReactions.thaw(this, center.getBlock());
+        }
         for (var entity : flightWorld.getNearbyEntities(center, 2, 2, 2)) {
             if (!isFlying()) return;
             if (!(entity instanceof LivingEntity target) || !canAffectTarget(this, target)

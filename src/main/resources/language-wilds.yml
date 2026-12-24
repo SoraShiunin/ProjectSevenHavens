@@ -7,7 +7,7 @@ Commands:
       Branches: "Available branches"
   Help:
     Elements:
-      Sound: "Sound is an Air branch. Charge SonicBlast to disorient an opponent. Browse /b display Sound."
+      Sound: "Sound is an Air branch. Use EchoCast to distract someone or SonicBlast to disorient them. Browse /b display Sound."
       Daggers: "Daggers is a Chi branch. Choose a dagger type with Sneak and use arrows to throw it. Browse /b display Daggers."
       Energy: "Energy is an Avatar branch. EnergySeal temporarily blocks bending. EnergySever is for operators only. Browse /b display Energy."
 
@@ -31,18 +31,27 @@ Abilities:
     Meditate:
       Description: "Gain absorption and faster movement after a quiet moment. Moving or taking a hit breaks your focus."
       Instructions: "Stand still and hold Sneak until the boosts take effect."
+    EchoCast:
+      Description: "Throw two footstep sounds up to 12 blocks away to distract nearby players."
+      Instructions: "Aim where you want the footsteps and punch once."
+    LandingDraft:
+      Description: "Place a three-second cushion. The first player to land on it while sneaking takes half fall damage, saving up to 6 HP."
+      Instructions: "Stand on solid ground. Hold Sneak and punch a floor within 8 blocks. Keep holding until the chime."
+    SlipstreamStep:
+      Description: "Dash up to 2.5 blocks in the direction you are moving. You can still be hit."
+      Instructions: "Punch while on the ground. Stand still to dash forward."
     SonicBlast:
       Description: "A blast of sound damages and disorients an opponent."
       Instructions: "Hold Sneak to charge. Aim and release Sneak to fire."
     SpiritScout:
       Description: "Explore as a spirit while your body stays behind. A hit to your body brings you back."
-      Instructions: "Stand still and hold Sneak until you project. Release Sneak to explore. Tap it again to return."
+      Instructions: "Stand still and hold Sneak to project. Release to explore. Near the range limit, follow the wisp back to your body or tap Sneak to return."
     Taming:
       Description: "Befriend an unowned animal or calm an angry creature, including your own wolf. Damage breaks the calm."
       Instructions: "Aim at the animal and hold Sneak until it responds. Bosses and other players' pets are immune."
     WhistleCall:
       Description: "Call your cats, wolves and nearby farm animals to you on foot. Pets that were sitting sit again on arrival."
-      Instructions: "Hold Sneak to whistle. Leave a clear path for the animals."
+      Instructions: "Hold Sneak to whistle. Aim at one of your cats or wolves to call just that pet. Leave a clear path."
     Combo:
       AirSlam:
         Description: "Lift an opponent, then hurl them where you look. A collision can hurt both the target and a bystander."
@@ -63,6 +72,12 @@ Abilities:
       Instructions: "Walk or land near sculk. This passive works without a bind."
 
   Water:
+    UndertowRescue:
+      Description: "Bring your Team Combo partner back to shore. Only you spend stamina, and only when the ride starts."
+      Instructions: "From the bank, aim at your linked swimming partner within seven blocks and hold Sneak. The foam picks them up automatically. Keep holding until they reach shore. They can swim aside or Sneak to opt out."
+    SweatLash:
+      Description: "Gather your own sweat for one short push in Survival or Adventure. You need six drumsticks. Firing costs two drumsticks, even if you miss."
+      Instructions: "Hold Sneak for 1.5 seconds, then aim and punch within two seconds. Release early to cancel. A hit interrupts gathering."
     CurrentSkiff:
       Description: "A current drives the boat you steer and carries its passengers. The bow needs clear water ahead."
       Instructions: "Press Jump in the driver's seat to start. Look to steer. Press Jump again, sneak or dismount to stop."
@@ -77,19 +92,25 @@ Abilities:
       Instructions: "Hold Sneak. When ready, release near targets in sight. The affected player changes back on death, logout or the opposite cast unless they use /b spirit keep."
     Stream:
       Description: "Draw a stream to your hand and guide it forward or call it back."
-      Instructions: "Hold Sneak and punch at water, ice or a bendable plant. Wait for water to reach your hand. Release to send it, turn to steer and hold Sneak to recall it. Releasing early cancels the draw for free."
+      Instructions: "Hold Sneak and punch a source. Wait for water to reach your hand. Release to attack and turn to steer. Hold Sneak to recall safely, then release to attack again."
     TideParcel:
-      Description: "Water travels to a loose item and lifts it on arrival. A water bottle lifts it immediately. Keep an empty bottle to recover the borrowed water."
+      Description: "Water travels from a nearby source or your bottle to a loose item. It lifts the item on arrival. Keep an empty bottle to recover borrowed water."
       Instructions: "Hold Sneak on a dropped item near water or with a water bottle. For a finite source, tap Sneak on it first, then hold on the item within 3 seconds. Aim to guide, release to drop or punch to launch."
     Whip:
       Description: "Sweep a block through your reach. Ice and plants slow targets. Snow blinds them."
       Instructions: "Hold Sneak and punch at water, ice, snow or a bendable plant. Keep holding Sneak and turn to swing the whip."
+    IceShelf:
+      Description: "Freeze a four-second step against a wall. It cracks before it disappears."
+      Instructions: "Tap Sneak on water, ice, snow or a bendable plant, then punch the side of a wall. With a water bottle, tap Sneak into open air."
+    VineSwing:
+      Description: "A vine grows down from the plant to your hand. It pulls you into a swing when it reaches you. You can start on the ground."
+      Instructions: "Look up at a plant or log and hold Sneak. Release to swing free. Watch your landing."
     IceClaws:
       Description: "Form three claws from moisture. A hit damages and slows the target."
-      Instructions: "Hold Sneak until the claws form. Aim and punch to send all three blades forward."
+      Instructions: "Hold Sneak until the claws form. Aim and punch for a straight volley. Sprint as you fire for a shorter, wider fan."
     IceWall:
       Description: "Raise an arch along a patch of water, ice or snow. Shattering the wall scatters damaging shards."
-      Instructions: "Tap Sneak at the source to raise the wall. Aim at the wall and tap Sneak again to shatter it."
+      Instructions: "Tap Sneak at the source to raise the wall. Aim at the wall and tap Sneak again to shatter it. A creak and frost warn you before it bursts on its own."
     ShapeIce:
       Description: "Move connected ice blocks permanently. The whole move needs a clear path and room at the destination."
       Instructions: "Tap Sneak to open the building slots. Pick a shape and aim at ice. Use Undo before leaving the bar."
@@ -105,7 +126,7 @@ Abilities:
         Exit: "Punch or tap Sneak to restore your binds and clear Undo."
     PlantWhip:
       Description: "Grow a leaf vine that can strike several enemies. An armed hit traps a target in a leaf dome."
-      Instructions: "Hold Sneak at a plant. Aim and punch to launch, then punch again to arm the trap. Release Sneak to stop the vine. Break the leaves to escape a dome."
+      Instructions: "Hold Sneak on a plant and punch to launch. Punch once in flight to turn up to 60 degrees and arm the trap. Release to stop. Break the leaves to escape."
     Reshape:
       Description: "Cultivate exposed soil and plants permanently. Boost and Bloom need source water within four blocks."
       Instructions: "Punch or tap Sneak to open the gardening slots. Punch for one spot or hold Sneak to spread the change."
@@ -148,9 +169,9 @@ Abilities:
         Instructions: "Punch to launch a prepared WaterManipulation shot. Press Sneak on PhaseChange before it hits."
       IceWalk:
         Description: "Swim through ice as it opens around you and freezes again behind you."
-        Instructions: "Right-click ice three times on PhaseChange. Hold Sneak and punch to end the swim."
+        Instructions: "Right-click ice three times on PhaseChange. Approach the last block within one second, then swim through connected ice. Hold Sneak and punch to stop."
       Siphon:
-        Description: "A successful bloodbending strike gives you a short burst of regeneration."
+        Description: "Drain an opponent. You gain a short burst of regeneration when the stream reaches you."
         Instructions: "Punch on HealingWaters, then punch a nearby living target on Bloodbending. Bloodless and immune targets cannot be drained."
     Passive:
       Hydrojet:
@@ -183,7 +204,7 @@ Abilities:
       Instructions: "Stand on earth and hold Sneak to dig down. Aim along your route. Release Sneak to launch upward."
     EarthShard:
       Description: "Raise up to nine shards of earth or metal and fire the ready ones together."
-      Instructions: "Tap Sneak at each source. Keep the shards in sight as they rise to eye level, then aim and punch."
+      Instructions: "Tap Sneak to lift a shard. To put one back, aim at it and tap Sneak while holding Back. Keep the others in sight and punch to fire."
     OrePull:
       Description: "Extract resources from ore and leave the stone behind. Ancient Debris resists extraction."
       Instructions: "Leave room in your inventory. Punch nearby ore for a quick draw or keep aiming and hold Sneak for triple yield."
@@ -205,16 +226,16 @@ Abilities:
         Exit: "Punch or tap Sneak to restore your binds and clear Undo."
     SandDome:
       Description: "Raise sand around you for cover and harden it into sandstone."
-      Instructions: "Hold Sneak near sand. Once the dome forms, punch to harden it. Release Sneak to lower it."
+      Instructions: "Hold Sneak near sand and punch after the dome forms to harden it. Punch a low wall from inside to open one doorway. Release Sneak or change slots to lower the dome."
     SandSurge:
-      Description: "Lift a line of sand to damage and blind nearby enemies."
+      Description: "Lift sand to damage and blind enemies. Each target can be hit once, even if you throw the wave."
       Instructions: "Tap Sneak at sand. Aim and punch before the blocks fall to throw them forward."
     MetalGloves:
       Description: "Stop an opponent or pull them closer. Each throw or successful counter costs one iron ingot."
-      Instructions: "Punch to throw. Hold Sneak before impact to pull. Tap Sneak near an enemy glove to shatter it."
+      Instructions: "Punch to throw. Hold Sneak before impact to pull. Aim at an incoming glove and tap Sneak to counter that one glove."
     MetalStrips:
       Description: "Each strip uses an iron ingot or nugget. If you have neither, it takes 10 durability from worn iron or chainmail armor."
-      Instructions: "Punch to wrap a head, chest, legs or loose item. Aim and hold Sneak to draw it there. Hold Sneak and punch an EarthSmash boulder, then release Sneak to shatter it."
+      Instructions: "Punch to mark a target or item. Hold Sneak to pull the group toward your aim. Aim at one marked item and hold Back as you press Sneak to retrieve just that item. Sneak, punch a boulder and release to shatter it."
     Shrapnel:
       Description: "Fire iron or gold nuggets from your inventory as metal fragments."
       Instructions: "Punch to fire one nugget. Hold Sneak and punch to fire a spread."
@@ -225,8 +246,8 @@ Abilities:
       Description: "Split the earth with a line of shallow lava. Widen it on both sides or cool it back into rock."
       Instructions: "Punch at earth. Once the line opens, tap Sneak to widen it. At full width, aim at the crack and tap Sneak to cool it."
     LavaDisc:
-      Description: "Throw a molten disc that briefly turns earth into magma. You can recall it up to three times."
-      Instructions: "Hold Sneak at earth or lava until the disc forms. Release Sneak to throw. Hold Sneak during flight to recall, then release to throw again."
+      Description: "Raise a spinning disc of molten rock. It cuts through earth on the way out and stops at cover on the way back."
+      Instructions: "Hold Sneak on earth or lava and release to throw. Aim to steer. Hold Sneak again to recall, then release to rethrow."
     LavaFlux:
       Description: "Send a wave of lava across the ground. It cools to stone before the original terrain returns."
       Instructions: "Face a stretch of exposed earth and punch."
@@ -241,7 +262,7 @@ Abilities:
         Description: "Roll inside a shell that absorbs hits and climbs earth walls. Enough damage breaks the shell."
         Instructions: "Stand on bendable earth. Hold Sneak on EarthSurf, switch to EarthArmor and release Sneak. Walk to roll and move against earth walls to climb. Sneak again or switch slots to exit."
       Toss:
-        Description: "Fling nearby enemies standing on earth toward your aim. They can take damage when they land."
+        Description: "The ground warns nearby enemies before you fling them toward your aim. Stepping off a marked block avoids the throw. Landing can hurt."
         Instructions: "Punch on EarthBlast, then hold Sneak. Switch to Catapult, aim at the destination on earth and release Sneak."
 
   Fire:
@@ -263,6 +284,15 @@ Abilities:
     Jets:
       Description: "A small jet of fire carries you where you look and uses little stamina."
       Instructions: "Hold Sneak and look where you want to go. Release Sneak to stop."
+    EmberTrace:
+      Description: "Mark a short row of ground. Each spot flares in turn. Jump or step clear to dodge."
+      Instructions: "Stand on solid ground, hold Sneak for 0.4 seconds and punch a floor within 4 blocks. The row follows your facing."
+    LightningSpan:
+      Description: "Strike between two marks. Lightning can jump to nearby targets and travel through water or metal."
+      Instructions: "Punch one surface, then punch another within four seconds. Keep the two marks 1 to 10 blocks apart."
+    TwinCrescents:
+      Description: "Two blades of fire curve together where you aimed. A hit burns and knocks the target back."
+      Instructions: "Aim and punch once. Each blade can be blocked separately."
     ChargeBolt:
       Description: "Charge six lightning bolts and fire them one by one or in a spread."
       Instructions: "Hold Sneak until charged. Punch for each aimed bolt. Release Sneak to fire the rest together."
@@ -292,8 +322,8 @@ Abilities:
         Description: "Raise columns from existing flames. They can send shots toward a FireBlast or boost one FireJet."
         Instructions: "Get nearby ground fire in sight. Punch twice on FireBlast, then punch on Blaze."
       TurboJet:
-        Description: "Leap a short distance at high speed."
-        Instructions: "Hold Sneak on HeatControl, switch to Jets and release Sneak while looking where you want to go."
+        Description: "Leap forward or brake in midair without losing your fall speed."
+        Instructions: "Hold Sneak on HeatControl, switch to Jets and release. While airborne, hold Back as you release to brake instead of leaping."
     Passive:
       FieryCalm:
         Description: "At 90% health or more, fire abilities charge sooner and recover faster."

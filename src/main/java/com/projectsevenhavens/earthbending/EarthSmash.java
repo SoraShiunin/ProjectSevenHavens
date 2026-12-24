@@ -30,6 +30,8 @@ import com.projectsevenhavens.command.Commands;
 import com.projectsevenhavens.interaction.ContactFields;
 import com.projectsevenhavens.interaction.ElementalPart;
 import com.projectsevenhavens.interaction.ExplosionDebris;
+import com.projectsevenhavens.team.TeamContact;
+import com.projectsevenhavens.team.TeamLinks;
 import com.projectsevenhavens.util.ClickType;
 import com.projectsevenhavens.util.DamageHandler;
 import com.projectsevenhavens.util.DynamicSources;
@@ -292,8 +294,20 @@ public class EarthSmash extends EarthAbility {
                 footprint.addAll(shotPieces);
                 if (footprint.stream().anyMatch(cell -> !loadedShotCell(cell.getLocation())
                         || GeneralMethods.isRegionProtectedFromBuild(this, cell.getLocation())
-                        || cell.getState() instanceof org.bukkit.block.TileState
-                        || foreignTemporary(cell) && (clash == null || !shotPieces.contains(cell)
+                        || cell.getState() instanceof org.bukkit.block.TileState)) {
+                    remove();
+                    return;
+                }
+                // Only a surviving thrown piece can hit a pillar. Check before foreign terrain stops the shot.
+                if (TeamLinks.partner(player.getUniqueId()) != null) {
+                    for (Block cell : shotPieces) {
+                        if (cell.getType().isSolid() && TeamContact.sample(this, cell.getLocation().add(.5, .5, .5))) {
+                            remove();
+                            return;
+                        }
+                    }
+                }
+                if (footprint.stream().anyMatch(cell -> foreignTemporary(cell) && (clash == null || !shotPieces.contains(cell)
                                 || !clash.occupiesBoulderCell(cell)))) {
                     remove();
                     return;

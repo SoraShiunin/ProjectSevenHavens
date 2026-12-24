@@ -640,6 +640,9 @@ public class ConfigManager {
 			config.addDefault("Abilities.Water.IceBlast.Description", "IceBlast is a powerful ability that deals damage to entities it comes into contact with. Because IceBlast's travel time is pretty quick, it's incredibly useful for finishing off low health targets.");
 			refreshStockHelp(config, "Abilities.Water.IceBlast.Instructions", "Tap sneak while looking at ice or snow, then punch to launch. Punch again while it is flying to steer it toward your aim.",
 					"Tap sneak at ice or snow to preview a shot. Punch to launch and punch again to steer. Recovery starts when the shot ends.");
+			refreshStockHelp(config, "Abilities.Water.IceBlast.Instructions",
+					"Tap sneak at ice or snow to preview a shot. Punch to launch and punch again to steer. Recovery starts when the shot ends.",
+					"Tap sneak at ice or snow to preview a shot. One natural ice block or two bent or placed blocks supply a shot. Punch to launch and punch again to steer. Recovery starts when the shot ends.");
 			config.addDefault("Abilities.Water.IceBlast.DeathMessage", "{victim} was shattered by {attacker}'s {ability}");
 			config.addDefault("Abilities.Water.IceSpike.Description", "This ability offers a powerful ice utility for Waterbenders. It can be used to fire an ice blast or raise an ice spike. If the ice blast or ice spike comes into contact with another entity, it will give them slowness and deal some damage to them..");
 			refreshStockHelp(config, "Abilities.Water.IceSpike.Instructions", "\n" + "(Blast) Tap sneak on a water source and then left click in a direction to fire an ice blast in a direction. Additionally, you can left click to manipulate the ice blast while it's in the air to change the direction of the blast." + "\n" + "(Spike) While in range of ice, tap sneak to raise ice pillars from the ice. If a player is caught in these ice pillars they will be propelled into the air. You cannot be looking at ice or water or this feature will not activate. Alternatively, you can left click an ice block to raise a single pilar of ice.",
@@ -660,6 +663,9 @@ public class ConfigManager {
 		refreshStockHelp(config, "Abilities.Water.OctopusForm.Instructions",
 				"Left-click a source and hold sneak to form tentacles. One ice block is reusable. Plantbending needs " + WaterSourceVolume.RING_UNITS + " nearby plant blocks. Keep holding sneak and left-click to whip a target.",
 				"Left-click a source and hold sneak as the water travels to you. One ice block is reusable. Plantbending needs " + WaterSourceVolume.RING_UNITS + " nearby plant blocks. Once the tentacles form, keep holding sneak and left-click to whip a target.");
+			refreshStockHelp(config, "Abilities.Water.OctopusForm.Instructions",
+				"Left-click a source and hold sneak as the water travels to you. One ice block is reusable. Plantbending needs " + WaterSourceVolume.RING_UNITS + " nearby plant blocks. Once the tentacles form, keep holding sneak and left-click to whip a target.",
+				"Left-click a source and hold sneak as the water travels to you. Use water, one natural ice block, or " + WaterSourceVolume.RING_UNITS + " blocks of bent ice, placed ice or plants. Once the tentacles form, keep holding sneak and left-click to whip a target.");
 			config.addDefault("Abilities.Water.OctopusForm.DeathMessage", "{victim} was slapped to death by {attacker}'s {ability}");
 			refreshStockHelp(config, "Abilities.Water.PhaseChange.Description", "PhaseChange is one of the most useful utility moves that a waterbender possess. This ability is better used when fighting, allowing you to create a platform on water that you can fight on and being territorial by manipulating your environment. It's also useful for travelling across seas.", "Temporarily freeze eligible water, including the sides of a water bubble, or thaw eligible ice and snow.");
 			refreshStockHelp(config, "Abilities.Water.PhaseChange.Instructions", "\n" + "(Melt) To melt ice, hold sneak while looking at an ice block." + "\n" + "(Freeze) To freeze water and turn it into ice, simply left click at water. This ice will stay so long as you are in range, otherwise it will revert back to water. This only freezes the top layer of ice.", "Left-click at water to freeze nearby eligible blocks. The area and depth follow server settings, and the ice reverts outside control range. Hold sneak while aiming at ice or snow to thaw it in expanding layers. Left-click during a WaterSpout wave to turn it into IceWave if that combo is available.");
@@ -692,6 +698,9 @@ public class ConfigManager {
 			refreshStockHelp(config, "Abilities.Water.WaterArms.Instructions",
 					"Sneak or punch at a source to gather water. Finite terrain is spent on the first pull. Select a mode and left-click. Pull draws a target closer, Punch strikes, Grapple pulls you to a surface and Grab holds a target. Sneak and punch once in Grab to throw. Freeze fires slowing ice. Spear can trap a target in ice. Sneak to release Cling. Select Ending or sneak and punch twice within 10 ticks to recall the arms. Ending can recover intact bottle water.",
 					"Sneak or punch at a source. You spend stamina and use up plants only when the water arrives. Select a mode and left-click. Pull draws a target closer, Punch strikes, Grapple pulls you to a surface and Grab holds a target. Sneak and punch once in Grab to throw. Freeze fires slowing ice. Spear can trap a target in ice. Sneak to release Cling. Select Ending or sneak and punch twice within 10 ticks to recall the arms. Ending can recover intact bottle water.");
+			refreshStockHelp(config, "Abilities.Water.WaterArms.Instructions",
+					"Sneak or punch at a source. You spend stamina and use up plants only when the water arrives. Select a mode and left-click. Pull draws a target closer, Punch strikes, Grapple pulls you to a surface and Grab holds a target. Sneak and punch once in Grab to throw. Freeze fires slowing ice. Spear can trap a target in ice. Sneak to release Cling. Select Ending or sneak and punch twice within 10 ticks to recall the arms. Ending can recover intact bottle water.",
+					"Sneak or punch at a source. Water or natural ice can supply both arms. Bent ice, placed ice or plants need " + WaterSourceVolume.LARGE_DRAW_UNITS + " blocks. You pay when the water arrives. Select a mode and left-click. Pull draws a target closer, Punch strikes, Grapple pulls you to a surface and Grab holds a target. Sneak and punch once in Grab to throw. Freeze fires slowing ice. Spear can trap a target in ice. Sneak to release Cling. Select Ending or sneak and punch twice within 10 ticks to recall the arms. Ending can recover intact bottle water.");
 			config.addDefault("Abilities.Water.WaterArms.SneakMessage", "Active Ability:");
 			config.addDefault("Abilities.Water.WaterArms.Punch.DeathMessage", "{victim} was too slow for {attacker}'s {ability}");
 			config.addDefault("Abilities.Water.WaterArms.Freeze.DeathMessage", "{victim} was frozen by {attacker}'s {ability}");
@@ -713,6 +722,9 @@ public class ConfigManager {
 					"Tap sneak at water, ice or a bendable plant, then aim and left-click to fire. Keep aiming and punch again when ready to draw from the same kind of source. Left-click steers all your flying streams, even during cooldown. When idle, punch to prepare a source or intercept an opposing stream. Bottles need a second click.");
 			refreshStockHelp(config, "Abilities.Water.WaterManipulation.Instructions", "Tap sneak at water, ice or a bendable plant, then aim and left-click to fire. Keep aiming and punch again when ready to draw from the same kind of source. Left-click steers all your flying streams, even during cooldown. When idle, punch to prepare a source or intercept an opposing stream. Bottles need a second click.",
 					"Sneak at a source and punch to fire. Keep aiming and punch again when ready, or tap sneak in open air and punch early. Nearby water, plants, ice, snow and other allowed sources can supply the next shot. Left-click steers all your flying streams, even during cooldown. Punch while idle to intercept. Bottles need a second click.");
+			refreshStockHelp(config, "Abilities.Water.WaterManipulation.Instructions",
+					"Sneak at a source and punch to fire. Keep aiming and punch again when ready, or tap sneak in open air and punch early. Nearby water, plants, ice, snow and other allowed sources can supply the next shot. Left-click steers all your flying streams, even during cooldown. Punch while idle to intercept. Bottles need a second click.",
+					"Sneak at a source and punch to fire. Keep aiming and punch again when ready, or tap sneak in open air and punch early. Each shot uses one bent or placed ice block. Natural ice is reusable. Nearby water, plants, snow and other valid sources can supply the next shot. Left-click steers all your flying streams, even during cooldown. Punch while idle to intercept. Bottles need a second click.");
 			config.addDefault("Abilities.Water.WaterManipulation.DeathMessage", "{victim} was drowned by {attacker}'s {ability}");
 			refreshStockHelp(config, "Abilities.Water.WaterSpout.Description", "This ability provides a Waterbender with a means of transportation. It's the most useful mobility move that a waterbender possesses and is great for chasing down targets or escaping.", "Ride a vertical water column to gain height or gather a source into a steerable ground wave.");
 			refreshStockHelp(config, "Abilities.Water.WaterSpout.Instructions", "\n" + "(Spout) Left click to activate a spout beneath you and hold spacebar to go higher. If you wish to go lower, simply hold sneak. To disable this ability, left click once again." + "\n" + "(SpoutHop) While WaterSpout is active, hold sneak and left-click to jump forward!" + "\n" + "(Wave) Left click a water source and hold sneak until water has formed around you. Then, release sneak to ride a water wave that transports you in the direction you're looking. To cancel this water wave, left click with WaterSpout.", "Left-click while aiming at a valid water source to select it for Wave. Hold sneak to gather it, then release to ride in the direction you look. If no wave source is selected and a valid water, ice, or snow surface is below you, left-click instead starts a vertical spout. Use jump and sneak to raise and lower it. Left-click again to end the active mode; when Spout Hop is enabled, sneak and left-click to hop off the vertical spout.");
@@ -811,7 +823,9 @@ public class ConfigManager {
 					"Tap sneak at water or a dense plant patch to raise four water blocks. Punch to launch one. Change slots to keep guarding. Tap sneak with WaterRing again to dismiss.",
 					"Tap sneak at water or a dense plant patch. Wait for water to reach you and form four guards. Punch to launch one. Change slots to keep guarding. Tap sneak with WaterRing again to dismiss.");
 			config.addDefault("Abilities.Water.WaterRing.DeathMessage", "{victim} was struck by {attacker}'s {ability}");
-			config.addDefault("Abilities.Water.IceBridge.Description", "Form a two-block-wide trail that melts behind you. You need icebending and nearby reusable water or ice.");
+			refreshStockHelp(config, "Abilities.Water.IceBridge.Description",
+					"Form a two-block-wide trail that melts behind you. You need icebending and nearby reusable water or ice.",
+					"Form a two-block-wide trail that melts behind you. You need icebending and nearby reusable water or natural ice.");
 			refreshStockHelp(config, "Abilities.Water.IceBridge.Instructions", "Left-click a source or punch near water to start. Walk forward, jump to climb or crouch to descend. The bridge reconnects to nearby water. Punch again to stop.",
 					"Start on solid ground or the water surface. Left-click near water or ice. Walk forward, jump to climb or crouch to descend. The bridge stays level across gaps and climbs at most one block above real support. Punch again to stop.");
 			refreshStockHelp(config, "Abilities.Water.IceBridge.Instructions", "Start on solid ground or the water surface. Left-click near water or ice. Walk forward, jump to climb or crouch to descend. The bridge stays level across gaps and climbs at most one block above real support. Punch again to stop.",
@@ -819,6 +833,9 @@ public class ConfigManager {
 			refreshStockHelp(config, "Abilities.Water.IceBridge.Instructions",
 					"Start on solid ground or the water surface. Left-click reusable water or ice, or tap sneak to mark it first. Walk forward, jump to climb or crouch to descend. The bridge stays level over gaps and climbs at most one block above real support. Punch to stop.",
 					"Start on solid ground or the water surface. Left-click reusable water or ice, or tap sneak to mark it first. Wait for water to reach your feet at the start and whenever the source changes. Walk forward, jump to climb or crouch to descend. The bridge stays level over gaps and climbs at most one block above real support. Punch to stop.");
+			refreshStockHelp(config, "Abilities.Water.IceBridge.Instructions",
+					"Start on solid ground or the water surface. Left-click reusable water or ice, or tap sneak to mark it first. Wait for water to reach your feet at the start and whenever the source changes. Walk forward, jump to climb or crouch to descend. The bridge stays level over gaps and climbs at most one block above real support. Punch to stop.",
+					"Start on solid ground or the water surface. Left-click reusable water or natural ice, or tap sneak to mark it first. Wait for water to reach your feet at the start and whenever the source changes. Walk forward, jump to climb or crouch to descend. The bridge stays level over gaps and climbs at most one block above real support. Punch to stop.");
 			config.addDefault("Abilities.Water.PlantControl.Description", "Bend a vine from living vegetation to restrain an opponent or pull yourself toward the plant. Heat breaks the vine.");
 			refreshStockHelp(config, "Abilities.Water.PlantControl.Instructions", "Left-click a plant, then punch toward an opponent or hold sneak to grapple toward the plant. Requires Plantbending.",
 					"Left-click a plant, then punch toward an opponent or hold sneak to grapple toward the plant. When ready, punch at an opponent again to use another nearby plant. Requires Plantbending.");
@@ -955,6 +972,19 @@ public class ConfigManager {
 			config.addDefault("Commands.Help.Elements.Avatar", "Avatars are the human embodiment of light and peace created through a connection with the Avatar Spirit. It is considered an Avatar's duty to master the four elements and use that power to keep balance among the four nations as well as act as the bridge between the physical and spiritual worlds.\nEnter /b display Avatar for a list of the available avatar abilities.");
 
 			config.addDefaults(BundledDefaults.loadBundle("language-wilds.yml"));
+			updateTechniqueHelp(config);
+			updateTechniqueControls(config);
+			upgradeBundledStock(config, "ConfigVersion.IceWallWarning", "Abilities.Water.IceWall.Instructions",
+					"Tap Sneak at the source to raise the wall. Aim at the wall and tap Sneak again to shatter it.");
+			upgradeBundledStock(config, "ConfigVersion.IceWalkPath", "Abilities.Water.Combo.IceWalk.Instructions",
+					"Right-click ice three times on PhaseChange. Hold Sneak and punch to end the swim.");
+			upgradeBundledStock(config, "ConfigVersion.EarthShardReturn", "Abilities.Earth.EarthShard.Instructions",
+					"Tap Sneak at each source. Keep the shards in sight as they rise to eye level, then aim and punch.");
+			updateControlHelp(config);
+			upgradeBundledStock(config, "ConfigVersion.VineSwingTravel", "Abilities.Water.VineSwing.Description",
+					"Catch an overhead branch or vine and swing beneath it. You can start on the ground.");
+			upgradeBundledStock(config, "ConfigVersion.SiphonTravel", "Abilities.Water.Combo.Siphon.Description",
+					"A successful bloodbending strike gives you a short burst of regeneration.");
 			upgradeBundledStock(config, "ConfigVersion.EarthSphere", "Abilities.Earth.Combo.EarthSphere.Instructions",
 					"On EarthFold, hold Sneak and punch level earth. Release Sneak and wait for the wall to settle. Switch to EarthSurf and tap Sneak. Sneak again to exit.");
 			upgradeBundledStock(config, "ConfigVersion.EnergyBeamHelp", "Abilities.Avatar.EnergyBeam.Instructions",
@@ -963,6 +993,18 @@ public class ConfigManager {
 					"Hold Sneak and punch at water, ice or a bendable plant. Release Sneak to send it, look to steer and hold Sneak to recall it.");
 			upgradeBundledStock(config, "ConfigVersion.TideParcelHelp", "Abilities.Water.TideParcel.Description",
 					"Use water to carry a loose item through the air. Leave an empty bottle to recover borrowed bottle water.");
+			upgradeBundledStock(config, "ConfigVersion.TideParcelTravel", "Abilities.Water.TideParcel.Description",
+					"Water travels to a loose item and lifts it on arrival. A water bottle lifts it immediately. Keep an empty bottle to recover the borrowed water.");
+			if (config.getInt("ConfigVersion.UndertowRescueHelp", 0) < 1) {
+				var defaults = config.getDefaults();
+				upgradeStock(config, "Abilities.Water.UndertowRescue.Description",
+						"Offer a teammate a current back to shore. Only you spend stamina, and only if they accept.",
+						defaults.get("Abilities.Water.UndertowRescue.Description"));
+				upgradeStock(config, "Abilities.Water.UndertowRescue.Instructions",
+						"From the bank, aim at a swimming teammate within seven blocks and hold Sneak. When the foam reaches them, they can right-click or click Accept with an empty main hand. Keep holding until they reach shore. They can sneak to leave.",
+						defaults.get("Abilities.Water.UndertowRescue.Instructions"));
+				config.set("ConfigVersion.UndertowRescueHelp", 1);
+			}
 			if (config.getInt("ConfigVersion.TextColors") < 1) config.set("ConfigVersion.TextColors", 1);
 			languageConfig.save();
 		} else if (type == ConfigType.DEFAULT) {
@@ -1326,6 +1368,7 @@ public class ConfigManager {
 			config.addDefault("Abilities.Air.AirScooter.Enabled", true);
 			config.addDefault("Abilities.Air.AirScooter.ShowSitting", false);
 			config.addDefault("Abilities.Air.AirScooter.Speed", 0.9);
+			config.addDefault("Abilities.Air.AirScooter.StepLift", 0.25);
 			config.addDefault("Abilities.Air.AirScooter.Interval", 100);
 			config.addDefault("Abilities.Air.AirScooter.Radius", 1);
 			config.addDefault("Abilities.Air.AirScooter.Cooldown", 1000);
@@ -1857,6 +1900,7 @@ public class ConfigManager {
 
 			config.addDefault("Abilities.Earth.EarthGrab.Enabled", true);
 			config.addDefault("Abilities.Earth.EarthGrab.UseMovementTrap", false);
+			config.addDefault("Abilities.Earth.EarthGrab.TrapDurationTicks", 24);
 			config.addDefault("Abilities.Earth.EarthGrab.SlowTicks", 60);
 			config.addDefault("Abilities.Earth.EarthGrab.SelectRange", 7);
 			config.addDefault("Abilities.Earth.EarthGrab.DragSpeed", 0.8);
@@ -1892,6 +1936,7 @@ public class ConfigManager {
 
 			config.addDefault("Abilities.Earth.EarthTunnel.Interval", 30);
 			config.addDefault("Abilities.Earth.EarthTunnel.BlocksPerInterval", 1);
+			config.addDefault("Abilities.Earth.EarthTunnel.AimGraceTicks", 6);
 
 			config.addDefault("Abilities.Earth.Extraction.Enabled", true);
 			config.addDefault("Abilities.Earth.Extraction.SelectRange", 6);
@@ -1952,6 +1997,7 @@ public class ConfigManager {
 			config.addDefault("Abilities.Earth.EarthSmash.LiftAnimationInterval", 50);
 
 			config.addDefault("Abilities.Earth.MetalClips.Enabled", true);
+			config.addDefault("Abilities.Earth.MetalClips.ControlWindupTicks", 6);
 			config.addDefault("Abilities.Earth.MetalClips.Damage", 2);
 			config.addDefault("Abilities.Earth.MetalClips.Range", 10);
 			config.addDefault("Abilities.Earth.MetalClips.Cooldown", 3500);
@@ -1994,6 +2040,10 @@ public class ConfigManager {
 			config.addDefault("Abilities.Earth.Shockwave.Angle", 15);
 
 			config.addDefault("Abilities.Earth.Tremorsense.Enabled", true);
+			config.addDefault("Abilities.Earth.Tremorsense.Listening.Enabled", true);
+			config.addDefault("Abilities.Earth.Tremorsense.Listening.Cooldown", 6000);
+			config.addDefault("Abilities.Earth.Tremorsense.Listening.Duration", 20);
+			config.addDefault("Abilities.Earth.Tremorsense.Listening.Range", 7);
 			config.addDefault("Abilities.Earth.Tremorsense.SenseRange", 23);
 			config.addDefault("Abilities.Earth.Tremorsense.SenseDurationTicks", 15);
 			config.addDefault("Abilities.Earth.Tremorsense.SenseDelayTicks", 0);
@@ -2353,9 +2403,11 @@ public class ConfigManager {
 
 			config.addDefault("debug", false);
 			config.addDefault("Properties.Combo.WindowTicks", 100);
-			applyAbilityDefaults(config, List.of("air-avatar-defaults.yml", "earth-chi-defaults.yml", "fire-defaults.yml", "water-defaults.yml"),
+			applyAbilityDefaults(config, List.of("air-avatar-defaults.yml", "earth-chi-defaults.yml", "fire-defaults.yml",
+					"water-defaults.yml", "team-combo-defaults.yml"),
 					"historical-ability-defaults.yml");
 			upgradeTerrainDefaults(config);
+			upgradeTechniqueSettings(config);
 			upgradeEarthAttacks(config);
 			upgradeBundledStock(config, "ConfigVersion.EarthSphere", "Abilities.Earth.EarthSphere.Combination",
 					List.of("EarthFold:SNEAK_DOWN", "EarthFold:LEFT_CLICK", "EarthFold:SNEAK_UP", "EarthSurf:SNEAK_DOWN", "EarthSurf:SNEAK_UP"));
@@ -2760,6 +2812,158 @@ public class ConfigManager {
             config.set(path, current);
         }
         config.addDefault(path, current);
+    }
+
+    /** Preserve owner tuning. Only retire timing keys whose previous stock value is untouched. */
+    private static void upgradeTechniqueSettings(FileConfiguration config) {
+        if (config.getInt("ConfigVersion.TechniqueSettings", 0) >= 1) return;
+        upgradeStock(config, "Abilities.Air.EchoCast.Charge", 10, null);
+        upgradeStock(config, "Abilities.Air.SlipstreamStep.Charge", 5, null);
+        upgradeStock(config, "Abilities.Air.SlipstreamStep.Timeout", 20, null);
+        upgradeStock(config, "Abilities.Earth.LavaDisc.Formation", 20, 12);
+        upgradeStock(config, "Abilities.Earth.LavaDisc.SelectRange", 4, 6);
+        upgradeStock(config, "Abilities.Fire.LightningSpan.Range", 9, 12);
+        upgradeStock(config, "Abilities.Fire.LightningSpan.Length", 6, 10);
+        upgradeStock(config, "Abilities.Fire.LightningSpan.Timeout", 30, 80);
+        upgradeStock(config, "Abilities.Fire.LightningSpan.Warning", 14, 8);
+        upgradeStock(config, "Abilities.Fire.TwinCrescents.Charge", 13, null);
+        upgradeStock(config, "Abilities.Fire.TwinCrescents.Timeout", 30, null);
+        upgradeStock(config, "Abilities.Fire.TwinCrescents.Range", 6, 10);
+        upgradeStock(config, "Abilities.Fire.TwinCrescents.Offset", 2, 1.35);
+        upgradeStock(config, "Abilities.Fire.TwinCrescents.Speed", 0.4, 0.8);
+        upgradeStock(config, "Abilities.Fire.TwinCrescents.Damage", 3, 6);
+        upgradeStock(config, "Abilities.Fire.TwinCrescents.Burn", 20, 40);
+        upgradeStock(config, "Abilities.Water.IceShelf.SelectRange", 6, 10);
+        upgradeStock(config, "Abilities.Water.IceShelf.Range", 5, 8);
+        upgradeStock(config, "Abilities.Water.IceShelf.Timeout", 40, 120);
+        upgradeStock(config, "Abilities.Water.IceShelf.Preview", 8, null);
+        upgradeStock(config, "Abilities.Water.VineSwing.Range", 9, 12);
+        upgradeStock(config, "Abilities.Water.VineSwing.MinimumRange", 4, 2);
+        upgradeStock(config, "Abilities.Water.VineSwing.Charge", 8, null);
+        upgradeStock(config, "Abilities.Water.VineSwing.Duration", 30, 50);
+        config.set("ConfigVersion.TechniqueSettings", 1);
+    }
+
+    private static void updateTechniqueControls(FileConfiguration config) {
+        if (config.getInt("ConfigVersion.TechniqueHelp", 0) >= 2) return;
+        var defaults = config.getDefaults();
+        upgradeStock(config, "Abilities.Air.EchoCast.Description",
+                "Send two taps to a surface. Nearby players hear them five ticks apart.", defaults.get("Abilities.Air.EchoCast.Description"));
+        upgradeStock(config, "Abilities.Air.EchoCast.Instructions",
+                "Hold Sneak on a solid face within 12 blocks for half a second, then release on that face. Cover stops the sound.", defaults.get("Abilities.Air.EchoCast.Instructions"));
+        upgradeStock(config, "Abilities.Air.SlipstreamStep.Description",
+                "Dodge sideways up to 2.5 blocks. Attacks can still hit you.", defaults.get("Abilities.Air.SlipstreamStep.Description"));
+        upgradeStock(config, "Abilities.Air.SlipstreamStep.Instructions",
+                "On solid ground, hold Sneak for a quarter second. Hold Left or Right and punch before one second passes.", defaults.get("Abilities.Air.SlipstreamStep.Instructions"));
+        upgradeStock(config, "Abilities.Water.IceShelf.Description",
+                "Form one ice step on a wall for four seconds. Cracks warn you before it disappears.", defaults.get("Abilities.Water.IceShelf.Description"));
+        upgradeStock(config, "Abilities.Water.IceShelf.Instructions",
+                "Hold Sneak and punch a water source or ice within 6 blocks. Punch a wall within 5 blocks and keep holding until the step forms.", defaults.get("Abilities.Water.IceShelf.Instructions"));
+        upgradeStock(config, "Abilities.Water.VineSwing.Description",
+                "Swing from a living plant overhead. The vine goes taut at a fixed length. You still take fall damage.", defaults.get("Abilities.Water.VineSwing.Description"));
+        upgradeStock(config, "Abilities.Water.VineSwing.Instructions",
+                "Jump past a plant 4 to 9 blocks away and hold Sneak on it. Carry speed into the swing. Release to let go.", defaults.get("Abilities.Water.VineSwing.Instructions"));
+        upgradeStock(config, "Abilities.Earth.LavaDisc.Description",
+                "Throw a molten disc that briefly turns earth into magma. You can recall it up to three times.", defaults.get("Abilities.Earth.LavaDisc.Description"));
+        upgradeStock(config, "Abilities.Earth.LavaDisc.Instructions",
+                "Hold Sneak at earth or lava until the disc forms. Release to throw. Hold Sneak to recall and release to rethrow. Cover stops the return flight.", defaults.get("Abilities.Earth.LavaDisc.Instructions"));
+        upgradeStock(config, "Abilities.Fire.LightningSpan.Description",
+                "A dotted line warns of a single lightning pulse. Only targets on the line when it flashes take damage.", defaults.get("Abilities.Fire.LightningSpan.Description"));
+        upgradeStock(config, "Abilities.Fire.LightningSpan.Instructions",
+                "Hold Sneak and punch two visible faces within 1.5 seconds. Pick faces within 9 blocks of you, 2 to 6 blocks apart.", defaults.get("Abilities.Fire.LightningSpan.Instructions"));
+        upgradeStock(config, "Abilities.Fire.TwinCrescents.Description",
+                "Two low fire arcs sweep the flanks. The middle stays safe and each arc stops at cover.", defaults.get("Abilities.Fire.TwinCrescents.Description"));
+        upgradeStock(config, "Abilities.Fire.TwinCrescents.Instructions",
+                "On solid ground, hold Sneak for 0.65 seconds. Punch before 1.5 seconds to launch both arcs straight ahead.", defaults.get("Abilities.Fire.TwinCrescents.Instructions"));
+        config.set("ConfigVersion.TechniqueHelp", 2);
+    }
+
+    private static void updateTechniqueHelp(FileConfiguration config) {
+        refreshStockHelp(config, "Abilities.Air.AirScooter.Instructions",
+                "Sprint, jump and left-click in midair to ride. Look where you want to go. Left-click again or sneak to stop.",
+                "Sprint, jump and punch in midair. Steer with your view. Your ride follows stair treads and slabs. Punch again or sneak to stop.");
+        refreshStockHelp(config, "Abilities.Air.AirSpout.Instructions",
+                "Left click to activate a spout beneath you and hold spacebar to go higher. If you wish to go lower, simply hold sneak. To disable this ability, left click once again.",
+                "Punch to raise an air column. Hold Jump to rise or Sneak to descend. The upper ring narrows when a low ceiling stops your rise. Punch again to stop.");
+        refreshStockHelp(config, "Abilities.Water.HealingWaters.Description",
+                "Channel water to heal yourself or someone else. Keep looking at the person you want to heal.",
+                "Start by healing yourself. Punch toward someone to select them. A missed punch keeps your current recipient.");
+        refreshStockHelp(config, "Abilities.Water.HealingWaters.Instructions",
+                "Aim at a source and hold sneak until the water arrives and your charge finishes. A bottle supplies water on the spot. After a successful draw, hold sneak to draw nearby water again. Punch toward someone to heal them or away to heal yourself.",
+                "Hold Sneak on a source or use a bottle. Punch toward a recipient to switch. A brief break in sight or range pauses healing. Start a new cast to heal yourself. After a successful draw, nearby water can supply the next cast.");
+        refreshStockHelp(config, "Abilities.Water.WaterBubble.Description",
+                "Creates a temporary air pocket that grows around you and follows your movement. Water returns behind you as the pocket moves or shrinks.",
+                "An air pocket follows you while active. When it ends, the edges close in around the last spot you held open.");
+        refreshStockHelp(config, "Abilities.Water.Passive.FastSwim.Description",
+                "Hold sneak underwater to swim forward. If you press again during recovery and keep holding, swimming resumes when ready. Release sneak after a duration limit.",
+                "Hold Sneak underwater to swim forward. Look level in deep water to keep your depth. Aim up or down to steer vertically. Hold through recovery to resume, or release after a duration limit.");
+        refreshStockHelp(config, "Abilities.Earth.EarthTunnel.Instructions",
+                "Punch for a two-by-two burst. Hold sneak to drill and punch repeatedly to accelerate. If you release sneak or look at a block that isn't earthbendable, the ability will cancel.",
+                "Punch for a two-by-two burst. Hold Sneak to drill and punch to accelerate. If your aim slips, look back along the tunnel quickly to resume. Release Sneak to stop.");
+        refreshStockHelp(config, "Abilities.Earth.MetalClips.Instructions",
+                "Left-click to throw an iron ingot. Hold sneak to draw in loose ingots or aim at a wrapped target to move them. Release to throw the target. For Crush, left-click while controlling a fully wrapped target.",
+                "Punch to throw iron. Aim at a fully wrapped target and hold Sneak through the warning ring. Keep them in sight. Once control starts, release to throw or punch to crush. Sneak away from a target to collect loose ingots.");
+        refreshStockHelp(config, "Abilities.Earth.EarthSurf.Instructions",
+                "Sprint on earth and left-click once. You can stop sprinting. Steer with your view and climb ledges up to 1.5 blocks high. Tap sneak to dismount with momentum.",
+                "Sprint on earth and punch once. Steer with your view and climb ledges up to 1.5 blocks high. Hold Back to slow down. Release Back to regain speed. Tap Sneak to dismount.");
+        refreshStockHelp(config, "Abilities.Earth.Tremorsense.Instructions",
+                "Simply left click while on an earthbendable block.",
+                "Stand on bendable earth and punch to find pockets below. Foot dust follows grounded targets. Heavy landings can send a pulse.");
+        refreshStockHelp(config, "Abilities.Fire.FireBreath.Instructions",
+                "Hold sneak to breathe fire. Release sneak to stop.",
+                "Hold Sneak to breathe fire. Stand still and aim steadily for a tighter, longer stream. Moving or turning breaks the focus. Release Sneak to stop.");
+        refreshStockHelp(config, "Abilities.Fire.Illumination.Instructions",
+                "Left-click to toggle a moving light. Leave at least one hand empty; it lights nearby darkness rather than placing a permanent block.",
+                "Leave one hand empty. Punch to toggle a moving light. Hold Sneak briefly to dim it, then stand to brighten it again.");
+        if (config.getInt("ConfigVersion.TechniqueHelp", 0) >= 1) return;
+        var defaults = config.getDefaults();
+        upgradeStock(config, "Commands.Help.Elements.Sound",
+                "Sound is an Air branch. Charge SonicBlast to disorient an opponent. Browse /b display Sound.", defaults.get("Commands.Help.Elements.Sound"));
+        upgradeStock(config, "Abilities.Air.SpiritScout.Instructions",
+                "Stand still and hold Sneak until you project. Release Sneak to explore. Tap it again to return.", defaults.get("Abilities.Air.SpiritScout.Instructions"));
+        upgradeStock(config, "Abilities.Air.WhistleCall.Instructions",
+                "Hold Sneak to whistle. Leave a clear path for the animals.", defaults.get("Abilities.Air.WhistleCall.Instructions"));
+        upgradeStock(config, "Abilities.Water.Stream.Instructions",
+                "Hold Sneak and punch at water, ice or a bendable plant. Wait for water to reach your hand. Release to send it, turn to steer and hold Sneak to recall it. Releasing early cancels the draw for free.", defaults.get("Abilities.Water.Stream.Instructions"));
+        upgradeStock(config, "Abilities.Water.IceClaws.Instructions",
+                "Hold Sneak until the claws form. Aim and punch to send all three blades forward.", defaults.get("Abilities.Water.IceClaws.Instructions"));
+        upgradeStock(config, "Abilities.Water.PlantWhip.Instructions",
+                "Hold Sneak at a plant. Aim and punch to launch, then punch again to arm the trap. Release Sneak to stop the vine. Break the leaves to escape a dome.", defaults.get("Abilities.Water.PlantWhip.Instructions"));
+        upgradeStock(config, "Abilities.Earth.SandDome.Instructions",
+                "Hold Sneak near sand. Once the dome forms, punch to harden it. Release Sneak to lower it.", defaults.get("Abilities.Earth.SandDome.Instructions"));
+        upgradeStock(config, "Abilities.Earth.SandSurge.Description",
+                "Lift a line of sand to damage and blind nearby enemies.", defaults.get("Abilities.Earth.SandSurge.Description"));
+        upgradeStock(config, "Abilities.Earth.MetalGloves.Instructions",
+                "Punch to throw. Hold Sneak before impact to pull. Tap Sneak near an enemy glove to shatter it.", defaults.get("Abilities.Earth.MetalGloves.Instructions"));
+        upgradeStock(config, "Abilities.Earth.MetalStrips.Instructions",
+                "Punch to wrap a head, chest, legs or loose item. Aim and hold Sneak to draw it there. Hold Sneak and punch an EarthSmash boulder, then release Sneak to shatter it.", defaults.get("Abilities.Earth.MetalStrips.Instructions"));
+        upgradeStock(config, "Abilities.Earth.LavaDisc.Instructions",
+                "Hold Sneak at earth or lava until the disc forms. Release Sneak to throw. Hold Sneak during flight to recall, then release to throw again.", defaults.get("Abilities.Earth.LavaDisc.Instructions"));
+        upgradeStock(config, "Abilities.Earth.Combo.Toss.Description",
+                "Fling nearby enemies standing on earth toward your aim. They can take damage when they land.", defaults.get("Abilities.Earth.Combo.Toss.Description"));
+        upgradeStock(config, "Abilities.Fire.Combo.TurboJet.Description",
+                "Leap a short distance at high speed.", defaults.get("Abilities.Fire.Combo.TurboJet.Description"));
+        upgradeStock(config, "Abilities.Fire.Combo.TurboJet.Instructions",
+                "Hold Sneak on HeatControl, switch to Jets and release Sneak while looking where you want to go.", defaults.get("Abilities.Fire.Combo.TurboJet.Instructions"));
+        config.set("ConfigVersion.TechniqueHelp", 1);
+    }
+
+    private static void updateControlHelp(FileConfiguration config) {
+        refreshStockHelp(config, "Abilities.Earth.Tremorsense.Instructions",
+                "Stand on bendable earth and punch to find pockets below. Foot dust follows grounded targets. Heavy landings can send a pulse.",
+                "Punch on bendable earth to find pockets below. To listen for sprinting footsteps, look down at your footing, hold Sneak and punch. Stay still for one second.");
+        refreshStockHelp(config, "Abilities.Earth.Collapse.Instructions",
+                "Left click an earthbendable block. If there's space under that block, it will be collapsed. Alternatively, you can tap sneak to collapse multiple blocks at a time.",
+                "Punch to drop a column. Hold Back and punch to lower it just one block. Tap Sneak to drop a wall.");
+        refreshStockHelp(config, "Abilities.Water.Torrent.Instructions",
+                "Left-click a source and hold sneak until the water forms a ring around you. One ice block is reusable. Plantbending needs " + WaterSourceVolume.RING_UNITS + " nearby plant blocks. Keep holding sneak, left-click to throw and look to steer. Click again to freeze on impact if you can bend ice. Release sneak with a full ring to send out a wave.",
+                "Punch a source and hold Sneak to form a ring. One ice block is reusable. Plants need " + WaterSourceVolume.RING_UNITS + " nearby blocks. Punch to throw and look to steer. Hold Back on that punch for crosshair-only aim. Icebenders can punch again to freeze on impact. Release Sneak with a full ring for a wave.");
+        refreshStockHelp(config, "Abilities.Water.Torrent.Instructions",
+                "Punch a source and hold Sneak to form a ring. One ice block is reusable. Plants need " + WaterSourceVolume.RING_UNITS + " nearby blocks. Punch to throw and look to steer. Hold Back on that punch for crosshair-only aim. Icebenders can punch again to freeze on impact. Release Sneak with a full ring for a wave.",
+                "Punch a source and hold Sneak to form a ring. Use water, one natural ice block, or " + WaterSourceVolume.RING_UNITS + " blocks of bent ice, placed ice or plants. Punch to throw and look to steer. Hold Back on that punch for crosshair-only aim. Icebenders can punch again to freeze on impact. Release Sneak with a full ring for a wave.");
+        refreshStockHelp(config, "Abilities.Air.AirBreath.Instructions",
+                "Hold sneak to exhale a swirling vortex of air that blows away nearby entities. Aim at the ground or a wall to launch yourself into the air. The breath scatters water on contact and rapidly cools lava.",
+                "Hold Sneak to blow nearby targets away. Aim steeply down at solid ground to launch once per breath. The stream scatters water and cools lava.");
     }
 
     private static void refreshStockHelp(FileConfiguration config, String path, String oldDefault, String newDefault) {

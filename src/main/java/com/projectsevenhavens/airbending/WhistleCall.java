@@ -1,5 +1,6 @@
 package com.projectsevenhavens.airbending;
 
+import com.projectsevenhavens.interaction.EffectTravel;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -19,6 +20,7 @@ import org.bukkit.entity.Tameable;
 import org.bukkit.entity.Wolf;
 
 import com.projectsevenhavens.ability.SpiritualAbility;
+import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.interaction.CastChecks;
 import com.projectsevenhavens.util.ChatUtil;
 import com.projectsevenhavens.wilds.Wilds;
@@ -31,6 +33,9 @@ public final class WhistleCall extends SpiritualAbility {
     private int charge, duration, count;
     private double range, arrival;
     private long calledAt = -1;
+    private Location source;
+    private final java.util.Set<Mob> heard = new java.util.HashSet<>();
+    private Mob focus;
 
     private record Call(Mob mob, CompanionPath path, boolean sitting) {}
 
@@ -43,6 +48,7 @@ public final class WhistleCall extends SpiritualAbility {
             duration = Math.clamp(Wilds.ticks(this, "duration", 300), 1, 1200);
             count = Math.clamp(Wilds.ticks(this, "animals", 12), 0, 24);
             if (count > 0 && range > 0) {
+                focus = aimedCompanion();
                 start(false);
                 if (CastChecks.active(this)) ChatUtil.castStarted(this);
             }
@@ -64,11 +70,36 @@ public final class WhistleCall extends SpiritualAbility {
         return species && mob.getTarget() == null && Taming.calm(mob) == null && Taming.ordinary(this, mob);
     }
 
+    private Mob aimedCompanion() {
+        Location eye = GeneralMethods.getBendingEye(player);
+        Mob closest = null;
+        double nearest = range;
+        for (Entity entity : player.getNearbyEntities(range, range, range)) {
+            if (!(entity instanceof Mob pet) || !(pet instanceof Wolf || pet instanceof Cat)
+                    || !Taming.owned(player, (Tameable) pet) || pet.isInvisible() || !player.canSee(pet)) continue;
+            var hit = pet.getBoundingBox().rayTrace(eye.toVector(), eye.getDirection(), nearest);
+            if (hit == null) continue;
+            var path = hit.getHitPosition().subtract(eye.toVector());
+            if (path.lengthSquared() < 1e-8 || !AirMovementRoute.clear(this, eye, path, .01)) continue;
+            nearest = path.length();
+            closest = pet;
+        }
+        return closest;
+    }
+
+    private boolean focusValid() {
+        if (focus.isInvisible() || called(focus) || !eligible(focus)
+                || focus.getLocation().distanceSquared(player.getLocation()) > range * range) return false;
+        Location eye = GeneralMethods.getBendingEye(player);
+        return AirMovementRoute.clear(this, eye, focus.getBoundingBox().getCenter().subtract(eye.toVector()), .02);
+    }
+
     private boolean summon() {
         Location center = player.getLocation();
         int remaining = Math.min(count, 256 - CALLS.size());
         if (remaining <= 0) return false;
-        var candidates = player.getNearbyEntities(range, range, range).stream()
+        if (focus != null && (!focusValid() || focus.getLocation().distanceSquared(center) <= arrival * arrival)) return false;
+        var candidates = focus != null ? List.of(focus) : player.getNearbyEntities(range, range, range).stream()
                 .filter(Mob.class::isInstance).map(Mob.class::cast)
                 .filter(mob -> mob.getLocation().distanceSquared(center) <= range * range && !called(mob) && eligible(mob))
                 .sorted(Comparator.comparingDouble(mob -> mob.getLocation().distanceSquared(center)))
@@ -81,7 +112,7 @@ public final class WhistleCall extends SpiritualAbility {
         }
         if (pack.isEmpty() || !CastChecks.pay(this)) return false;
         calledAt = getRunningTicks();
-        for (Call call : pack) if (call.sitting) ((Sittable) call.mob).setSitting(false);
+        source = player.getEyeLocation();
         bPlayer.addCooldown(this);
         if (!CastChecks.active(this)) return false;
         player.getWorld().playSound(player.getEyeLocation(), Sound.BLOCK_NOTE_BLOCK_FLUTE, 1, 1.8f);
@@ -96,13 +127,18 @@ public final class WhistleCall extends SpiritualAbility {
     @Override public void progress() {
         if (!CastChecks.maintain(this, true)) { remove(); return; }
         if (charging()) {
-            if (!player.isSneaking()) { remove(); return; }
+            if (!player.isSneaking() || focus != null && !focusValid()) { remove(); return; }
             if (getRunningTicks() < charge) {
                 double fraction = getRunningTicks() / (double) charge;
                 var mouth = player.getEyeLocation();
                 wisps.show(this, mouth, mouth.clone().add(mouth.getDirection().multiply(.7)).subtract(0, .2, 0),
                         .32 - .15 * fraction, fraction);
                 if (getRunningTicks() % 4 == 0) {
+                    if (focus != null) {
+                        Location marker = focus.getLocation().add(0, focus.getHeight() + .15, 0);
+                        if (CastChecks.permitted(this, marker))
+                            player.spawnParticle(Particle.END_ROD, marker, 1, .05, .02, .05, 0);
+                    }
                     var eye = player.getEyeLocation();
                     player.getWorld().spawnParticle(Particle.CLOUD, eye.add(eye.getDirection().multiply(.45)), 2, .08, .08, .08, 0);
                 }
@@ -120,7 +156,21 @@ public final class WhistleCall extends SpiritualAbility {
             double distance = mob.getWorld() == destination.getWorld()
                     ? mob.getLocation().distanceSquared(destination) : Double.POSITIVE_INFINITY;
             if (distance <= arrival * arrival || distance > 64 * 64 || !eligible(mob)
-                    || mob instanceof Sittable pet && pet.isSitting()) {
+                    || source.getWorld() != destination.getWorld()) { release(call); continue; }
+            if (!heard.contains(mob)) {
+                Location ears = mob.getEyeLocation();
+                double reach = EffectTravel.reach(age, 2.5, range + 2);
+                if (ears.distanceSquared(source) > reach * reach) {
+                    if (reach >= range + 2) { release(call); continue; }
+                    Location tip = EffectTravel.tip(source, ears, reach);
+                    if (age > 0 && CastChecks.permitted(this, tip) && tip.getBlock().isPassable())
+                        tip.getWorld().spawnParticle(Particle.CLOUD, tip, 1, .05, .02, .05, 0);
+                    continue;
+                }
+                heard.add(mob);
+                if (call.sitting) ((Sittable) mob).setSitting(false);
+            }
+            if (mob instanceof Sittable pet && pet.isSitting()) {
                 release(call);
             } else if (age % 5 == 0 && owns(mob)) {
                 call.path.walk(this, mob, destination);
@@ -132,6 +182,7 @@ public final class WhistleCall extends SpiritualAbility {
     private void release(Call call) {
         Mob mob = call.mob;
         if (!pack.remove(call) || !CALLS.remove(mob.getUniqueId(), this) || charging() || !mob.isValid() || mob.isDead()) return;
+        if (!heard.remove(mob)) return;
         call.path.stop();
         if (call.sitting && mob instanceof Sittable pet && !pet.isSitting()
                 && mob instanceof Tameable owned && Taming.owned(player, owned)) pet.setSitting(true);

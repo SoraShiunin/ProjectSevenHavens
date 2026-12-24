@@ -332,6 +332,11 @@ public class Config {
         config.addDefault("Abilities.Spirits.DarkSpirit.MaliceStance.Enabled", true);
         config.addDefault("Abilities.Spirits.DarkSpirit.MaliceStance.Range", 16.0);
         config.addDefault("Abilities.Spirits.DarkSpirit.MaliceStance.Cooldown", 0);
+        config.addDefault("Abilities.Spirits.DarkSpirit.Echoes.Enabled", true);
+        config.addDefault("Abilities.Spirits.DarkSpirit.Echoes.ChargeTime", 3000);
+        config.addDefault("Abilities.Spirits.DarkSpirit.Echoes.Cooldown", 8000);
+        config.addDefault("Abilities.Spirits.DarkSpirit.Echoes.Range", 10.0);
+        config.addDefault("Abilities.Spirits.DarkSpirit.Echoes.DarknessTicks", 200);
         config.addDefault("Abilities.Spirits.DarkSpirit.Sap.Enabled", true);
         config.addDefault("Abilities.Spirits.DarkSpirit.Sap.Radius", 3.0);
         config.addDefault("Abilities.Spirits.DarkSpirit.Sap.GrowthTicks", 80);
@@ -722,6 +727,8 @@ public class Config {
         config.addDefault("Language.Abilities.Spirit.EnergyScreech.Instructions", "Hold sneak while looking at your targets. Release sneak or switch slots to stop.");
         config.addDefault("Language.Abilities.DarkSpirit.MaliceStance.Description", "Surround yourself with dark shards that deter nearby mobs already targeting you.");
         config.addDefault("Language.Abilities.DarkSpirit.MaliceStance.Instructions", "Left-click to toggle the stance. Activating it replaces your current stance.");
+        config.addDefault("Language.Abilities.DarkSpirit.Echoes.Description", "Two rings of dark shards spread up to 10 blocks from you. Enemies caught by either ring suffer Darkness for 10 seconds.");
+        config.addDefault("Language.Abilities.DarkSpirit.Echoes.Instructions", "Hold sneak for 3 seconds, then release to send out the rings. Release early to cancel.");
         config.addDefault("Language.Abilities.DarkSpirit.PredatorStance.Description", "An active spirit stance that periodically feeds on eligible nearby mobs in combat.");
         config.addDefault("Language.Abilities.DarkSpirit.PredatorStance.Instructions", "Left-click to toggle the stance. Activating it replaces your current stance.");
         config.addDefault("Language.Abilities.DarkSpirit.HuntStance.Description", "Empower physical attacks while boosting stamina costs and suppressing natural stamina regeneration.");

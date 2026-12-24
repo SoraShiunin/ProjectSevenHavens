@@ -1,5 +1,6 @@
 package com.projectsevenhavens.waterbending;
 
+import com.projectsevenhavens.interaction.EffectTravel;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -76,7 +77,7 @@ public final class Fishing extends WaterAbility {
         long tick = getRunningTicks();
         wake(tick);
         boolean pull = tick % 4 == 0;
-        boolean roll = catches < 128 && ThreadLocalRandom.current().nextInt(interval) == 0;
+        boolean roll = tick * WaterPace.UTILITY.scale(.85) >= range && catches < 128 && ThreadLocalRandom.current().nextInt(interval) == 0;
         if (!pull && !roll) return;
         List<Fish> school = nearby(pull ? 3 : 1);
         if (!school.isEmpty()) {
@@ -88,9 +89,11 @@ public final class Fishing extends WaterAbility {
 
     private void wake(long tick) {
         if (tick % 2 != 0) return;
+        double reached = EffectTravel.reach(tick, WaterPace.UTILITY.scale(.85), range);
         for (int i = 0; i < 4; i++) {
             double phase = WaterPace.UTILITY.scale(tick * Math.toRadians(11)) + i * Math.PI / 2;
-            Location rim = center.clone().add(Math.cos(phase), .5, Math.sin(phase));
+            double radius = reached < range ? reached : 1;
+            Location rim = center.clone().add(Math.cos(phase) * radius, .5, Math.sin(phase) * radius);
             if (!CastChecks.permitted(this, rim) || !rim.getBlock().isPassable()) continue;
             rim.getWorld().spawnParticle(Particle.SPLASH, rim, 3, 0, 0, 0, .05);
             rim.getWorld().spawnParticle(Particle.FISHING, rim.subtract(0, .6, 0), 1, 0, 0, 0, .02);
@@ -119,7 +122,8 @@ public final class Fishing extends WaterAbility {
     private boolean connected(Fish fish) {
         if (!wild(fish)) return false;
         Vector delta = fish.getBoundingBox().getCenter().subtract(center.toVector());
-        if (delta.lengthSquared() > range * range) return false;
+        double reached = EffectTravel.reach(getRunningTicks(), WaterPace.UTILITY.scale(.85), range);
+        if (delta.lengthSquared() > reached * reached) return false;
         int n = Math.max(1, (int) Math.ceil(delta.length() * 5));
         for (int i = 1; i <= n; i++) {
             Location at = center.clone().add(delta.clone().multiply(i / (double) n));

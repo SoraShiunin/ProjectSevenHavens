@@ -1,5 +1,6 @@
 package com.projectsevenhavens.firebending;
 
+import com.projectsevenhavens.interaction.EffectTravel;
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.FireAbility;
@@ -46,6 +47,10 @@ public final class FireBreath extends FireAbility {
     @Attribute(Attribute.COOLDOWN) private long cooldown;
     private final World castWorld;
     private Location location;
+    private static final double BRACE_COS = Math.cos(Math.toRadians(8));
+    private Location brace;
+    private Vector braceAim;
+    private boolean focused;
 
     public FireBreath(final Player player) {
         super(player);
@@ -63,7 +68,47 @@ public final class FireBreath extends FireAbility {
         }
 
         this.location = player.getEyeLocation();
+        if (grounded()) {
+            brace = player.getLocation();
+            braceAim = GeneralMethods.getBendingEye(player).getDirection();
+        }
         this.start();
+    }
+
+    private boolean grounded() {
+        Location floor = player.getLocation().subtract(0, .06, 0);
+        return player.isOnGround() && !player.isFlying() && !player.isInsideVehicle() && !player.isInWater()
+                && loaded(floor) && floor.getBlock().getType().isSolid() && !RegionProtection.isRegionProtected(this, floor);
+    }
+
+    private Vector aim(Location eye, long age) {
+        Vector direction = eye.getDirection().normalize();
+        if (brace == null) return direction;
+        if (!grounded() || brace.distanceSquared(player.getLocation()) > .25 * .25 || braceAim.dot(direction) < BRACE_COS) {
+            brace = null;
+            focused = false;
+            return direction;
+        }
+        if (age < 8) {
+            double radius = .32 * (1 - age / 8d);
+            Vector sideways = new Vector(-direction.getZ(), 0, direction.getX());
+            if (sideways.lengthSquared() < .000001) sideways = new Vector(1, 0, 0);
+            else sideways.normalize();
+            Vector upward = sideways.clone().crossProduct(direction);
+            Location spark = eye.clone().add(direction.clone().multiply(.5))
+                    .add(sideways.multiply(Math.cos(age * 1.6) * radius))
+                    .add(upward.multiply(Math.sin(age * 1.6) * radius));
+            if (loaded(spark) && !RegionProtection.isRegionProtected(this, spark))
+                playFirebendingParticles(spark, 1, 0, 0, 0);
+            return direction;
+        }
+        if (!focused) {
+            focused = true;
+            braceAim = direction;
+            if (getConfig().getBoolean("Properties.Fire.PlaySound"))
+                castWorld.playSound(eye, Sound.ENTITY_BLAZE_SHOOT, .3f, 1.7f);
+        }
+        return braceAim;
     }
 
     @Override public void remove() {
@@ -94,12 +139,13 @@ public final class FireBreath extends FireAbility {
             world.playSound(origin, Sound.BLOCK_FIRE_AMBIENT, 0.55f, 1.1f);
         }
 
-        final Vector direction = origin.getDirection().normalize();
+        final Vector direction = aim(origin, age);
+        final double width = focused ? .65 : 1;
         final Set<Block> sampled = new HashSet<>();
         final boolean canMelt = age % this.meltInterval == 0;
         this.hits.values().removeIf(previous -> tick - previous >= HIT_INTERVAL);
         Location previous = origin;
-        final double reachLimit = Math.clamp(range, 0, 20);
+        final double reachLimit = EffectTravel.reach(age, 1.15, Math.clamp(range * (focused ? 1.2 : 1), 0, 20));
         for (double distance = STEP; distance < reachLimit; distance += STEP) {
             final Location point = origin.clone().add(direction.clone().multiply(distance));
             if (!this.loadedAlong(previous, point) || RegionProtection.isRegionProtected(this, point)
@@ -124,16 +170,16 @@ public final class FireBreath extends FireAbility {
             this.location = point;
 
             if (age % 2 == 0) {
-                final double flameSpread = .08 + distance * .035;
+                final double flameSpread = (.08 + distance * .035) * width;
                 this.playFirebendingParticles(point, 2, flameSpread, flameSpread, flameSpread);
                 if (age % 4 == 0) {
-                    final double smokeSpread = .06 + distance * .025;
+                    final double smokeSpread = (.06 + distance * .025) * width;
                     world.spawnParticle(Particle.SMOKE, point, 1, smokeSpread, smokeSpread, smokeSpread, 0);
                 }
             }
 
-            final double query = .5 + distance * .04;
-            final double reach = .8 + distance * .04;
+            final double query = (.5 + distance * .04) * width;
+            final double reach = (.8 + distance * .04) * width;
             for (final var entity : world.getNearbyEntities(point, query, query, query)) {
                 if (!(entity instanceof LivingEntity target) || target.equals(this.player) || target.isDead()
                         || target.isInvulnerable() || !canAffectTarget(this, target) || this.hits.containsKey(target.getUniqueId())) {

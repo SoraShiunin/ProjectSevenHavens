@@ -30,6 +30,7 @@ import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.avatar.AvatarState;
 import com.projectsevenhavens.interaction.ElementalPart;
 import com.projectsevenhavens.interaction.TerrainReactions;
+import com.projectsevenhavens.team.TeamContact;
 import com.projectsevenhavens.util.BlockSource;
 import com.projectsevenhavens.util.DamageHandler;
 
@@ -333,7 +334,7 @@ public class FireBlastCharged extends FireAbility {
 					org.bukkit.block.BlockFace.EAST, org.bukkit.block.BlockFace.WEST)) {
 				Block neighbor = block.getRelative(face);
 				if (FireBlast.hasLoadedPath(location, neighbor.getLocation().add(.5, .5, .5))
-						&& isSnow(neighbor)) dryProjectileBlock(neighbor, location, drying);
+						&& TerrainReactions.snow(neighbor.getType())) dryProjectileBlock(neighbor, location, drying);
 			}
 		}
 	}
@@ -456,11 +457,12 @@ public class FireBlastCharged extends FireAbility {
 				}
 				var obstacle = BlockSource.fireObstacle(location, direction, step.length());
 				if (obstacle != null) {
-					if (obstacle.isLiquid() || TerrainReactions.thaw(this, obstacle)) remove();
+					if (FireBlast.touchesEarthBlast(this, obstacle, location, direction, step.length())
+							|| isRemoved() || obstacle.isLiquid() || TerrainReactions.thaw(this, obstacle)) remove();
 					else explode();
 					return;
 				}
-				if (reactAt(next, direction)) { remove(); return; }
+				if (TeamContact.sample(this, next) || reactAt(next, direction)) { remove(); return; }
 				location = next;
 				java.util.Set<LivingEntity> touching = new java.util.HashSet<>();
 				for (Entity entity : location.getWorld().getNearbyEntities(location, collisionRadius, collisionRadius, collisionRadius)) {

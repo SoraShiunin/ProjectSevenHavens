@@ -44,7 +44,7 @@ public final class TerrainReactions {
             return rule != null && consumeFlame(cast, block, rule);
         }
         if (type == Material.LAVA && part.has(Effect.WET)) return cool(cast, block, TempBlock.terrainRecoveryTime());
-        if ((part.has(Effect.HEAT) || part.has(Effect.THAW)) && ElementalAbility.isIce(type)) return thaw(cast, block);
+        if ((part.has(Effect.HEAT) || part.has(Effect.THAW)) && frozen(type)) return thaw(cast, block);
         if (part.has(Effect.COLD) && type == Material.WATER && TempBlock.isTempBlock(block))
             return freezeHeld(cast, block, () -> true);
         if (part.has(Effect.COLD) && type == Material.WATER && Reaction.COLD_FREEZES_WATER.enabled()
@@ -134,15 +134,29 @@ public final class TerrainReactions {
         return surface.matter() == Matter.ICE && layer.releaseSurface(surface);
     }
 
+    public static boolean snow(Material type) {
+        return type == Material.SNOW || type == Material.SNOW_BLOCK || type == Material.POWDER_SNOW;
+    }
+
+    public static boolean frozen(Material type) {
+        return snow(type) || ElementalAbility.isIce(type);
+    }
+
     public static boolean thaw(CoreAbility cast, Block block) {
         if (!Reaction.HEAT_THAWS_ICE.enabled() || !BlockSource.loaded(block.getLocation())
-                || !ElementalAbility.isIce(block) || !CastChecks.permitted(cast, block.getLocation())) return false;
+                || !frozen(block.getType()) || !CastChecks.permitted(cast, block.getLocation())) return false;
         TempBlock layer = TempBlock.get(block);
-        if (layer != null) return canChange(cast.getPlayer(), layer) && releaseIce(layer);
-        if (!pristine(block) || !ElementalAbility.isIce(block)) return false;
-        boolean nether = block.getWorld().getEnvironment() == World.Environment.NETHER;
-        return temporary(cast, block, nether ? Material.AIR : Material.WATER,
-                nether ? ElementalPart.NONE : ElementalPart.WATER, TempBlock.terrainRecoveryTime());
+        if (layer != null) {
+            boolean coating = snow(block.getType());
+            if (!canChange(cast.getPlayer(), layer) || !releaseIce(layer)) return false;
+            // FrostBreath may have added a layer over natural snow. Respect any other owner.
+            if (!coating || !snow(block.getType()) || !pristine(block)) return true;
+        }
+        Material type = block.getType();
+        if (!pristine(block) || !frozen(type)) return false;
+        boolean dry = snow(type) || block.getWorld().getEnvironment() == World.Environment.NETHER;
+        return temporary(cast, block, dry ? Material.AIR : Material.WATER,
+                dry ? ElementalPart.NONE : ElementalPart.WATER, TempBlock.terrainRecoveryTime());
     }
 
     private static boolean temporary(CoreAbility cast, Block cell, Material after, ElementalPart part, long millis) {

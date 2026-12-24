@@ -1,5 +1,6 @@
 package com.projectsevenhavens.firebending;
 
+import com.projectsevenhavens.interaction.EffectTravel;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -29,8 +30,11 @@ import com.projectsevenhavens.ProjectSevenHavens;
 import com.projectsevenhavens.ability.FireAbility;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.earthbending.lava.LavaFlow;
+import com.projectsevenhavens.util.ChatUtil;
 import com.projectsevenhavens.util.TempBlock;
+import com.projectsevenhavens.util.UiColors;
 import com.projectsevenhavens.interaction.ContactFields;
+import com.projectsevenhavens.interaction.ThermalPulse;
 import com.projectsevenhavens.interaction.ElementalPart;
 import com.projectsevenhavens.interaction.Reaction;
 import com.projectsevenhavens.interaction.TerrainReactions;
@@ -49,6 +53,7 @@ public class HeatControl extends FireAbility {
 	// HeatControl Cook variables.
 
 	private long lastCookTick;
+	private Material blockedOutput;
 	@Attribute("CookDuration") @DayNightFactor(invert = true)
 	private long cookInterval;
 
@@ -82,6 +87,9 @@ public class HeatControl extends FireAbility {
 	private Location solidifyLocation;
 	private Random randy;
     private boolean committed;
+	private ThermalPulse heat;
+	private EffectTravel.ToBlock cooling;
+	private Block coolingTarget;
 
 	public HeatControl(final Player player, final HeatControlType heatControlType) {
 		super(player);
@@ -116,9 +124,8 @@ public class HeatControl extends FireAbility {
 			if (!bPlayer.canBend(this)) return;
 			start(false);
 			if (!isStarted() || isRemoved()) return;
-			try {
-				if (player.getWorld() == castWorld && bPlayer.canBend(this)) meltAimed();
-			} finally { remove(); }
+			if (ContactFields.aim(this, 0, ElementalPart.FLAME, this::commit) || isRemoved()) { remove(); return; }
+			heat = new ThermalPulse(this, Math.min(32, meltRange));
 
 		} else if (this.heatControlType == HeatControlType.SOLIDIFY) {
 			if (!this.bPlayer.canBend(this)) {
@@ -185,15 +192,18 @@ public class HeatControl extends FireAbility {
 
 			this.displayCookParticles();
 
+		} else if (this.heatControlType == HeatControlType.MELT) {
+			if (heat == null) { remove(); return; }
+			var result = heat.advance(this, ElementalPart.FLAME, this::commit);
+			if (result == ThermalPulse.Result.MOVING) return;
+			try {
+				if (result == ThermalPulse.Result.SURFACE) meltAimed(heat.surface().getLocation());
+				else if (result == ThermalPulse.Result.MISS) meltAimed(heat.head());
+			} finally { remove(); }
+
 		} else if (this.heatControlType == HeatControlType.EXTINGUISH) {
-
-			if (!this.player.isSneaking()) {
-				
-				this.remove();
-				return;
-			}
-
 			this.extinguishNearby();
+			if (!this.player.isSneaking() && getRunningTicks() >= extinguishRadius) remove();
 
 		} else if (this.heatControlType == HeatControlType.SOLIDIFY) {
 
@@ -212,7 +222,16 @@ public class HeatControl extends FireAbility {
 			}
 
 			final Location targetLocation = aimedThawCenter(player, Math.clamp(this.solidifyRange, 0, 32), false);
-			if (targetLocation == null) return;
+			if (targetLocation == null) { coolingTarget = null; return; }
+			if (!targetLocation.getBlock().equals(coolingTarget)) {
+				coolingTarget = targetLocation.getBlock();
+				cooling = new EffectTravel.ToBlock(this, coolingTarget, 1);
+			}
+			if (!cooling.arrived()) {
+				if (!cooling.advance(this)) { coolingTarget = null; return; }
+				castWorld.spawnParticle(Particle.CLOUD, cooling.head(), 2, .04, .04, .04, .002);
+				if (!cooling.arrived()) return;
+			}
 
 			this.resetLocation(targetLocation.getBlock().getLocation());
 			final List<Location> area = new ArrayList<>();
@@ -237,7 +256,8 @@ public class HeatControl extends FireAbility {
 		if (!Double.isFinite(this.extinguishRadius)) return;
 		final Location center = this.player.getLocation();
 		final World world = center.getWorld();
-		final double radius = this.extinguishRadius;
+		final double radius = EffectTravel.reach(getRunningTicks(), 1, this.extinguishRadius);
+		if (radius <= 0) return;
 		final double rangeSquared = radius * radius;
 		final Location min = center.clone().subtract(radius, radius, radius);
 		final Location max = center.clone().add(radius, radius, radius);
@@ -282,12 +302,8 @@ public class HeatControl extends FireAbility {
 		}
 	}
 
-	private void meltAimed() {
-		if (!Double.isFinite(meltRange) || !Double.isFinite(meltRadius)) return;
-		if (ContactFields.aim(this, meltRange, ElementalPart.FLAME, this::commit)
-				|| !Reaction.HEAT_THAWS_ICE.enabled() || isRemoved()) return;
-		final Location center = aimedThawCenter(player, Math.clamp(meltRange, 0, 32), true);
-		if (center == null) return;
+	private void meltAimed(Location center) {
+		if (!Double.isFinite(meltRadius) || !Reaction.HEAT_THAWS_ICE.enabled() || isRemoved()) return;
 		final World world = center.getWorld();
 		final double radius = Math.clamp(meltRadius, 0, 6);
 		final int extent = (int) Math.ceil(radius);
@@ -297,7 +313,7 @@ public class HeatControl extends FireAbility {
 					final double dx = x - center.getX(), dy = y - center.getY(), dz = z - center.getZ();
 					if (dx * dx + dy * dy + dz * dz > radius * radius || !canReadThaw(world, x, y, z)) continue;
 					final Block block = world.getBlockAt(x, y, z);
-					if (!isMeltable(block) || RegionProtection.isRegionProtected(this, block.getLocation())) continue;
+					if (!TerrainReactions.frozen(block.getType()) || RegionProtection.isRegionProtected(this, block.getLocation())) continue;
 					final TempBlock layer = TempBlock.get(block);
 					if (layer != null && (layer.surface().matter() != ElementalPart.Matter.ICE
 							|| !TerrainReactions.canChange(player, layer))) continue;
@@ -359,6 +375,7 @@ public class HeatControl extends FireAbility {
 
 	@Override
 	public void remove() {
+		clearCookingWarning();
 		if (!isRemoved() && committed && heatControlType == HeatControlType.EXTINGUISH) {
 			bPlayer.addCooldown(getName() + "Extinguish", extinguishCooldown);
 		}
@@ -410,16 +427,29 @@ public class HeatControl extends FireAbility {
 		} else if (empty >= 0) {
 			planned[empty] = cooked;
 		} else {
+			if (blockedOutput != cooked.getType()) {
+				blockedOutput = cooked.getType();
+				String name = blockedOutput == Material.COOKED_BEEF ? "steak"
+						: blockedOutput.name().toLowerCase(java.util.Locale.ROOT).replace('_', ' ');
+				ChatUtil.sendActionBar(UiColors.WARNING + "No space for " + name + ".", player);
+			}
 			return;
 		}
 
 		if (inventory.getHeldItemSlot() != held || !Arrays.equals(seen, inventory.getStorageContents())) return;
+		clearCookingWarning();
 		if (!payForCooking()) {
 			remove();
 			return;
 		}
 		if (inventory.getHeldItemSlot() != held || !Arrays.equals(seen, inventory.getStorageContents())) return;
 		inventory.setStorageContents(planned);
+	}
+
+	private void clearCookingWarning() {
+		if (blockedOutput == null) return;
+		blockedOutput = null;
+		if (player.isOnline()) ChatUtil.sendActionBar("", player);
 	}
 
 	private static boolean canCookStack(final ItemStack stack) {
@@ -475,6 +505,13 @@ public class HeatControl extends FireAbility {
 	}
 
 	public void displayCookParticles() {
+		if (blockedOutput != null) {
+			if (getRunningTicks() % 4 == 0) {
+				Location ember = player.getLocation().add(0, .8, 0);
+				ember.getWorld().spawnParticle(Particle.SMALL_FLAME, ember, 1, .12, .03, .12, .001);
+			}
+			return;
+		}
 		playFirebendingParticles(this.player.getLocation().clone().add(0, 1, 0), 3, 0.5, 0.5, 0.5);
 		emitFirebendingLight(this.player.getLocation().clone().add(0, 1, 0));
 		this.player.getWorld().spawnParticle(Particle.SMOKE, this.player.getLocation().clone().add(0, 1, 0), 2, 0.5, 0.5, 0.5, 0, null, true);
@@ -513,11 +550,12 @@ public class HeatControl extends FireAbility {
 		}
 		if (TempBlock.hasRecoveryRecord(block)) return;
 
-		if (isMeltable(block) && !TempBlock.isTempBlock(block) && WaterManipulation.canPhysicsChange(block)) {
-			Material after = isSnow(block) ? Material.AIR : Material.WATER;
+		if (TerrainReactions.frozen(block.getType()) && !TempBlock.isTempBlock(block) && WaterManipulation.canPhysicsChange(block)) {
+			Material after = TerrainReactions.snow(block.getType()) ? Material.AIR : Material.WATER;
+			boolean reusable = com.projectsevenhavens.waterbending.util.IceOrigin.isNatural(block);
 			long lifetime = Math.clamp(getConfig().getLong("Abilities.Fire.HeatControl.Melt.RevertTime", 120000L), 50, 600000);
 			TempBlock thaw = new TempBlock(block, after.createBlockData(), lifetime);
-			if (!thaw.isExposed() || after.isAir()) return;
+			if (!thaw.isExposed() || after.isAir() || !reusable) return;
 			MELTED_BLOCKS.put(block, thaw);
 			thaw.setRevertTask((Runnable) () -> MELTED_BLOCKS.remove(block, thaw));
 		}
@@ -657,6 +695,8 @@ public class HeatControl extends FireAbility {
 
 	@Override
 	public Location getLocation() {
+		if (heat != null) return heat.head();
+		if (cooling != null && coolingTarget != null) return cooling.head();
 		return this.player.getLocation();
 	}
 

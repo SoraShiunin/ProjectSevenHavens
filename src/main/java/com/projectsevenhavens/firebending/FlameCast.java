@@ -144,6 +144,7 @@ abstract class FlameCast extends FireAbility {
                 to.getWorld().spawnParticle(Particle.CLOUD, to, 5, .15, .16, .15, .02);
             return Step.WET;
         }
+        if (TerrainReactions.snow(cell.getType())) TerrainReactions.thaw(this, cell);
         if (!cell.isPassable()) {
             if (isIce(cell) && TerrainReactions.thaw(this, cell)) return Step.WET;
             return Step.SOLID;

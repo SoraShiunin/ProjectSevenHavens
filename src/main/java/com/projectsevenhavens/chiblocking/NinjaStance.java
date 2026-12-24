@@ -1,6 +1,5 @@
 package com.projectsevenhavens.chiblocking;
 
-import org.bukkit.Color;
 import org.bukkit.Location;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
@@ -18,8 +17,6 @@ import com.projectsevenhavens.wilds.Wilds;
 
 public final class NinjaStance extends ChiAbility implements StanceAbility {
     private static final String STEALTH = "NinjaStance.Stealth";
-    private static final Particle.DustOptions CHARGING = new Particle.DustOptions(Color.BLACK, 1);
-    private static final Particle.DustOptions READY = new Particle.DustOptions(Color.fromRGB(0x00ee00), 1);
     private final StanceEffects movement = new StanceEffects();
     private final World world;
     private final int speed, jump;
@@ -106,7 +103,7 @@ public final class NinjaStance extends ChiAbility implements StanceAbility {
             else {
                 Location cue = GeneralMethods.pointAhead(player, 1);
                 if (CastChecks.permitted(this, cue))
-                    world.spawnParticle(Particle.DUST, cue, 1, 0, 0, 0, 0, charged() ? READY : CHARGING);
+                    world.spawnParticle(charged() ? Particle.HAPPY_VILLAGER : Particle.SMOKE, cue, 1, 0, 0, 0, 0);
             }
         }
         if (cloak == null) return;

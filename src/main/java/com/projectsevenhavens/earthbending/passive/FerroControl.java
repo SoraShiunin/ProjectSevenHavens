@@ -1,5 +1,6 @@
 package com.projectsevenhavens.earthbending.passive;
 
+import com.projectsevenhavens.interaction.EffectTravel;
 import com.projectsevenhavens.util.BlockSource;
 import com.projectsevenhavens.util.TempBlock;
 
@@ -19,22 +20,32 @@ import com.projectsevenhavens.ability.PassiveAbility;
 public class FerroControl extends MetalAbility implements PassiveAbility {
 
 	private Block block;
+	private BlockData selected;
+	private EffectTravel.ToBlock pull;
 
 	public FerroControl(final Player player) {
 		super(player);
 
+		if (hasAbility(player, FerroControl.class)) return;
 		this.start();
 	}
 
 	@Override
 	public void progress() {
+		if (bPlayer.isOnCooldown(this) || !player.isSneaking()
+				|| !bPlayer.canUsePassive(this) || !bPlayer.canBendPassive(this)) { remove(); return; }
+		if (pull == null) {
+			block = aimedLoadedBlock();
+			if (!editable(block) || block.getType() != Material.IRON_DOOR && block.getType() != Material.IRON_TRAPDOOR) {
+				remove(); return;
+			}
+			selected = block.getBlockData();
+			pull = new EffectTravel.ToBlock(this, block, 1.4);
+		}
+		if (!editable(block) || !selected.equals(block.getBlockData()) || !pull.advance(this)) { remove(); return; }
+		block.getWorld().spawnParticle(org.bukkit.Particle.CRIT, pull.head(), 2, .03, .03, .03, 0);
+		if (!pull.arrived()) return;
 		try {
-			if (this.bPlayer.isOnCooldown(this) || !this.player.isSneaking()
-					|| !this.bPlayer.canUsePassive(this) || !this.bPlayer.canBendPassive(this)) return;
-
-			this.block = this.aimedLoadedBlock();
-			if (!this.editable(this.block)) return;
-
 			final BlockData before = this.block.getBlockData();
 			final Sound sound;
 			if (before instanceof Door door && before.getMaterial() == Material.IRON_DOOR) {

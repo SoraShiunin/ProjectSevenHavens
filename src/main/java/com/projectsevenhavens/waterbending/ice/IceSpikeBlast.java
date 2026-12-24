@@ -125,7 +125,8 @@ public class IceSpikeBlast extends IceAbility {
 				WaterSourceVolume.explainPlantAccess(this, this.range);
 				new IceSpikePillarField(player);
 			}
-		} else if (RegionProtection.isRegionProtected(this, this.sourceBlock.getLocation())) {
+		} else if (RegionProtection.isRegionProtected(this, this.sourceBlock.getLocation())
+				|| WaterSourceVolume.isIceMaterial(sourceBlock.getType()) && !WaterSourceVolume.canSelect(this, sourceBlock, 3)) {
 			return;
 		} else {
 			this.prepare(this.sourceBlock);
@@ -254,6 +255,7 @@ public class IceSpikeBlast extends IceAbility {
             TempBlock current = TempBlock.get(block);
             boolean returning = ownTrail(current);
             if (!returning && (!block.equals(sourceBlock) || source != null)
+                    && !(settingUp && WaterSourceVolume.spentIce(this, block))
                     && (current != null || TempBlock.hasRecoveryRecord(block) || !block.isPassable()
                     || block.isLiquid() && !isWater(block))) {
                 remove();

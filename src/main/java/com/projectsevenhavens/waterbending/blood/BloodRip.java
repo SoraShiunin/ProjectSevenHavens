@@ -1,7 +1,7 @@
 package com.projectsevenhavens.waterbending.blood;
 
+import com.projectsevenhavens.interaction.EffectTravel;
 import com.projectsevenhavens.interaction.DisplayMotion;
-import org.bukkit.Color;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Particle;
@@ -25,7 +25,7 @@ import com.projectsevenhavens.util.UiColors;
 import com.projectsevenhavens.waterbending.WaterPace;
 import com.projectsevenhavens.wilds.Wilds;
 
-/** A target lock, not a homing shot. Losing the original body discards the unpaid charge. */
+/** The charge locks a body. The released pulse travels to the marked point and can miss. */
 public final class BloodRip extends BloodAbility {
     private final SpiritDisplayParts charge = new SpiritDisplayParts(1);
     private LivingEntity target;
@@ -33,6 +33,9 @@ public final class BloodRip extends BloodAbility {
     private int slot;
     private double range, damage;
     private long releaseTick = -1;
+    private EffectTravel.Flight shot;
+    private Location impact;
+    private double releasedDamage;
     private boolean closing;
 
     public BloodRip(Player player) {
@@ -73,11 +76,17 @@ public final class BloodRip extends BloodAbility {
         releaseTick = getCurrentTick();
         charge.close();
         if (!(amount > 0) || !focused() || !CastChecks.pay(this)) { remove(); return; }
-        Location impact = BloodTargets.center(target);
+        impact = BloodTargets.center(target);
+        shot = new EffectTravel.Flight(GeneralMethods.getBendingEye(player), 1.15);
+        releasedDamage = amount;
         ChatUtil.sendActionBar("", player);
         bPlayer.addCooldown(this);
-        if (focused() && DamageHandler.damageEntityConfirmed(target, amount, this) && CastChecks.permitted(this, impact)) {
-            world.spawnParticle(Particle.DUST, impact, 16, .15, .2, .15, 0, new Particle.DustOptions(Color.RED, 2));
+    }
+
+    private void hit() {
+        if (!BloodTargets.eligible(this, target) || !target.getBoundingBox().expand(.15).contains(impact.toVector())) return;
+        double amount = Wilds.flag(this, "can-kill", true) ? releasedDamage : Math.min(releasedDamage, target.getHealth() - 1);
+        if (amount > 0 && DamageHandler.damageEntityConfirmed(target, amount, this) && CastChecks.permitted(this, impact)) {
             world.spawnParticle(Particle.BLOCK, impact, 24, .4, .4, .4, 0, Material.REDSTONE_BLOCK.createBlockData());
         }
     }
@@ -88,7 +97,14 @@ public final class BloodRip extends BloodAbility {
 
     @Override public void progress() {
         if (releaseTick >= 0) {
-            if (player.getWorld() != world || getCurrentTick() - releaseTick >= 6) remove();
+            if (shot == null || player.getWorld() != world || !CastChecks.maintain(this, false)
+                    || target.getWorld() != world || !target.isValid() || !shot.advance(this, impact)) { remove(); return; }
+            BloodTargets.pulse(shot.head());
+            if (shot.arrived()) {
+                shot = null;
+                hit();
+                remove();
+            }
             return;
         }
         if (!player.isSneaking() || !focused()) { remove(); return; }
@@ -120,8 +136,7 @@ public final class BloodRip extends BloodAbility {
             }
         }
         if (age % 8 == 0 && !closing) {
-            var dust = new Particle.DustOptions(Color.fromRGB((int) Math.round(255 * amount), 0, 0), 1);
-            if (CastChecks.permitted(this, hand)) world.spawnParticle(Particle.DUST, hand, 1, 0, 0, 0, 0, dust);
+            if (CastChecks.permitted(this, hand)) BloodTargets.pulse(hand);
             world.spawnParticle(Particle.SMOKE, BloodTargets.center(target), amount >= 1 ? 2 : 8, .15, .15, .15, .01);
             String detail = Math.round(amount * 100) + "%" + (age >= Math.min(required, 20) ? " · Release sneak" : "");
             ChatUtil.sendActionBar(UiColors.hint(getElement().getColor(), getName(), UiColors.TEXT, detail), player);
@@ -137,7 +152,7 @@ public final class BloodRip extends BloodAbility {
     }
 
     @Override public String getName() { return "BloodRip"; }
-    @Override public Location getLocation() { return player == null ? null : player.getLocation(); }
+    @Override public Location getLocation() { return shot != null ? shot.head() : player == null ? null : player.getLocation(); }
     @Override public long getCooldown() { return Wilds.cooldown(this, 2000L); }
     @Override public boolean isSneakAbility() { return true; }
     @Override public boolean isHarmlessAbility() { return false; }

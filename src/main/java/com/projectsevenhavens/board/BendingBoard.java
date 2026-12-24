@@ -31,6 +31,7 @@ import com.projectsevenhavens.region.RegionProtection;
 import com.projectsevenhavens.configuration.ConfigManager;
 import com.projectsevenhavens.spirit.ability.light.LightForm;
 import com.projectsevenhavens.spirit.ability.spirit.SelfScale;
+import com.projectsevenhavens.team.TeamLinks;
 import com.projectsevenhavens.util.ChatUtil;
 
 import net.md_5.bungee.api.ChatColor;
@@ -509,6 +510,9 @@ public class BendingBoard {
         drawTimers(timers);
     }
 
+    private static final String TEAM_COMBOS = UiColors.POSITIVE + "⚡ Team Combos";
+    private static final String SOLO_COMBOS = TEAM_COMBOS + UiColors.DOT + UiColors.TITLE + "Solo";
+
     private void drawTimers(List<BoardTimer> timers) {
         if (!isVisible() || BendingPlayer.getBendingPlayer(player) != bendingPlayer) return;
         var unique = new java.util.TreeMap<String, BoardTimer>(String.CASE_INSENSITIVE_ORDER);
@@ -517,6 +521,14 @@ public class BendingBoard {
         }
         var cooldowns = new java.util.ArrayList<>(unique.values());
         int row = 0;
+        // Keep the link visible across timer pages, even if the partner is offline.
+        var id = player.getUniqueId();
+        var partner = TeamLinks.partner(id);
+        if (partner != null && !partner.equals(id)) {
+            status[row++].update("", TEAM_COMBOS);
+        } else if (partner != null && TeamLinks.solo(player)) {
+            status[row++].update("", SOLO_COMBOS);
+        }
         if (!cooldowns.isEmpty()) {
             status[row++].update("", miscSeparator);
         }

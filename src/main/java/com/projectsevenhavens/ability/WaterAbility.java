@@ -94,7 +94,7 @@ public abstract class WaterAbility extends ElementalAbility {
 	public static boolean isBendableWaterTempBlock(final TempBlock tempBlock) {
 		if (tempBlock == null || !tempBlock.isExposed()) return false;
 		boolean legacyDetection = PhaseChange.getFrozenBlocksMap().containsKey(tempBlock) || HeatControl.getMeltedBlocks().contains(tempBlock)
-				|| SurgeWall.SOURCE_BLOCKS.contains(tempBlock) || Torrent.getFrozenBlocks().containsKey(tempBlock);
+				|| SurgeWall.SOURCE_BLOCKS.contains(tempBlock) || Torrent.ownsFrozen(tempBlock);
 		return (tempBlock.isBendableSource() && isWaterbendable(tempBlock.getBlock().getType())) || legacyDetection;
 	}
 

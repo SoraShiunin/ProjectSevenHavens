@@ -1,14 +1,25 @@
 package com.projectsevenhavens.chiblocking;
 
+import org.bukkit.FluidCollisionMode;
 import org.bukkit.Location;
 import org.bukkit.World;
+import org.bukkit.block.Block;
+import org.bukkit.block.BlockFace;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 
+import com.projectsevenhavens.BendingListener;
+import com.projectsevenhavens.BendingPlayer;
+import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.ChiAbility;
 import com.projectsevenhavens.attribute.Attribute;
+import com.projectsevenhavens.avatar.AvatarState;
 import com.projectsevenhavens.chiblocking.passive.ChiPassive;
+import com.projectsevenhavens.region.RegionProtection;
+import com.projectsevenhavens.team.TeamContact;
+import com.projectsevenhavens.team.TeamLinks;
+import com.projectsevenhavens.util.BlockSource;
 import com.projectsevenhavens.util.DamageHandler;
 
 public class QuickStrike extends ChiAbility {
@@ -36,7 +47,7 @@ public class QuickStrike extends ChiAbility {
 		this.damage = getConfig().getDouble("Abilities.Chi.QuickStrike.Damage");
 		this.cooldown = getConfig().getLong("Abilities.Chi.QuickStrike.Cooldown");
 		this.blockChance = getConfig().getInt("Abilities.Chi.QuickStrike.ChiBlockChance");
-		this.range = Math.max(0, Math.min(8, getConfig().getDouble("Abilities.Chi.QuickStrike.Range", 3)));
+		this.range = configuredRange();
 		this.chiDuration = getConfig().getLong("Abilities.Chi.QuickStrike.ChiDuration");
 		if (!Double.isFinite(damage) || damage <= 0 || !canAffectTarget(targetentity)
 				|| !ChiContact.reachable(player, targetentity, meleeRange(range), false)) return;
@@ -45,6 +56,31 @@ public class QuickStrike extends ChiAbility {
 		this.castWorld = player.getWorld();
 		this.start();
 		this.committed = isStarted() && !isRemoved();
+	}
+
+	private static double configuredRange() {
+		return Math.clamp(getConfig().getDouble("Abilities.Chi.QuickStrike.Range", 3), 0, 8);
+	}
+
+	/** Only an in-range hit on the exposed launch patch can replace a normal block punch. */
+	public static boolean strikeRidge(Player actor, Block clicked) {
+		if (actor == null || clicked == null || actor.getWorld() != clicked.getWorld() || !actor.isOnline()
+				|| actor.isDead() || TeamLinks.partner(actor.getUniqueId()) == null
+				|| hasAbility(actor, QuickStrike.class) || hasAbility(actor, RapidPunch.class)) return false;
+		BendingPlayer profile = BendingPlayer.getBendingPlayer(actor);
+		if (profile == null || profile.getPlayer() != actor || !(profile.getBoundAbility() instanceof QuickStrike strike)
+				|| !strike.isEnabled() || !profile.canCurrentlyBendWithWeapons() || BendingListener.useBlocked(actor)
+				|| BendingListener.spiritInputReserved(actor, strike.getName()) || !profile.canBend(strike)) return false;
+		double reach = Math.clamp(AvatarState.referenceValue(profile, "Range", configuredRange()), 0, 8);
+		if (!clicked.equals(BlockSource.aimed(actor, reach))
+				|| RegionProtection.isRegionProtected(actor, clicked.getLocation(), strike)) return false;
+		Location eye = GeneralMethods.getBendingEye(actor);
+		var hit = clicked.rayTrace(eye, eye.getDirection(), reach, FluidCollisionMode.NEVER);
+		if (hit == null || hit.getHitBlockFace() != BlockFace.UP
+				|| !TeamContact.strike(actor, hit.getHitPosition().toLocation(actor.getWorld()))) return false;
+		long base = getConfig().getLong("Abilities.Chi.QuickStrike.Cooldown");
+		profile.addCooldown(strike, Math.round(AvatarState.referenceValue(profile, "Cooldown", base)));
+		return true;
 	}
 
 	@Override
@@ -57,13 +93,16 @@ public class QuickStrike extends ChiAbility {
 					|| !canAffectTarget(reservedTarget) || !ChiContact.reachable(player, reservedTarget, meleeRange(range), true)
 					|| isRemoved() || target != reservedTarget || player.getWorld() != castWorld) return;
 			final LivingEntity victim = (LivingEntity) reservedTarget;
-			if (DamageHandler.damageEntityConfirmed(victim, damage, this)
-					&& !isRemoved() && target == victim && player.getWorld() == castWorld
-					&& victim instanceof Player hitPlayer && canAffectTarget(hitPlayer)
+			final Location feet = TeamLinks.partner(player.getUniqueId()) == null ? null : victim.getLocation();
+			if (!DamageHandler.damageEntityConfirmed(victim, damage, this)
+					|| isRemoved() || target != victim || player.getWorld() != castWorld) return;
+			if (victim instanceof Player hitPlayer && canAffectTarget(hitPlayer)
 					&& ChiPassive.willAbilityChiBlock(player, hitPlayer, blockChance, meleeRange(range))
 					&& !isRemoved() && target == victim && player.getWorld() == castWorld && hitPlayer.getWorld() == castWorld) {
 				ChiPassive.blockChi(hitPlayer, chiDuration);
 			}
+			if (feet != null && !isRemoved() && target == victim && player.getWorld() == castWorld)
+				TeamContact.sample(this, feet);
 		} finally {
 			resolving = false;
 			remove();

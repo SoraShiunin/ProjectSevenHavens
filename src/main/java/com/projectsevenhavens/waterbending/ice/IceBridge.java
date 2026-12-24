@@ -109,7 +109,7 @@ public final class IceBridge extends IceAbility {
     }
 
     private void feedback() {
-        String hint = isStarted() ? "No reusable water or ice within " : "Aim at reusable water or ice within ";
+        String hint = isStarted() ? "No reusable water or natural ice within " : "Aim at reusable water or natural ice within ";
         ChatUtil.sendActionBar(UiColors.hint(getElement().getColor(), getName(), UiColors.WARNING, hint + (int) radius + " blocks"), player);
     }
 

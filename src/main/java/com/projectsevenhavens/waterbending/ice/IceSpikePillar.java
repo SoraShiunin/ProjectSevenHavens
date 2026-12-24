@@ -1,5 +1,6 @@
 package com.projectsevenhavens.waterbending.ice;
 
+import com.projectsevenhavens.interaction.EffectTravel;
 import com.projectsevenhavens.util.ProjectileContact;
 
 import com.projectsevenhavens.waterbending.WaterPace;
@@ -33,12 +34,15 @@ import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.AirAbility;
 import com.projectsevenhavens.ability.IceAbility;
 import com.projectsevenhavens.ability.WaterAbility;
+import com.projectsevenhavens.ability.util.Stamina;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.command.Commands;
+import com.projectsevenhavens.util.ChatUtil;
 import com.projectsevenhavens.util.DamageHandler;
 import com.projectsevenhavens.util.TempBlock;
 import com.projectsevenhavens.util.TempPotionEffect;
 import com.projectsevenhavens.waterbending.util.WaterSourceVolume;
+import com.projectsevenhavens.waterbending.util.WaterSourceVolume.Selection;
 
 public class IceSpikePillar extends IceAbility {
 
@@ -79,6 +83,8 @@ public class IceSpikePillar extends IceAbility {
 	private int obstructedSteps;
 	private boolean retracting;
 	private boolean armed;
+	private Location rippleStart;
+	private Selection footing;
 	protected boolean inField = false; // If it's part of a field or not.
 
 	public IceSpikePillar(final Player player) {
@@ -106,12 +112,8 @@ public class IceSpikePillar extends IceAbility {
 		this.source_block = base;
 		this.origin = base.getLocation();
 		this.location = this.origin.clone();
-		this.start();
-		if (this.isStarted() && !this.isRemoved()) {
-			this.armed = true;
-			this.time = getCurrentTick() * 50L - this.interval;
-			this.bPlayer.addCooldown("IceSpikePillar", this.cooldown);
-		}
+		arm(null);
+		if (armed) this.bPlayer.addCooldown("IceSpikePillar", this.cooldown);
 	}
 
 	private LivingEntity aimedVictim(final Location eye, final Vector look, final double reach) {
@@ -189,14 +191,30 @@ public class IceSpikePillar extends IceAbility {
 		this.source_block = this.location.getBlock();
 
 		if (!this.canInstantiate(this.source_block)) return;
-		if (field == null) this.start();
-		else this.start(false);
+		arm(field);
+	}
+
+	private void arm(IceSpikePillarField field) {
+		Selection selected = Selection.capture(source_block);
+		start(false);
 		if (!isStarted() || isRemoved()) return;
-		// A cancellable child start may invalidate the column, owner, or entire field.
-		if (field != null && (getAbilities(IceSpikePillar.class).size() > 128 || !canInstantiate(source_block) || isRemoved() || !field.commitPillar(this))) {
+		// A cancellable start can change the column or replace even an identical-looking layer.
+		if (getAbilities(IceSpikePillar.class).size() > 128 || !canInstantiate(source_block)
+				|| !selected.matches(source_block) || isRemoved()) {
 			remove();
 			return;
 		}
+		boolean paid = WaterSourceVolume.draw(this, source_block, 1, () -> field == null
+				? !isRemoved() && selected.matches(source_block) && Stamina.spend(this, false)
+				: field.commitPillar(this, selected));
+		if (!paid || isRemoved() || !selected.source().equals(source_block) || !TempBlock.loaded(source_block)) {
+			remove();
+			return;
+		}
+		// A spent layer exposes its old terrain. The ripple may rise only over that exact footing.
+		footing = Selection.capture(source_block);
+		if (field == null) ChatUtil.castStarted(this);
+		rippleStart = player.getLocation().add(0, .1, 0);
 		this.armed = true;
 		this.time = getCurrentTick() * 50L - this.interval;
 	}
@@ -234,17 +252,16 @@ public class IceSpikePillar extends IceAbility {
 		return false;
 	}
 
-	/**
-	 * Checks to see if this move can start. Checks things like if there is
-	 * enough space to form, if the source isn't a TempBlock, etc.
-	 */
 	private boolean canInstantiate(final Block base) {
+		return base != null && loaded(base.getLocation()) && this.isIcebendable(base.getType())
+				&& base.getType() != Material.POWDER_SNOW_CAULDRON && WaterAbility.isSource(player, base)
+				&& clearColumn(base);
+	}
+
+	private boolean clearColumn(final Block base) {
 		if (base == null || this.height <= 0 || base.getWorld() != this.player.getWorld()
 				|| !loaded(base.getLocation()) || RegionProtection.isRegionProtected(this, base.getLocation())
-				|| !this.isIcebendable(base.getType()) || base.getType() == Material.POWDER_SNOW_CAULDRON
 				|| base.getState() instanceof TileState) return false;
-		TempBlock temporary = TempBlock.get(base);
-		if (temporary != null && (!temporary.isExposed() || !(temporary.isBendableSource() || WaterAbility.isBendableWaterTempBlock(temporary)))) return false;
 
 		final Location eye = this.player.getEyeLocation();
 		if (base.getX() == eye.getBlockX() && base.getZ() == eye.getBlockZ()) return false;
@@ -270,6 +287,19 @@ public class IceSpikePillar extends IceAbility {
 		if (origin == null || player.getWorld() != origin.getWorld() || !bPlayer.canBendIgnoreBindsCooldowns(this)) {
 			remove();
 			return;
+		}
+		if (rippleStart != null) {
+			Location base = origin.clone().add(.5, 1.05, .5);
+			double reach = EffectTravel.reach(getRunningTicks(), WaterPace.ATTACK.scale(1.25), 128);
+			if (reach == 0) return;
+			if (base.getWorld() != rippleStart.getWorld() || base.distanceSquared(rippleStart) > 128*128) { remove(); return; }
+			Location front = EffectTravel.tip(rippleStart, base, reach);
+			if (!loaded(front) || RegionProtection.isRegionProtected(this, front) || isRemoved()) { remove(); return; }
+			front.getWorld().spawnParticle(org.bukkit.Particle.SNOWFLAKE, front, 2, .08, .05, .08, .002);
+			if (front.distanceSquared(base) > .000001) return;
+			if (!bPlayer.canIcebend() || !clearColumn(source_block) || !footing.matches(source_block)) { remove(); return; }
+			rippleStart = null;
+			footing = null;
 		}
 		long now = getCurrentTick() * 50L;
 		if (!cadence.due(getCurrentTick(), interval, WaterPace.ATTACK)) return;

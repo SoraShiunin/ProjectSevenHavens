@@ -3,6 +3,7 @@ package com.projectsevenhavens.spirit.ability.api;
 import com.projectsevenhavens.interaction.DisplayMotion;
 import com.projectsevenhavens.interaction.DisplayOrigin;
 import com.projectsevenhavens.interaction.DisplaySpawn;
+import com.projectsevenhavens.interaction.EffectTravel;
 import com.projectsevenhavens.spirit.utilities.SpiritPalette;
 import com.projectsevenhavens.spirit.utilities.SpiritShards;
 
@@ -50,12 +51,17 @@ public abstract class TetherAbility extends SpiritAbility {
     }
     private static final Map<LinkKey, TetherAbility> ACTIVE = new LinkedHashMap<>();
     private static final Map<UUID, Set<TetherAbility>> PREPARING = new HashMap<>();
-    // Only charged links participate in lending or health events. Key by the current entity,
+    // Only fully extended links participate in lending or health events. Key by the current entity,
     // so a reconnect cannot inherit a queued receipt from the preceding login.
     private static final Map<LivingEntity, Set<TetherAbility>> INCOMING = new IdentityHashMap<>();
     private static final Map<LivingEntity, Set<TetherAbility>> HEALTH = new IdentityHashMap<>();
 
-    private void index(Link link) {
+    private void connect(Link link) {
+        link.arrived = true;
+        if (connectedCount++ == 0) {
+            formedAt = getCurrentTick();
+            retargetUntil = formedAt + 10;
+        }
         INCOMING.computeIfAbsent(link.target, ignored -> new LinkedHashSet<>()).add(this);
         if (!sharesHealth()) return;
         HEALTH.computeIfAbsent(player, ignored -> new LinkedHashSet<>()).add(this);
@@ -68,6 +74,9 @@ public abstract class TetherAbility extends SpiritAbility {
     }
 
     private void detach(Link link) {
+        if (!link.arrived) { link.clear(); return; }
+        link.arrived = false;
+        connectedCount--;
         unindex(INCOMING, link.target);
         if (sharesHealth()) {
             unindex(HEALTH, player);
@@ -84,7 +93,7 @@ public abstract class TetherAbility extends SpiritAbility {
         final TetherPath path = new TetherPath();
         final DisplayMotion.Path strand = new DisplayMotion.Path(25);
         long born = -1;
-        boolean awakened;
+        boolean awakened, arrived;
         Link(LivingEntity target) { this.target = target; }
         void release(PotionEffectType type) {
             if (granted.remove(type)) SpiritBuffs.release(target, this, type);
@@ -108,7 +117,7 @@ public abstract class TetherAbility extends SpiritAbility {
         return owners.size() < MAX_ACTIVE_OWNERS;
     }
     private double range;
-    private int ticks;
+    private int ticks, connectedCount;
     private boolean cleaned;
     private final Map<PotionEffectType, Integer> configuredEffects = new HashMap<>();
     private boolean effectsConfigured;
@@ -116,7 +125,7 @@ public abstract class TetherAbility extends SpiritAbility {
     private final int preparationSlot;
     private boolean charged;
     private SpiritShards chargeShards;
-    private Particle.DustOptions chargeDust;
+    private SpiritPalette palette;
     private long retargetUntil, formedAt;
     private int retargets;
     private long chargeMillis;
@@ -138,7 +147,7 @@ public abstract class TetherAbility extends SpiritAbility {
         double configured = SpiritModule.getConfig().getDouble(path + "Range", legacyRange);
         chargeMillis = Math.clamp(SpiritModule.getConfig().getLong(path + "ChargeTime", 1500), 50, 10000);
         range = Double.isFinite(configured) ? Math.max(1, Math.min(64, configured)) : 16;
-        if (old != null && (!old.charged || old.cleaned || getCurrentTick() < old.retargetUntil)) return;
+        if (old != null && (old.connectedCount == 0 || old.cleaned || getCurrentTick() < old.retargetUntil)) return;
         if (old != null && isAreaTether()) {
             old.remove();
             return;
@@ -164,8 +173,9 @@ public abstract class TetherAbility extends SpiritAbility {
             return;
         }
         PREPARING.computeIfAbsent(player.getUniqueId(), ignored -> new HashSet<>()).add(this);
-        if (getElement() == SpiritElement.LIGHT) chargeShards = new SpiritShards(6, SpiritPalette.LIGHT);
-        else if (getElement() == SpiritElement.DARK) chargeShards = new SpiritShards(6, SpiritPalette.DARK);
+        // Primal variants use the matching Light or Dark cord throughout their windup.
+        palette = sharesHealth() ? SpiritPalette.SPIRIT : getName().endsWith("LightTether") ? SpiritPalette.LIGHT : SpiritPalette.DARK;
+        if (getElement() == SpiritElement.LIGHT || getElement() == SpiritElement.DARK) chargeShards = new SpiritShards(6, palette);
     }
     private List<LivingEntity> select(String path) {
         double radius = isAreaTether() ? SpiritModule.getConfig().getDouble(path + "SelectionRange", 12) : range;
@@ -204,7 +214,7 @@ public abstract class TetherAbility extends SpiritAbility {
     }
 
     private boolean isChargedAndBound() {
-        return charged && !cleaned && hasOriginalBinding();
+        return connectedCount > 0 && !cleaned && hasOriginalBinding();
     }
 
     /** Existing cords may follow their owner. A new cast cannot borrow this exemption. */
@@ -260,7 +270,8 @@ public abstract class TetherAbility extends SpiritAbility {
     }
 
     private boolean connected(Player recipient) {
-        return recipient.isOnline() && !recipient.hasMetadata("NPC") && eligible(recipient)
+        var incoming = INCOMING.get(recipient);
+        return incoming != null && incoming.contains(this) && recipient.isOnline() && !recipient.hasMetadata("NPC") && eligible(recipient)
                 && recipient.getLocation().distanceSquared(player.getLocation()) <= range * range;
     }
 
@@ -382,7 +393,7 @@ public abstract class TetherAbility extends SpiritAbility {
     }
 
     public LivingEntity healthPartner(LivingEntity source) {
-        if (!sharesHealth() || !isChargedAndBound() || links.isEmpty()) return null;
+        if (!sharesHealth() || !isChargedAndBound() || links.isEmpty() || !links.getFirst().arrived) return null;
         LivingEntity target = links.getFirst().target;
         if (source != player && source != target) return null;
         if (!player.isOnline() || !player.isValid() || player.isDead() || player.getWorld() != castWorld
@@ -496,31 +507,28 @@ public abstract class TetherAbility extends SpiritAbility {
             if (!Stamina.spend(this, false)) { remove(); return; }
             if (cleaned) return;
             charged = true;
-            formedAt = getCurrentTick();
-            for (Link link : links) index(link);
             endPreparation();
             if (cleaned) return;
-            retargetUntil = getCurrentTick() + 10;
             bPlayer.addCooldown(this);
         }
         for (Link link : new ArrayList<>(links)) {
             if (!link.target.getWorld().equals(player.getWorld()) || !eligible(link.target)
-                    || link.target.getLocation().distanceSquared(player.getLocation()) > range * range) {
+                    || link.target.getLocation().distanceSquared(player.getLocation()) > range * range
+                    || !link.arrived && !visible(link.target)) {
                 if (links.remove(link)) detach(link);
             } else updateVisual(link);
             if (cleaned) return;
         }
         if (links.isEmpty()) { remove(); return; }
-        if (++ticks % 5 != 0) return;
+        if (connectedCount == 0 || ++ticks % 5 != 0) return;
         if (!sharesHealth()) for (Link link : List.copyOf(links)) {
             if (cleaned) return;
-            applyEffects(link);
+            if (link.arrived) applyEffects(link);
         }
     }
     private void chargeParticles(long elapsed) {
         // Paired vertical hoops pulse around both endpoints; moving sparks carry energy along each link.
         double progress = Math.min(1, elapsed / (double) chargeMillis);
-        if (chargeDust == null) chargeDust = new Particle.DustOptions(tetherColor(), 0.7f);
         double radius = 0.5 + 0.12 * Math.sin(elapsed / 120.0) + progress * 0.15;
         chargeHoops(player, progress, elapsed, radius);
         Location origin = player.getLocation().add(0, 1, 0);
@@ -548,7 +556,7 @@ public abstract class TetherAbility extends SpiritAbility {
                 }
             }
         }
-        if (atOrigin > 0) castWorld.spawnParticle(Particle.DUST, origin, atOrigin, 0, 0, 0, 0, chargeDust);
+        if (atOrigin > 0) castWorld.spawnParticle(palette.particle, origin, atOrigin, 0, 0, 0, 0);
     }
     private void chargeHoops(LivingEntity entity, double progress, long elapsed, double radius) {
         Location center = entity.getLocation().add(0, Math.min(1, entity.getHeight() / 2), 0);
@@ -568,7 +576,6 @@ public abstract class TetherAbility extends SpiritAbility {
         if (chargeShards == null) return;
         // The two endpoint hoops spin toward one another without drawing a connected cord early.
         boolean owner = entity == player;
-        SpiritPalette palette = getElement() == SpiritElement.LIGHT ? SpiritPalette.LIGHT : SpiritPalette.DARK;
         for (int i = 0; i < 3 && !cleaned && !charged; i++) {
             double angle = i * Math.TAU / 3 + (owner ? 1 : -1) * elapsed / 300.0;
             double side = radius * Math.cos(angle);
@@ -590,7 +597,7 @@ public abstract class TetherAbility extends SpiritAbility {
 
     private void spawnChargeParticle(Location point, int count) {
         if (chargePointAllowed(point)) {
-            castWorld.spawnParticle(Particle.DUST, point, count, 0, 0, 0, 0, chargeDust);
+            castWorld.spawnParticle(palette.particle, point, count, 0, 0, 0, 0);
         }
     }
 
@@ -627,26 +634,27 @@ public abstract class TetherAbility extends SpiritAbility {
         List<BlockDisplay> segments = link.segments;
         Location from = DisplayOrigin.body(player);
         Location end = target.getLocation().add(0, Math.min(1, target.getHeight() / 2), 0);
-        boolean light = getName().endsWith("LightTether");
+        boolean light = palette == SpiritPalette.LIGHT;
         boolean awakened = sharesEffects() && !sharesHealth() && target instanceof Player recipient
                 && TrueConnections.awakened(recipient);
         long now = getCurrentTick();
         if (link.born < 0 || link.awakened != awakened) {
-            link.born = now;
+            if (link.born < 0) link.born = now;
             link.awakened = awakened;
             link.path.reset();
         }
-        SpiritPalette palette = sharesHealth() ? SpiritPalette.SPIRIT : light ? SpiritPalette.LIGHT : SpiritPalette.DARK;
-        // Grow the visible strand independently of the established link and its five-tick effect cadence.
+        // A change of palette never restarts growth. Each recipient connects at its own tip.
         Vector body = from.toVector(), delta = end.toVector().subtract(body);
-        double budget = (now - link.born + 1) * .45;
-        if (delta.lengthSquared() > budget * budget) delta.normalize().multiply(budget);
+        double budget = EffectTravel.reach(now - link.born, .45, range + 2);
+        if (!link.arrived && budget == 0) return;
+        boolean landing = !link.arrived && delta.lengthSquared() <= budget * budget;
+        if (!link.arrived && !landing) delta.normalize().multiply(budget);
         double length = delta.length();
         double spacing = Math.max(.6, length / 24);
         int count = Math.clamp((int) Math.ceil(length / spacing), 1, 24);
         link.path.follow(body, delta);
         // Sample the spring every tick. Publish one coherent pose for the entire cord.
-        boolean sample = (now - link.born) % DisplayMotion.TICKS == 0;
+        boolean sample = landing || (now - link.born - 1) % DisplayMotion.TICKS == 0;
         var strand = link.strand;
         if (sample) strand.put(0, from);
         double separation = sharesHealth() ? 0 : light ? .14 : -.14;
@@ -660,7 +668,7 @@ public abstract class TetherAbility extends SpiritAbility {
             if (sample) strand.put(i + 1, next);
             start = next;
         }
-        if (!sample || !strand.draw(count + 1) && now != link.born && segments.size() == count) return;
+        if (!sample || !strand.draw(count + 1) && !landing && segments.size() == count) return;
         for (int i = 0; i < count; i++) {
             start = strand.at(i);
             Location next = strand.at(i + 1);
@@ -692,6 +700,7 @@ public abstract class TetherAbility extends SpiritAbility {
             float width = base * (1 - .35f * i / count);
             DisplayMotion.transform(display, TetherPath.rod(start, next, width, 0));
         }
+        if (landing && !cleaned && links.contains(link)) connect(link);
     }
 
     private String configPath() {

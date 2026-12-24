@@ -1,5 +1,6 @@
 package com.projectsevenhavens.firebending;
 
+import com.projectsevenhavens.interaction.EffectTravel;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -46,6 +47,7 @@ public final class Backdraft extends FireAbility implements ContactFields.Receiv
     private Vector direction;
     private double distance;
     private boolean drawing;
+    private final List<Location> embers = new ArrayList<>();
     private final Set<UUID> hit = new HashSet<>();
 
     public Backdraft(Player player) {
@@ -84,15 +86,16 @@ public final class Backdraft extends FireAbility implements ContactFields.Receiv
         center = player.getLocation().add(0,1,0);
         if (!CastChecks.permitted(this, center)) { remove(); return; }
         radius = Math.clamp(radius, 1, 6);
+        double reach = Math.max(.55, EffectTravel.reach(getRunningTicks(), 1.25, radius));
         if (charges < cap && Reaction.FIRE_ABSORPTION.enabled()) {
-            ContactFields.publish(this, List.of(center), radius);
+            ContactFields.publish(this, List.of(center), reach);
             if (!drawing) {
                 drawing = true;
                 try {
                     // Consume on contact, including the first frame. Only converting captured heat takes time.
-                    drawFlames();
+                    drawFlames(reach);
                     while (absorbing() && charges < cap) {
-                        Location flame = ContactFields.draw(this, center, radius, ElementalPart.ABSORB);
+                        Location flame = ContactFields.draw(this, center, reach, ElementalPart.ABSORB);
                         if (flame == null || !absorbing()) break;
                         store(flame);
                     }
@@ -108,8 +111,8 @@ public final class Backdraft extends FireAbility implements ContactFields.Receiv
         }
     }
 
-    private void drawFlames() {
-        double limit = (radius + 1) * (radius + 1);
+    private void drawFlames(double reach) {
+        double limit = (reach + 1) * (reach + 1);
         Location cell = center.getBlock().getLocation().add(.5, .5, .5);
         for (Offset d : SEARCH) {
             if (d.squared > limit || charges >= cap || !absorbing()) break;
@@ -120,7 +123,7 @@ public final class Backdraft extends FireAbility implements ContactFields.Receiv
             double dx = Math.max(0, Math.abs(ray.getX()) - .5);
             double dy = Math.max(0, Math.abs(ray.getY()) - .5);
             double dz = Math.max(0, Math.abs(ray.getZ()) - .5);
-            if (dx * dx + dy * dy + dz * dz > radius * radius) continue;
+            if (dx * dx + dy * dy + dz * dz > reach * reach) continue;
             if (ray.lengthSquared() > .001 && !BlockSource.clearAim(center, ray.clone().normalize(), ray.length(), null)) continue;
             if (TerrainReactions.consumeFlame(this, at.getBlock(), Reaction.FIRE_ABSORPTION) && absorbing()) store(at);
         }
@@ -129,8 +132,8 @@ public final class Backdraft extends FireAbility implements ContactFields.Receiv
     private void store(Location at) {
         charges++;
         readyAt = getRunningTicks() + chargeTicks;
-        Vector delta = center.toVector().subtract(at.toVector());
-        for (int n = 0; n < 8; n++) playFirebendingParticles(at.clone().add(delta.clone().multiply(n / 8.0)), 1, .04,.04,.04);
+        embers.add(at.clone());
+        playFirebendingParticles(at, 2, .04, .04, .04);
         if (soundTick != getRunningTicks()) {
             soundTick = getRunningTicks();
             center.getWorld().playSound(center, Sound.ITEM_FIRECHARGE_USE, .45f, 1.1f + charges * .06f);
@@ -167,6 +170,18 @@ public final class Backdraft extends FireAbility implements ContactFields.Receiv
 
     @Override public void progress() {
         if (!CastChecks.maintain(this, absorbing()) || !CastChecks.permitted(this, center)) { remove(); return; }
+        if (!embers.isEmpty()) {
+            Location hand = player.getLocation().add(0, 1, 0);
+            for (int i = embers.size() - 1; i >= 0; i--) {
+                Location from = embers.get(i);
+                if (from.getWorld() != hand.getWorld()) { remove(); return; }
+                Location next = EffectTravel.tip(from, hand, 1.6);
+                if (!CastChecks.permitted(this, next)) { embers.remove(i); continue; }
+                playFirebendingParticles(next, 2, .04, .04, .04);
+                if (next.distanceSquared(hand) < .001) embers.remove(i);
+                else embers.set(i, next);
+            }
+        }
         if (absorbing()) {
             if (!CastChecks.bound(this, slot) || getRunningTicks() >= duration || !player.isSneaking()) { remove(); return; }
             charge();

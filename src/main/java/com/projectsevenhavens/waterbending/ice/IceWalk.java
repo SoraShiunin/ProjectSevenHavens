@@ -23,32 +23,43 @@ import org.bukkit.Material;
 import org.bukkit.Particle;
 import org.bukkit.World;
 import org.bukkit.block.Block;
+import org.bukkit.block.BlockFace;
 import org.bukkit.entity.Player;
 
 /** Swimming passage. Each temporary pocket retains the exact ice it displaced. */
 public final class IceWalk extends IceAbility implements ComboAbility {
+    private static final List<BlockFace> FACES = List.of(BlockFace.NORTH, BlockFace.EAST, BlockFace.SOUTH,
+            BlockFace.WEST, BlockFace.UP, BlockFace.DOWN);
+    private static final int MAX_POCKETS = 256;
+    private static final int SEED_TIMEOUT = 20;
     private record Melt(TempBlock layer, long seen) {}
     private final Map<Block, Melt> passage = new HashMap<>();
     private final World world;
+    private WaterSourceVolume.Selection seed;
     private double radius;
     private int delay;
     private long cooldown;
 
     public IceWalk(Player player) {
+        this(player, null);
+    }
+
+    public IceWalk(Player player, WaterSourceVolume.Selection clicked) {
         super(player);
         world = player.getWorld();
         if (bPlayer == null || hasAbility(player, IceWalk.class) || getAbilities(IceWalk.class).size() >= 128
                 || !bPlayer.canBendIgnoreBinds(this) || !canMelt()) return;
         Block focus = focus();
-        if (focus == null) return;
-        var selected = WaterSourceVolume.Selection.capture(focus);
+        if (focus == null || !WaterSourceVolume.isIceMaterial(focus.getType())) return;
+        seed = clicked == null ? WaterSourceVolume.Selection.capture(focus) : clicked;
+        if (seed.layer() != null || !seed.matchesIce(focus)) return;
         radius = Math.clamp(Wilds.number(this, "radius", 2), 1, 3);
         delay = Math.clamp(Wilds.ticks(this, "refreeze-delay", 10), 0, 1200);
         cooldown = Wilds.cooldown(this, 2000);
         start(false);
         if (!CastChecks.active(this)) return;
         if (!bPlayer.canBendIgnoreBinds(this) || !canMelt() || !focus.equals(focus())
-                || !selected.matches(focus) || !Stamina.spend(this, false)) {
+                || !seed.matchesIce(focus) || !Stamina.spend(this, false)) {
             remove();
             return;
         }
@@ -70,7 +81,7 @@ public final class IceWalk extends IceAbility implements ComboAbility {
         if (!CastChecks.permitted(this, at)) return null;
         Block cell = at.getBlock();
         return !cell.isPassable() && !TempBlock.isTempBlock(cell) && !TempBlock.hasRecoveryRecord(cell)
-                && (!Wilds.flag(this, "block-use-ice", true) || WaterSourceVolume.reusableIce(cell.getType()))
+                && (!Wilds.flag(this, "block-use-ice", true) || WaterSourceVolume.isIceMaterial(cell.getType()))
                 ? cell : null;
     }
 
@@ -85,6 +96,19 @@ public final class IceWalk extends IceAbility implements ComboAbility {
         Location feet = player.getLocation();
         int overhead = player.getEyeLocation().getBlockY() + 1;
         long tick = getRunningTicks();
+        boolean sweep = tick > 0 && tick % WaterPace.UTILITY.ticks(4) == 0;
+        if (seed != null) {
+            Block first = seed.source();
+            Location at = first.getLocation().add(.5, .5, .5);
+            if (tick > SEED_TIMEOUT || !CastChecks.permitted(this, at) || !seed.matchesIce(first)
+                    || TempBlock.ownsForEdit(first)) {
+                remove();
+            } else if (sweep && within(at, feet, overhead)) {
+                if (!open(at, tick)) remove();
+                else seed = null;
+            } else if (tick >= SEED_TIMEOUT) remove();
+            return;
+        }
         // Keep the refreeze deadline independent of the rate at which new cells open.
         for (Block block : List.copyOf(passage.keySet())) {
             Melt melt = passage.get(block);
@@ -99,31 +123,38 @@ public final class IceWalk extends IceAbility implements ComboAbility {
             passage.remove(block);
             WaterSourceVolume.releaseLayer(melt.layer);
         }
-        if (tick % WaterPace.UTILITY.ticks(4) != 0) return;
-        int r = (int) Math.ceil(radius);
-        for (int x = -r; x <= r; x++) {
-            for (int z = -r; z <= r; z++) {
-                for (int y = -r; y <= Math.max(r, overhead - feet.getBlockY()); y++) {
-                    if (passage.size() >= 256 || isRemoved()) return;
-                    Location at = new Location(world, feet.getBlockX() + x + .5, feet.getBlockY() + y + .5, feet.getBlockZ() + z + .5);
-                    if (!within(at, feet, overhead) || !BlockSource.loaded(at)) continue;
-                    Block block = at.getBlock();
-                    Material original = block.getType();
-                    if (passage.containsKey(block) || !WaterSourceVolume.reusableIce(original)
-                            || !CastChecks.permitted(this, at) || block.getType() != original
-                            || TempBlock.ownsForEdit(block) || TempBlock.isTempBlock(block) || TempBlock.hasRecoveryRecord(block)) continue;
-                    TempBlock layer = new TempBlock(block, Material.WATER.createBlockData(), this)
-                            .setBendableSource(false).setCanSuffocate(false)
-                            .surface(ElementalPart.HELD_WATER, WaterSourceVolume::releaseLayer);
-                    if (!layer.isExposed() || isRemoved()) {
-                        WaterSourceVolume.releaseLayer(layer);
-                        continue;
-                    }
-                    passage.put(block, new Melt(layer, tick));
-                    world.spawnParticle(Particle.SNOWFLAKE, at, 2, .25, .25, .25, .01);
-                }
+        if (passage.isEmpty()) { remove(); return; }
+        if (!sweep || passage.size() >= MAX_POCKETS) return;
+        // Only pockets present at the beginning of the sweep can advance the passage.
+        for (Melt pocket : List.copyOf(passage.values())) {
+            Location center = pocket.layer.getLocation().add(.5, .5, .5);
+            if (!CastChecks.permitted(this, center) || !pocket.layer.isExposed()) continue;
+            for (BlockFace face : FACES) {
+                if (passage.size() >= MAX_POCKETS || isRemoved()) return;
+                Location at = center.clone().add(face.getModX(), face.getModY(), face.getModZ());
+                if (!within(at, feet, overhead) || !BlockSource.loaded(at) || passage.containsKey(at.getBlock())) continue;
+                if (!pocket.layer.isExposed()) break;
+                open(at, tick);
             }
         }
+    }
+
+    private boolean open(Location at, long tick) {
+        Block block = at.getBlock();
+        Material original = block.getType();
+        if (!WaterSourceVolume.isIceMaterial(original) || !CastChecks.permitted(this, at)
+                || block.getType() != original || TempBlock.ownsForEdit(block)
+                || TempBlock.isTempBlock(block) || TempBlock.hasRecoveryRecord(block)) return false;
+        TempBlock layer = new TempBlock(block, Material.WATER.createBlockData(), this)
+                .setBendableSource(false).setCanSuffocate(false)
+                .surface(ElementalPart.HELD_WATER, WaterSourceVolume::releaseLayer);
+        if (!layer.isExposed() || isRemoved()) {
+            WaterSourceVolume.releaseLayer(layer);
+            return false;
+        }
+        passage.put(block, new Melt(layer, tick));
+        world.spawnParticle(Particle.SNOWFLAKE, at, 2, .25, .25, .25, .01);
+        return true;
     }
 
     @Override public void remove() {

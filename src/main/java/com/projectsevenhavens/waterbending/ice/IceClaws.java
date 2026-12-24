@@ -11,17 +11,14 @@ import com.projectsevenhavens.waterbending.WaterPace;
 import com.projectsevenhavens.waterbending.WaterSpout;
 import com.projectsevenhavens.wilds.Wilds;
 import java.util.List;
-import org.bukkit.Color;
 import org.bukkit.Location;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
 import org.bukkit.entity.Player;
 import org.bukkit.util.Vector;
 
-/** Condense moisture in the hand, then release three parallel blades on one punch. */
+/** The same three blades preview their sprint spread before the punch locks their paths. */
 public final class IceClaws extends IceAbility {
-    private static final Particle.DustOptions CYAN = new Particle.DustOptions(Color.fromRGB(0x66ffff), .6f);
-    private static final Particle.DustOptions WHITE = new Particle.DustOptions(Color.fromRGB(0xccffff), .5f);
     @Attribute(Attribute.DAMAGE) private double damage;
     @Attribute(Attribute.RANGE) private double range;
     @Attribute(Attribute.COOLDOWN) private long cooldown;
@@ -50,17 +47,28 @@ public final class IceClaws extends IceAbility {
         return eye.clone().add(eye.getDirection().multiply(.55)).subtract(0, .35, 0);
     }
 
-    private Location[] blades(Location eye) {
+    private boolean fan(Location eye) {
+        return player.isSprinting() && Math.abs(eye.getPitch()) < 75;
+    }
+
+    private static Vector direction(Location eye, int blade, boolean fan) {
+        Vector aim = eye.getDirection();
+        return fan && blade != 1 ? aim.rotateAroundY(Math.toRadians((1 - blade) * 12)) : aim;
+    }
+
+    private Location[] blades(Location eye, boolean fan) {
         hand = hand(eye);
         Vector side = CastChecks.horizontal(player).crossProduct(new Vector(0, 1, 0)).multiply(.15);
         Location[] centers = { hand.clone().subtract(side), hand, hand.clone().add(side) };
-        for (Location center : centers) {
-            Location tip = center.clone().add(eye.getDirection().multiply(.215));
+        for (int i = 0; i < centers.length; i++) {
+            Location center = centers[i];
+            Vector axis = direction(eye, i, fan);
+            Location tip = center.clone().add(axis.clone().multiply(.215));
             Vector toTip = tip.toVector().subtract(eye.toVector());
             if (!CastChecks.permitted(this, center) || !CastChecks.permitted(this, tip)
                     || AirShield.blocksAttack(this, eye, tip)
                     || !WaterSpout.clearTravelPath(eye, toTip, FrostShards.CLAW_RADIUS)
-                    || !WaterSpout.clearTravelPath(center, eye.getDirection().multiply(-.215), FrostShards.CLAW_RADIUS))
+                    || !WaterSpout.clearTravelPath(center, axis.multiply(-.215), FrostShards.CLAW_RADIUS))
                 return null;
         }
         return centers;
@@ -80,7 +88,8 @@ public final class IceClaws extends IceAbility {
         }
         if (!holding() || !formed() && !player.isSneaking()) { remove(); return; }
         Location eye = GeneralMethods.getBendingEye(player);
-        Location[] centers = blades(eye);
+        boolean fan = fan(eye);
+        Location[] centers = blades(eye, fan);
         if (centers == null) { remove(); return; }
         if (!formed()) {
             if (getRunningTicks() < WaterPace.ATTACK.ticks(Math.clamp(charge, 0, 399))) {
@@ -93,19 +102,20 @@ public final class IceClaws extends IceAbility {
             if (isRemoved()) return;
             player.getWorld().playSound(hand, Sound.BLOCK_GLASS_PLACE, .45f, 1.65f);
         }
-        for (int i = 0; i < centers.length; i++) volley.show(i, centers[i], eye.getDirection());
+        for (int i = 0; i < centers.length; i++) volley.show(i, centers[i], direction(eye, i, fan));
         if (isRemoved()) return;
-        player.getWorld().spawnParticle(Particle.DUST, hand, 1, .06, .04, .06, 0, CYAN);
-        player.getWorld().spawnParticle(Particle.DUST, hand, 1, .06, .04, .06, 0, WHITE);
+        player.getWorld().spawnParticle(Particle.SNOWFLAKE, hand, 1, .06, .04, .06, 0);
     }
 
     public void fire() {
         if (!formed() || fired || !holding()) return;
         Location eye = GeneralMethods.getBendingEye(player);
-        Location[] centers = blades(eye);
+        boolean fan = fan(eye);
+        Location[] centers = blades(eye, fan);
         if (centers == null) { remove(); return; }
         fired = true;
-        for (int i = 0; i < centers.length; i++) volley.launch(i, centers[i], eye.getDirection(), Math.clamp(range, 1, 24));
+        double reach = Math.clamp(range, 1, 24) * (fan ? .75 : 1);
+        for (int i = 0; i < centers.length; i++) volley.launch(i, centers[i], direction(eye, i, fan), reach);
         if (!volley.flying()) { remove(); return; }
         player.getWorld().playSound(hand, Sound.BLOCK_GLASS_BREAK, .4f, 1.9f);
     }

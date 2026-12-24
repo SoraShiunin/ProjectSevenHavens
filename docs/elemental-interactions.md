@@ -23,7 +23,7 @@ Use `/b help <ability>` for instructions and `/b bind <ability> <slot>` to bind 
 | Water | WaterRing | Tap sneak at a source and wait for the four blocks to form. Punch to launch one portion. Switch slots to keep guarding. Tap sneak with the ring selected to dismiss it. | 32 | 6 | 4.5 |
 | Water · Ice | IceBridge | Stand on the bank or surface. Left-click reusable water or ice and wait for the first tiles. Jump forward to climb once, crouch forward to descend. Punch again to stop building. | 18 | 14 | 2 |
 | Water · Plant | PlantControl | Punch living vegetation. Aim and punch to restrain an opponent, or hold sneak to pull yourself to the plant. The vine can last 3.5 seconds after commitment. | 22 | 5 | 4 |
-| Fire | Backdraft | Hold sneak to absorb up to five exposed flames and incoming fire attacks immediately. Aim and release within 3.25 seconds. Each new charge needs 0.25 seconds. An early release keeps your aim until it finishes. Releasing empty gives no burst. | 26 | 8 | 4.5 |
+| Fire | Backdraft | Hold sneak to draw in up to five flames. The pull spreads outward and extinguishes exposed flames and incoming attacks on contact. Aim and release within 3.25 seconds. Each new charge needs 0.25 seconds. An early release keeps your aim until it finishes. Releasing empty gives no burst. | 26 | 8 | 4.5 |
 | Fire · Lightning | LightningStream | Hold sneak for 3 seconds. The lightning arcs circle you and then gather in front of you. Left-click to begin. Keep holding sneak to steer and release to stop. The stream lasts up to four seconds, reaches 18 blocks and pulses every eight ticks. | 35 | 55 | 5.5 |
 | Air | AirStep | Left-click in midair for one extra upward impulse. Touch down on a solid surface to earn another step. | 18 | 0 | 0.65 |
 | Air | Crosswind | Punch twice to set start and end, including points in open air. Sneak to cancel the first point. The current runs toward the second point for six seconds. | 24 | 0 | 4.5 |
@@ -49,7 +49,7 @@ A successful throw spends one ordinary, spectral or tipped arrow, including in C
 | Stream and TideParcel | Keep holding Sneak while the water travels to your hand or the item. |
 | IceBridge | Wait for water at your feet when you first start and whenever the bridge changes supply. |
 | WaterManipulation, Surge's wave, Whip and WaterControl | These moves launch from the source. Aim and fire as usual without waiting for water to reach you first. |
-| Bottles | A carried bottle supplies water on the spot. When a move sends water back to refill an empty bottle, look for it traveling home. |
+| Bottles | A bottle supplies water at your hand. For TideParcel and IceShelf, watch it travel to the item or wall. When a move refills an empty bottle, look for water traveling home. |
 
 The pace applies to Water and its subelements. Movement, preparation of utility moves and defensive effects run at 85% of the previous rate. Attacks run at 80% in total. The game still checks for a released key, a lost target or an invalid source while a move is in progress. The pace adjustment leaves costs, cooldowns and terrain recovery to each move. Slower windups can require more upkeep, and a timed ride can cover less ground.
 
@@ -57,7 +57,7 @@ The pace applies to Water and its subelements. Movement, preparation of utility 
 | --- | --- |
 | WaterManipulation, IceBlast, IceSpike and IceBullet | Slower travel. A stock WaterManipulation shot takes four movement steps per five ticks. IceSpike field pillars use the same pace as single pillars. |
 | WaterRing, Torrent and Surge | Orbit and wall movement use the utility rate. Launched portions, waves and attacking streams use the attack rate. |
-| OctopusForm and FrostBreath | OctopusForm forms more slowly and strikes immediately once ready. Hold sneak for 1.5 seconds to fire FrostBreath automatically. Let go early to cancel for free. Ice around the target’s feet holds them for one second. There’s a two-second cooldown from release. |
+| OctopusForm and FrostBreath | Once OctopusForm is ready, punch to send a strike out from the tentacles. Hold sneak for 1.5 seconds to fire FrostBreath automatically. Let go early to cancel for free. The cold travels out from your mouth and briefly traps targets it reaches. There’s a two-second cooldown from release. |
 | WaterSpout, FastSwim and IceBridge | Slower movement or construction. An IceWave ride uses the attack rate. |
 | WaterArms and PlantControl | Grabbing opponents, offensive whips and shots use the attack rate. Climbing and pulling yourself along a vine use the utility rate. Grapple lets go on arrival or if you stop moving toward the anchor. Icebenders see ice at the tips of free arms when they select Freeze or Spear. |
 | WaterBubble, PhaseChange, HealingWaters and Mend | Slower bubble growth and contraction, processing of ice and thawing, healing pulses and charge. |
@@ -79,7 +79,10 @@ With dynamic sourcing on, fire once with **EarthBlast** or **WaterManipulation**
 - **PlantControl** — After the first vine, keep the same slot and punch toward an eligible target once the move is ready again. A new plant must have a clear path to the target. For a grapple, select the plant yourself.
 - **WaterRing, Torrent, OctopusForm, Surge, WaterArms and WaterSpout Wave** — Select a source as usual. On repeats, a finite patch must still provide the whole draw. WaterArms returns to the original slot when its temporary controls close.
 - **IceBlast, IceSpike and IceBullet** — IceBlast needs eligible ice or snow. IceSpike’s projectile and the IceBullet chamber use their own volume requirements. IceBullet still requires the combo and its finishing slot. Individual moves in the combo cannot use the chamber’s selection.
-- **IceBridge and HealingWaters** — Point at a valid supply before starting the first bridge or healing channel. IceBridge still needs reusable water or ice. HealingWaters needs two units within five blocks or a portable supply.
+- **Ice supplies** — One natural ice, packed ice or blue ice block can supply repeated casts. Each eligible block of bent ice supplies just one unit. WaterManipulation spends one, IceBlast two and Torrent sixteen. A short draw leaves the patch intact. Borrowing from a Torrent formation removes only the ice you use. Any water already underneath becomes available again.
+- **Freezing on impact** — Torrent and Surge Wave spend 16 units each and create up to 16 ice blocks around the hit. Occupied or protected spaces can leave a smaller formation. Drawing from a growing Torrent does not refill its budget. PhaseChange and FrostBreath freeze water already in the world, one block at a time.
+- **Placed ice** — Placed, moved and frosted ice have a finite supply too. Spent terrain recovers on the usual timer. A draw from bent ice never spends a neighboring ice build to make up the difference.
+- **IceBridge and HealingWaters** — Point at a valid supply before starting the first bridge or healing channel. IceBridge needs reusable water or natural ice. HealingWaters needs two units within five blocks or a portable supply.
 
 The repeat search checks up to six blocks around you and three around the last source, inside the move's normal selection range. It skips unloaded terrain, blocked sight lines, denied cells and ineligible materials. Leaving the slot or changing its binding clears ordinary selections. A combo can pass through its own input sequence. Moving over terrain, choosing a structure to break, targeting a tunnel or placing a fold still uses the actual surface or aimed location.
 
@@ -155,7 +158,7 @@ Properties:
 | --- | --- |
 | WaterExtinguishesFire | Wet contact extinguishes exposed flames with steam. Wet barriers quench incoming fire. Fire can interrupt an incoming water draw with steam. |
 | WaterCoolsLava | Contact turns source lava into temporary obsidian and flowing lava into temporary cobblestone. |
-| HeatThawsIce | Heat or a thaw action releases compatible ice, including bridge tiles. Natural ice can melt temporarily. |
+| HeatThawsIce | Heat releases compatible ice, including bridge tiles and IceShelf steps. Natural ice can melt temporarily. Snow layers, snow blocks and powder snow clear to air. The original snow returns on the terrain timer. |
 | HeatBurnsPlants | Heat severs active vines and releases their targets. |
 | ColdFreezesWater | Cold can freeze an incoming water draw and interrupt it. It also freezes eligible source water, orbiting reserves, shots and held wall sections. |
 | ElectricityConductsWater | Electrical pulses can spread along connected water cells and eligible ice. |

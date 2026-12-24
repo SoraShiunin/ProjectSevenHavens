@@ -1,5 +1,6 @@
 package com.projectsevenhavens.airbending;
 
+import com.projectsevenhavens.interaction.EffectTravel;
 import org.bukkit.Location;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
@@ -21,7 +22,7 @@ public final class Crosswind extends AirAbility {
     @Attribute(Attribute.RADIUS) private double radius;
     @Attribute("Length") private double maximum;
     @Attribute("Strength") private double strength;
-    private double length;
+    private double length, activeLength;
     private int duration, slot;
     private Location start, end;
     private Vector axis;
@@ -102,6 +103,7 @@ public final class Crosswind extends AirAbility {
 
     private boolean inside(Entity object) {
         if (!eligible(object)) return false;
+        double length = activeLength;
         Vector center = object.getBoundingBox().getCenter();
         Vector delta = center.clone().subtract(start.toVector());
         double t = delta.dot(axis);
@@ -158,7 +160,11 @@ public final class Crosswind extends AirAbility {
         if (tick >= duration || !CastChecks.maintain(this, false) || !CastChecks.permitted(this, start)
                 || !AirMovementRoute.clearGust(this, start, axis.clone().multiply(length), .015)) { remove(); return; }
         radius = Math.clamp(radius, .25, 3);
-        BoundingBox bounds = BoundingBox.of(start, end).expand(radius);
+        activeLength = EffectTravel.reach(tick, 1.3, length);
+        if (activeLength == 0) return;
+        Location tip = start.clone().add(axis.clone().multiply(activeLength));
+        if (activeLength < length) playAirbendingParticles(tip, 2, .08, .08, .08);
+        BoundingBox bounds = BoundingBox.of(start, tip).expand(radius);
         BoundingBox sweep = bounds.clone().expand(5);
         int budget = 96;
         for (Entity entity : start.getWorld().getNearbyEntities(sweep, object ->
@@ -168,11 +174,11 @@ public final class Crosswind extends AirAbility {
             carry(entity);
         }
         if (isRemoved()) return;
-        for (double d = (tick % 6) * .28; d <= length; d += 1.68) {
+        for (double d = (tick % 6) * .28; d <= activeLength; d += 1.68) {
             Location pulse = start.clone().add(axis.clone().multiply(d));
             playAirbendingParticles(pulse, 2, radius * .28, radius * .28, radius * .28);
         }
-        if (tick % 16 == 0) playAirbendingSound(end);
+        if (tick % 16 == 0) playAirbendingSound(tip);
     }
 
     public Location getEnd() { return end == null ? null : end.clone(); }

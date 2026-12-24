@@ -50,8 +50,11 @@ earthshard: Combat
 earthsmash: Combat
 earthsurf: Movement
 earthtunnel: Utility
+echocast: Utility
+echoes: Combat
 electrify: Combat
 elementsphere: Combat
+embertrace: Combat
 energybeam: Combat
 energyseal: Combat
 energysever: Combat
@@ -86,6 +89,7 @@ iceblast: Combat
 icebridge: Movement
 icebullet: Combat
 iceclaws: Combat
+iceshelf: Movement
 icespike: Combat
 icewall: Combat
 icewave: Combat
@@ -98,12 +102,14 @@ jets: Movement
 jetscombustion: Movement
 landcorruption: Combat
 landpurity: Combat
+landingdraft: Utility
 lavadisc: Combat
 lavaflow: Combat
 lavaflux: Combat
 lavathrow: Combat
 levitation: Movement
 lightning: Combat
+lightningspan: Combat
 lightningstream: Combat
 lightshot: Utility
 meditate: Utility
@@ -142,6 +148,7 @@ shockwave: Combat
 shrapnel: Combat
 sinisteraura: Combat
 skyrocket: Combat
+slipstreamstep: Movement
 sonicblast: Combat
 spiritscout: Utility
 spiritstruck: Combat
@@ -158,8 +165,10 @@ taming: Utility
 tideparcel: Utility
 tornado: Combat
 torrent: Combat
+twincrescents: Combat
 twister: Combat
 vanish: Combat
+vineswing: Movement
 vortex: Combat
 walloffire: Combat
 warriorstance: Combat

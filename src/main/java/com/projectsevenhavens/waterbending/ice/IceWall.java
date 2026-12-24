@@ -46,6 +46,7 @@ public final class IceWall extends IceAbility {
     private Vector normal;
     private FrostShards shards;
     private boolean shattering;
+    private long warnedAt = -1;
 
     public static void sneak(Player player) {
         IceWall wall = getAbility(player, IceWall.class);
@@ -120,7 +121,7 @@ public final class IceWall extends IceAbility {
     }
 
     private static boolean sourceType(Material type) {
-        return WaterSourceVolume.reusableIce(type) || isSnow(type)
+        return WaterSourceVolume.isIceMaterial(type) || isSnow(type)
                 || (type == Material.WATER || type == Material.BUBBLE_COLUMN) && Reaction.COLD_FREEZES_WATER.enabled();
     }
 
@@ -181,8 +182,11 @@ public final class IceWall extends IceAbility {
             if (row >= column.size()) continue;
             Selection selected = column.get(row);
             Block block = selected.source();
-            if (row > 0 && !owns(column.get(row - 1).source()) || !available(block)
-                    || !selected.matches(block) && !(row == 0 && PlantRegrowth.extracted(this, block))) {
+            boolean spent = row == 0 && WaterSourceVolume.isIceMaterial(selected.data().getMaterial())
+                    && CastChecks.permitted(this, block.getLocation()) && WaterSourceVolume.spentIce(this, block)
+                    && !TempBlock.occupied(block, Material.ICE.createBlockData());
+            if (row > 0 && !owns(column.get(row - 1).source()) || !spent && (!available(block)
+                    || !selected.matches(block) && !(row == 0 && PlantRegrowth.extracted(this, block)))) {
                 columns.remove(column);
                 continue;
             }
@@ -216,12 +220,42 @@ public final class IceWall extends IceAbility {
             }
         }
         if (pieces.isEmpty() && row != 0) { remove(); return; }
-        if (getRunningTicks() >= duration) {
+        long age = getRunningTicks();
+        if (age >= duration) {
             if (ready()) shatter(this);
             else remove();
             return;
         }
-        if (row < top && cadence.due(getRunningTicks(), 50, WaterPace.UTILITY)) grow();
+        if (row < top && cadence.due(age, 50, WaterPace.UTILITY)) grow();
+        if (duration - age <= 10 && ready()) {
+            if (warnedAt < 0) {
+                warnedAt = age;
+                warnBurst(true);
+            } else if (age - warnedAt == 5) warnBurst(false);
+        }
+    }
+
+    /** Sample the surviving arch again for each pulse. Keep flakes just outside the ice on both sides. */
+    private void warnBurst(boolean first) {
+        List<Block> cells = List.copyOf(pieces.keySet());
+        int samples = Math.min(6, cells.size());
+        boolean acrossX = Math.abs(normal.getX()) >= Math.abs(normal.getZ());
+        boolean creak = first && getConfig().getBoolean("Properties.Water.PlaySound");
+        for (int i = 0; i < samples && ready(); i++) {
+            Block cell = cells.get((2 * i + 1) * cells.size() / (2 * samples));
+            if (!owns(cell)) continue;
+            Location center = cell.getLocation().add(.5, .5, .5);
+            for (int side = -1; side <= 1; side += 2) {
+                Location face = center.clone().add(acrossX ? .54 * side : 0, 0, acrossX ? 0 : .54 * side);
+                if (!CastChecks.permitted(this, face) || !face.getBlock().isPassable()) continue;
+                face.getWorld().spawnParticle(Particle.SNOWFLAKE, face, first ? 4 : 2,
+                        acrossX ? 0 : .2, .035, acrossX ? .2 : 0, .003);
+                if (creak) {
+                    face.getWorld().playSound(face, Sound.BLOCK_GLASS_HIT, .65f, .55f);
+                    creak = false;
+                }
+            }
+        }
     }
 
     private void restore() {

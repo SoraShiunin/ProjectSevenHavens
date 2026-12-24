@@ -3,6 +3,9 @@ package com.projectsevenhavens.waterbending.blood;
 import java.util.function.Predicate;
 
 import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.Particle;
+import org.bukkit.block.data.BlockData;
 import org.bukkit.entity.ArmorStand;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
@@ -14,6 +17,7 @@ import com.projectsevenhavens.ability.BloodAbility;
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.airbending.AirMovementRoute;
 import com.projectsevenhavens.interaction.CastChecks;
+import com.projectsevenhavens.interaction.EffectTravel;
 import com.projectsevenhavens.wilds.Wilds;
 
 /** Blood attacks share the server's bloodless list and the original bloodbender immunities. */
@@ -21,6 +25,31 @@ final class BloodTargets {
     private static final String BASE = "Abilities.Water.Bloodbending.";
 
     private BloodTargets() {}
+
+    private static final BlockData BLOOD = Material.REDSTONE_BLOCK.createBlockData();
+
+    /** A selection reserves no victim. Only a pulse that reaches the original body can take hold. */
+    static final class Pulse {
+        private final EffectTravel.Flight flight;
+        private final long launched = CoreAbility.getCurrentTick();
+
+        Pulse(BloodAbility cast) {
+            flight = new EffectTravel.Flight(GeneralMethods.getBendingEye(cast.getPlayer()), 1);
+        }
+
+        boolean advance(BloodAbility cast, LivingEntity target, double range) {
+            if (CoreAbility.getCurrentTick() - launched > 2 * range + 12 || !reachable(cast, target, range)
+                    || !flight.advance(cast, center(target))) return false;
+            pulse(flight.head());
+            return true;
+        }
+
+        boolean arrived() { return flight.arrived(); }
+    }
+
+    static void pulse(Location head) {
+        head.getWorld().spawnParticle(Particle.BLOCK, head, 2, .035, .035, .035, 0, BLOOD);
+    }
 
     static boolean eligible(BloodAbility cast, LivingEntity target) {
         if (target == null || target instanceof ArmorStand || target.hasMetadata("BloodImmunity")

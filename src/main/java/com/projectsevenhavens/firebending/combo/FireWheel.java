@@ -128,7 +128,9 @@ public class FireWheel extends FireAbility implements ComboAbility {
 			next.setY(floor.getY() + 1 + radius);
 			if (!allowedWheelPoint(next) || !clear(next, .15)) { remove(); return; }
 			if (reactAlong(location, next.toVector().subtract(location.toVector()))) { remove(); return; }
-			if (isIce(floor)) TerrainReactions.thaw(this, floor);
+			TerrainReactions.thaw(this, floor);
+			Block above = floor.getRelative(0, 1, 0);
+			if (TerrainReactions.snow(above.getType())) TerrainReactions.thaw(this, above);
 			if (isRemoved()) return;
 			traveled += location.distance(next);
 			location = next;

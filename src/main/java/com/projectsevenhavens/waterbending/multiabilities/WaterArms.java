@@ -12,6 +12,7 @@ import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.attribute.markers.DayNightFactor;
 import com.projectsevenhavens.configuration.ConfigManager;
 import com.projectsevenhavens.firebending.lightning.Lightning;
+import com.projectsevenhavens.firebending.lightning.LightningSpan;
 import com.projectsevenhavens.interaction.ElementalPart;
 import com.projectsevenhavens.util.DamageHandler;
 import com.projectsevenhavens.util.LightManager;
@@ -552,7 +553,12 @@ public class WaterArms extends WaterAbility {
 	}
 
 	private void checkIfZapped() {
-		for (Lightning lightning : List.copyOf(getAbilities(Lightning.class))) {
+		if (!getAbilities(Lightning.class).isEmpty()) checkBolts(List.copyOf(getAbilities(Lightning.class)));
+		if (!isRemoved() && !getAbilities(LightningSpan.class).isEmpty()) checkBolts(List.copyOf(getAbilities(LightningSpan.class)));
+	}
+
+	private void checkBolts(List<? extends Lightning> bolts) {
+		for (Lightning lightning : bolts) {
 			Player attacker = lightning.getPlayer();
 			if (attacker == null || attacker == player || attacker.getWorld() != world || lightning.isRemoved()
 					|| !world.getPVP() || !attacker.canSee(player)

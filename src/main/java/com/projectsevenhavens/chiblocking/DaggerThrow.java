@@ -9,7 +9,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-import org.bukkit.Color;
 import org.bukkit.FluidCollisionMode;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -55,19 +54,19 @@ public final class DaggerThrow extends DaggersAbility {
     private static final Map<UUID, Shot> FLIGHT = new HashMap<>();
 
     private enum Kind {
-        NORMAL("Normal", 0xffff66), POISON("Poisonous", 0x29a329), EXPLOSIVE("Explosive", 0xcc0000),
-        FIELD("ForceField", 0x9999ff), ELECTRO("Electro", 0x0073e6);
+        NORMAL("Normal", Particle.CRIT), POISON("Poisonous", Particle.WITCH), EXPLOSIVE("Explosive", Particle.SMALL_FLAME),
+        FIELD("ForceField", Particle.ENCHANTED_HIT), ELECTRO("Electro", Particle.ELECTRIC_SPARK);
 
         final String label;
-        final Particle.DustOptions dust;
+        final Particle trail;
 
-        Kind(String label, int rgb) {
+        Kind(String label, Particle trail) {
             this.label = label;
-            dust = new Particle.DustOptions(Color.fromRGB(rgb), .9f);
+            this.trail = trail;
         }
 
         void trace(Location at) {
-            if (BlockSource.loaded(at)) at.getWorld().spawnParticle(Particle.DUST, at, 1, 0, 0, 0, 0, dust);
+            if (BlockSource.loaded(at)) at.getWorld().spawnParticle(trail, at, 1, 0, 0, 0, 0);
         }
     }
 

@@ -32,11 +32,14 @@ public class Illumination extends FireAbility {
 	private double range;
 	private int lightThreshold;
 	private int lightLevel;
+	private boolean cupped;
+	private int modeTicks;
 	private Block block;
 	private TempBlock light;
 	private World castWorld;
 	private boolean closing;
 	private boolean paid;
+	private long lastFullLight = -10;
     private boolean passive;
 	private long duration;
 
@@ -85,17 +88,29 @@ public class Illumination extends FireAbility {
             // Keep the existing opt-in passive mode across worlds, never its old light cell.
             this.revert();
             this.castWorld = player.getWorld();
+            this.cupped = false;
+            this.modeTicks = 0;
+            this.lastFullLight = -10;
         }
+        boolean sneaking = player.isSneaking();
+        modeTicks = sneaking == cupped ? 0 : modeTicks + 1;
+        boolean changed = modeTicks >= 4;
+        if (changed) {
+            cupped = sneaking;
+            modeTicks = 0;
+        }
+        if (changed || getRunningTicks() % 4 == 0 || block != null && !block.equals(player.getEyeLocation().getBlock())) set();
+        if (closing || isRemoved()) return;
         ItemStack main = player.getInventory().getItemInMainHand();
 
 		Location hand = GeneralMethods.getMainHandLocation(player);
 		if (!main.getType().isAir()) hand = GeneralMethods.getOffHandLocation(player);
 
 
-		if (paid && getRunningTicks() % 3 == 0 && this.available(hand))
-            playFirebendingParticles(hand, 1, 0, 0, 0);
-
-		if (getRunningTicks() % 4 == 0) this.set();
+		if (paid && getRunningTicks() % 2 == 0 && this.available(hand)) {
+            if (cupped) playCuppedFlame(hand);
+            else playFirebendingParticles(hand, 1, 0, 0, 0);
+        }
 	}
 
 	public boolean isTremorsensing() {
@@ -124,7 +139,7 @@ public class Illumination extends FireAbility {
 	}
 
 	private static void closeRegisteredLight(final TempBlock handle) {
-		if (handle == null || handle.isReverted()) return;
+		if (handle == null || handle.isReverted() || handle.forgetIfExternallyChanged()) return;
 		var stack = TempBlock.getAll(handle.getBlock());
 		if (stack != null && stack.contains(handle)) handle.revertBlock();
 	}
@@ -142,6 +157,18 @@ public class Illumination extends FireAbility {
 				&& cell.getBlockData().equals(handle.getBlockData());
 	}
 
+	// Light propagation can trail block updates. Only a light level independent of
+	// our current flame (or the just-cupped flame) should suspend a moving light.
+	private boolean brightEnough(Block eye, int brightness) {
+		int total = eye.getLightLevel();
+		if (total < lightThreshold) return false;
+		if (light == null || light.isReverted()) return true;
+		int emitted = ((Levelled) light.getBlockData()).getLevel();
+		int spill = getRunningTicks() - lastFullLight <= 4 ? lightLevel : Math.max(emitted, brightness);
+		int artificial = eye.getLightFromBlocks();
+		return total > artificial || artificial > spill;
+	}
+
 	private void set() {
 		final Location eyeLocation = this.player.getEyeLocation();
 		if (!this.available(eyeLocation)) {
@@ -149,16 +176,32 @@ public class Illumination extends FireAbility {
 			return;
 		}
 		final Block eye = eyeLocation.getBlock();
-		if (eye.equals(this.block) && exposed(this.light, eye)) return;
-		this.revert();
-		if (this.closing || this.isRemoved() || !this.available(eyeLocation) || !eye.getType().isAir()
-				|| eye.getLightLevel() >= this.lightThreshold || TempBlock.isTempBlock(eye)) return;
+		int brightness = Math.clamp(cupped ? Math.min(lightLevel, 6) : lightLevel, 1, 15);
+		if (eye.equals(this.block) && exposed(this.light, eye)) {
+			// Its own emitted light would fail the ambient check for a new cell.
+			final Levelled data = (Levelled) eye.getBlockData();
+			int level = Math.clamp(brightness, 1, data.getMaximumLevel());
+			if (data.getLevel() != level) {
+				if (data.getLevel() > level) lastFullLight = getRunningTicks();
+				data.setLevel(level);
+				light.setType(data);
+				if (!exposed(light, eye)) revert();
+			}
+			return;
+		}
+		if (this.closing || this.isRemoved() || !eye.getType().isAir() || TempBlock.isTempBlock(eye)
+				|| brightEnough(eye, brightness)) {
+			this.revert();
+			return;
+		}
 
 		final Material material = Material.matchMaterial("LIGHT");
 		if (material == null) { this.remove(); return; }
 		if (!this.paid && !Stamina.spend(this, false)) { this.remove(); return; }
 		final Levelled data = (Levelled) material.createBlockData();
-		data.setLevel(Math.clamp(this.lightLevel, 1, data.getMaximumLevel()));
+		data.setLevel(Math.clamp(brightness, 1, data.getMaximumLevel()));
+		// Install first so the light engine never sees a dark gap at a cell boundary.
+		final TempBlock previous = this.light;
 		final TempBlock next = new TempBlock(eye, data, this);
 		if (this.closing || this.isRemoved() || !this.available(eyeLocation) || !exposed(next, eye)) {
 			closeRegisteredLight(next);
@@ -168,6 +211,11 @@ public class Illumination extends FireAbility {
 		this.light = next;
 		this.block = eye;
 		BLOCKS.put(eye, this.player);
+		if (previous != null) {
+			if (((Levelled) previous.getBlockData()).getLevel() > brightness) lastFullLight = getRunningTicks();
+			BLOCKS.remove(previous.getBlock(), player);
+			closeRegisteredLight(previous);
+		}
 		if (!this.paid) {
 			this.paid = true;
 			this.bPlayer.addCooldown(this);

@@ -1,5 +1,6 @@
 package com.projectsevenhavens.earthbending;
 
+import com.projectsevenhavens.interaction.EffectTravel;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -32,6 +33,8 @@ public final class Shatter extends EarthAbility implements ContactFields.Receive
     private int duration;
     private Location origin;
     private Vector look;
+    private double reached;
+    private final List<TempBlock> pending = new ArrayList<>();
 
     public Shatter(Player player) {
         super(player);
@@ -49,31 +52,42 @@ public final class Shatter extends EarthAbility implements ContactFields.Receive
             if (!CastChecks.active(this)) return;
             if (!Reaction.EARTH_FRACTURE.enabled() || !CastChecks.pay(this)) { remove(); return; }
             bPlayer.addCooldown(this);
-            ExplosionDebris debris = null;
-            Location broken = null;
-            for (TempBlock layer : cover) {
-                if (isRemoved() || !Reaction.EARTH_FRACTURE.enabled()) return;
-                Block block = layer.getBlock();
-                if (eligible(block) != layer) continue;
-                var surface = layer.surface();
-                var data = block.getBlockData();
-                if (layer.releaseSurface(surface)) {
-                    block.getWorld().spawnParticle(Particle.BLOCK, block.getLocation().add(.5,.5,.5), 14, .3,.3,.3, 0, data);
-                    if (!block.getBlockData().equals(data)) {
-                        if (debris == null) {
-                            broken = hit.getLocation().add(.5,.5,.5);
-                            debris = new ExplosionDebris(this, broken, data.getMaterial());
-                        }
-                        debris.changed(block, data);
+            pending.addAll(cover);
+            if (!cover.isEmpty()) BlockSource.reserveMiningClick(player, hit);
+            if (!isRemoved()) playEarthbendingSound(origin);
+        });
+    }
+
+    private void breakReached() {
+        ExplosionDebris debris = null;
+        Location broken = null;
+        for (var iterator = pending.iterator(); iterator.hasNext();) {
+            TempBlock layer = iterator.next();
+            if (isRemoved() || !Reaction.EARTH_FRACTURE.enabled()) return;
+            Block block = layer.getBlock();
+            Vector path = block.getLocation().add(.5, .5, .5).toVector().subtract(origin.toVector());
+            double distance = path.length();
+            if (distance > reached && reached < range) continue;
+            iterator.remove();
+            if (!BlockSource.loaded(block.getLocation()) || eligible(block) != layer || distance < .001) continue;
+            Vector ray = path.normalize();
+            var face = org.bukkit.util.BoundingBox.of(block).rayTrace(origin.toVector(), ray, range);
+            if (face == null || !BlockSource.clearAim(origin, ray,
+                    Math.max(0, face.getHitPosition().distance(origin.toVector()) - .001), null)) continue;
+            var surface = layer.surface();
+            var data = block.getBlockData();
+            if (layer.releaseSurface(surface)) {
+                block.getWorld().spawnParticle(Particle.BLOCK, block.getLocation().add(.5,.5,.5), 14, .3,.3,.3, 0, data);
+                if (!block.getBlockData().equals(data)) {
+                    if (debris == null) {
+                        broken = block.getLocation().add(.5,.5,.5);
+                        debris = new ExplosionDebris(this, broken, data.getMaterial());
                     }
+                    debris.changed(block, data);
                 }
             }
-            if (!isRemoved()) {
-                playEarthbendingSound(origin);
-                ContactFields.publish(this, List.of(origin), range);
-                if (debris != null && !AirShield.blocksAttack(this, broken)) debris.emit();
-            }
-        });
+        }
+        if (!isRemoved() && debris != null && !AirShield.blocksAttack(this, broken)) debris.emit();
     }
 
     private TempBlock eligible(Block cell) {
@@ -106,7 +120,7 @@ public final class Shatter extends EarthAbility implements ContactFields.Receive
     @Override public boolean accepts(Reaction reaction, CoreAbility source, Location where) {
         if (reaction != Reaction.EARTH_FRACTURE || !CastChecks.maintain(this, false)) return false;
         Vector delta = where.toVector().subtract(origin.toVector());
-        return delta.lengthSquared() < .01 || delta.normalize().dot(look) >= .78;
+        return delta.lengthSquared() <= reached * reached && (delta.lengthSquared() < .01 || delta.normalize().dot(look) >= .78);
     }
 
     @Override public boolean receive(Reaction reaction, CoreAbility source, Location at) {
@@ -121,12 +135,21 @@ public final class Shatter extends EarthAbility implements ContactFields.Receive
     }
 
     @Override public void progress() {
-        if (getRunningTicks() >= duration || !Reaction.EARTH_FRACTURE.enabled() || !CastChecks.maintain(this, false)) {
+        if (getRunningTicks() >= Math.max(duration, Math.ceil(range / 1.25) + 1) || !Reaction.EARTH_FRACTURE.enabled() || !CastChecks.maintain(this, false)) {
             remove();
             return;
         }
-        if (getRunningTicks() % 3 == 0) origin.getWorld().spawnParticle(Particle.CRIT,
-                origin.clone().add(look.clone().multiply(1.3)), 7, .45, .35, .45, 0);
+        double prior = reached;
+        reached = EffectTravel.reach(getRunningTicks(), 1.25, range);
+        if (reached <= 0) return;
+        if (reached > prior) {
+            double length = BlockSource.openReach(origin, look, reached);
+            Location front = origin.clone().add(look.clone().multiply(length));
+            if (!CastChecks.permitted(this, front)) { remove(); return; }
+            front.getWorld().spawnParticle(Particle.CRIT, front, 7, .25, .25, .25, 0);
+            ContactFields.publish(this, List.of(origin), reached);
+            if (!isRemoved() && !pending.isEmpty()) breakReached();
+        }
     }
 
     @Override public ElementalPart elementAt(Location point) { return ElementalPart.FRACTURE; }

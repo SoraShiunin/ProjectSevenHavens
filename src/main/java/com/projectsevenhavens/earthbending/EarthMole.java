@@ -5,11 +5,11 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-import org.bukkit.Color;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Particle;
 import org.bukkit.block.Block;
+import org.bukkit.block.data.BlockData;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.util.BoundingBox;
@@ -211,7 +211,7 @@ public final class EarthMole extends EarthAbility {
         if (!clear(feet, middle)) return false;
         int air = 0, rise = 0;
         Location dustAt = middle.clone();
-        boolean sand = false;
+        BlockData fragments = null;
         try (var cut = new TunnelCut(this)) {
             while (air < 4 && rise < 128) {
                 rise++;
@@ -219,7 +219,7 @@ public final class EarthMole extends EarthAbility {
                 if (passage(cell)) { air++; continue; }
                 var source = TunnelCut.select(this, cell);
                 if (source == null || !cut.open(source)) return false;
-                sand = isSand(source.before().data().getMaterial()) || source.before().data().getMaterial() == Material.SANDSTONE;
+                fragments = source.before().data();
                 dustAt = cell.getLocation().add(.5, 1, .5);
                 air = 0;
             }
@@ -236,11 +236,11 @@ public final class EarthMole extends EarthAbility {
             }
             cut.commit();
         }
-        var dust = new Particle.DustOptions(Color.fromRGB(sand ? 0xdcbe5b : 0x844329), 1f);
+        if (fragments == null) fragments = Material.DIRT.createBlockData();
         for (int i = 0; i < 32; i++) {
             double radius = .32 * Math.sin(Math.PI * i / 32);
             Location point = dustAt.clone().add(radius * Math.cos(i * .9), i * .1, radius * Math.sin(i * .9));
-            if (CastChecks.permitted(this, point)) point.getWorld().spawnParticle(Particle.DUST, point, 1, 0, 0, 0, 0, dust);
+            if (CastChecks.permitted(this, point)) point.getWorld().spawnParticle(Particle.BLOCK, point, 1, 0, 0, 0, 0, fragments);
         }
         return true;
     }

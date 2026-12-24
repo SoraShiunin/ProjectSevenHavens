@@ -21,7 +21,7 @@ import com.projectsevenhavens.ability.ElementalAbility;
 import com.projectsevenhavens.ability.IceAbility;
 import com.projectsevenhavens.ability.WaterAbility;
 import com.projectsevenhavens.attribute.Attribute;
-import com.projectsevenhavens.util.TempBlock;
+import com.projectsevenhavens.waterbending.util.WaterSourceVolume.Selection;
 
 public class IceSpikePillarField extends IceAbility {
 
@@ -82,9 +82,10 @@ public class IceSpikePillarField extends IceAbility {
 				&& bPlayer.canBend(this) && !isRemoved();
 	}
 
-	/** The first accepted, fully validated child pays for this entire field. */
-	boolean commitPillar(IceSpikePillar pillar) {
-		if (!selecting || !valid() || pillar.isRemoved() || !pillar.isStarted() || pillar.getPlayer() != player) return false;
+	/** Each pillar draws its own base. Only the first accepted child pays the field's stamina. */
+	boolean commitPillar(IceSpikePillar pillar, Selection selected) {
+		if (!selecting || !valid() || pillar.isRemoved() || !pillar.isStarted() || pillar.getPlayer() != player
+				|| !selected.matches(pillar.getBlock())) return false;
 		if (paid) return true;
 		paid = Stamina.spend(this, false);
 		failed = !paid;
@@ -125,8 +126,7 @@ public class IceSpikePillarField extends IceAbility {
 					if (!WaterAbility.isIcebendable(player, base.getType(), false)
 							|| !ElementalAbility.isAir(base.getRelative(BlockFace.UP).getType())
 							|| center.clone().add(0, y, 0).distanceSquared(base.getLocation()) <= 2.25) continue;
-					TempBlock layer = TempBlock.get(base);
-					if (layer != null && (!layer.isExposed() || !(layer.isBendableSource() || WaterAbility.isBendableWaterTempBlock(layer)))) continue;
+					if (!WaterAbility.isSource(player, base)) continue;
 					ice.put(column(x, z), base);
 					break;
 				}

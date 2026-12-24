@@ -2,7 +2,6 @@ package com.projectsevenhavens.spirit.ability.light;
 
 import com.projectsevenhavens.airbending.AirMovementRoute;
 import com.projectsevenhavens.airbending.AirShield;
-import org.bukkit.Color;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Particle;
@@ -22,13 +21,12 @@ import com.projectsevenhavens.util.ProjectileContact;
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.LightAbility;
 import com.projectsevenhavens.spirit.utilities.Methods;
+import com.projectsevenhavens.spirit.utilities.SpiritPalette;
 
 public class LightBlast extends LightAbility {
 
     //TODO: Add sounds.
 
-    private Particle.DustOptions white = new Particle.DustOptions(Color.fromRGB(255, 255, 255), 1);
-    private Particle.DustOptions pink = new Particle.DustOptions(Color.fromRGB(255, 160, 160), 1);
     private LivingEntity target;
     private LightBlastType type;
     private Location location, origin;
@@ -153,7 +151,7 @@ public class LightBlast extends LightAbility {
                 if (contact(previous, target)) { healEntity(); return; }
             } else if (contactNearby(previous)) return;
         }
-        if (canHeal) player.getWorld().spawnParticle(Particle.DUST, location, 2, .1, .1, .1, 0, pink);
+        if (canHeal) player.getWorld().spawnParticle(Particle.HEART, location, 1, .1, .1, .1, 0);
         else genericBlast(location, type == LightBlastType.SHIFT);
     }
 
@@ -193,10 +191,10 @@ public class LightBlast extends LightAbility {
 
     private void genericBlast(Location location, boolean healing) {
         player.getWorld().spawnParticle(Particle.END_ROD, location, 2, 0.1, 0.1, 0.1, 0);
-        player.getWorld().spawnParticle(Particle.DUST, location, 2, 0.2, 0.2, 0.2, 0, white);
+        player.getWorld().spawnParticle(SpiritPalette.LIGHT.particle, location, 2, 0.2, 0.2, 0.2, 0);
 
         if (healing)
-            player.getWorld().spawnParticle(Particle.DUST, location, 2, 0.2, 0.2, 0.2, 0, pink);
+            player.getWorld().spawnParticle(Particle.HEART, location, 1, 0.2, 0.2, 0.2, 0);
 
         if (burst) {
             player.getWorld().spawnParticle(Particle.FIREWORK, location, 10, 0, 0, 0, 0.1);
@@ -206,9 +204,7 @@ public class LightBlast extends LightAbility {
 
     private void showSelectedTarget() {
         if (target != null)
-            player.getWorld().spawnParticle(
-                    Particle.DUST, target.getLocation().add(0, 1, 0),
-                    2, 0.5, 1, 0.5, 0, white);
+            player.getWorld().spawnParticle(Particle.END_ROD, target.getLocation().add(0, 1, 0), 2, 0.5, 1, 0.5, 0);
     }
 
     @Override

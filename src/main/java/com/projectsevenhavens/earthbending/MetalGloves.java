@@ -66,30 +66,51 @@ public final class MetalGloves extends MetalVolley {
         return true;
     }
 
-    private boolean reachable(MetalGloves other, Head glove) {
-        Location eye = GeneralMethods.getBendingEye(player);
-        return other != this && glove.live() && glove.at.getWorld() == eye.getWorld()
-                && glove.at.distanceSquared(eye) <= 64 && Wilds.hostile(this, other.player)
-                && SourceExit.clear(this, eye, glove.at, .1);
+    private static final double COUNTER_COS = Math.cos(Math.toRadians(35));
+
+    private double alignment(MetalGloves other, Glove glove, Location eye) {
+        if (other.player == player || !glove.live() || glove.returning || glove.at.getWorld() != eye.getWorld()) return -1;
+        Vector offset = glove.at.toVector().subtract(eye.toVector());
+        double distance = offset.lengthSquared();
+        if (distance < 1e-8 || distance > 64 || glove.direction.dot(offset) >= 0) return -1;
+        double cosine = eye.getDirection().dot(offset) / Math.sqrt(distance);
+        if (cosine < COUNTER_COS || !Wilds.hostile(this, other.player)
+                || !CastChecks.permitted(other, glove.at) || !CastChecks.permitted(this, glove.at)
+                || !SourceExit.clear(this, eye, glove.at, .1) || !glove.live() || glove.returning) return -1;
+        return cosine;
     }
 
     private boolean counter() {
         MetalSupply iron = MetalSupply.ingot(player);
         if (iron == null) return false;
+        Location eye = GeneralMethods.getBendingEye(player);
+        MetalGloves incoming = null;
+        Glove selected = null;
+        double best = -1, nearest = Double.POSITIVE_INFINITY;
         for (MetalGloves other : List.copyOf(getAbilities(MetalGloves.class))) {
-            for (Head glove : List.copyOf(other.shots)) {
-                if (!reachable(other, glove)) continue;
-                Location point = glove.at.clone();
-                if (!mayBreak(other, point) || !glove.at.equals(point) || !reachable(other, glove)
-                        || !bPlayer.canBend(this) || !iron.commit(this, !paid, 0)) return false;
-                paid = true;
-                glove.close();
-                glove.chips(7);
-                point.getWorld().playSound(point, Sound.BLOCK_CHAIN_BREAK, .4f, 1.6f);
-                return true;
+            for (Head head : List.copyOf(other.shots)) {
+                if (!(head instanceof Glove glove)) continue;
+                double aim = alignment(other, glove, eye);
+                if (aim < 0) continue;
+                double distance = eye.distanceSquared(glove.at);
+                if (aim > best + 1e-9 || Math.abs(aim - best) <= 1e-9 && distance < nearest) {
+                    incoming = other;
+                    selected = glove;
+                    best = aim;
+                    nearest = distance;
+                }
             }
         }
-        return false;
+        if (selected == null) return false;
+        Location point = selected.at.clone();
+        if (!mayBreak(incoming, point) || !bPlayer.canBend(this)
+                || alignment(incoming, selected, GeneralMethods.getBendingEye(player)) < 0
+                || !selected.at.equals(point) || !iron.commit(this, !paid, 0)) return false;
+        paid = true;
+        selected.close();
+        selected.chips(7);
+        point.getWorld().playSound(point, Sound.BLOCK_CHAIN_BREAK, .4f, 1.6f);
+        return true;
     }
 
     private final class Glove extends Head {

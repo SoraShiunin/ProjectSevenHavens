@@ -17,6 +17,7 @@ import com.projectsevenhavens.configuration.ConfigManager;
 import com.projectsevenhavens.interaction.ElementalPart;
 import com.projectsevenhavens.interaction.PhysicalObjects;
 import com.projectsevenhavens.region.RegionProtection;
+import com.projectsevenhavens.team.BeifongAssault;
 import com.projectsevenhavens.util.ChatUtil;
 import org.bukkit.FluidCollisionMode;
 import org.bukkit.Location;
@@ -55,7 +56,9 @@ public class MetalClips extends MetalAbility {
 	private boolean canUse4Clips;
 	@Attribute("CanLoot")
 	private boolean canLoot;
-	private boolean hasSnuck;
+	private long controlAt = -1;
+	private boolean keepWrapTimer;
+	private int controlSlot, windup;
 	private int metalClipsCount;
 	private int abilityType;
 	private int armorTime;
@@ -299,6 +302,17 @@ public class MetalClips extends MetalAbility {
 
 	private void attach(LivingEntity victim, Item shot) {
 		if (!armorTarget(victim) || !mayControl(victim) || !validShot(shot)) return;
+		MetalClips first = TARGET_TO_ABILITY.get(victim);
+		if (first != null && BeifongAssault.linked(first, this)) {
+			// A second lease would overwrite the first caster's saved equipment. Fuse on the
+			// confirmed hit instead. The first lease refunds its stack and this ingot lands.
+			Wrap mark = first.wrapped.get(victim);
+			Location impact = shot.getLocation();
+			if (mark != null && BeifongAssault.catchTarget(first, this, victim, () ->
+					first.reachable(victim) && mayControl(victim) && first.wrapped.get(victim) == mark
+					&& validShot(shot) && shot.getLocation().equals(impact))) return;
+			if (first != this || !validShot(shot) || !mayControl(victim)) return;
+		}
 		Wrap prior = wrapped.get(victim);
 		if (prior == null ? wrapped.size() >= 8 || TempArmor.hasTempArmor(victim) || TARGET_TO_ABILITY.containsKey(victim)
 				: !liveMark(victim)) return;
@@ -321,7 +335,7 @@ public class MetalClips extends MetalAbility {
 		TARGET_TO_ABILITY.put(victim, this);
 		ENTITY_CLIPS_COUNT.put(victim, count);
 		wrapped.put(victim, new Wrap(getRunningTicks() + durationTicks(), count, lease));
-		if (!isControlling || targetEntity == victim) {
+		if (!isControlling && controlAt < 0 || targetEntity == victim) {
 			targetEntity = victim;
 			metalClipsCount = count;
 			isBeingWorn = true;
@@ -352,6 +366,7 @@ public class MetalClips extends MetalAbility {
 		// Equipment and item spawn callbacks may synchronously install another owner's mark.
 		if (TARGET_TO_ABILITY.remove(victim, this)) ENTITY_CLIPS_COUNT.remove(victim);
 		if (targetEntity == victim) {
+			controlAt = -1;
 			targetEntity = null;
 			metalClipsCount = 0;
 			isBeingWorn = false;
@@ -382,25 +397,61 @@ public class MetalClips extends MetalAbility {
 	}
 
 	public void selectForControl() {
+		if (controlAt >= 0 || isControlling || isRemoved()) return;
 		var eye = GeneralMethods.getBendingEye(player);
 		var contact = player.getWorld().rayTraceEntities(eye, eye.getDirection(), controlRange(),
 				.12, entity -> entity instanceof LivingEntity living && ENTITY_CLIPS_COUNT.getOrDefault(entity, 0) >= requiredClips()
-						&& liveMark(living) && player.hasLineOfSight(entity));
+						&& reachable(living));
 		if (contact != null && contact.getHitEntity() instanceof LivingEntity victim) {
 			targetEntity = victim;
 			metalClipsCount = ENTITY_CLIPS_COUNT.getOrDefault(victim, 0);
-			isControlling = mayControl(victim);
-		} else isControlling = false;
-		isMagnetized = !isControlling && !bPlayer.isOnCooldown("MetalClips Magnet");
+			controlSlot = player.getInventory().getHeldItemSlot();
+			windup = Math.clamp(getConfig().getInt("Abilities.Earth.MetalClips.ControlWindupTicks", 6), 0, 60);
+			isMagnetized = false;
+			isControlling = windup == 0;
+			if (!isControlling) {
+				controlAt = getRunningTicks() + windup;
+				if (getConfig().getBoolean("Properties.Earth.PlaySound"))
+					castWorld.playSound(victim.getLocation(), org.bukkit.Sound.BLOCK_CHAIN_PLACE, .6f, 1.65f);
+				warnControl(windup);
+			}
+		} else isMagnetized = !bPlayer.isOnCooldown("MetalClips Magnet");
+	}
+
+	private boolean reachable(LivingEntity victim) {
+		if (!liveMark(victim) || !player.canSee(victim) || victim.isInvisible()
+				|| victim.getLocation().distanceSquared(player.getLocation()) > Math.pow(controlRange(), 2)) return false;
+		Location eye = GeneralMethods.getBendingEye(player);
+		Vector line = victim.getBoundingBox().getCenter().subtract(eye.toVector());
+		return canPullAlong(eye, line) && player.hasLineOfSight(victim);
+	}
+
+	private void warnControl(long remaining) {
+		Location center = targetEntity.getBoundingBox().getCenter().toLocation(castWorld);
+		double radius = targetEntity.getWidth() * .5 + .08 + .48 * remaining / windup;
+		for (int i = 0; i < 8; i++) {
+			double angle = i * Math.TAU / 8 + remaining * .25;
+			Location at = center.clone().add(radius * Math.cos(angle), 0, radius * Math.sin(angle));
+			if (com.projectsevenhavens.interaction.CastChecks.permitted(this, at))
+				castWorld.spawnParticle(org.bukkit.Particle.ELECTRIC_SPARK, at, 1, 0, 0, 0, 0);
+		}
+	}
+
+	public void cancelWindup(int slot) {
+		if (slot == controlSlot && controlAt >= 0) {
+			controlAt = -1;
+			keepWrapTimer = true;
+		}
 	}
 
 	public void launch() {
-		if (!canThrow || !fullyWrapped() || !liveMark(targetEntity) || !bPlayer.canBendIgnoreCooldowns(this)) return;
+		if (controlAt >= 0 || !canThrow || !fullyWrapped() || !liveMark(targetEntity) || !bPlayer.canBendIgnoreCooldowns(this)) return;
 		double strength = Math.clamp(getConfig().getDouble("Abilities.Earth.MetalClips.ThrowStrength", 1), 0, 3);
 		moveMark(targetEntity, GeneralMethods.getBendingEye(player).getDirection().multiply(strength));
 	}
 
 	public void releaseControl() {
+		controlAt = -1;
 		if (isRemoved() || !isControlling) return;
 		isControlling = false;
 		launch();
@@ -495,7 +546,10 @@ public class MetalClips extends MetalAbility {
 
 	@Override
 	public void progress() {
-		if (player.getWorld() != castWorld || getRunningTicks() > 2400 || !this.bPlayer.canBendIgnoreCooldowns(this) || !"MetalClips".equalsIgnoreCase(bPlayer.getBoundAbilityName())) {
+		boolean selected = "MetalClips".equalsIgnoreCase(bPlayer.getBoundAbilityName());
+		if (player.getWorld() != castWorld || getRunningTicks() > 2400
+				|| !(selected ? bPlayer.canBendIgnoreCooldowns(this)
+						: keepWrapTimer && bPlayer.canBendIgnoreBindsCooldowns(this))) {
 			this.remove();
 			return;
 		}
@@ -504,13 +558,27 @@ public class MetalClips extends MetalAbility {
 			if (!liveMark(victim)) release(victim);
 			if (isRemoved()) return;
 		}
+		if (!selected) {
+			// A cancelled lock leaves the paid wraps on their original clocks. It grants no off-slot controls.
+			flights.clear();
+			trackedIngots.forEach(PhysicalObjects::release);
+			trackedIngots.clear();
+			if (wrapped.isEmpty()) remove();
+			return;
+		}
+		keepWrapTimer = false;
 		if (!player.isSneaking()) {
 			releaseControl();
 			if (isMagnetized && wrapped.isEmpty() && trackedIngots.isEmpty()) { remove(); return; }
 			isMagnetized = false;
-		} else if (!isControlling) {
-			if (!wrapped.isEmpty()) selectForControl();
-			else isMagnetized = !bPlayer.isOnCooldown("MetalClips Magnet");
+		} else if (controlAt >= 0) {
+			// Only the next accepted Sneak press can start a new acquisition.
+			if (player.getInventory().getHeldItemSlot() != controlSlot || !fullyWrapped() || !reachable(targetEntity)) {
+				controlAt = -1;
+			} else if (controlAt >= 0 && getRunningTicks() >= controlAt) {
+				controlAt = -1;
+				isControlling = true;
+			} else if (controlAt >= 0) warnControl(controlAt - getRunningTicks());
 		}
 		if (wrapped.isEmpty() && trackedIngots.isEmpty() && !player.isSneaking()
 				&& ++idleTicks > Math.max(20, durationTicks())) { remove(); return; }
@@ -578,7 +646,8 @@ public class MetalClips extends MetalAbility {
 		if (!canPullAlong(from, travel)) return;
 		var contact = castWorld.rayTraceEntities(from, travel, reach, .25, candidate ->
 				candidate instanceof LivingEntity victim && mayControl(victim)
-				&& TARGET_TO_ABILITY.getOrDefault(victim, this) == this);
+				&& (TARGET_TO_ABILITY.getOrDefault(victim, this) == this
+					|| BeifongAssault.linked(TARGET_TO_ABILITY.get(victim), this)));
 		Vector segment = contact == null ? travel : contact.getHitPosition().clone().subtract(from.toVector());
 		if (reactAlong(from, segment) || !validShot(shot)) return;
 		if (contact != null && contact.getHitEntity() instanceof LivingEntity victim) {

@@ -40,7 +40,8 @@ public abstract class FireAbility extends ElementalAbility {
 	private static final org.bukkit.NamespacedKey FIRE_COLOR = new org.bukkit.NamespacedKey("projectsevenhavens", "fire_color");
 	private static final java.util.regex.Pattern HEX_COLOR = java.util.regex.Pattern.compile("#[0-9a-fA-F]{6}");
 	private String lastStyle;
-	private Particle.DustOptions fixedDust;
+	private Particle chosenFlame;
+	private Particle.Spell fixedTint;
 	private boolean rainbow;
 
 	private static final Map<Block, Player> SOURCE_PLAYERS = new ConcurrentHashMap<>();
@@ -197,7 +198,7 @@ public abstract class FireAbility extends ElementalAbility {
 	}
 	protected void dryProjectileBlock(Block block, Location source, java.util.Map<Block, TempBlock> drying) {
 		Material type = block.getType();
-		if (drying.size() >= 128 || TempBlock.isTempBlock(block) || !isSnow(block) && type != Material.WET_SPONGE
+		if (drying.size() >= 128 || !TerrainReactions.snow(type) && type != Material.WET_SPONGE
 				|| GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())) return;
 		Location center = block.getLocation().add(.5, .5, .5);
 		Vector delta = center.toVector().subtract(source.toVector());
@@ -206,9 +207,11 @@ public abstract class FireAbility extends ElementalAbility {
 					org.bukkit.FluidCollisionMode.NEVER, true);
 			if (contact != null && !block.equals(contact.getHitBlock())) return;
 		}
-		Material replacement = type == Material.WET_SPONGE ? Material.SPONGE : Material.AIR;
-		drying.put(block, new TempBlock(block, replacement.createBlockData(),
-				TempBlock.terrainRecoveryTime(), this));
+		if (TerrainReactions.snow(type)) {
+			if (TerrainReactions.thaw(this, block)) drying.put(block, TempBlock.get(block));
+		} else if (!TempBlock.isTempBlock(block) && !TempBlock.hasRecoveryRecord(block)) {
+			drying.put(block, new TempBlock(block, Material.SPONGE.createBlockData(), TempBlock.terrainRecoveryTime(), this));
+		}
 	}
 
 	protected void revertProjectileDrying(java.util.Map<Block, TempBlock> drying) {
@@ -217,10 +220,8 @@ public abstract class FireAbility extends ElementalAbility {
 	}
 	public static void dryContactedBlock(Block block, Location source, CoreAbility ability) {
 		Material type = block.getType();
-		if (!isIce(type) && type != Material.WET_SPONGE && type != Material.SNOW && type != Material.SNOW_BLOCK
-				&& type != Material.POWDER_SNOW) return;
-		if (!isIce(type) && com.projectsevenhavens.util.TempBlock.isTempBlock(block)
-				|| GeneralMethods.isRegionProtectedFromBuild(ability, block.getLocation())) return;
+		if (!TerrainReactions.frozen(type) && type != Material.WET_SPONGE) return;
+		if (GeneralMethods.isRegionProtectedFromBuild(ability, block.getLocation())) return;
 		Location center = block.getLocation().add(.5, .5, .5);
 		Vector delta = center.toVector().subtract(source.toVector());
 		if (delta.lengthSquared() > .0001) {
@@ -228,14 +229,8 @@ public abstract class FireAbility extends ElementalAbility {
 					org.bukkit.FluidCollisionMode.NEVER, true);
 			if (contact != null && !block.equals(contact.getHitBlock())) return;
 		}
-		if (isIce(type)) {
-		    TerrainReactions.touch(ability, center);
-		    return;
-		}
-		if (type == Material.POWDER_SNOW) {
-			new TempBlock(block, Material.AIR.createBlockData(), TempBlock.terrainRecoveryTime(), ability);
-			block.getWorld().spawnParticle(Particle.BLOCK, center, 2, .15, .15, .15, 0,
-					Material.SNOW_BLOCK.createBlockData());
+		if (TerrainReactions.frozen(type)) {
+			if (!TerrainReactions.thaw(ability, block) || !TerrainReactions.snow(type)) return;
 			block.getWorld().playSound(center, Sound.BLOCK_SNOW_BREAK, .35F, 1);
 		} else {
 			dryWetBlocks(block, ability, true);
@@ -243,18 +238,18 @@ public abstract class FireAbility extends ElementalAbility {
 		block.getWorld().spawnParticle(Particle.SMOKE, center, 2, .15, .15, .15, 0);
 	}
 	public static void dryWetBlocks(final Block block, final CoreAbility ability, boolean playSound) {
-		if (TempBlock.isTempBlock(block) || GeneralMethods.isRegionProtectedFromBuild(ability, block.getLocation())) {
+		if (GeneralMethods.isRegionProtectedFromBuild(ability, block.getLocation())) {
 			return;
 		}
 		if (block.getType() == Material.WET_SPONGE) {
+			if (TempBlock.isTempBlock(block) || TempBlock.hasRecoveryRecord(block)) return;
 			new TempBlock(block, Material.SPONGE.createBlockData(), TempBlock.terrainRecoveryTime(), ability);
 
 			if (playSound) {
 				block.getWorld().playSound(block.getLocation(), Sound.BLOCK_FIRE_EXTINGUISH, 0.5F, 1);
 			}
-		} else if (isSnow(block)) {
+		} else if (TerrainReactions.snow(block.getType()) && TerrainReactions.thaw(ability, block)) {
 			block.getWorld().spawnParticle(Particle.BLOCK, block.getLocation().add(0.5, 0.5, 0.5), 2, 0.5, 0.5, 0.5, 0.1, Material.SNOW_BLOCK.createBlockData());
-			new TempBlock(block, Material.AIR.createBlockData(), TempBlock.terrainRecoveryTime(), ability);
 
 			if (playSound) {
 				block.getWorld().playSound(block.getLocation(), Sound.BLOCK_SNOW_BREAK, 1, 1);
@@ -362,28 +357,39 @@ public abstract class FireAbility extends ElementalAbility {
 		if (!style.equals(lastStyle)) {
 			String color = resolveParticleColor(style);
 			rainbow = color.equalsIgnoreCase("rainbow");
-			fixedDust = HEX_COLOR.matcher(color).matches()
-					? new Particle.DustOptions(Color.fromRGB(Integer.parseInt(color, 1, 7, 16)), 1f) : null;
+			chosenFlame = style.equalsIgnoreCase("orange") ? Particle.FLAME
+					: style.equalsIgnoreCase("blue") ? Particle.SOUL_FIRE_FLAME : null;
+			fixedTint = chosenFlame == null && HEX_COLOR.matcher(color).matches()
+					? new Particle.Spell(Color.fromRGB(Integer.parseInt(color, 1, 7, 16)), 1f) : null;
 			lastStyle = style;
 		}
 	}
 
+	private Particle flameParticle() {
+		if (chosenFlame != null) return chosenFlame;
+		return getFireType() == Material.SOUL_FIRE ? Particle.SOUL_FIRE_FLAME : Particle.FLAME;
+	}
+
+	// Vanilla flames have no tint parameter. Keep custom hex and rainbow choices via spell sparks.
+	private Particle.Spell customTint() {
+		if (!rainbow) return fixedTint;
+		int rgb = java.awt.Color.HSBtoRGB((System.currentTimeMillis() % 3000) / 3000f, .8f, 1f) & 0xFFFFFF;
+		return new Particle.Spell(Color.fromRGB(rgb), 1f);
+	}
+
+	protected void playCuppedFlame(Location loc) {
+		refreshParticleStyle();
+		Particle.Spell tint = customTint();
+		if (tint != null) loc.getWorld().spawnParticle(Particle.INSTANT_EFFECT, loc, 1, 0, 0, 0, 0, tint);
+		else loc.getWorld().spawnParticle(flameParticle() == Particle.FLAME ? Particle.SMALL_FLAME : Particle.SOUL_FIRE_FLAME,
+				loc, 1, 0, 0, 0, 0);
+	}
+
 	protected void playFirebendingParticles(Location loc, int amount, double xOffset, double yOffset, double zOffset, double speed) {
 		refreshParticleStyle();
-		if (rainbow || fixedDust != null) {
-			var dust = fixedDust;
-			if (rainbow) {
-				int rgb = java.awt.Color.HSBtoRGB((System.currentTimeMillis() % 3000) / 3000f, .8f, 1f) & 0xFFFFFF;
-				dust = new Particle.DustOptions(Color.fromRGB(rgb), 1f);
-			}
-			loc.getWorld().spawnParticle(Particle.DUST, loc, amount, xOffset, yOffset, zOffset, 0, dust, true);
-			return;
-		}
-		if (this.getBendingPlayer().canUseSubElement(SubElement.BLUE_FIRE)) {
-			loc.getWorld().spawnParticle(Particle.SOUL_FIRE_FLAME, loc, amount, xOffset, yOffset, zOffset, speed, null, true);
-		} else {
-			loc.getWorld().spawnParticle(Particle.FLAME, loc, amount, xOffset, yOffset, zOffset, speed, null, true);
-		}
+		Particle.Spell tint = customTint();
+		if (tint != null) loc.getWorld().spawnParticle(Particle.INSTANT_EFFECT, loc, amount, xOffset, yOffset, zOffset, 0, tint, true);
+		else loc.getWorld().spawnParticle(flameParticle(), loc, amount, xOffset, yOffset, zOffset, speed, null, true);
 	}
 
 	public static void playFirebendingSound(final Location loc) {
@@ -407,7 +413,7 @@ public abstract class FireAbility extends ElementalAbility {
 	}
 
 	public static void playLightningbendingParticle(final Location loc, final double xOffset, final double yOffset, final double zOffset) {
-		GeneralMethods.displayColoredParticle("#01E1FF", loc, 1, xOffset, yOffset, zOffset);
+		loc.getWorld().spawnParticle(Particle.ELECTRIC_SPARK, loc, 1, xOffset, yOffset, zOffset, 0);
 	}
 
 	public static void playLightningbendingSound(final Location loc) {

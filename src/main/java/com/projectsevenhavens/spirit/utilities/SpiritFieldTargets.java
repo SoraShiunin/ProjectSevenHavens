@@ -143,8 +143,8 @@ public final class SpiritFieldTargets {
         if (rise < 4 * Math.PI) for (int arm = 0; arm < 3; arm++) {
             var at = ring(center, rise - arm * Math.PI / 1.2, .5 * (4 * Math.PI - rise), .4 * rise);
             if (!allowed(source, at)) continue;
-            at.getWorld().spawnParticle(Particle.DUST, at, 1, 0, 0, 0, 0, new Particle.DustOptions(org.bukkit.Color.fromRGB(0xfffa63), 2));
-            at.getWorld().spawnParticle(Particle.DUST, at, 1, 0, 0, 0, 0, new Particle.DustOptions(org.bukkit.Color.WHITE, 1));
+            at.getWorld().spawnParticle(SpiritPalette.LIGHT.particle, at, 1, 0, 0, 0, 0);
+            at.getWorld().spawnParticle(Particle.WAX_OFF, at, 1, 0, 0, 0, 0);
             point(source, at, Particle.ENCHANT);
         }
         var random = java.util.concurrent.ThreadLocalRandom.current();

@@ -17,6 +17,7 @@ import com.projectsevenhavens.earthbending.EarthBlast;
 import com.projectsevenhavens.firebending.FireBlast;
 import com.projectsevenhavens.interaction.ExplosionDebris;
 import com.projectsevenhavens.spirit.SpiritElement;
+import com.projectsevenhavens.spirit.utilities.SpiritPalette;
 import com.projectsevenhavens.waterbending.ice.IceBlast;
 
 /** One burst per accepted clash, shared by both handlers and all batches in a detection sweep. */
@@ -57,8 +58,11 @@ final class CollisionEffects {
 			if (right != left) scatter(second, right, at);
 			// Only a confirmed clash of two single blasts. Fields, shields, steam and
 			// the child rays of a volley have their own effects.
-			Material chips = blastMaterial(first);
-			if (chips != null && blastMaterial(second) != null) ExplosionDebris.burst(first, at, chips);
+			Material chips = blastMaterial(first), other = blastMaterial(second);
+			if (chips != null && other != null) {
+				if (second instanceof EarthBlast && !(first instanceof EarthBlast)) chips = other;
+				ExplosionDebris.burst(first, at, chips);
+			}
 		} catch (RuntimeException failure) {
 			// A broken addon palette must not abort the rest of collision detection.
 			if (!warned) {
@@ -69,10 +73,16 @@ final class CollisionEffects {
 	}
 
 	private static Material blastMaterial(CoreAbility cast) {
-		if (cast instanceof EarthBlast) return Material.STONE;
+		if (cast instanceof EarthBlast blast) return earthMaterial(blast);
 		if (cast instanceof IceBlast) return Material.BLUE_ICE;
 		if (cast instanceof FireBlast fire && !fire.isFireBurst()) return Material.MAGMA_BLOCK;
 		return null;
+	}
+
+	private static Material earthMaterial(EarthBlast blast) {
+		Material type = blast.getSourcetype();
+		if (type == Material.LAVA) return Material.MAGMA_BLOCK;
+		return type != null && type.isBlock() && type.isSolid() ? type : Material.STONE;
 	}
 
 	private static Element material(Element element) {
@@ -89,7 +99,8 @@ final class CollisionEffects {
 		if (element == Element.AIR) {
 			world.spawnParticle(Particle.CLOUD, at, 5, .12, .06, .12, .1);
 		} else if (element == Element.EARTH) {
-			world.spawnParticle(Particle.BLOCK, at, 6, .16, .12, .16, .08, Material.STONE.createBlockData());
+			Material type = source instanceof EarthBlast blast ? earthMaterial(blast) : Material.STONE;
+			world.spawnParticle(Particle.BLOCK, at, 6, .16, .12, .16, .08, type.createBlockData());
 		} else if (element == Element.ICE) {
 			world.spawnParticle(Particle.SNOWFLAKE, at, 6, .16, .12, .16, .07);
 		} else if (element == Element.WATER) {
@@ -100,7 +111,7 @@ final class CollisionEffects {
 			if (source instanceof FireAbility fire) fire.playFirebendingParticles(at, 5, .18, .15, .18);
 			else world.spawnParticle(Particle.FLAME, at, 5, .15, .12, .15, .05);
 		} else if (element instanceof SpiritElement spirit) {
-			world.spawnParticle(Particle.DUST, at, 6, .18, .18, .18, 0, new Particle.DustOptions(spirit.getDustColor(), 1.2f));
+			world.spawnParticle(SpiritPalette.particleFor(spirit), at, 6, .18, .18, .18, 0);
 		} else {
 			world.spawnParticle(Particle.CRIT, at, 4, .12, .12, .12, .08);
 		}

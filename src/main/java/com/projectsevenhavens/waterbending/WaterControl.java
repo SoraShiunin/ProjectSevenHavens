@@ -267,7 +267,8 @@ public final class WaterControl extends RiverCast implements ComboAbility {
     private boolean mayCarry(LivingEntity target) {
         if (target == player) return ride;
         if (target instanceof Player other && (hasAbility(other, AirSpout.class)
-                || hasAbility(other, WaterSpout.class) || hasAbility(other, Catapult.class))) return false;
+                || hasAbility(other, WaterSpout.class)
+                || getAbilities(other, Catapult.class).stream().anyMatch(Catapult::isCollidable))) return false;
         return Wilds.hostile(this, target);
     }
 

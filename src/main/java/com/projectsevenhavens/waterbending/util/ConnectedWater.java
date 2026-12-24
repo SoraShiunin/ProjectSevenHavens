@@ -40,7 +40,7 @@ public final class ConnectedWater {
         if (block == null || block.getWorld() != feet.getWorld() || !BlockSource.loaded(block.getLocation())
                 || block.getLocation().add(.5,.5,.5).distanceSquared(feet) > range * range) return false;
         Material type = block.getType();
-        if (type != Material.BUBBLE_COLUMN && !WaterSourceVolume.reusableIce(type)
+        if (type != Material.BUBBLE_COLUMN && !WaterSourceVolume.isIceMaterial(type)
                 && !(type == Material.WATER && block.getBlockData() instanceof Levelled level && level.getLevel() == 0)) return false;
         return WaterAbility.isSource(owner.getPlayer(), block) && !WaterSourceVolume.isFinite(owner, block)
                 && CastChecks.permitted(owner, block.getLocation());
@@ -97,7 +97,7 @@ public final class ConnectedWater {
             if (y < world.getMinHeight() || y >= world.getMaxHeight() || !world.isChunkLoaded(x >> 4, z >> 4)) continue;
             Block cell = world.getBlockAt(x, y, z);
             Material m = cell.getType();
-            if (m != Material.WATER && m != Material.BUBBLE_COLUMN && !WaterSourceVolume.reusableIce(m)) continue;
+            if (m != Material.WATER && m != Material.BUBBLE_COLUMN && !WaterSourceVolume.isIceMaterial(m)) continue;
             if (m == Material.WATER && cell.getBlockData() instanceof Levelled level && level.getLevel() != 0) continue;
             if (!excluded.test(cell) && eligible(cell, feet, range)
                     && DynamicSources.visible(owner.getPlayer().getEyeLocation(), cell, range)) {

@@ -1,5 +1,6 @@
 package com.projectsevenhavens.spirit.ability.dark.combo;
 
+import com.projectsevenhavens.interaction.EffectTravel;
 import com.projectsevenhavens.interaction.DisplayMotion;
 import com.projectsevenhavens.interaction.DisplaySpawn;
 import com.projectsevenhavens.spirit.utilities.SpiritPalette;
@@ -9,7 +10,6 @@ import java.util.Random;
 
 import org.bukkit.Particle;
 import org.bukkit.Location;
-import org.bukkit.Particle.DustOptions;
 import org.bukkit.Sound;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
@@ -47,7 +47,7 @@ public class Infest extends DarkAbility implements ComboAbility {
     @Attribute(Attribute.DAMAGE)
     private double damage;
     @Attribute(Attribute.RADIUS)
-    private double radius;
+    private double radius, fullRadius;
     private double counter;
     private int currPoint;
     private int effectInt;
@@ -82,6 +82,7 @@ public class Infest extends DarkAbility implements ComboAbility {
         this.cooldown = SpiritModule.getConfig().getLong("Abilities.Spirits.DarkSpirit.Combo.Infest.Cooldown");
         this.duration = SpiritModule.getConfig().getLong("Abilities.Spirits.DarkSpirit.Combo.Infest.Duration");
         this.radius = Math.clamp(SpiritModule.getConfig().getDouble("Abilities.Spirits.DarkSpirit.Combo.Infest.Radius"), 0, 24);
+        fullRadius = radius;
         this.effectInt = SpiritModule.getConfig().getInt("Abilities.Spirits.DarkSpirit.Combo.Infest.EffectInterval");
         this.damage = SpiritModule.getConfig().getDouble("Abilities.Spirits.DarkSpirit.Combo.Infest.Damage");
         this.damageEntities = SpiritModule.getConfig().getBoolean("Abilities.Spirits.DarkSpirit.Combo.Infest.DamageEntities");
@@ -106,6 +107,8 @@ public class Infest extends DarkAbility implements ComboAbility {
             remove();
             return;
         }
+        radius = EffectTravel.reach(getRunningTicks(), .8, fullRadius);
+        if (radius <= 0) return;
         spawnCircle();
         if (!isRemoved()) grabEntities();
     }

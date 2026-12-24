@@ -6,6 +6,7 @@ import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.Element;
 import com.projectsevenhavens.Element.SubElement;
 import com.projectsevenhavens.ability.ComboAbility;
+import com.projectsevenhavens.ability.TeamComboAbility;
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.PassiveAbility;
 import com.projectsevenhavens.ability.util.ComboManager;
@@ -239,7 +240,9 @@ public class DisplayCommand extends BendingCommand {
 			final ChatColor color = coreAbil.getElement().getColor();
 			final ChatColor subColor = coreAbil.getElement() instanceof SubElement || coreAbil.getElement() == Element.AVATAR ? color : coreAbil.getElement().getSubColor();
 			
-			messageBuilder.appendLegacy(ChatUtil.color(this.format.replace("{ability}", color + abilityName)));
+			String style = coreAbil instanceof ComboAbility || coreAbil instanceof TeamComboAbility
+					? ChatColor.UNDERLINE.toString() : "";
+			messageBuilder.appendLegacy(ChatUtil.color(this.format.replace("{ability}", color + style + abilityName)));
 			messageBuilder.event(this.hoverEvent(color + ChatUtil.color(this.hoverAbility.replace("{ability}", subColor + abilityName))));
 			if (sender.hasPermission("bending.command.help")) {
 				messageBuilder.event(this.clickEvent("/b help " + coreAbil.getName()));
@@ -285,6 +288,7 @@ public class DisplayCommand extends BendingCommand {
 		//Display the number of Passives and Combos
 		if (!combos.isEmpty()) {
 			final ComponentBuilder messageBuilder = new ComponentBuilder().appendLegacy(subColor + label + " Combos (#)".replace("#", String.valueOf(combos.size())));
+			messageBuilder.underlined(true);
 			messageBuilder.event(this.hoverEvent(mainColor + ChatUtil.color(this.hoverType.replace("{type}", subColor + label + " Combos"))));
 			messageBuilder.event(this.clickEvent("/b display " + elementName + "Combos"));
 			sender.spigot().sendMessage(messageBuilder.create());
@@ -352,7 +356,7 @@ public class DisplayCommand extends BendingCommand {
             CoreAbility coreAbil = CoreAbility.getAbility(ability);
             if (coreAbil == null || !coreAbil.isEnabled() || coreAbil.isHiddenAbility()) continue;
             var row = UiColors.text(i + ". ", UiColors.TITLE);
-            row.addExtra(UiColors.text(coreAbil.getElement().withIcon(coreAbil.getName()), coreAbil.getElement().getColor()));
+            row.addExtra(ListCommand.abilityLabel(coreAbil));
             if (sender.hasPermission("bending.command.help"))
                 row.setClickEvent(clickEvent("/b help " + coreAbil.getName()));
             sender.spigot().sendMessage(row);

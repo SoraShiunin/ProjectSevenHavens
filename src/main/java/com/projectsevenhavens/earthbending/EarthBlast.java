@@ -25,11 +25,13 @@ import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.board.BendingBoardManager;
 import com.projectsevenhavens.command.Commands;
 import com.projectsevenhavens.ability.util.Stamina;
+import com.projectsevenhavens.airbending.AirMovementRoute;
 import com.projectsevenhavens.airbending.AirShield;
 import com.projectsevenhavens.earthbending.passive.DensityShift;
 import com.projectsevenhavens.interaction.ElementalPart;
 import com.projectsevenhavens.interaction.ExplosionDebris;
 import com.projectsevenhavens.interaction.SourceExit;
+import com.projectsevenhavens.team.TeamContact;
 import com.projectsevenhavens.util.BlockSource;
 import com.projectsevenhavens.util.DynamicSources;
 import com.projectsevenhavens.util.ClickType;
@@ -136,7 +138,7 @@ public class EarthBlast extends EarthAbility {
 				if (managed && isStarted() && !isRemoved()) {
 					if (!direct) extractSource();
 					else if (repeat) fireMark();
-					else SourceFocus.earth(player, sourceBlock, sourceType);
+					else SourceFocus.earth(player, sourceBlock, appearance);
 				}
 				this.time = System.currentTimeMillis();
 			}
@@ -476,7 +478,8 @@ public class EarthBlast extends EarthAbility {
 			transform.getScale().set((float) (2 * DISPLAY_RADIUS));
 			display.setTransformation(transform);
 		}
-		SourceFocus.earth(player, sourceBlock, sourceType);
+		if (direct) SourceFocus.release(player, sourceBlock);
+		else SourceFocus.earth(player, sourceBlock, appearance);
 		com.projectsevenhavens.util.ChatUtil.castStarted(this);
 		bPlayer.addCooldown(this);
 	}
@@ -575,7 +578,7 @@ public class EarthBlast extends EarthAbility {
 		if (direct && !isProgressing) {
 			if (!markIntact() || automaticMark != null && !automaticMark.valid(this)) { remove(); return; }
 			if (automaticMark != null && automaticMark.due(this)) { fireMark(); return; }
-			if (getRunningTicks() % 5 == 0) SourceFocus.earth(player, sourceBlock, sourceType);
+			if (getRunningTicks() % 5 == 0) SourceFocus.earth(player, sourceBlock, appearance);
 			return;
 		}
 		if (direct) {
@@ -654,6 +657,7 @@ public class EarthBlast extends EarthAbility {
 			Location sample = location.clone().add(direction.clone().multiply(step * i / samples));
 			if (!loadedHoverCell(sample) || GeneralMethods.isRegionProtectedFromBuild(this, sample)
 					|| isProgressing && com.projectsevenhavens.airbending.AirShield.blocksAttack(this, previous, sample)) { remove(); return; }
+			if (isProgressing && !lifting && TeamContact.hitSurge(this, sample)) { remove(); return; }
 			if (isProgressing && width > 0 && !GeneralMethods.projectileClear(location.getWorld(), sample.toVector(), width, ignoreHead)) {
 				clearance = step * (i - 1) / samples;
 				break;
@@ -694,6 +698,8 @@ public class EarthBlast extends EarthAbility {
 					&& !display.teleport(location.clone().subtract(DISPLAY_RADIUS, DISPLAY_RADIUS, DISPLAY_RADIUS)) || isRemoved()) { remove(); return; }
 		}
 		else if (!direct) world.spawnParticle(org.bukkit.Particle.BLOCK, location, 5,.15,.15,.15,0,appearance);
+		// Record only a committed flight step, never a marked source, lift or failed placement.
+		if (isProgressing && !lifting && TeamContact.sample(this, location)) { remove(); return; }
 		if (isProgressing && sourceType == Material.LAVA) world.spawnParticle(org.bukkit.Particle.FLAME, location, 3,.07,.07,.07,0);
 		if (isProgressing && travelled >= range) remove();
 	}
@@ -793,7 +799,7 @@ public class EarthBlast extends EarthAbility {
 				return;
 			} else {
 				if (!this.isProgressing) {
-					SourceFocus.earth(player, sourceBlock, sourceType);
+					SourceFocus.earth(player, sourceBlock, appearance);
 					return;
 				}
 
@@ -801,12 +807,20 @@ public class EarthBlast extends EarthAbility {
 					this.isSettingUp = false;
 				}
 
-				Location next = legacyStep(isSettingUp ? firstDestination : destination);
+				boolean lifting = isSettingUp;
+				Location next = legacyStep(lifting ? firstDestination : destination);
 				if (!loadedHoverCell(next)) { remove(); return; }
 				Block block = next.getBlock();
+				// A paid Surge is a liquid obstacle. Offer the contact before rejecting the cell.
+				if (!lifting && block.getType() == Material.WATER && !GeneralMethods.crossesClosedCorner(location, next)
+						&& AirMovementRoute.clearFromSource(this, player, location, next.toVector().subtract(location.toVector()), .015)
+						&& !AirShield.blocksAttack(this, location, next) && !isRemoved() && ownsLegacyCell()
+						&& TeamContact.hitSurge(this, next)) { remove(); return; }
+				if (isRemoved()) return;
 				if (!block.equals(sourceBlock) && !canEnterLegacyCell(block)) {
 					if (!isSettingUp || isRemoved()) { stopAtWall(block, location); return; }
 					// A blocked lift can try the direct route from the same starting point.
+					lifting = false;
 					next = legacyStep(destination);
 					if (!loadedHoverCell(next)) { remove(); return; }
 					block = next.getBlock();
@@ -891,6 +905,7 @@ public class EarthBlast extends EarthAbility {
 					this.isProgressing = false;
 				}
 				legacyCell = sourceBlock.getBlockData();
+				if (!lifting && TeamContact.sample(this, sourceBlock.getLocation().add(.5, .5, .5))) remove();
 
 				return;
 			}
@@ -907,6 +922,13 @@ public class EarthBlast extends EarthAbility {
 	private boolean ownsLegacyCell() {
 		return legacyCell != null && sourceBlock != null && loadedHoverCell(sourceBlock.getLocation())
 				&& !TempBlock.isTempBlock(sourceBlock) && sourceBlock.getBlockData().equals(legacyCell);
+	}
+
+	/** Only a launched legacy head that remove() will actually clear can be handed off. */
+	public boolean liveLegacyStone(Block cell) {
+		return !managed && isStarted() && !isRemoved() && isProgressing && !isSettingUp && !isAtDestination
+				&& destination != null && cell != null && cell.equals(sourceBlock) && ownsLegacyCell()
+				&& location != null && location.getBlock().equals(cell);
 	}
 
 	private Location legacyStep(Location target) {

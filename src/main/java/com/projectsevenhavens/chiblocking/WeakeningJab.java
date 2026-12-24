@@ -6,7 +6,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-import org.bukkit.Color;
 import org.bukkit.Location;
 import org.bukkit.Particle;
 import org.bukkit.World;
@@ -28,7 +27,6 @@ import com.projectsevenhavens.wilds.Wilds;
 /** The final Use marks one opponent. Multiple attackers cannot stack marks on the same body. */
 public final class WeakeningJab extends ChiAbility implements ComboAbility {
     private static final Map<UUID, WeakeningJab> MARKS = new HashMap<>();
-    private static final Particle.DustOptions AMBER = new Particle.DustOptions(Color.fromRGB(0xe99b43), .6f);
     private final World world;
     private final LivingEntity victim;
     private final long duration;
@@ -97,7 +95,7 @@ public final class WeakeningJab extends ChiAbility implements ComboAbility {
         if (getRunningTicks() % 4 == 0) {
             Location center = victim.getBoundingBox().getCenter().toLocation(world);
             world.spawnParticle(Particle.CRIT, center, 5, .25, .25, .25, 0);
-            world.spawnParticle(Particle.DUST, center, 3, 0, 0, 0, 0, AMBER);
+            world.spawnParticle(Particle.ENCHANTED_HIT, center, 3, 0, 0, 0, 0);
         }
     }
 

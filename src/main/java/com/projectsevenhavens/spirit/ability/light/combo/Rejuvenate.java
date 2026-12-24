@@ -1,5 +1,6 @@
 package com.projectsevenhavens.spirit.ability.light.combo;
 
+import com.projectsevenhavens.interaction.EffectTravel;
 import java.util.ArrayList;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -34,7 +35,7 @@ public class Rejuvenate extends LightAbility implements ComboAbility {
     @Attribute(Attribute.DAMAGE)
     private double damage;
     @Attribute(Attribute.RADIUS)
-    private double radius;
+    private double radius, fullRadius;
     private int effectInt;
     @Attribute(Attribute.COOLDOWN)
     private long cooldown;
@@ -60,6 +61,7 @@ public class Rejuvenate extends LightAbility implements ComboAbility {
         this.cooldown = SpiritModule.getConfig().getLong("Abilities.Spirits.LightSpirit.Combo.Rejuvenate.Cooldown");
         this.duration = SpiritModule.getConfig().getLong("Abilities.Spirits.LightSpirit.Combo.Rejuvenate.Duration");
         this.radius = Math.clamp(SpiritModule.getConfig().getDouble("Abilities.Spirits.LightSpirit.Combo.Rejuvenate.Radius"), 0, 24);
+        fullRadius = radius;
         this.effectInt = SpiritModule.getConfig().getInt("Abilities.Spirits.LightSpirit.Combo.Rejuvenate.EffectInterval");
         this.damage = SpiritModule.getConfig().getDouble("Abilities.Spirits.LightSpirit.Combo.Rejuvenate.Damage");
         this.damageDarkSpirits = SpiritModule.getConfig().getBoolean("Abilities.Spirits.LightSpirit.Combo.Rejuvenate.HurtDarkSpirits");
@@ -79,6 +81,8 @@ public class Rejuvenate extends LightAbility implements ComboAbility {
             remove();
             return;
         }
+        radius = EffectTravel.reach(getRunningTicks(), .8, fullRadius);
+        if (radius <= 0) return;
         SpiritFieldTargets.lightRing(this, circleCenter, radius, false);
         if (!isRemoved()) grabEntities();
     }

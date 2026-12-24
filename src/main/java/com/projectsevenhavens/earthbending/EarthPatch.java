@@ -158,6 +158,9 @@ final class EarthPatch {
         } else {
             // Sneak can mark a row before the punch sets its (usually level) launch direction.
             anchor = BlockSource.getEarthSourceBlock(player, selectRange, ClickType.SHIFT_DOWN, false);
+            if (anchor != null && DynamicSources.armed(player, owner.getName())
+                    && (DynamicSources.lastSource(player, anchor) || !DynamicSources.visibleEarth(eye, anchor, selectRange)
+                        || !nearby(anchor, eye))) anchor = null;
             if (anchor != null && !DynamicSources.visibleEarth(eye, anchor, selectRange)) return false;
             if (anchor == null) anchor = DynamicSources.next(owner, selectRange, block -> nearby(block, eye));
         }

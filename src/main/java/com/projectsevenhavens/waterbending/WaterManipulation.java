@@ -13,6 +13,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import com.projectsevenhavens.attribute.markers.DayNightFactor;
 import com.projectsevenhavens.interaction.ElementalPart;
 import com.projectsevenhavens.region.RegionProtection;
+import com.projectsevenhavens.team.TeamContact;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Particle;
@@ -243,6 +244,7 @@ public class WaterManipulation extends WaterAbility {
 	boolean canLiftThrough(Block block) {
 		return progressing && settingUp && !isRemoved() && !portable
 				&& (selected != null && selected.matchesIce(block)
+					|| WaterSourceVolume.spentIce(this, block)
 					|| com.projectsevenhavens.waterbending.plant.PlantRegrowth.extracted(this, block));
 	}
 
@@ -376,6 +378,13 @@ public class WaterManipulation extends WaterAbility {
 					return;
 				}
 
+				if (!displacing && !settingUp && TeamContact.sample(this, location)) {
+					// The combo takes the paid draw, just like a collision that consumes the shot.
+					progressing = false;
+					remove();
+					return;
+				}
+				if (isRemoved()) return;
 				if (!this.displacing && !this.settingUp && this.collisionRadius > 0) {
 					final Location center = block.getLocation().add(.5, .5, .5);
 					int visited = 0;

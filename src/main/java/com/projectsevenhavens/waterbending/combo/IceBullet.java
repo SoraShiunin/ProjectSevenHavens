@@ -572,8 +572,8 @@ public class IceBullet extends IceAbility implements ComboAbility {
 				remove();
 				return;
 			}
-			// A plant in the shell may have been harvested by this very draw. Leave it to regrow.
-			shell.removeIf(cell -> PlantRegrowth.extracted(this, cell.source()));
+			// Leave cells harvested by this draw free to recover.
+			shell.removeIf(cell -> PlantRegrowth.extracted(this, cell.source()) || WaterSourceVolume.spentIce(this, cell.source()));
 		}
 		if (PlantRegrowth.drying(this)) return;
 

@@ -17,20 +17,24 @@ import com.projectsevenhavens.ability.ChiAbility;
 import com.projectsevenhavens.ability.ComboAbility;
 import com.projectsevenhavens.ability.util.ComboManager.AbilityInformation;
 import com.projectsevenhavens.ability.util.Stamina;
+import com.projectsevenhavens.airbending.AirMovementRoute;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.avatar.AvatarState;
 import com.projectsevenhavens.interaction.CastChecks;
 import com.projectsevenhavens.util.BlockSource;
 import com.projectsevenhavens.util.ChatUtil;
 import com.projectsevenhavens.util.DamageHandler;
+import com.projectsevenhavens.util.ProjectileContact;
 import com.projectsevenhavens.wilds.Wilds;
 
 /** A single launch with one contact per opponent along the player's actual flight. */
 public final class FlyingKick extends ChiAbility implements ComboAbility {
+    private static final double FOOT_RADIUS = .34;
     private final Set<UUID> hit = new HashSet<>();
     private final World world;
     @Attribute(Attribute.DAMAGE) private double damage;
-    private boolean launched;
+    private boolean launched, airborne;
+    private Location lastFoot;
 
     public FlyingKick(Player player) {
         super(player);
@@ -53,6 +57,7 @@ public final class FlyingKick extends ChiAbility implements ComboAbility {
             remove();
             return;
         }
+        lastFoot = origin.clone().add(0, FOOT_RADIUS + .01, 0);
         launched = true;
         ChatUtil.castStarted(this);
     }
@@ -72,22 +77,41 @@ public final class FlyingKick extends ChiAbility implements ComboAbility {
         Location under = feet.clone().subtract(0, .1, 0);
         if (!launched || !Double.isFinite(damage) || damage <= 0 || player.getWorld() != world || getRunningTicks() > 2400
                 || player.isInsideVehicle() || player.isFlying() || player.isGliding()
-                || !BlockSource.loaded(under) || getRunningTicks() > 8 && !under.getBlock().getType().isAir()
+                || !BlockSource.loaded(under)
                 || !CastChecks.maintain(this, false)) {
             remove();
             return;
         }
-        world.spawnParticle(Particle.ENCHANTED_HIT, feet, 3, .2, .2, .2, 0);
-        Location chest = feet.clone().add(0, 1, 0);
-        // Bukkit tests the two-block cube against entity bounding boxes, including tall targets.
-        int checked = 0;
-        for (var body : world.getNearbyEntities(feet, 2, 2, 2)) {
-            if (++checked > 128 || hit.size() >= 128 || !CastChecks.active(this) || player.getWorld() != world
+        if (!player.isOnGround()) airborne = true;
+        boolean landed = player.isOnGround() && (airborne || getRunningTicks() > 4)
+                || getRunningTicks() > 8 && !under.getBlock().getType().isAir();
+        // Sweep the final landing segment before retiring the kick, as in BreakingPoint.
+        sweep(feet);
+        if (landed) remove();
+    }
+
+    private void sweep(Location feet) {
+        Location from = lastFoot;
+        Location to = feet.clone().add(0, FOOT_RADIUS + .01, 0);
+        Vector travel = to.toVector().subtract(from.toVector());
+        if (travel.lengthSquared() > 25 || !AirMovementRoute.clear(this, player, from, travel, FOOT_RADIUS)) {
+            remove();
+            return;
+        }
+        lastFoot = to;
+        if (!airborne && travel.lengthSquared() < 1e-8) return;
+        int samples = Math.max(1, (int) Math.ceil(travel.length() / .25));
+        Vector stride = travel.clone().multiply(1.0 / samples);
+        Location point = from.clone();
+        for (int i = 0; i < samples; i++)
+            world.spawnParticle(Particle.ENCHANTED_HIT, point.add(stride), 1, .17, .17, .17, 0);
+        for (var body : ProjectileContact.between(this, from, to, FOOT_RADIUS)) {
+            if (hit.size() >= 128 || !CastChecks.active(this) || player.getWorld() != world
                     || player.getLocation().distanceSquared(feet) > .000001) break;
             if (!(body instanceof LivingEntity victim) || hit.contains(body.getUniqueId())
                     || !Wilds.hostile(this, victim) || !CastChecks.active(this)
                     || victim.getWorld() != world || player.getWorld() != world
-                    || !ChiContact.visible(chest, victim.getBoundingBox().getCenter())) continue;
+                    || !ProjectileContact.touches(from, to, FOOT_RADIUS, victim.getBoundingBox())) continue;
             hit.add(victim.getUniqueId());
             DamageHandler.damageEntityConfirmed(victim, damage, this);
         }

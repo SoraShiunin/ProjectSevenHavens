@@ -5,7 +5,7 @@ import com.projectsevenhavens.ability.AvatarAbility;
 import com.projectsevenhavens.interaction.CastChecks;
 import com.projectsevenhavens.interaction.MovingBlock;
 import org.bukkit.Location;
-import org.bukkit.Material;
+import org.bukkit.block.data.BlockData;
 import org.bukkit.entity.BlockDisplay;
 import org.bukkit.entity.Display;
 import org.bukkit.util.Vector;
@@ -27,7 +27,7 @@ final class AvatarVisuals implements AutoCloseable {
         pieces = new BlockDisplay[count];
     }
 
-    boolean line(int index, Location from, Location to, Material material, float width) {
+    boolean line(int index, Location from, Location to, BlockData data, float width) {
         Vector axis = new Vector(to.getX() - from.getX(), to.getY() - from.getY(), to.getZ() - from.getZ());
         double length = axis.length();
         if (!Double.isFinite(length) || length < .001 || !CastChecks.permitted(owner, from)
@@ -39,10 +39,10 @@ final class AvatarVisuals implements AutoCloseable {
         axis.normalize();
         Quaternionf angle = new Quaternionf().rotationTo(0, 0, 1,
                 (float) axis.getX(), (float) axis.getY(), (float) axis.getZ());
-        return place(index, center, material, width, (float) length + .01f, angle);
+        return place(index, center, data, width, (float) length + .01f, angle);
     }
 
-    boolean place(int index, Location at, Material material, float width, float length, Quaternionf angle) {
+    boolean place(int index, Location at, BlockData data, float width, float length, Quaternionf angle) {
         if (closed || !CastChecks.permitted(owner, at)) {
             hide(index);
             return false;
@@ -53,11 +53,11 @@ final class AvatarVisuals implements AutoCloseable {
             part = null;
         }
         if (part != null && part.getWorld() == at.getWorld()
-                && (!displayMotion.due() || part.getBlock().getMaterial() == material
+                && (!displayMotion.due() || part.getBlock().equals(data)
                 && !displayMotion.pose(index, part, at, width, width, length, angle))) return true;
         if (part == null) {
             if (used >= LIMIT || closed) return false;
-            part = MovingBlock.spawn(owner, at, material.createBlockData(), width);
+            part = MovingBlock.spawn(owner, at, data, width);
             if (part == null) return false;
             if (closed || pieces[index] != null || used >= LIMIT) {
                 part.remove();
@@ -76,7 +76,7 @@ final class AvatarVisuals implements AutoCloseable {
             hide(index);
             return false;
         }
-        if (part.getBlock().getMaterial() != material) part.setBlock(material.createBlockData());
+        if (!part.getBlock().equals(data)) part.setBlock(data);
         MovingBlock.pose(part, width, width, length, angle);
         return true;
     }

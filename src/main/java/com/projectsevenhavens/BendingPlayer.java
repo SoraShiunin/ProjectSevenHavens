@@ -387,7 +387,8 @@ public class BendingPlayer extends OfflineBendingPlayer {
 
 	// Normal recipe casts use canBind too. Restrict only direct hotbar slots, after the bind hooks.
 	boolean canBindSlot(CoreAbility ability) {
-		return canBind(ability) && (!(ability instanceof ComboAbility) || ComboManager.canDebugBind(player, ability));
+		return !(ability instanceof com.projectsevenhavens.team.CooperativeMove) && canBind(ability)
+				&& (!(ability instanceof ComboAbility) || ComboManager.canDebugBind(player, ability));
 	}
 
 	private boolean canBind(CoreAbility ability, boolean allowAdmission) {

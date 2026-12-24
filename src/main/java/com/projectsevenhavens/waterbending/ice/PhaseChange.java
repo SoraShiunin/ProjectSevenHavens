@@ -1,5 +1,6 @@
 package com.projectsevenhavens.waterbending.ice;
 
+import com.projectsevenhavens.interaction.EffectTravel;
 import com.projectsevenhavens.waterbending.WaterPace;
 
 import java.util.ArrayList;
@@ -26,6 +27,7 @@ import com.projectsevenhavens.ability.IceAbility;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.util.TempBlock;
 import com.projectsevenhavens.interaction.ContactFields;
+import com.projectsevenhavens.interaction.ThermalPulse;
 import com.projectsevenhavens.interaction.ElementalPart;
 import com.projectsevenhavens.interaction.Reaction;
 import com.projectsevenhavens.interaction.TerrainReactions;
@@ -56,6 +58,8 @@ public class PhaseChange extends IceAbility {
 	private final java.util.ArrayDeque<WaterSourceVolume.Selection> freezing = new java.util.ArrayDeque<>();
 	private boolean freezeCommitted;
 	private Location freezeTarget;
+	private ThermalPulse frost, thaw;
+	private long freezeStarted;
 
 	@Attribute(Attribute.SELECT_RANGE)
 	private double sourceRange = 7;
@@ -143,7 +147,7 @@ public class PhaseChange extends IceAbility {
 
 	private void closeIfIdle() {
 		if (closing || updating || isRemoved()) return;
-		if (!freezing.isEmpty()) return;
+		if (frost != null || !freezing.isEmpty()) return;
 		if (blocks.isEmpty()) active_types.remove(PhaseChangeType.FREEZE);
 		if (active_types.isEmpty() && ownedMelt.isEmpty()) remove();
 	}
@@ -174,10 +178,11 @@ public class PhaseChange extends IceAbility {
 		if (updating || closing || isRemoved()) return;
 		if (!live() || !bPlayer.canBendIgnoreBindsCooldowns(this)) { remove(); return; }
 		prune();
-		if (!freezing.isEmpty()) {
+		if (frost != null || !freezing.isEmpty()) {
 			updating = true;
 			try {
-				freezeStep();
+				if (frost != null) advanceFrost();
+				else freezeStep();
 			} finally {
 				updating = false;
 			}
@@ -187,10 +192,16 @@ public class PhaseChange extends IceAbility {
 			if (!player.isSneaking() || !bPlayer.canBend(this)) {
 				finishMelt();
 			} else {
-				if (ContactFields.aim(this, sourceRange, ElementalPart.THAW, this::commitEdit)) meltChanged = true;
 				if (meltRadius > meltMaxRadius) meltRadius = 1;
-				final Block aimed = aimedBlock();
-				if (loadedMeltCell(aimed) && (isIce(aimed) || isSnow(aimed))) resetMeltLocation(aimed.getLocation());
+				if (thaw == null) thaw = new ThermalPulse(this, sourceRange);
+				var result = thaw.advance(this, ElementalPart.THAW, this::commitEdit);
+				if (!live() || thaw == null) return;
+				if (result == ThermalPulse.Result.CONTACT) meltChanged = true;
+				if (result == ThermalPulse.Result.SURFACE) {
+					Block aimed = thaw.surface();
+					if (loadedMeltCell(aimed) && (isIce(aimed) || isSnow(aimed))) resetMeltLocation(aimed.getLocation());
+				}
+				if (result != ThermalPulse.Result.MOVING) thaw = null;
 				if (meltLoc != null) meltArea(meltLoc, meltRadius);
 			}
 		}
@@ -214,24 +225,18 @@ public class PhaseChange extends IceAbility {
 			if (type != PhaseChangeType.CUSTOM && (!bPlayer.canBend(this) || !live())) return;
 			if (isCooling(type)) return;
 			if (type == PhaseChangeType.FREEZE) {
-				if (!Reaction.COLD_FREEZES_WATER.enabled()) return;
-				if (ContactFields.aim(this, sourceRange, ElementalPart.FROST, this::commitEdit)) {
+				if (!Reaction.COLD_FREEZES_WATER.enabled() || frost != null || !freezing.isEmpty()) return;
+				if (ContactFields.aim(this, 0, ElementalPart.FROST, this::commitEdit)) {
 					bPlayer.addCooldown("PhaseChangeFreeze", freezeCooldown);
 					playIcebendingSound(player.getLocation());
 					return;
 				}
-				Block aimed = aimedBlock();
-				TempBlock held = aimed == null ? null : TempBlock.get(aimed);
-				if (held != null && held.surface() == ElementalPart.HELD_WATER) {
-					// A denied phase change must not fall through to an area freeze behind the wall.
-					if (!editable(aimed) || !TerrainReactions.freezeHeld(this, aimed, this::commitEdit)) return;
-					bPlayer.addCooldown("PhaseChangeFreeze", freezeCooldown);
-					playIcebendingSound(aimed.getLocation());
-				} else if (aimed != null) freezeArea(aimed.getLocation());
+				frost = new ThermalPulse(this, sourceRange);
 			} else if (!active_types.contains(type)) {
 				active_types.add(type);
 				if (type == PhaseChangeType.MELT) {
-					meltChanged = false;
+					meltChanged = ContactFields.aim(this, 0, ElementalPart.THAW, this::commitEdit);
+					thaw = new ThermalPulse(this, sourceRange);
 					meltRadius = 1;
 					meltTicks = 1;
 					meltLoc = null;
@@ -261,21 +266,26 @@ public class PhaseChange extends IceAbility {
 		}
 	}
 
-	private Block aimedBlock() {
-		if (!live() || !Double.isFinite(sourceRange) || sourceRange <= 0) return null;
-		Location eye = GeneralMethods.getBendingEye(player);
-		Vector direction = eye.getDirection();
-		double reach = Math.min(128, sourceRange);
-		double loaded = 0;
-		for (double d = Math.min(.25, reach); d > 0; d = Math.min(d + .25, reach)) {
-			Location probe = eye.clone().add(direction.clone().multiply(d));
-			if (!castWorld.isChunkLoaded(probe.getBlockX() >> 4, probe.getBlockZ() >> 4)) break;
-			loaded = d;
-			if (d == reach) break;
-		}
-		if (loaded <= 0) return null;
-		var hit = castWorld.rayTraceBlocks(eye, direction, loaded, org.bukkit.FluidCollisionMode.ALWAYS, false);
-		return hit == null ? null : hit.getHitBlock();
+	private void advanceFrost() {
+		if (isCooling(PhaseChangeType.FREEZE) || !Reaction.COLD_FREEZES_WATER.enabled()) { frost = null; return; }
+		ThermalPulse pulse = frost;
+		var result = pulse.advance(this, ElementalPart.FROST, this::commitEdit);
+		if (result == ThermalPulse.Result.MOVING) return;
+		frost = null;
+		if (!live()) return;
+		if (result == ThermalPulse.Result.SURFACE) {
+			Block aimed = pulse.surface();
+			if (!loadedMeltCell(aimed)) return;
+			TempBlock held = TempBlock.get(aimed);
+			if (held == null || held.surface() != ElementalPart.HELD_WATER) {
+				freezeArea(aimed.getLocation());
+				return;
+			}
+			// A refused change to held water must never fall through into the terrain behind it.
+			if (!editable(aimed) || !TerrainReactions.freezeHeld(this, aimed, this::commitEdit)) return;
+		} else if (result != ThermalPulse.Result.CONTACT) return;
+		bPlayer.addCooldown("PhaseChangeFreeze", freezeCooldown);
+		if (live()) playIcebendingSound(pulse.head());
 	}
 
 	public void resetMeltLocation(final Location loc) {
@@ -353,17 +363,27 @@ public class PhaseChange extends IceAbility {
 		}
 		if (!freezing.isEmpty()) return;
 		freezeCommitted = false;
-		freezeTarget = center.clone().add(.5, .5, .5);
-		for (Block cell : getBlocksToFreeze(center, radius)) {
+		freezeTarget = center.getBlock().getLocation().add(.5, .5, .5);
+		freezeStarted = getCurrentTick();
+		var cells = getBlocksToFreeze(center, radius);
+		cells.sort(java.util.Comparator.comparingDouble(this::freezeDistanceSquared));
+		for (Block cell : cells) {
 			if (freezing.size() + blocks.size() >= MAX_CELLS) break;
 			freezing.addLast(WaterSourceVolume.Selection.capture(cell));
 		}
 		freezeStep();
 	}
 
+	private double freezeDistanceSquared(Block cell) {
+		double x = cell.getX() - freezeTarget.getBlockX(), y = cell.getY() - freezeTarget.getBlockY(), z = cell.getZ() - freezeTarget.getBlockZ();
+		return x*x + y*y + z*z;
+	}
+
 	private void freezeStep() {
+		double spread = EffectTravel.reach(getCurrentTick() - freezeStarted, WaterPace.UTILITY.scale(1.0), 32);
 		int budget = cadence.budget(128, WaterPace.UTILITY);
 		for (int inspected = 0; inspected < budget && !freezing.isEmpty() && live(); inspected++) {
+			if (freezeDistanceSquared(freezing.getFirst().source()) > spread * spread) break;
 			var expected = freezing.removeFirst();
 			if (!expected.matches(expected.source()) || !freezeCell(expected.source())) continue;
 			if (freezeCommitted) continue;
@@ -426,7 +446,8 @@ public class PhaseChange extends IceAbility {
 	}
 
 	private void finishMelt() {
-		if (!this.active_types.remove(PhaseChangeType.MELT)) return;
+		if (!active_types.remove(PhaseChangeType.MELT)) return;
+		thaw = null;
 		final boolean changed = this.meltChanged;
 		this.meltChanged = false;
 		this.meltLoc = null;
@@ -498,7 +519,8 @@ public class PhaseChange extends IceAbility {
 		if (!layers && allowMeltFlow) {
 			if (existing != null || !commitEdit()) return;
 			// A released thaw has its own recovery clock. It should not keep draining stamina.
-			if (next.getMaterial() == Material.WATER) TempBlock.flowingMelt(b);
+			if (next.getMaterial() == Material.WATER && (!WaterSourceVolume.isIceMaterial(b.getType())
+					|| WaterSourceVolume.reusableIce(b))) TempBlock.flowingMelt(b);
 			else new TempBlock(b, next, TempBlock.terrainRecoveryTime());
 		} else {
 			if ((ownedMelt.size() >= MAX_CELLS && existing == null) || !commitEdit()) return;
@@ -600,7 +622,7 @@ public class PhaseChange extends IceAbility {
 
 	@Override
 	public Location getLocation() {
-		return null;
+		return frost != null ? frost.head() : thaw != null ? thaw.head() : null;
 	}
 
 	public int getDepth() {

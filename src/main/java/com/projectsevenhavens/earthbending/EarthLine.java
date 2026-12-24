@@ -90,7 +90,7 @@ public final class EarthLine extends StoneVolley {
         cursor = origin.clone();
         start(false);
         if (!ready() || !source.equals(choose(selectRange, this::reachable))) return false;
-        SourceFocus.earth(player, source, source.getType());
+        SourceFocus.earth(player, source, snapshot.data());
         bPlayer.addCooldown(getName() + ":source", Math.clamp(prepareCooldown, 0, 12000) * 50L);
         return !isRemoved();
     }
@@ -210,7 +210,7 @@ public final class EarthLine extends StoneVolley {
     @Override public void progress() {
         if (!committed) {
             if (!ready()) remove();
-            else if (getRunningTicks() % 5 == 0) SourceFocus.earth(player, source, source.getType());
+            else if (getRunningTicks() % 5 == 0) SourceFocus.earth(player, source, snapshot.data());
             return;
         }
         if (!CastChecks.maintain(this, false)) { remove(); return; }

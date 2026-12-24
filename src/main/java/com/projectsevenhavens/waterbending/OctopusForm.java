@@ -1,9 +1,11 @@
 package com.projectsevenhavens.waterbending;
 
+import com.projectsevenhavens.interaction.EffectTravel;
 import com.projectsevenhavens.airbending.AirShield;
 import com.projectsevenhavens.airbending.AirWallImpact;
 
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.HashSet;
 import java.util.Random;
 import java.util.Set;
@@ -29,6 +31,7 @@ import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.interaction.CastChecks;
 import com.projectsevenhavens.interaction.ElementalPart;
 import com.projectsevenhavens.interaction.Reaction;
+import com.projectsevenhavens.interaction.SourceExit;
 import com.projectsevenhavens.util.BlockSource;
 import com.projectsevenhavens.util.ClickType;
 import com.projectsevenhavens.util.DamageHandler;
@@ -52,6 +55,12 @@ public class OctopusForm extends WaterAbility {
 	private int totalStepCount;
 	private long time;
 	private long lastAttackTick = Long.MIN_VALUE;
+	// Each sector follows its rendered arm. A missing arm never joins a punch already in progress.
+	private record Arm(TempBlock root, TempBlock joint, TempBlock tip, Location base, Vector direction) {}
+	private record Frame(Location center, Arm[] arms, double sectorCosine) {}
+	private Frame frame;
+	private final BitSet striking = new BitSet();
+	private final Set<UUID> strikeHits = new HashSet<>();
 	@Attribute("FormInterval") @DayNightFactor(invert = true)
 	private long interval;
 	@Attribute(Attribute.COOLDOWN) @DayNightFactor(invert = true)
@@ -114,8 +123,8 @@ public class OctopusForm extends WaterAbility {
 		this.selectRange = getConfig().getDouble("Abilities.Water.OctopusForm.Range");
 		this.damage = getConfig().getDouble("Abilities.Water.OctopusForm.Damage");
 		this.interval = getConfig().getLong("Abilities.Water.OctopusForm.FormDelay");
-		this.attackRange = getConfig().getInt("Abilities.Water.OctopusForm.AttackRange"); // ------------->    //Although this benefits from being smaller, it's better
-		this.usageCooldown = getConfig().getInt("Abilities.Water.OctopusForm.UsageCooldown"); 	//to scale it up with the radius as well
+		this.attackRange = getConfig().getDouble("Abilities.Water.OctopusForm.AttackRange");
+		this.usageCooldown = getConfig().getLong("Abilities.Water.OctopusForm.UsageCooldown");
 		this.knockback = getConfig().getDouble("Abilities.Water.OctopusForm.Knockback");
 		this.radius = getConfig().getDouble("Abilities.Water.OctopusForm.Radius");
 		this.cooldown = getConfig().getLong("Abilities.Water.OctopusForm.Cooldown");
@@ -280,20 +289,49 @@ public class OctopusForm extends WaterAbility {
 
 	private void attack() {
 		final long now = getCurrentTick();
-		if (!this.canStrike() || now == this.lastAttackTick || this.bPlayer.isOnCooldown("OctopusAttack")
-				|| !Double.isFinite(this.angleIncrement) || this.angleIncrement <= 0) return;
-
+		Frame visible = frame;
+		if (visible == null || !striking.isEmpty() || !canStrike() || now == lastAttackTick || bPlayer.isOnCooldown("OctopusAttack")
+				|| !Double.isFinite(attackRange) || attackRange <= 0) return;
+		for (int i = 0; i < visible.arms.length; i++) {
+			if (connected(visible.arms[i])) striking.set(i);
+		}
+		if (striking.isEmpty() || isRemoved()) return;
+		strikeHits.clear();
 		this.lastAttackTick = now;
 		this.bPlayer.addCooldown("OctopusAttack", this.usageCooldown);
-		final Location center = this.player.getLocation();
-		final double firstAngle = facingAngle() + this.angleIncrement / 2;
-		final int points = Math.max(1, (int) Math.min(360, Math.ceil(360 / this.angleIncrement)));
-		final Set<UUID> contacted = new HashSet<>();
+	}
 
-		for (int arm = 0; arm < points && this.strikeHeld(center); arm++) {
-			final double phi = Math.toRadians(firstAngle + arm * this.angleIncrement);
-			this.affect(center.clone().add(this.radius * Math.cos(phi), 1, this.radius * Math.sin(phi)), center, contacted);
+	private boolean exposed(TempBlock layer) {
+		return layer.isExposed() && layer.getBlock().getType() == Material.WATER
+				&& CastChecks.permitted(this, layer.getLocation());
+	}
+
+	private boolean connected(Arm arm) {
+		if (arm == null || !exposed(arm.root) || !exposed(arm.joint) || !exposed(arm.tip)) return false;
+		Location middle = arm.joint.getLocation().add(.5, .5, .5);
+		return SourceExit.clear(this, arm.root.getLocation().add(.5, .5, .5), middle, 0)
+				&& SourceExit.clear(this, middle, arm.tip.getLocation().add(.5, .5, .5), 0);
+	}
+
+	private void advanceStrike() {
+		Frame visible = frame;
+		if (visible == null || !canStrike() || !Double.isFinite(attackRange) || attackRange <= 0) { striking.clear(); return; }
+		double reach = EffectTravel.reach(getCurrentTick() - lastAttackTick, WaterPace.ATTACK.scale(1.0), Math.min(attackRange, 16));
+		if (reach == 0) return;
+		Location chest = visible.center.clone().add(0, 1, 0);
+		for (int i = striking.nextSetBit(0); i >= 0 && strikeHeld(visible.center); i = striking.nextSetBit(i + 1)) {
+			Arm arm = i < visible.arms.length ? visible.arms[i] : null;
+			if (!connected(arm)) { striking.clear(i); continue; }
+			Location front = arm.base.clone().add(arm.direction.clone().multiply(reach));
+			if (!BlockSource.clearAim(chest, arm.direction, chest.distance(arm.base), null)
+					|| !SourceExit.clear(this, arm.base, front, 0) || AirShield.blocksAttack(this, player.getEyeLocation(), arm.base)) {
+				striking.clear(i);
+				continue;
+			}
+			front.getWorld().spawnParticle(Particle.SPLASH, front, 3, .1, .1, .1, .02);
+			affect(visible, arm, reach);
 		}
+		if (reach >= Math.min(attackRange, 16)) striking.clear();
 	}
 
 	private boolean strikeHeld(final Location origin) {
@@ -329,17 +367,29 @@ public class OctopusForm extends WaterAbility {
 				&& world.isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4);
 	}
 
-	private void affect(final Location location, final Location origin, final Set<UUID> contacted) {
-		if (!loaded(location) || GeneralMethods.isRegionProtectedFromBuild(this, location)
-				|| AirShield.blocksAttack(this, this.player.getEyeLocation(), location)) return;
-		for (final Entity entity : GeneralMethods.getEntitiesAroundPoint(this, location, this.attackRange)) {
+	private boolean inReach(Frame visible, Arm arm, LivingEntity target, double reach) {
+		// Adjacent arms cannot strike into a hole in the ring, even where their broad-phase boxes overlap.
+		var box = target.getBoundingBox();
+		double x = box.getCenterX() - visible.center.getX(), z = box.getCenterZ() - visible.center.getZ();
+		if (x * arm.direction.getX() + z * arm.direction.getZ() < Math.hypot(x, z) * visible.sectorCosine - 1e-8) return false;
+		Location base = arm.base;
+		Location contact = new Location(base.getWorld(), Math.clamp(base.getX(), box.getMinX(), box.getMaxX()),
+				Math.clamp(base.getY(), box.getMinY(), box.getMaxY()), Math.clamp(base.getZ(), box.getMinZ(), box.getMaxZ()));
+		double distanceSquared = contact.distanceSquared(base);
+		return distanceSquared <= reach * reach && (distanceSquared < .0002 || SourceExit.clear(this, base, contact, 0));
+	}
+
+	private void affect(Frame visible, Arm arm, double reach) {
+		Location location = arm.base, origin = visible.center;
+		for (final Entity entity : GeneralMethods.getEntitiesAroundPoint(this, location, reach)) {
 			if (!this.strikeHeld(origin)) return;
-			if (!(entity instanceof LivingEntity living) || contacted.contains(living.getUniqueId()) || !this.mayStrikeTarget(living)
-					|| !loaded(living.getLocation()) || GeneralMethods.isObstructed(location, living.getLocation())) continue;
-			contacted.add(living.getUniqueId());
+			if (!(entity instanceof LivingEntity living) || strikeHits.contains(living.getUniqueId()) || !this.mayStrikeTarget(living)
+					|| !loaded(living.getLocation()) || !inReach(visible, arm, living, reach)) continue;
+			if (!connected(arm)) return;
+			strikeHits.add(living.getUniqueId());
 
 			if (!DamageHandler.damageEntityConfirmed(living, this.damage, this)) continue;
-			if (!this.strikeHeld(origin) || !this.mayStrikeTarget(living)) continue;
+			if (!this.strikeHeld(origin) || !this.mayStrikeTarget(living) || !connected(arm)) continue;
 			final double knock = Math.min(4, this.knockback);
 			if (Double.isFinite(knock) && !living.isInsideVehicle()) {
 				final Vector push = GeneralMethods.getDirection(origin, location).setY(0);
@@ -448,6 +498,7 @@ public class OctopusForm extends WaterAbility {
 				return;
 			}
 		}
+		if (!striking.isEmpty() && !isRemoved()) advanceStrike();
 	}
 
 	private boolean advanceSource(Vector step) {
@@ -470,6 +521,7 @@ public class OctopusForm extends WaterAbility {
 
 	private void formOctopus() {
 		final Location location = this.player.getLocation();
+		frame = null;
 		this.newBlocks.clear();
 		final ArrayList<Block> doneBlocks = new ArrayList<Block>();
 
@@ -488,11 +540,20 @@ public class OctopusForm extends WaterAbility {
 		final double tentacleAngle = facingAngle() + this.angleIncrement / 2;
 		int astep = this.currentAnimationStep;
 		int points = (int) Math.min(360, Math.ceil(360 / this.angleIncrement));
+		Arm[] arms = new Arm[points];
 		for (int arm = 0; arm < points; arm++) {
 			double tangle = tentacleAngle + arm * this.angleIncrement;
 			astep += 1;
 			final double phi = Math.toRadians(tangle);
-			this.tentacle(location.clone().add(new Vector(this.radius * Math.cos(phi), 0, this.radius * Math.sin(phi))), astep);
+			Vector direction = new Vector(Math.cos(phi), 0, Math.sin(phi));
+			Location base = location.clone().add(direction.clone().multiply(radius));
+			// A ten-degree ring sample can skip the exact cell at the foot of an arm.
+			if (currentFormHeight >= 1 && loaded(base) && !doneBlocks.contains(base.getBlock())) {
+				addBaseWater(base.getBlock());
+				doneBlocks.add(base.getBlock());
+			}
+			arms[arm] = tentacle(base, direction, astep);
+			if (isRemoved()) return;
 		}
 
 		for (final TempBlock block : this.blocks) {
@@ -506,67 +567,57 @@ public class OctopusForm extends WaterAbility {
 
 		if (this.blocks.isEmpty() && this.currentFormHeight >= 2) {
 			this.remove();
+		} else if (currentFormHeight >= 2 && !isRemoved()) {
+			frame = new Frame(location, arms, Math.cos(Math.toRadians(Math.min(360, angleIncrement) / 2)));
 		}
 	}
 
-	private void tentacle(final Location base, int animationstep) {
+	private Arm tentacle(Location base, Vector direction, int animationstep) {
 		// Anchor to this frame's ring, including a newly placed root after the player moved.
 		// A blocked or covered root suppresses only its own arm.
-		if (!loaded(base)) return;
+		if (currentFormHeight < 1 || !loaded(base)) return null;
 		TempBlock root = TempBlock.get(base.getBlock());
-		if (root == null || !this.newBlocks.contains(root) || !root.isExposed()) return;
-
-		final Vector direction = GeneralMethods.getDirection(this.player.getLocation(), base);
-		direction.setY(0);
-		direction.normalize();
+		if (root == null || !this.newBlocks.contains(root) || !root.isExposed()) return null;
 
 		animationstep = 1 + (animationstep - 1) % 8;
-
-		if (this.currentFormHeight >= 1) {
-			final Block baseBlock = base.clone().add(0, 1, 0).getBlock();
-			if (animationstep == 1) {
-				this.addWater(baseBlock);
-			} else if (animationstep == 2 || animationstep == 8) {
-				this.addWater(baseBlock);
-			} else {
-				this.addWater(base.clone().add(direction.getX(), 1, direction.getZ()).getBlock());
-			}
-		}
-
-		if (this.currentFormHeight == 2) {
-			final Block baseBlock = base.clone().add(0, 2, 0).getBlock();
-			if (animationstep == 1) {
-				this.addWater(base.clone().add(-direction.getX(), 2, -direction.getZ()).getBlock());
-			} else if (animationstep == 3 || animationstep == 7 || animationstep == 2 || animationstep == 8) {
-				this.addWater(baseBlock);
-			} else if (animationstep == 4 || animationstep == 6) {
-				this.addWater(base.clone().add(direction.getX(), 2, direction.getZ()).getBlock());
-			} else {
-				this.addWater(base.clone().add(2 * direction.getX(), 2, 2 * direction.getZ()).getBlock());
-			}
-
-		}
+		Location strikeBase = base.clone().add(0, 1, 0);
+		int bend = animationstep >= 3 && animationstep <= 7 ? 1 : 0;
+		TempBlock joint = addWater(strikeBase.clone().add(direction.clone().multiply(bend)).getBlock());
+		if (joint == null || currentFormHeight < 2) return null;
+		int curl = switch (animationstep) {
+			case 1 -> -1;
+			case 4, 6 -> 1;
+			case 5 -> 2;
+			default -> 0;
+		};
+		TempBlock tip = addWater(base.clone().add(0, 2, 0).add(direction.clone().multiply(curl)).getBlock());
+		return tip == null ? null : new Arm(root, joint, tip, strikeBase, direction);
 	}
 
-	private void addWater(final Block block) {
+	private TempBlock addWater(final Block block) {
 		if (isRemoved() || !loaded(block.getLocation()) || selected != null && selected.matchesIce(block)
 				|| GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())
-				|| block.getState() instanceof org.bukkit.block.TileState) return;
+				|| block.getState() instanceof org.bukkit.block.TileState) return null;
 
-		if ((isFire(block) || isAir(block.getType()) || block.getType() == Material.LAVA) && !contactWater(block)) return;
+		if ((isFire(block) || isAir(block.getType()) || block.getType() == Material.LAVA) && !contactWater(block)) return null;
 		if (TempBlock.isTempBlock(block)) {
 			final TempBlock tblock = TempBlock.get(block);
 			if (this.blocks.contains(tblock) && !this.newBlocks.contains(tblock) && tblock.isExposed()) {
 				this.newBlocks.add(tblock);
 			}
+			return this.newBlocks.contains(tblock) && tblock.isExposed() ? tblock : null;
 		} else if (this.isWaterbendable(this.player, block) || FireAbility.isFire(block.getType()) || isAir(block.getType())) {
 			if (isWater(block) && !TempBlock.isTempBlock(block)) {
 				block.getWorld().spawnParticle(Particle.BUBBLE, block.getLocation().clone().add(0.5, 0.5, 0.5), 5, Math.random(), Math.random(), Math.random(), 0, null, true);
 			}
 			TempBlock water = new TempBlock(block, GeneralMethods.getWaterData(0), this).setBendableSource(false);
-			if (water.isExposed() && !isRemoved()) this.newBlocks.add(water);
-			else WaterSourceVolume.releaseLayer(water);
+			if (water.isExposed() && !isRemoved()) {
+				this.newBlocks.add(water);
+				return water;
+			}
+			WaterSourceVolume.releaseLayer(water);
 		}
+		return null;
 	}
 
 	private void addBaseWater(final Block block) {
@@ -605,6 +656,9 @@ public class OctopusForm extends WaterAbility {
 	@Override
 	public void remove() {
 		if (isRemoved()) return;
+		frame = null;
+		striking.clear();
+		strikeHits.clear();
         com.projectsevenhavens.waterbending.util.WaterSourceVolume.releasePortable(this);
 		super.remove();
         for (TempBlock ice : footing) {

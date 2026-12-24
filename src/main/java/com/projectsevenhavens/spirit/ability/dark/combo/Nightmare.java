@@ -1,5 +1,6 @@
 package com.projectsevenhavens.spirit.ability.dark.combo;
 
+import com.projectsevenhavens.interaction.EffectTravel;
 import java.util.ArrayList;
 import java.util.Random;
 
@@ -60,6 +61,7 @@ public class Nightmare extends DarkAbility implements ComboAbility {
         bPlayer.addCooldown(this);
     }
 	private double size;
+    private final java.util.Set<java.util.UUID> contacted = new java.util.HashSet<>();
 	private int rotation;
 
 	public Nightmare(Player player) {
@@ -82,7 +84,13 @@ public class Nightmare extends DarkAbility implements ComboAbility {
         if (!Double.isFinite(radius)) return;
 		if (!com.projectsevenhavens.spirit.ability.dark.DarkInputs.begin(this, 256)) return;
 		player.getWorld().playSound(player.getLocation(), Sound.ENTITY_ELDER_GUARDIAN_AMBIENT, 2F, .5F);
-		double reach = Math.clamp(radius, 0, 16);
+    }
+
+    private void expand() {
+        double previous = size;
+        size = EffectTravel.reach(getRunningTicks(), .8, Math.clamp(radius, 0, 16));
+        if (size <= previous || entities.size() >= 64) return;
+        double reach = size;
         Location center = player.getLocation();
         var candidates = castWorld.getNearbyEntities(center, reach, reach, reach).stream()
                 .filter(LivingEntity.class::isInstance)
@@ -91,7 +99,8 @@ public class Nightmare extends DarkAbility implements ComboAbility {
         for (Entity entity : candidates) {
 			if (isRemoved() || entities.size() == 64) break;
 			if (entity instanceof LivingEntity living && SpiritFieldTargets.overlapsCircle(center, reach, living.getBoundingBox())
-					&& eligible(living)) {
+					&& (previous <= 0 || !SpiritFieldTargets.overlapsCircle(center, previous, living.getBoundingBox()))
+                    && eligible(living) && contacted.add(living.getUniqueId())) {
 				double health = living.getHealth() + living.getAbsorptionAmount();
                 if (damage > 0 && DamageHandler.damageEntityConfirmed(living, damage, this)
                         && living.getHealth() + living.getAbsorptionAmount() < health) entities.add(living);
@@ -131,9 +140,12 @@ public class Nightmare extends DarkAbility implements ComboAbility {
 			return;
 		}
 		
+        boolean expanding = size < Math.clamp(radius, 0, 16);
+        if (expanding) expand();
+        if (closing) return;
+        if (expanding || holding() && player.isSneaking()) animateNightmare();
 		if (holding() && player.isSneaking()) {
 			if (getRunningTicks() >= 200) { remove(); return; }
-			animateNightmare();
 			Methods.spawnParticle(Particle.WITCH, player.getLocation().add(0, 1, 0), 5, .2F, .2F, .2F, .1F);
 			return;
 		}
@@ -167,8 +179,6 @@ public class Nightmare extends DarkAbility implements ComboAbility {
     }
     private void animateNightmare() {
 		rotation++;
-	
-		size = Math.min(Math.clamp(radius, 0, 16), size + .1);
 		
 		for (int i = -180; i < 180; i += 10) {
 			Location playerLoc = player.getLocation();

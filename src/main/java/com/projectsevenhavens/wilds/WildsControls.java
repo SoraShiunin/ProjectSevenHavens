@@ -51,7 +51,7 @@ public final class WildsControls {
                 new ScoutInputs(), new GustInputs(), new WindInputs(),
                 new ShellInputs(), new StoneInputs(), new ShapeInputs(), new MetalInputs(), new LavaInputs(),
                 new FlameInputs(), new HeatInputs(), new JetInputs(), new TrainingInputs(),
-                new MartialInputs(), new ToolsInputs(), new AvatarInputs(), new EnergyInputs());
+                new MartialInputs(), new ToolsInputs(), new AvatarInputs(), new EnergyInputs(), new TechniqueInputs());
         for (WildsInput input : controls) plugin.getServer().getPluginManager().registerEvents(input, plugin);
     }
 
@@ -66,6 +66,11 @@ public final class WildsControls {
 
     public static void leave(Player player) {
         for (WildsInput input : controls) input.leave(player);
+    }
+
+    public static void bindingChanged(Player player, int slot, String previous) {
+        if (previous != null && slot == player.getInventory().getHeldItemSlot() + 1)
+            TechniqueInputs.interrupt(player, previous);
     }
 
     public static boolean reserves(Player player) {

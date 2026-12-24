@@ -336,6 +336,7 @@ public abstract class CoreAbility implements Ability {
 		}
 		// Retire abandoned pickup cells after every active cast has had its turn.
 		com.projectsevenhavens.waterbending.util.WaterIntake.tick();
+		com.projectsevenhavens.util.SourceFocus.tick();
 		try {
 			com.projectsevenhavens.spirit.ability.api.SpiritBeam.resolvePending();
 		} catch (RuntimeException failure) {

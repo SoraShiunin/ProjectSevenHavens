@@ -24,6 +24,7 @@ import com.projectsevenhavens.firebending.FireJet;
 import com.projectsevenhavens.firebending.passive.FieryCalm;
 import com.projectsevenhavens.interaction.CastChecks;
 import com.projectsevenhavens.interaction.DisplayOrigin;
+import com.projectsevenhavens.interaction.EffectTravel;
 import com.projectsevenhavens.util.BlockSource;
 import com.projectsevenhavens.util.DamageHandler;
 import com.projectsevenhavens.util.ProjectileContact;
@@ -46,6 +47,9 @@ public final class LightningStream extends LightningAbility {
     private Location front;
     private long lastPulse = -1;
     private int pulses;
+    private static final double SPEED = 2.5;
+    private Block conductor;
+    private long contactedAt;
 
     public LightningStream(Player player) {
         super(player);
@@ -119,22 +123,24 @@ public final class LightningStream extends LightningAbility {
         }
         if (age - startedAt > duration) { remove(); return; }
         Conduction.retire(this, rods, false);
+        double reach = EffectTravel.reach(age - startedAt, SPEED, Math.clamp(range, 1, 48));
+        if (reach == 0) return;
+        // The entire opening stroke shares one hit set. Start the repeat clock at full extension.
         boolean pulse = lastPulse < 0 || age - lastPulse >= pulseTicks;
-        if (pulse) {
-            lastPulse = age;
+        if (pulse && (pulses == 0 || lastPulse >= 0)) {
             pulses++;
             struck.clear();
         }
+        if (pulse && reach >= Math.clamp(range, 1, 48)) lastPulse = age;
         Location eye = GeneralMethods.getBendingEye(player);
         if (!allowed(eye)) { remove(); return; }
         visual.begin();
-        try { trace(eye, pulse); }
+        try { trace(eye, pulse, reach); }
         finally { visual.end(); }
     }
 
-    private void trace(Location eye, boolean pulse) {
+    private void trace(Location eye, boolean pulse, double reach) {
         Vector aim = eye.getDirection();
-        double reach = Math.clamp(range, 1, 48);
         int steps = (int) Math.ceil(reach / .23);
         front = eye.clone();
         Block contact = null;
@@ -154,11 +160,16 @@ public final class LightningStream extends LightningAbility {
         draw(eye, front);
         if (isRemoved()) return;
         if (pulse) segment(eye, front, false);
+        if (!java.util.Objects.equals(conductor, contact)) {
+            conductor = contact;
+            contactedAt = getCurrentTick();
+        }
         if (isRemoved() || contact == null) return;
+        double spread = EffectTravel.reach(getCurrentTick() - contactedAt, SPEED, 192);
         if (Conduction.wet(contact, ice)) {
             // Trace the live pool for the same luminous strokes as Lightning. The beam moves
             // every frame, but only the pulse may redirect, hit or charge another cast.
-            var edges = Conduction.connected(this, contact, ice, waterRange, waterArcs * 8);
+            var edges = Conduction.connected(this, contact, block -> Conduction.wet(block, ice), waterRange, waterArcs * 8, (int) spread);
             // The beam reaches the near face. The first branch begins at the cell center.
             if (!edges.isEmpty() && !isRemoved()) {
                 Location root = edges.getFirst().start();
@@ -172,7 +183,7 @@ public final class LightningStream extends LightningAbility {
             return;
         }
         if (!pulse) return;
-        if (Conduction.rod(contact) || copper && Conduction.copper(contact)) metal(contact);
+        if (Conduction.rod(contact) || copper && Conduction.copper(contact)) metal(contact, spread);
         else if (selfClose && !contact.isLiquid() && front.distanceSquared(player.getLocation()) < 9) strike(player);
     }
 
@@ -234,7 +245,7 @@ public final class LightningStream extends LightningAbility {
         }
     }
 
-    private void metal(Block source) {
+    private void metal(Block source, double remaining) {
         Set<Block> visited = new HashSet<>();
         Block current = source;
         for (int hop = 0; hop <= metalArcs && !isRemoved() && visited.add(current); hop++) {
@@ -243,10 +254,18 @@ public final class LightningStream extends LightningAbility {
                 if (isRemoved() || Conduction.grounded(current)) break;
             }
             if (selfWater && player.getLocation().distanceSquared(Conduction.center(current)) <= 6.25) strike(player);
-            if (hop == metalArcs || isRemoved()) break;
+            if (hop == metalArcs || remaining <= 0 || isRemoved()) break;
             Block next = Conduction.next(this, current, visited, copper, ice, metalRange);
             if (next == null) break;
             Location from = Conduction.center(current), to = Conduction.center(next);
+            double hopLength = from.distance(to);
+            if (hopLength > remaining) {
+                Location tip = EffectTravel.tip(from, to, remaining);
+                draw(from, tip);
+                segment(from, tip, true);
+                break;
+            }
+            remaining -= hopLength;
             if (Conduction.redirect(this, to)) { remove(); return; }
             draw(from, to);
             segment(from, to, true);

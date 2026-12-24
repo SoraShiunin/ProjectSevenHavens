@@ -4,9 +4,11 @@ import com.projectsevenhavens.interaction.DisplayMotion;
 import java.util.List;
 
 import org.bukkit.Location;
+import org.bukkit.Particle;
 import org.bukkit.Sound;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Player;
+import org.bukkit.util.BoundingBox;
 import org.bukkit.util.Vector;
 import org.joml.Quaternionf;
 
@@ -16,6 +18,7 @@ import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.interaction.CastChecks;
 import com.projectsevenhavens.interaction.MovingBlock;
 import com.projectsevenhavens.interaction.SourceExit;
+import com.projectsevenhavens.util.BlockSource;
 import com.projectsevenhavens.util.DynamicSources;
 import com.projectsevenhavens.wilds.Wilds;
 
@@ -43,6 +46,41 @@ public final class EarthShard extends StoneVolley {
     void addSource() {
         input(() -> {
             if (!committed && selected() && drawn < limit && bPlayer.canBend(this)) draw(false);
+        });
+    }
+
+    void returnShard() {
+        input(() -> {
+            if (committed || !selected() || getRunningTicks() >= 400) return;
+            Location eye = GeneralMethods.getBendingEye(player);
+            Vector look = eye.getDirection();
+            Piece chosen = null;
+            double nearest = 6;
+            for (Piece shard : List.copyOf(pieces)) {
+                if (shard.velocity != null || !shard.display.isValid() || shard.display.getWorld() != eye.getWorld()) continue;
+                // The rising display samples less often than the simulation. Aim at its published, rotated cube.
+                Location center = shard.display.getLocation();
+                var spin = shard.display.getTransformation().getLeftRotation();
+                double inverseYaw = -2 * Math.atan2(spin.y(), spin.w());
+                Vector from = eye.toVector().subtract(center.toVector()).rotateAroundY(inverseYaw);
+                var hit = BoundingBox.of(new Vector(), RADIUS, RADIUS, RADIUS)
+                        .rayTrace(from, look.clone().rotateAroundY(inverseYaw), nearest);
+                if (hit == null) continue;
+                nearest = hit.getHitPosition().distance(from);
+                chosen = shard;
+            }
+            if (chosen == null || !BlockSource.clearAim(eye, look, nearest, null)
+                    || !AirMovementRoute.permitted(this, eye, look.clone().multiply(nearest))
+                    || !intact(chosen) || !selected() || committed || !pieces.contains(chosen)) return;
+            Location at = chosen.display.getLocation();
+            if (!CastChecks.permitted(this, at) || !chosen.display.isValid() || !pieces.contains(chosen)) return;
+            var data = chosen.display.getBlock();
+            retire(chosen);
+            if (CastChecks.permitted(this, at)) {
+                at.getWorld().spawnParticle(Particle.BLOCK, at, 7, .12, .12, .12, .02, data);
+                sound(at, Sound.BLOCK_STONE_PLACE, .45f, .85f);
+            }
+            if (pieces.isEmpty()) remove();
         });
     }
 

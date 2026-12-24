@@ -29,6 +29,7 @@ import com.projectsevenhavens.ability.util.Collision;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.command.Commands;
 import com.projectsevenhavens.earthbending.lava.LavaFlow;
+import com.projectsevenhavens.team.TeamContact;
 import com.projectsevenhavens.util.DamageHandler;
 import com.projectsevenhavens.util.TempBlock;
 
@@ -248,10 +249,15 @@ public class AirBlast extends AirAbility {
                 this.remove();
                 return;
             }
-			if (!checkLocation(next.getBlock()) || isRemoved()) return;
+			// A moving water cell itself can be the contact. Stop the gust there even without a match.
+			Block cell = next.getBlock();
+			boolean water = cell.getType() == Material.WATER && independent();
+			if (water) {
+				if (RegionProtection.isRegionProtected(this, next)) { remove(); return; }
+			} else if (!checkLocation(cell) || isRemoved()) return;
             if (next.getWorld().rayTraceBlocks(this.location, this.direction, speedFactor / samples,
                     org.bukkit.FluidCollisionMode.NEVER, true) != null) { remove(); return; }
-            if (reactAt(next, direction)) { remove(); return; }
+			if ((independent() && TeamContact.sample(this, next)) || water || reactAt(next, direction)) { remove(); return; }
             this.location = next;
         }
     }

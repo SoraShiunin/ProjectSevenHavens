@@ -1,5 +1,6 @@
 package com.projectsevenhavens.spirit.ability.dark;
 
+import com.projectsevenhavens.interaction.EffectTravel;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Particle;
@@ -29,6 +30,8 @@ public final class Sap extends DarkAbility {
     int castSlot;
     private org.bukkit.World castWorld;
     private double maxRadius, damage;
+    private record Return(EffectTravel.Flight flight, double taken) {}
+    private final java.util.List<Return> returns = new java.util.ArrayList<>();
     private int growthTicks, foodIntervalTicks;
 
     public Sap(Player player) {
@@ -114,7 +117,19 @@ public final class Sap extends DarkAbility {
         }
 
         Location center = player.getLocation().add(0, 1, 0);
-        double radius = maxRadius * Math.min(1, (age + 1) / (double) growthTicks);
+        for (int i = returns.size() - 1; i >= 0; i--) {
+            Return drained = returns.get(i);
+            var flight = drained.flight();
+            if (flight.head().distanceSquared(center) > 144 || !flight.advance(this, center)) { returns.remove(i); continue; }
+            castWorld.spawnParticle(Particle.WITCH, flight.head(), 2, .04, .04, .04, .004);
+            if (flight.arrived()) {
+                returns.remove(i);
+                heal(drained.taken());
+                if (isRemoved() || !canContinue()) return;
+            }
+        }
+        double radius = Math.min(EffectTravel.reach(getRunningTicks(), 1, maxRadius),
+                maxRadius * Math.min(1, (age + 1) / (double) growthTicks));
         if (age % 4 == 0) for (int n = 0; n < 16; n++) {
             double angle = n * Math.PI / 8 + age * .03;
             center.getWorld().spawnParticle(Particle.WITCH,
@@ -133,7 +148,10 @@ public final class Sap extends DarkAbility {
                 if (isRemoved() || !canContinue()) { remove(); return; }
                 if (target.getWorld() != castWorld || (!target.isValid() && !target.isDead())) continue;
                 double taken = Math.clamp(before - target.getHealth(), 0, damage);
-                if (taken > 0) heal(taken);
+                if (taken > 0) {
+                    Location from = target.getBoundingBox().getCenter().toLocation(castWorld);
+                    returns.add(new Return(new EffectTravel.Flight(from, .85), taken));
+                }
             }
         }
         age++;

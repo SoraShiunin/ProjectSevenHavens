@@ -1,8 +1,8 @@
 package com.projectsevenhavens.spirit.ability.spirit;
 
+import com.projectsevenhavens.interaction.EffectTravel;
 import java.util.Comparator;
 
-import org.bukkit.Color;
 import com.projectsevenhavens.airbending.AirMovementRoute;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
@@ -28,11 +28,10 @@ import com.projectsevenhavens.spirit.utilities.Methods;
 /** A stationary Wilds gravity well, not an instantaneous velocity reset. */
 public class Vortex extends SpiritAbility {
     private static final String CONFIG = "Abilities.Spirits.Neutral.Vortex.";
-    private static final Particle.DustOptions DUST = new Particle.DustOptions(Color.fromRGB(0x9c82bc), .7f);
     private Location origin;
     private long cooldown;
     private int durationTicks;
-    private double radius;
+    private double radius, fullRadius;
     private double pull;
     private int effectLevel;
     private int pulseSlowTicks;
@@ -55,6 +54,7 @@ public class Vortex extends SpiritAbility {
         int stockOrCustomTicks = oldDuration == 1 ? 3 : (int) Math.clamp(oldDuration * 20d, 1, 12000);
         pulseSlowTicks = Math.clamp(cfg.getInt(CONFIG + "PulseSlowTicks", stockOrCustomTicks), 1, 12000);
         if (!Double.isFinite(radius) || !Double.isFinite(pull) || radius <= 0) return;
+        fullRadius = radius;
         origin = center;
         if (!beginSelection()) return;
         if (!selectedAtOrigin(center.getWorld()) || !player.isSneaking() || !bPlayer.canBend(this)
@@ -84,8 +84,10 @@ public class Vortex extends SpiritAbility {
             remove();
             return;
         }
+        radius = EffectTravel.reach(age, 1, fullRadius);
+        if (radius <= 0) return;
         if (!GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) pullTargets();
-        if (!isRemoved() && age % 4 == 0) draw(age);
+        if (!isRemoved() && (age == 1 || age % 4 == 0)) draw(age);
     }
 
     private void pullTargets() {
@@ -170,7 +172,7 @@ public class Vortex extends SpiritAbility {
             var point = origin.clone().add(Math.cos(angle) * r, .25 + (1 - r / radius) * 1.4, Math.sin(angle) * r);
             if (!world.isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4)
                     || GeneralMethods.isRegionProtectedFromBuild(this, point)) continue;
-            world.spawnParticle(Particle.DUST, point, 1, DUST);
+            world.spawnParticle(Particle.REVERSE_PORTAL, point, 1, 0, 0, 0, 0);
             world.spawnParticle(Particle.ENCHANTED_HIT, point, 1, 0, 0, 0, .015);
             if (point.getBlock().isLiquid()) world.spawnParticle(Particle.CURRENT_DOWN, point, 1);
         }

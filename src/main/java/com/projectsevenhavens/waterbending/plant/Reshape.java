@@ -423,7 +423,7 @@ public final class Reshape extends PlantAbility implements MultiAbility {
                 double angle = i * Math.PI / 2 + t * .55;
                 var axis = new Vector(Math.cos(angle), 1.6 - t * 1.75, Math.sin(angle));
                 visuals.leaf(item.at, axis, .54 * Math.sin(Math.PI * t), .075, .35,
-                        i % 2 == 0 ? Material.AZALEA_LEAVES : Material.LIME_TERRACOTTA);
+                        i % 2 == 0 ? Material.AZALEA_LEAVES : Material.FLOWERING_AZALEA_LEAVES);
             }
             if (now == item.born) item.at.getWorld().spawnParticle(Particle.HAPPY_VILLAGER, item.at, 3, .24, .12, .24, 0);
         }

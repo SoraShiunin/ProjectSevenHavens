@@ -1,5 +1,6 @@
 package com.projectsevenhavens.spirit.ability.light;
 
+import com.projectsevenhavens.interaction.EffectTravel;
 import com.projectsevenhavens.ability.util.MultiAbilityManager;
 import com.projectsevenhavens.ability.util.ChargeParticles;
 
@@ -45,6 +46,7 @@ public final class LightBarrier extends LightAbility {
     private final SpiritShards plates = new SpiritShards(PLATES);
     private boolean committed;
     private boolean closing;
+    private final java.util.Map<Player, EffectTravel.Flight> sharing = new IdentityHashMap<>();
     private long begun;
     private int durationTicks;
     private long expires;
@@ -253,12 +255,28 @@ public final class LightBarrier extends LightAbility {
             recipients.add(player);
             var nearby = companions(this, radius);
             if (closing) return;
-            recipients.addAll(nearby);
+            for (Player ally : nearby) {
+                if (ally != player) sharing.put(ally, new EffectTravel.Flight(player.getEyeLocation(), 1));
+            }
             world.playSound(player.getLocation(), Sound.BLOCK_BEACON_POWER_SELECT, .3F, 1F);
             Methods.spawnParticle(Particle.BLOCK, player.getEyeLocation(), 8, .25F, .25F, .25F, 0F,
                     org.bukkit.Material.GLOWSTONE.createBlockData());
         }
         if (age - begun >= durationTicks || System.currentTimeMillis() >= expires) { remove(); return; }
+        if (!sharing.isEmpty()) for (Player ally : List.copyOf(sharing.keySet())) {
+            var flight = sharing.get(ally);
+            if (closing || flight == null) return;
+            if (!eligible(this, ally) || age - begun > 20 || !flight.advance(this, ally.getBoundingBox().getCenter().toLocation(world))) {
+                sharing.remove(ally);
+                continue;
+            }
+            if (closing || sharing.get(ally) != flight) return;
+            world.spawnParticle(Particle.END_ROD, flight.head(), 2, .05, .05, .05, 0);
+            if (flight.arrived()) {
+                sharing.remove(ally);
+                recipients.add(ally);
+            }
+        }
         for (Player target : List.copyOf(recipients)) {
             if (closing) return;
             if (!eligible(this, target)) drop(target);
@@ -277,7 +295,7 @@ public final class LightBarrier extends LightAbility {
             }
         }
         if (!releasing && !closing && age % 5 == 0 && config.getBoolean(PATH + "DarkField", true)) {
-            field(this, player.getLocation().add(0, 1, 0), setting("FieldRadius", 4, 0, 12),
+            field(this, player.getLocation().add(0, 1, 0), EffectTravel.reach(age - begun, 1, setting("FieldRadius", 4, 0, 12)),
                     setting("Damage", 3, 0, 200), setting("Repel", .3, 0, 3), age % 20 == 0);
         }
     }
@@ -321,6 +339,7 @@ public final class LightBarrier extends LightAbility {
     }
 
     private void drop(Player target) {
+        sharing.remove(target);
         if (!recipients.remove(target)) return;
         for (var type : GRANTS) SpiritBuffs.release(target, this, type);
     }
@@ -328,6 +347,7 @@ public final class LightBarrier extends LightAbility {
     @Override public void remove() {
         if (closing) return;
         closing = true;
+        sharing.clear();
         try {
             plates.close();
             for (Player target : List.copyOf(recipients)) drop(target);

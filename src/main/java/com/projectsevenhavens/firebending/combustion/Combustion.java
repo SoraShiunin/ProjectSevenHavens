@@ -277,7 +277,7 @@ public class Combustion extends CombustionAbility {
 		launched = true;
 		launchedAt = getCurrentTick();
 		rope = new BeamRope(this, MAX_SEGMENTS);
-		dust(location, org.bukkit.Color.WHITE, .65F, 2);
+		location.getWorld().spawnParticle(Particle.FIREWORK, location, 2, 0, 0, 0, 0);
 		location.getWorld().playSound(location, org.bukkit.Sound.ENTITY_ZOMBIE_INFECT, .4F, 1.5F);
 	}
 
@@ -387,11 +387,12 @@ public class Combustion extends CombustionAbility {
 		var path = beamPath();
         // Once the original knot falls off the moving tail, the shot travels independently.
         if (path.getFirst().distance < .000001) path.set(0, new Knot(visualOrigin, 0));
+		Material flame = getFireType();
 		rope.begin(path.size() - 1, i -> path.get(i).at, i -> trailRadius(path, i + 1));
 		try {
 			for (int n = 1; n < path.size() && isCollidable(); n++) {
 				Knot a = path.get(n - 1), b = path.get(n);
-				if (!rope.segment(a.at, b.at, Material.SEA_LANTERN, Material.LIGHT_GRAY_CONCRETE, Material.GOLD_BLOCK,
+				if (!rope.segment(a.at, b.at, Material.SEA_LANTERN, Material.TUFF, flame,
 						trailRadius(path, n))) {
 					// A newly protected or unavailable span must not leave a detached tail.
 					trail.clear();
@@ -403,9 +404,9 @@ public class Combustion extends CombustionAbility {
 		if (!isCollidable()) return;
 		// A bright crown marks the wider damaging tip. The trailing rope is visual only.
 		Vector offset = right.clone().multiply(.2 * Math.cos(particleAngle)).add(up.clone().multiply(.2 * Math.sin(particleAngle)));
-		dust(location, org.bukkit.Color.WHITE, .65F, 2);
-		dust(location.clone().add(offset), org.bukkit.Color.GRAY, .5F, 1);
-		dust(location.clone().subtract(offset), org.bukkit.Color.ORANGE, .5F, 1);
+		location.getWorld().spawnParticle(Particle.FIREWORK, location, 2, 0, 0, 0, 0);
+		location.getWorld().spawnParticle(Particle.SMOKE, location.clone().add(offset), 1, 0, 0, 0, 0);
+		playFirebendingParticles(location.clone().subtract(offset), 1, 0, 0, 0);
 	}
 
 	private void advanceRing(Vector right, Vector up) {
@@ -431,10 +432,6 @@ public class Combustion extends CombustionAbility {
     private boolean clearBeamStep(Location next) {
         return GeneralMethods.projectileClear(next.getWorld(), next.toVector(), BEAM_RADIUS);
     }
-
-	private void dust(Location at, org.bukkit.Color color, float size, int count) {
-		at.getWorld().spawnParticle(Particle.DUST, at, count, 0, 0, 0, 0, new Particle.DustOptions(color, size));
-	}
 
 	private void blast() {
 		playFirebendingParticles(location, 45, .5, .5, .5);

@@ -269,6 +269,24 @@ public final class Stamina {
                 || spend(player, amount("Abilities." + combo + ".Activation"));
     }
 
+    /** The component casts already paid. Only collect the balance of the activation price. */
+    public static boolean payTeam(Player opener, Player finisher, CoreAbility move, CoreAbility first, CoreAbility second) {
+        if (!Bukkit.isPrimaryThread()) return false;
+        if (!enabled()) return true;
+        double cost = activationCost(move);
+        double finishCredit = second == null || first == second ? 0 : activationCost(second);
+        double firstDue = Math.max(0, cost - activationCost(first) - (opener == finisher ? finishCredit : 0));
+        double secondDue = Math.max(0, cost - finishCredit);
+        if (!canPayRole(opener, firstDue) || opener != finisher && !canPayRole(finisher, secondDue)) return false;
+        return (opener.hasPermission(BYPASS_PERMISSION) || spend(opener, firstDue))
+                && (opener == finisher || finisher.hasPermission(BYPASS_PERMISSION) || spend(finisher, secondDue));
+    }
+
+    public static boolean canPayRole(Player player, double cost) {
+        return !enabled() || player.hasPermission(BYPASS_PERMISSION) || !exhausted(player)
+                && remaining(player) + 1e-9 >= cost * com.projectsevenhavens.spirit.ability.dark.HuntStance.activeCostMultiplier(player);
+    }
+
     private static void exhaust(Player player, State state) {
         ComboManager.forget(player);
         FileConfiguration config = ConfigManager.staminaConfig.get();

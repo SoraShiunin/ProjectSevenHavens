@@ -3,6 +3,10 @@ package com.projectsevenhavens;
 import com.projectsevenhavens.util.UiColors;
 
 import com.projectsevenhavens.wilds.WildsControls;
+import com.projectsevenhavens.ability.util.TeamComboManager;
+import com.projectsevenhavens.team.CooperativeMove;
+import com.projectsevenhavens.waterbending.SweatLash;
+import com.projectsevenhavens.waterbending.UndertowRescue;
 import com.projectsevenhavens.wilds.WildsInput;
 import com.projectsevenhavens.waterbending.BloodInputs;
 import com.projectsevenhavens.airbending.AirBreath;
@@ -279,6 +283,7 @@ public class BendingListener implements Listener {
 		// any of the release listeners on this same priority retire it.
 		manager.registerEvent(PlayerToggleSneakEvent.class, listener, EventPriority.MONITOR,
 				(ignored, event) -> listener.acceptSneak((PlayerToggleSneakEvent) event), plugin, true);
+		manager.registerEvents(new com.projectsevenhavens.waterbending.util.IceOrigin(), plugin);
 		manager.registerEvents(listener, plugin);
 	}
 
@@ -330,7 +335,7 @@ public class BendingListener implements Listener {
 				|| WaterInputs.reserves(player, boundName);
 	}
 
-	private static boolean useBlocked(Player player) {
+	public static boolean useBlocked(Player player) {
 		return MovementHandler.isStopped(player) || Bloodbending.isBloodbent(player) || BloodInputs.held(player) || Suffocate.isBreathbent(player)
 				|| com.projectsevenhavens.spirit.utilities.PrimalConnectionLease.controlsCaster(player);
 	}
@@ -390,6 +395,11 @@ public class BendingListener implements Listener {
 		if (event.getFinalDamage() <= 0 || GeneralMethods.isFakeEvent(event)
 				|| !(event.getEntity() instanceof Player player) || BendingPlayer.isWorldDisabled(player.getWorld())) return;
 		Suffocate.interrupt(player);
+		Tremorsense.interruptListen(player);
+		var sweat = CoreAbility.getAbility(player, SweatLash.class);
+		if (sweat != null) sweat.interrupt();
+		var rescue = CoreAbility.getAbility(player, UndertowRescue.class);
+		if (rescue != null) rescue.interrupt();
 		var grab = CoreAbility.getAbility(player, EarthGrab.class);
 		if (grab != null) grab.remove();
 	}
@@ -1294,6 +1304,12 @@ public class BendingListener implements Listener {
 		if (!spiritInputReserved(sourcePlayer, bPLayer.getBoundAbilityName())) ChatUtil.castInput(sourcePlayer);
 		if (bPLayer.isChiBlocked() || Suffocate.isBreathbent(sourcePlayer)
 				|| Bloodbending.isBloodbent(sourcePlayer) && !"AvatarState".equalsIgnoreCase(bPLayer.getBoundAbilityName())) return;
+		if (CooperativeMove.punch(sourcePlayer, bPLayer)) {
+			MELEE_CONTACTS.put(sourcePlayer.getUniqueId(), CoreAbility.getCurrentTick());
+			ChatUtil.discardInput(sourcePlayer);
+			event.setCancelled(true);
+			return;
+		}
 		if (reservedPunch(sourcePlayer, bPLayer, entity instanceof LivingEntity)) {
 			ChatUtil.discardInput(sourcePlayer);
 			return;
@@ -1424,7 +1440,8 @@ public class BendingListener implements Listener {
 		final Player player = event.getPlayer();
 		final BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(player);
 		if (bPlayer == null || !bPlayer.canBendInWorld() || useBlocked(player) || event.useItemInHand() == Event.Result.DENY
-				|| bPlayer.isChiBlocked() || !bPlayer.canCurrentlyBendWithWeapons() || iceInput(player, true)) return;
+				|| bPlayer.isChiBlocked() || !bPlayer.canCurrentlyBendWithWeapons()) return;
+		if (iceInput(player, true)) return;
 		var flight = CoreAbility.getAbility(player, FlightMultiAbility.class);
 		if (flight != null) {
 			flight.requestAimedCarry();
@@ -1795,6 +1812,7 @@ public class BendingListener implements Listener {
 
 	@EventHandler
 	public void onPlayerQuit(final PlayerQuitEvent event) {
+		com.projectsevenhavens.command.TeamComboCommand.forget(event.getPlayer());
 		var leaving = BendingPlayer.getBendingPlayer(event.getPlayer());
 		if (leaving != null) leaving.spiritSwitch().restore();
 		com.projectsevenhavens.spirit.listeners.SpiritBendingListener.forget(event.getPlayer());
@@ -1894,6 +1912,13 @@ public class BendingListener implements Listener {
 
 	private void acceptSneak(PlayerToggleSneakEvent event) {
 		Player player = event.getPlayer();
+		CooperativeMove channel = TeamComboManager.recipe(player);
+		if (channel != null && channel.channelled()) {
+			if (!event.isSneaking()) channel.remove();
+			return;
+		}
+		if (event.isSneaking() && TeamComboManager.optOut(player)) return;
+		if (!event.isSneaking()) Tremorsense.interruptListen(player);
 		BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(player);
 		if (bPlayer == null || !bPlayer.canBendInWorld() || bPlayer.isChiBlocked()
 				|| com.projectsevenhavens.spirit.ability.spirit.SelfScale.ownsModeInput(player)
@@ -1985,6 +2010,7 @@ public class BendingListener implements Listener {
 			case HighJump ignored -> new HighJump(player, true);
 			case EarthTunnel ignored -> new EarthTunnel(player);
 			case Tremorsense ignored -> {
+				if (Tremorsense.listeningAim(player)) return;
 				bPlayer.toggleTremorSense();
 				ChatUtil.displayMovePreview(player);
 				BendingBoardManager.updateAllSlots(player);
@@ -2009,7 +2035,7 @@ public class BendingListener implements Listener {
 			case HeatControl ignored -> new HeatControl(player, HeatControlType.COOK);
 			case FireBurst ignored -> new FireBurst(player);
 			case FireShield ignored -> new FireShield(player, true);
-			case Lightning ignored -> new Lightning(player);
+			case Lightning bolt when bolt.getClass() == Lightning.class -> new Lightning(player);
 			case Backdraft ignored -> new Backdraft(player);
 			case LightningStream ignored -> new LightningStream(player);
 			case Combustion ignored -> new Combustion(player);
@@ -2224,8 +2250,19 @@ public class BendingListener implements Listener {
 			return;
 		}
 
+		if (CooperativeMove.punch(player, bPlayer)) {
+			ChatUtil.discardInput(player);
+			event.setCancelled(true);
+			return;
+		}
 		if (reservedPunch(player, bPlayer, false)) {
 			ChatUtil.discardInput(player);
+			return;
+		}
+		if (event.getAction() == Action.LEFT_CLICK_BLOCK && bPlayer.getBoundAbility() instanceof QuickStrike
+				&& !spiritInputReserved(player, "QuickStrike") && QuickStrike.strikeRidge(player, event.getClickedBlock())) {
+			ChatUtil.discardInput(player);
+			event.setCancelled(true);
 			return;
 		}
 		if (event.getAction() == Action.LEFT_CLICK_BLOCK && BlockSource.selectsOnPunch(player, event.getClickedBlock())) {
@@ -2340,7 +2377,10 @@ public class BendingListener implements Listener {
 					armor.click();
 				}
 			}
-			case Tremorsense ignored -> new Tremorsense(player, true);
+			case Tremorsense ignored -> {
+				if (Tremorsense.tryListen(player)) event.setCancelled(true);
+				else new Tremorsense(player, true);
+			}
 			case MetalClips ignored -> {
 				final MetalClips clips = CoreAbility.getAbility(player, MetalClips.class);
 				if (clips == null) {
@@ -2594,6 +2634,7 @@ public class BendingListener implements Listener {
 		if (slot == player.getInventory().getHeldItemSlot() + 1)
 			BlockSource.forget(player);
 		ComboManager.bindingChanged(player, previous, replacement);
+		WildsControls.bindingChanged(player, slot, previous);
 		TetherAbility.originalBindingChanged(player, slot, replacement);
 		SpiritInputs.bindingChanged(player, slot, replacement);
 		DarkInputs.bindingChanged(player, slot, previous, replacement);

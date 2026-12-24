@@ -44,19 +44,19 @@ import org.bukkit.util.Vector;
 /** Turns travel down the anchored braid. The selected hue advances one block per tick. */
 public final class EnergyBeam extends AvatarAbility {
     private enum Hue {
-        BLUE(Material.BLUE_CONCRETE, 0x0111ff), GREEN(Material.GREEN_CONCRETE, 0x229965),
-        ORANGE(Material.ORANGE_CONCRETE, 0xffa500), BLACK(Material.BLACK_CONCRETE, 0x000000),
-        RED(Material.RED_CONCRETE, 0xff5252), PURPLE(Material.PURPLE_CONCRETE, 0xc606ff),
-        YELLOW(Material.YELLOW_CONCRETE, 0xc6c600), WHITE(Material.WHITE_CONCRETE, 0xffffff),
-        INDIGO(Material.BLUE_TERRACOTTA, 0x0a0082), BROWN(Material.BROWN_CONCRETE, 0xd2691e),
-        PINK(Material.PINK_CONCRETE, 0xe77aea), AQUA(Material.LIGHT_BLUE_CONCRETE, 0x00ffff),
-        GRAY(Material.GRAY_CONCRETE, 0x647687), RAINBOW(Material.MAGENTA_CONCRETE, 0xabcdef);
+        BLUE(Material.LAPIS_BLOCK, 0x0111ff), GREEN(Material.EMERALD_BLOCK, 0x229965),
+        ORANGE(Material.SHROOMLIGHT, 0xffa500), BLACK(Material.OBSIDIAN, 0x000000),
+        RED(Material.REDSTONE_BLOCK, 0xff5252), PURPLE(Material.AMETHYST_BLOCK, 0xc606ff),
+        YELLOW(Material.GOLD_BLOCK, 0xc6c600), WHITE(Material.QUARTZ_BLOCK, 0xffffff),
+        INDIGO(Material.CRYING_OBSIDIAN, 0x0a0082), BROWN(Material.DRIPSTONE_BLOCK, 0xd2691e),
+        PINK(Material.BRAIN_CORAL_BLOCK, 0xe77aea), AQUA(Material.DIAMOND_BLOCK, 0x00ffff),
+        GRAY(Material.POLISHED_ANDESITE, 0x647687), RAINBOW(Material.PEARLESCENT_FROGLIGHT, 0xabcdef);
 
         final Material material;
-        final Particle.DustOptions dust;
+        final Particle.Spell spark;
         Hue(Material material, int rgb) {
             this.material = material;
-            dust = new Particle.DustOptions(Color.fromRGB(rgb), .72f);
+            spark = new Particle.Spell(Color.fromRGB(rgb), .72f);
         }
     }
 
@@ -396,7 +396,7 @@ public final class EnergyBeam extends AvatarAbility {
                 : SPECTRUM[(int) ((getRunningTicks() / 2 + (int) pulse.distance) % SPECTRUM.length)];
         boolean lit = visuals.segment(pulse.from, pulse.head, Material.SEA_LANTERN, shown.material, shown.material, RADIUS);
         if (!isRemoved() && (!lit || (index + getRunningTicks()) % 5 == 0))
-            world.spawnParticle(Particle.DUST, pulse.head, lit ? 1 : 3, .075, .075, .075, 0, shown.dust);
+            world.spawnParticle(Particle.INSTANT_EFFECT, pulse.head, lit ? 1 : 3, .075, .075, .075, 0, shown.spark);
     }
 
     @Override public void remove() {

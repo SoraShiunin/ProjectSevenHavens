@@ -1,9 +1,12 @@
 package com.projectsevenhavens.airbending;
 
+import com.projectsevenhavens.interaction.EffectTravel;
 import java.util.ArrayList;
 import java.util.Set;
 
+import org.bukkit.FluidCollisionMode;
 import org.bukkit.Location;
+import org.bukkit.block.Block;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.util.Vector;
@@ -14,8 +17,12 @@ import com.projectsevenhavens.ability.ComboAbility;
 import com.projectsevenhavens.ability.util.ComboManager.AbilityInformation;
 import com.projectsevenhavens.airbending.combo.WindCombos;
 import com.projectsevenhavens.attribute.Attribute;
+import com.projectsevenhavens.earthbending.RaiseEarth;
 import com.projectsevenhavens.interaction.CastChecks;
 import com.projectsevenhavens.interaction.ElementalPart;
+import com.projectsevenhavens.team.TeamContact;
+import com.projectsevenhavens.team.TeamLinks;
+import com.projectsevenhavens.util.BlockSource;
 import com.projectsevenhavens.util.DamageHandler;
 import com.projectsevenhavens.util.ProjectileContact;
 import com.projectsevenhavens.wilds.Wilds;
@@ -23,7 +30,12 @@ import com.projectsevenhavens.wilds.Wilds;
 /** Lift once, steer the airborne target for eight ticks, then observe its native flight. */
 public final class AirSlam extends AirAbility implements ComboAbility {
     private LivingEntity target;
+    private RaiseEarth pillar;
+    private Block impact;
+    private Location face;
     private Location previous;
+    private EffectTravel.Flight gust;
+    private long lifted;
     private boolean collided;
     @Attribute(Attribute.RANGE) private double range;
     @Attribute("Power") private double power;
@@ -57,8 +69,54 @@ public final class AirSlam extends AirAbility implements ComboAbility {
                 break;
             }
         }
-        if (target == null) { remove(); return; }
-        previous = GustContact.center(target);
+        if (target == null && !aimAtPillar(eye)) { remove(); return; }
+        gust = new EffectTravel.Flight(eye, 1.15);
+        previous = eye;
+    }
+
+    // Let the same travelling gust strike a partner's raised block without requiring a mob.
+    private boolean aimAtPillar(Location eye) {
+        if (TeamLinks.partner(player.getUniqueId()) == null) return false;
+        Block cell = BlockSource.aimed(player, range);
+        RaiseEarth column = cell == null ? null : TeamContact.slamColumn(player, cell);
+        if (column == null || !TeamLinks.linked(player, column.getPlayer())) return false;
+        var hit = cell.rayTrace(eye, eye.getDirection(), range, FluidCollisionMode.NEVER);
+        if (hit == null || eye.toVector().distanceSquared(hit.getHitPosition()) < .01) return false;
+        pillar = column;
+        impact = cell;
+        face = hit.getHitPosition().subtract(eye.getDirection().multiply(.005)).toLocation(eye.getWorld());
+        return true;
+    }
+
+    private void strikePillar() {
+        if (getRunningTicks() > 40 || !CastChecks.maintain(this, false)
+                || !TeamLinks.linked(player, pillar.getPlayer()) || !pillar.liveRaisedCell(impact)
+                || !gust.advance(this, face) || !GustContact.clear(this, previous, gust.head(), 0)) {
+            remove();
+            return;
+        }
+        previous = gust.head();
+        GustContact.cloud(previous, 4, .095);
+        if (!gust.arrived()) return;
+        Location center = impact.getLocation().add(.5, .5, .5);
+        if (CastChecks.permitted(this, center) && TeamContact.awaitingSlam(player, center) && WindCombos.commit(this)) {
+            bPlayer.addCooldown(this);
+            TeamContact.sample(this, center);
+        }
+        remove();
+    }
+
+    private void catchTarget() {
+        Location eye = GeneralMethods.getBendingEye(player);
+        Location center = GustContact.center(target);
+        if (getRunningTicks() > 40 || eye.distanceSquared(center) > (range + 1) * (range + 1)
+                || !GustContact.exposed(this, eye, target) || !gust.advance(this, center)
+                || !GustContact.clear(this, previous, gust.head(), .02)) { remove(); return; }
+        previous = gust.head();
+        GustContact.cloud(previous, 4, .095);
+        if (!gust.arrived()) return;
+        gust = null;
+        lifted = getRunningTicks();
         // The velocity hook may veto the lift or move its subject. Neither case spends stamina.
         if (!CastChecks.active(this) || !GeneralMethods.tryLiftGroup(this, Set.of(target), new Vector(0, 2, 0),
                 (entity, lift) -> entity == target && CastChecks.active(this) && GustContact.movable(this, target)
@@ -73,13 +131,15 @@ public final class AirSlam extends AirAbility implements ComboAbility {
     }
 
     @Override public void progress() {
-        long age = getRunningTicks();
+        if (pillar != null) { strikePillar(); return; }
+        long age = getRunningTicks() - lifted;
         if (age > 600 || !CastChecks.maintain(this, false) || !GustContact.movable(this, target)
                 || previous.getWorld() != target.getWorld()
                 || target.getLocation().distanceSquared(player.getLocation()) > 128 * 128) {
             remove();
             return;
         }
+        if (gust != null) { catchTarget(); return; }
         Location center = GustContact.center(target);
         if (previous.distanceSquared(center) > 64 || !GustContact.clear(this, previous, center, .02)) {
             remove();

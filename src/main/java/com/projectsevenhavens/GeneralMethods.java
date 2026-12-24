@@ -1075,6 +1075,18 @@ public class GeneralMethods {
 		return ai == bi && ai != -1;
 	}
 
+	/** Highest colliding surface directly under this X/Z, including individual stair treads. */
+	public static double collisionTop(Block block, Location at) {
+		double x = at.getX() - block.getX(), z = at.getZ() - block.getZ();
+		double top = Double.NEGATIVE_INFINITY;
+		for (var piece : block.getCollisionShape().getBoundingBoxes()) {
+			if (x + .0001 >= piece.getMinX() && x - .0001 <= piece.getMaxX()
+					&& z + .0001 >= piece.getMinZ() && z - .0001 <= piece.getMaxZ())
+				top = Math.max(top, block.getY() + piece.getMaxY());
+		}
+		return top;
+	}
+
 	public static boolean isSolid(final Block block) {
 		return isSolid(block.getType());
 	}
@@ -1547,6 +1559,7 @@ public class GeneralMethods {
 	}
 
 	public static void stopBending() {
+		com.projectsevenhavens.command.TeamComboCommand.clearInvites();
 		CoreAbility.removeAll();
 		com.projectsevenhavens.waterbending.util.WaterIntake.clear();
 		com.projectsevenhavens.interaction.ExplosionDebris.clear();

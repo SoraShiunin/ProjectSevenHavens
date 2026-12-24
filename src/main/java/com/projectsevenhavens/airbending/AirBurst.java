@@ -228,7 +228,7 @@ public class AirBurst extends AirAbility {
 		if (burstShown || isRemoved() || player.getWorld() != castWorld
 				|| ray != null && (!ray.isStarted() || ray.isRemoved())) return;
 		burstShown = true;
-		ExplosionDebris.burst(this, origin, Material.WHITE_WOOL);
+		ExplosionDebris.burst(this, origin, Material.WHITE_STAINED_GLASS);
 	}
 
 	private boolean reachable(Location point) {

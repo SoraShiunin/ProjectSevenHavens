@@ -64,8 +64,8 @@ public final class FlameBreath extends FlameCast implements ComboAbility {
         Vector direction = eye.getDirection();
         reach = Math.min(range, reach + speed);
         int points = Math.clamp((int) Math.ceil(reach / speed), 1, 48);
-        Particle.DustOptions color = rainbow && player.hasPermission("bending.ability.FlameBreath.rainbow")
-                ? new Particle.DustOptions(Color.fromRGB(RAINBOW[(int) (getRunningTicks() / 8 % RAINBOW.length)]), .7f) : null;
+        Particle.Spell color = rainbow && player.hasPermission("bending.ability.FlameBreath.rainbow")
+                ? new Particle.Spell(Color.fromRGB(RAINBOW[(int) (getRunningTicks() / 8 % RAINBOW.length)]), .7f) : null;
         for (int i = 1; i <= points && !isRemoved(); i++) {
             double distance = reach * i / points;
             Location sample = eye.clone().add(direction.clone().multiply(distance));
@@ -75,7 +75,7 @@ public final class FlameBreath extends FlameCast implements ComboAbility {
             int particles = Math.clamp((int) Math.ceil(distance), 1, 6);
             double spread = radius * .4;
             if (color == null) playFirebendingParticles(sample, particles, spread, spread, spread);
-            else sample.getWorld().spawnParticle(Particle.DUST, sample, particles, spread, spread, spread, 0, color);
+            else sample.getWorld().spawnParticle(Particle.INSTANT_EFFECT, sample, particles, spread, spread, spread, 0, color);
             if (ground && distance >= range / 2 && fire.size() < 128) {
                 Block cell = sample.getBlock();
                 if (cell.getType().isAir() && !fire.containsKey(cell)) {

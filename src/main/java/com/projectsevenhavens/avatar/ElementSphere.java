@@ -7,6 +7,7 @@ import java.util.List;
 import com.projectsevenhavens.Element;
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.AvatarAbility;
+import com.projectsevenhavens.ability.EarthAbility;
 import com.projectsevenhavens.ability.MultiAbility;
 import com.projectsevenhavens.ability.util.Collision;
 import com.projectsevenhavens.ability.util.MultiAbilityManager;
@@ -19,6 +20,7 @@ import com.projectsevenhavens.interaction.ElementalPart;
 import com.projectsevenhavens.util.BlockSource;
 import com.projectsevenhavens.util.ChatUtil;
 import com.projectsevenhavens.util.ProjectileContact;
+import com.projectsevenhavens.util.TempBlock;
 import com.projectsevenhavens.waterbending.WaterSpout;
 import com.projectsevenhavens.wilds.Wilds;
 import org.bukkit.GameMode;
@@ -26,6 +28,8 @@ import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Particle;
 import org.bukkit.World;
+import org.bukkit.block.TileState;
+import org.bukkit.block.data.BlockData;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.util.Vector;
@@ -58,6 +62,7 @@ public final class ElementSphere extends AvatarAbility implements MultiAbility {
     static final int ENDING = 5;
     private final AvatarVisuals rings = new AvatarVisuals(this, 4 * RING_SIZE);
     private final int[] uses = new int[4];
+    private final BlockData[] reserves = new BlockData[uses.length];
     private final long[] ready = new long[MODES.length];
     private final List<SphereShot> shots = new ArrayList<>();
     private final SphereTerrain terrain = new SphereTerrain(this);
@@ -113,6 +118,11 @@ public final class ElementSphere extends AvatarAbility implements MultiAbility {
         paid = true;
         ChatUtil.castStarted(this);
         bPlayer.addCooldown(this);
+        if (!controls()) { remove(); return; }
+        reserves[Mode.AIR.ordinal()] = Material.GLASS.createBlockData();
+        reserves[Mode.EARTH.ordinal()] = earthSurface();
+        reserves[Mode.FIRE.ordinal()] = (blue ? Material.SOUL_FIRE : Material.FIRE).createBlockData();
+        reserves[Mode.WATER.ordinal()] = Material.BLUE_ICE.createBlockData();
         if (!controls()) { remove(); return; }
         render();
         if (controls()) fly();
@@ -245,18 +255,24 @@ public final class ElementSphere extends AvatarAbility implements MultiAbility {
         }
     }
 
-    private Material material(Mode mode, int piece) {
-        return switch (mode) {
-            case AIR -> Material.WHITE_STAINED_GLASS;
-            case EARTH -> switch (piece % 3) {
-                case 0 -> Material.COARSE_DIRT;
-                case 1 -> Material.ANDESITE;
-                default -> Material.STONE;
-            };
-            case FIRE -> blue ? Material.LIGHT_BLUE_STAINED_GLASS : Material.ORANGE_STAINED_GLASS;
-            case WATER -> Material.BLUE_STAINED_GLASS;
-            case STREAM -> throw new IllegalArgumentException("Stream has no reserve");
-        };
+    /** Capture the first exposed floor once. A sphere never takes a block or looks through cover. */
+    private BlockData earthSurface() {
+        Location at = player.getLocation();
+        int low = at.getBlockY() - (int) Math.ceil(height) - 5;
+        for (; at.getBlockY() >= low && BlockSource.loaded(at); at.subtract(0, 1, 0)) {
+            var floor = at.getBlock();
+            if (floor.isPassable() && !floor.isLiquid()) continue;
+            if (CastChecks.permitted(this, at) && EarthAbility.isEarthbendable(player, getName(), floor)
+                    && BlockSource.loaded(at) && floor.getType().isOccluding()
+                    && !TempBlock.isTempBlock(floor) && !(floor.getState() instanceof TileState))
+                return floor.getBlockData();
+            break;
+        }
+        return Material.STONE.createBlockData();
+    }
+
+    BlockData reserve(Mode mode) {
+        return reserves[mode.ordinal()];
     }
 
     private void render() {
@@ -279,10 +295,10 @@ public final class ElementSphere extends AvatarAbility implements MultiAbility {
                     rings.hide(index);
                     continue;
                 }
-                Material block = material(mode, n);
+                BlockData block = reserves[i];
                 Quaternionf rotation = new Quaternionf().rotateY((float) phase).rotateZ((float) angle);
                 if (!rings.place(index, at, block, .25f, .25f, rotation) && !isRemoved() && n % 2 == 0)
-                    world.spawnParticle(Particle.BLOCK, at, 1, .02, .02, .02, 0, block.createBlockData());
+                    world.spawnParticle(Particle.BLOCK, at, 1, .02, .02, .02, 0, block);
             }
         }
     }

@@ -12,6 +12,7 @@ import java.util.UUID;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Particle;
+import org.bukkit.Sound;
 import org.bukkit.attribute.Attribute;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Mannequin;
@@ -40,6 +41,7 @@ public final class SpiritScout extends SpiritualAbility {
     private int charge, duration;
     private double range;
     private long projectedAt = -1;
+    private long lastWisp = -1;
     private boolean released, ending, closing;
 
     public SpiritScout(Player player) {
@@ -197,7 +199,25 @@ public final class SpiritScout extends SpiritualAbility {
                 || player.getSpectatorTarget() != null || !bodyIntact() || !CastChecks.maintain(this, false)
                 || !travel(last, at)) { remove(); return; }
         last = at;
+        warnAtLimit(at, age);
         if ((age - projectedAt) % 5 == 1) equipment();
+    }
+
+    private void warnAtLimit(Location at, long age) {
+        double fraction = at.distance(anchor) / range;
+        if (fraction < .70) { lastWisp = -1; return; }
+        if (lastWisp < 0) {
+            if (fraction < .75) return;
+            if (getConfig().getBoolean("Properties.Air.PlaySound"))
+                player.playSound(at, Sound.BLOCK_NOTE_BLOCK_CHIME, .25f, 1.6f);
+        } else if (age - lastWisp < (fraction > .90 ? 8 : 15)) return;
+        lastWisp = age;
+        Location eye = player.getEyeLocation();
+        var offset = eye.getDirection().multiply(.7).setY(eye.getDirection().getY() * .7 - .12);
+        if (!AirMovementRoute.clear(this, eye, offset, .02)) return;
+        Location wisp = eye.clone().add(offset);
+        var home = anchor.toVector().subtract(wisp.toVector()).normalize();
+        player.spawnParticle(Particle.CLOUD, wisp, 0, home.getX(), home.getY(), home.getZ(), .055);
     }
 
     @Override public void remove() {

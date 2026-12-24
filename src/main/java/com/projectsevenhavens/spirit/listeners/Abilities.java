@@ -53,6 +53,7 @@ import com.projectsevenhavens.spirit.ability.dark.DarkBeamCharge;
 import com.projectsevenhavens.spirit.ability.dark.DarkBlast;
 import com.projectsevenhavens.spirit.ability.dark.DarkDash;
 import com.projectsevenhavens.spirit.ability.dark.DarkSoar;
+import com.projectsevenhavens.spirit.ability.dark.Echoes;
 import com.projectsevenhavens.spirit.ability.dark.Intoxicate;
 import com.projectsevenhavens.spirit.ability.dark.Onslaught;
 import com.projectsevenhavens.spirit.ability.dark.Shackle;
@@ -226,6 +227,7 @@ public class Abilities implements Listener {
             case "callingrift2" -> new CallingRift2(player, true);
             case "alleviate" -> new Alleviate(player);
             case "intoxicate" -> new Intoxicate(player);
+            case "echoes" -> new Echoes(player);
             case "corrupt" -> new Corrupt(player);
             case "purify" -> new Purify(player);
             case "paint" -> Paint.input(player, false);

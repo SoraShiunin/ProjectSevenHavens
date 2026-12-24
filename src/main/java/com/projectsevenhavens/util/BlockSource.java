@@ -66,7 +66,7 @@ public class BlockSource {
 			case "PlantControl" -> !profile.isOnCooldown(bound) && profile.canPlantbend()
 					&& ElementalAbility.isPlantSource(block.getType()) && !CoreAbility.hasAbility(player, bound.getClass());
 			case "IceBridge" -> !profile.isOnCooldown(bound) && profile.canIcebend()
-					&& com.projectsevenhavens.waterbending.util.WaterSourceVolume.reusableIce(block.getType());
+					&& com.projectsevenhavens.waterbending.util.WaterSourceVolume.reusableIce(block);
 			case "Stream", "Whip" -> player.isSneaking() && !profile.isOnCooldown(bound)
 					&& !CoreAbility.hasAbility(player, bound.getClass());
 			case "WaterManipulation" -> !profile.isOnCooldown(bound)
@@ -134,18 +134,21 @@ public class BlockSource {
 	}
 
 	public static void slotChanged(Player player, int newSlot) {
+		SourceFocus.forget(player);
 		playerSources.remove(player);
 		MINING.remove(player.getUniqueId());
 		DynamicSources.slotChanged(player, newSlot);
 	}
 
 	public static void forget(Player player) {
+		SourceFocus.forget(player);
 		playerSources.remove(player);
 		DynamicSources.forget(player);
 		MINING.remove(player.getUniqueId());
 	}
 
 	public static void clear() {
+		SourceFocus.clear();
 		playerSources.clear();
 		DynamicSources.clear();
 		MINING.clear();

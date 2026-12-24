@@ -11,6 +11,7 @@ import org.bukkit.Color;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Particle;
+import org.bukkit.Sound;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.data.Ageable;
@@ -63,6 +64,8 @@ public class EarthGrab extends EarthAbility {
 	private boolean committed;
 	private MovementHandler mHandler;
 	private TempBlock trapFloor;
+	private long trapReleaseTick;
+	private boolean releaseWarned;
 	private boolean closing;
 	private ArmorStand trap;
 	private Location origin;
@@ -273,6 +276,7 @@ public class EarthGrab extends EarthAbility {
 	}
 
 	public void trap() {
+		if (isRemoved() || closing) return;
 		if (target == null || !target.isValid() || target.isDead() || target.getWorld() != player.getWorld()
 				|| target.hasMetadata("BendingImmunity") || target.hasMetadata("BendingMovementImmunity")
 				|| target.isInvulnerable() || BendingBoardManager.isTeammate(player, target)
@@ -281,7 +285,7 @@ public class EarthGrab extends EarthAbility {
 				|| other.getGameMode() == org.bukkit.GameMode.SPECTATOR || CoreAbility.hasAbility(other, AvatarState.class)
 				|| com.projectsevenhavens.command.Commands.invincible.contains(other.getName()))
 				|| GeneralMethods.isRegionProtectedFromBuild(this, target.getLocation())
-				|| initiated && (trapFloor == null || !trapFloor.isExposed())) {
+				|| initiated && (getCurrentTick() >= trapReleaseTick || trapFloor == null || !trapFloor.isExposed())) {
 			remove();
 			return;
 		}
@@ -316,6 +320,7 @@ public class EarthGrab extends EarthAbility {
 			this.mHandler.setResetTask(this::remove);
 			this.mHandler.stop(Element.EARTH.getColor() + "* Trapped *");
 			if (isRemoved()) return;
+			trapReleaseTick = getCurrentTick() + Math.clamp(getConfig().getInt("Abilities.Earth.EarthGrab.TrapDurationTicks", 24), 1, 1200);
 
 			if (this.target instanceof Player || this.target instanceof Zombie || this.target instanceof Skeleton) {
 				final ItemStack legs = new ItemStack(Material.LEATHER_LEGGINGS);
@@ -382,6 +387,21 @@ public class EarthGrab extends EarthAbility {
 		if (GeneralMethods.isSolid(this.target.getLocation().getBlock())) {
 			this.remove();
 			return;
+		}
+
+		// Check early releases first so a broken trap never announces a later expiry.
+		if (!releaseWarned && trapReleaseTick - getCurrentTick() <= 8) {
+			releaseWarned = true;
+			Location center = trap.getLocation().add(0, .12, 0);
+			if (loadedBlock(center) == null || GeneralMethods.isRegionProtectedFromBuild(this, center) || isRemoved()) return;
+			var dust = trapFloor.getBlock().getBlockData();
+			for (int i = 0; i < 12; i++) {
+				double angle = i * Math.PI / 6;
+				Location point = center.clone().add(.6 * Math.cos(angle), 0, .6 * Math.sin(angle));
+				center.getWorld().spawnParticle(Particle.BLOCK, point, 2, .025, .02, .025, .01, dust);
+			}
+			if (getConfig().getBoolean("Properties.Earth.PlaySound"))
+				center.getWorld().playSound(center, Sound.BLOCK_GRAVEL_BREAK, .65f, .8f);
 		}
 	}
 

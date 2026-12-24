@@ -1,5 +1,6 @@
 package com.projectsevenhavens.airbending;
 
+import com.projectsevenhavens.interaction.EffectTravel;
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.AirAbility;
 import com.projectsevenhavens.ability.CoreAbility;
@@ -78,8 +79,8 @@ public class AirBreath extends AirAbility {
     private long cooldown;
     @Attribute(Attribute.CHARGE_DURATION)
     private long growTime;
-    private static final Particle.DustOptions WHITE_DUST = new Particle.DustOptions(org.bukkit.Color.WHITE, .7f);
     private int breathTicks;
+    private boolean launched;
     private World channelWorld;
     private int preparedSlots;
     private final Set<Block> affectedTerrain = new HashSet<>();
@@ -158,10 +159,11 @@ public class AirBreath extends AirAbility {
         advanceLavaWave();
         if (closing || player.getWorld() != channelWorld) return;
 
-        handleKnockback(new BreathContext(breathContext.mouthLocation(), breathContext.lookDirection(), breathTraceResult.hitDistance()));
+        BreathContext active = new BreathContext(breathContext.mouthLocation(), breathContext.lookDirection(), breathTraceResult.hitDistance());
+        handleKnockback(active);
         if (closing) return;
-        handleProjectileRedirect(new BreathContext(breathContext.mouthLocation(), breathContext.lookDirection(), breathTraceResult.hitDistance()));
-        if (!closing) handleSelfPush(breathContext);
+        handleProjectileRedirect(active);
+        if (!closing) handleSelfPush(active);
     }
 
     @Override
@@ -264,13 +266,13 @@ public class AirBreath extends AirAbility {
 
         int count = Math.clamp(getConfig().getInt(CONFIG_ROOT_PATH + "BeamParticles", 3), 0, 32);
         World world = player.getWorld();
-        world.spawnParticle(Particle.DUST, player.getLocation(), count, .15, .15, .15, 0, WHITE_DUST);
+        world.spawnParticle(Particle.SMALL_GUST, player.getLocation(), count, .15, .15, .15, 0);
         if (breathTicks % 8 == 0 && getConfig().getBoolean("Properties.Air.PlaySound")) world.playSound(player.getLocation(), Sound.ENTITY_BREEZE_IDLE_AIR, .5f, 1f);
         for (int step = 1; step <= breathTraceResult.hitDistance(); step++) {
             Location point = breathContext.mouthLocation().clone().add(breathContext.lookDirection().clone().multiply(step));
             if (isInvalidEffectLocation(point)) continue;
             world.spawnParticle(Particle.CLOUD, point, count, .5, .5, .5, 0);
-            world.spawnParticle(Particle.DUST, point, count, .15, .15, .15, 0, WHITE_DUST);
+            world.spawnParticle(Particle.WHITE_ASH, point, count, .15, .15, .15, 0);
             if (point.getBlock().getType() == Material.WATER) world.spawnParticle(Particle.BUBBLE, point, count, .5, .5, .5, 0);
         }
 
@@ -632,19 +634,28 @@ public class AirBreath extends AirAbility {
      * unless the player is in avatar state.
      */
     private void handleSelfPush(BreathContext breathContext) {
-        double hitDistance = findSelfPushHitDistance(breathContext);
-
-        if (hitDistance > breathContext.reach()) return;
-
         // Skip self-push when entities are being knocked back by the breath
-        if (!previouslyInCone.isEmpty()) return;
+        if (!previouslyInCone.isEmpty() || breathContext.reach() <= 0) return;
+        RayTraceResult hit = recoilContact(breathContext);
+        if (hit == null) return;
+        double hitDistance = hit.getHitPosition().distance(breathContext.mouthLocation().toVector());
 
-        if (breathContext.lookDirection().getY() < -.5) {
+        // A heavy entity can supply ordinary recoil, but only solid ground can launch the caster.
+        if (!launched && hit.getHitBlock() != null && breathContext.lookDirection().getY() < -.5) {
             double launch = Math.clamp(getConfig().getDouble(CONFIG_ROOT_PATH + "LaunchPower", 1.4), 0, 3);
-            Vector lift = breathContext.lookDirection().clone().multiply(-launch);
-            if (launch > 0 && !isInvalidEffectLocation(player.getLocation().add(lift))
-                    && player.getWorld().rayTraceBlocks(player.getEyeLocation(), lift, lift.length(), FluidCollisionMode.NEVER, true) == null) {
-                push(player, lift);
+            if (launch > 0) {
+                Vector lift = breathContext.lookDirection().clone().multiply(-launch);
+                Location contact = hit.getHitPosition().toLocation(channelWorld)
+                        .subtract(breathContext.lookDirection().clone().multiply(.04));
+                if (!isInvalidEffectLocation(contact) && !isInvalidEffectLocation(hit.getHitBlock().getLocation())
+                        && !isInvalidEffectLocation(player.getLocation().add(lift))
+                        && AirMovementRoute.permitted(this, player.getEyeLocation(), lift)
+                        && channelWorld.rayTraceBlocks(player.getEyeLocation(), lift, lift.length(), FluidCollisionMode.NEVER, true) == null
+                        && push(player, lift)) {
+                    launched = true;
+                    playAirbendingParticles(contact, 9, .12, .04, .12, .02);
+                }
+                // A veto leaves the launch available without requesting a second move this tick.
                 return;
             }
         }
@@ -672,7 +683,7 @@ public class AirBreath extends AirAbility {
                         && (body != player || AirMovementRoute.clear(this, player.getEyeLocation(), actual, .25)));
     }
 
-    private double findSelfPushHitDistance(BreathContext breathContext) {
+    private RayTraceResult recoilContact(BreathContext breathContext) {
         RayTraceResult blockResult = player.getWorld().rayTraceBlocks(
                 breathContext.mouthLocation(),
                 breathContext.lookDirection(),
@@ -680,15 +691,9 @@ public class AirBreath extends AirAbility {
                 FluidCollisionMode.NEVER,
                 true);
 
-        double hitDistance = breathContext.reach() + 1;
-
-        if (blockResult != null && blockResult.getHitBlock() != null && isSolidRecoilSurface(blockResult.getHitBlock())) {
-            hitDistance = blockResult.getHitPosition().distance(breathContext.mouthLocation().toVector());
-        }
-
-        if (bPlayer.isAvatarState()) {
-            return hitDistance;
-        }
+        if (blockResult != null && (blockResult.getHitBlock() == null || !isSolidRecoilSurface(blockResult.getHitBlock())))
+            blockResult = null;
+        if (bPlayer.isAvatarState()) return blockResult;
 
         RayTraceResult entityResult = player.getWorld().rayTraceEntities(
                 breathContext.mouthLocation(),
@@ -697,12 +702,10 @@ public class AirBreath extends AirAbility {
                 0.5,
                 entity -> !entity.equals(player) && GeneralMethods.isHeavyEntity(entity));
 
-        if (entityResult != null && entityResult.getHitEntity() != null) {
-            double entityDistance = entityResult.getHitPosition().distance(breathContext.mouthLocation().toVector());
-            hitDistance = Math.min(hitDistance, entityDistance);
-        }
-
-        return hitDistance;
+        if (entityResult == null || entityResult.getHitEntity() == null) return blockResult;
+        Vector mouth = breathContext.mouthLocation().toVector();
+        return blockResult != null && blockResult.getHitPosition().distanceSquared(mouth)
+                <= entityResult.getHitPosition().distanceSquared(mouth) ? blockResult : entityResult;
     }
 
     private boolean isSolidRecoilSurface(Block block) {
@@ -875,7 +878,7 @@ public class AirBreath extends AirAbility {
     // How far the breath currently reaches, grows linearly from 0 to range over given growtime
     private double currentReach() {
         if (growTime <= 0) {
-            return range;
+            return EffectTravel.reach(getRunningTicks(), 1.5, range);
         }
 
         double elapsed = getRunningTicks() * 50.0;

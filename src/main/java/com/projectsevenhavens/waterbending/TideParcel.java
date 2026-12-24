@@ -80,6 +80,7 @@ public final class TideParcel extends WaterAbility implements ContactFields.Rece
         animation = Wilds.flag(this, "water-animation", true);
 
         Mark previous = MARKS.remove(player.getUniqueId());
+        if (previous != null) com.projectsevenhavens.util.SourceFocus.forget(player);
         if (HELD.size() >= 256) return;
         item = aimed(true);
         if (item == null) {
@@ -96,6 +97,8 @@ public final class TideParcel extends WaterAbility implements ContactFields.Rece
                 return;
             }
             bottle = new ParcelBottle(player);
+            intake = hand();
+            intake.setY(Math.max(intake.getY(), intake.getBlockY() + .3));
         } else {
             selected = WaterSourceVolume.Selection.capture(source);
             intake = startPoint(source);
@@ -106,8 +109,6 @@ public final class TideParcel extends WaterAbility implements ContactFields.Rece
             remove();
             return;
         }
-        if (bottle != null) take();
-        else gather();
     }
 
     /** A moving intake has no claim on the drop. It can still fall, merge or be picked up. */
@@ -152,7 +153,7 @@ public final class TideParcel extends WaterAbility implements ContactFields.Rece
                 || !WaterSourceVolume.canSelect(this, cell, DRAW)) return;
         MARKS.put(player.getUniqueId(), new Mark(WaterSourceVolume.Selection.capture(cell),
                 player.getInventory().getHeldItemSlot(), getCurrentTick() + 60));
-        player.spawnParticle(Particle.SPLASH, startPoint(cell), 6, .14, .04, .14, 0);
+        com.projectsevenhavens.util.SourceFocus.water(player, cell, cell.getType(), 60);
         ChatUtil.sendActionBar(UiColors.hint(getElement().getColor(), getName(), UiColors.POSITIVE,
                 "Source marked for 3s. Release, then hold Sneak on a drop."), player);
     }
@@ -241,7 +242,7 @@ public final class TideParcel extends WaterAbility implements ContactFields.Rece
                     if (y < world.getMinHeight() || y >= world.getMaxHeight()) continue;
                     Block cell = world.getBlockAt(bx, y, bz);
                     if ((cell.getType() == Material.WATER || cell.getType() == Material.BUBBLE_COLUMN
-                            || WaterSourceVolume.reusableIce(cell.getType())) && !WaterSourceVolume.isFinite(this, cell))
+                            || WaterSourceVolume.isIceMaterial(cell.getType())) && !WaterSourceVolume.isFinite(this, cell))
                         candidates.add(cell);
                 }
             }
@@ -289,12 +290,12 @@ public final class TideParcel extends WaterAbility implements ContactFields.Rece
     @Override public boolean consumesSustainedStamina() { return paid; }
 
     private void gather() {
-        if (selected == null || getRunningTicks() > MAX_GATHER_TICKS || !Stamina.canAffordActivation(player, this)
-                || !available() || !selected.matches(source) || !CastChecks.permitted(this, source.getLocation())) {
+        if (getRunningTicks() > MAX_GATHER_TICKS || !Stamina.canAffordActivation(player, this)
+                || !available() || source != null && (!selected.matches(source) || !CastChecks.permitted(this, source.getLocation()))) {
             remove();
             return;
         }
-        switch (WaterIntake.step(this, source, intake, tip(), true)) {
+        switch (WaterIntake.step(this, source == null ? intake.getBlock() : source, intake, tip(), true)) {
             case MOVING -> { }
             case BLOCKED -> remove();
             case ARRIVED -> take();
@@ -307,7 +308,6 @@ public final class TideParcel extends WaterAbility implements ContactFields.Rece
             return;
         }
         if (!paid) {
-            // Sneak can fire before this tick's update. The first step already ran in acquire().
             if (getRunningTicks() > 0) gather();
             return;
         }
@@ -407,9 +407,9 @@ public final class TideParcel extends WaterAbility implements ContactFields.Rece
     @Override public long getCooldown() { return Wilds.cooldown(this, 0); }
     @Override public Block getSourceBlock() { return source; }
     @Override public Location getLocation() {
-        if (paid || source == null) return item == null ? null : item.getLocation();
+        if (paid || intake == null) return item == null ? null : item.getLocation();
         Location head = WaterIntake.head(this);
-        return head != null ? head : source.getLocation();
+        return head != null ? head : intake.clone();
     }
     @Override public ElementalPart elementAt(Location point) { return ElementalPart.HELD_WATER; }
 }

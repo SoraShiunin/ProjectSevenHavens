@@ -26,6 +26,11 @@ public class EarthTunnel extends EarthAbility {
 	private long interval;
 	private long boostUntil;
 	private long nextDrillTick;
+	private long pausedAt = -1;
+	private int aimGrace;
+	private Location lastCut;
+	private double pausedReach;
+	private BlockData cutDust;
 	private int boost;
 	@Attribute(Attribute.SPEED)
 	private int blocksPerInterval;
@@ -74,6 +79,7 @@ public class EarthTunnel extends EarthAbility {
 		this.range = Math.clamp(getConfig().getDouble("Abilities.Earth.EarthTunnel.Range"), 1, 128);
 		this.radius = Math.clamp(getConfig().getDouble("Abilities.Earth.EarthTunnel.Radius"), .05, maxRadius);
 		this.interval = getConfig().getLong("Abilities.Earth.EarthTunnel.Interval");
+		this.aimGrace = punch ? 0 : Math.clamp(getConfig().getInt("Abilities.Earth.EarthTunnel.AimGraceTicks", 6), 0, 40);
 		this.blocksPerInterval = getConfig().getInt("Abilities.Earth.EarthTunnel.BlocksPerInterval");
 		this.revert = getConfig().getBoolean("Abilities.Earth.EarthTunnel.Revert");
 		this.dropLootIfNotRevert = getConfig().getBoolean("Abilities.Earth.EarthTunnel.DropLootIfNotRevert");
@@ -118,16 +124,34 @@ public class EarthTunnel extends EarthAbility {
 	@Override
 	public void progress() {
 		if (!EarthInput.bound(player, castSlot, getName()) || !this.bPlayer.canBendIgnoreBinds(this)
-				|| !player.isSneaking() || player.getWorld() != location.getWorld()
-				|| Math.toDegrees(GeneralMethods.getBendingEye(player).getDirection().angle(direction)) > 20) {
+				|| !player.isSneaking() || player.getWorld() != location.getWorld()) {
 			finishDrill();
 			return;
 		}
 
 		long tick = getRunningTicks();
 		int activeBoost = tick < boostUntil ? boost : 0;
+		long spacing = Math.max(1L, Math.round(interval / (50.0 * (1 + activeBoost))));
+		if (!aimed()) {
+			if (aimGrace == 0 || !routeOpen() || pausedAt >= 0 && tick - pausedAt >= aimGrace) {
+				finishDrill();
+				return;
+			}
+			if (pausedAt < 0) {
+				pausedAt = tick;
+				if (lastCut != null && com.projectsevenhavens.interaction.SurfaceMark.clear(this,
+						GeneralMethods.getBendingEye(player), lastCut)) lastCut.getWorld().spawnParticle(org.bukkit.Particle.BLOCK,
+						lastCut, 5, .12, .09, .12, .015, cutDust);
+			}
+			if (tick >= nextDrillTick) nextDrillTick = tick + spacing;
+			return;
+		}
+		if (pausedAt >= 0) {
+			if (tick - pausedAt > aimGrace || !routeOpen()) { finishDrill(); return; }
+			pausedAt = -1;
+		}
 		if (tick < nextDrillTick) return;
-		nextDrillTick = tick + Math.max(1L, Math.round(interval / (50.0 * (1 + activeBoost))));
+		nextDrillTick = tick + spacing;
 		time = System.currentTimeMillis();
 		int limit = Math.clamp(blocksPerInterval + 2 * activeBoost, 1, 16);
 		for (int scanned = 0, removed = 0; scanned < 512 && removed < limit; scanned++) {
@@ -157,8 +181,29 @@ public class EarthTunnel extends EarthAbility {
 				finishDrill();
 				return;
 			}
-			if (excavate(cell, expected, snow)) removed++;
+			if (excavate(cell, expected, snow)) {
+				lastCut = cell.getLocation().add(.5, .5, .5);
+				cutDust = expected.data();
+				removed++;
+			}
 		}
+	}
+
+	private boolean aimed() {
+		return GeneralMethods.getBendingEye(player).getDirection().dot(direction) >= Math.cos(Math.toRadians(20));
+	}
+
+	private boolean routeOpen() {
+		if (!EarthAim.loaded(location) || GeneralMethods.isRegionProtectedFromBuild(this, location)) return false;
+		if (lastCut == null && block != null && !mayExcavate(block)) return false;
+		if (lastCut != null && (!EarthAim.loaded(lastCut) || !lastCut.getBlock().isPassable()
+				|| GeneralMethods.isRegionProtectedFromBuild(this, lastCut))) return false;
+		// The last cut may be on the side of the spiral, hidden behind uncut earth.
+		// Preserve the open part of the original drill axis, independently of the dust cue.
+		double limit = lastCut == null ? origin.distance(location) : lastCut.distance(location);
+		if (pausedAt < 0) pausedReach = BlockSource.openReach(location, direction, Math.min(range, limit));
+		return pausedReach <= .001 || com.projectsevenhavens.interaction.SurfaceMark.clear(this, location,
+				location.clone().add(direction.clone().multiply(pausedReach)));
 	}
 
 	private Block nextCell() {
@@ -249,6 +294,7 @@ public class EarthTunnel extends EarthAbility {
 	private record Excavation(Block cell, EarthLayers.Source before, EarthLayers.SnowCover snow) {}
 
 	private void burst() {
+		if (pausedAt >= 0 || aimGrace > 0 && !aimed()) return;
 		if (isRemoved() || player.getWorld() != location.getWorld() || !bPlayer.canBend(this)
 				|| bPlayer.isOnCooldown("EarthTunnel Burst")) return;
 		final Block hit = burstTarget();

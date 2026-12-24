@@ -39,10 +39,14 @@ public final class MetalInputs implements WildsInput {
             }
             case "MetalStrips" -> {
                 if (action == Action.PUNCH) MetalStrips.punch(player);
-                else if (action == Action.SNEAK_UP) {
+                else if (action == Action.SNEAK_DOWN || action == Action.SNEAK_UP) {
                     var cast = CoreAbility.getAbility(player, MetalStrips.class);
                     if (cast == null) return false;
-                    cast.releaseBoulders();
+                    if (action == Action.SNEAK_DOWN) cast.beginPull();
+                    else {
+                        cast.endPull();
+                        cast.releaseBoulders();
+                    }
                 } else return false;
             }
             case "Shrapnel" -> {
@@ -80,6 +84,8 @@ public final class MetalInputs implements WildsInput {
         if (event.getNewSlot() == event.getPreviousSlot()) return;
         release(event.getPlayer(), QuickWeld.class);
         release(event.getPlayer(), OrePull.class);
+        var strips = CoreAbility.getAbility(event.getPlayer(), MetalStrips.class);
+        if (strips != null) strips.interruptFocus();
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)

@@ -14,6 +14,7 @@ import com.projectsevenhavens.spirit.ability.dark.Intoxicate;
 import com.projectsevenhavens.spirit.ability.dark.MaliceStance;
 import com.projectsevenhavens.spirit.ability.dark.Onslaught;
 import com.projectsevenhavens.spirit.ability.dark.PredatorStance;
+import com.projectsevenhavens.spirit.ability.dark.Echoes;
 import com.projectsevenhavens.spirit.ability.dark.Sap;
 import com.projectsevenhavens.spirit.ability.dark.Shackle;
 import com.projectsevenhavens.spirit.ability.dark.Shadow;
@@ -168,7 +169,7 @@ public final class SpiritInputs {
         SpiritBeam.release(player);
         SpiritConversion.leave(player);
         // Never synthesize a sneak release here. A release blinks Shadow and fires Nightmare.
-        for (var type : List.of(Shadow.class, Nightmare.class, Onslaught.class, Intoxicate.class,
+        for (var type : List.of(Shadow.class, Nightmare.class, Onslaught.class, Intoxicate.class, Echoes.class,
                 Sap.class, Strike.class, Shackle.class, SpiritStruck.class, Overtake.class, Corruption.class,
                 Berserker.class, HuntStance.class, PredatorStance.class, MaliceStance.class)) stop(player, type);
         for (var type : BOUND) stop(player, type);

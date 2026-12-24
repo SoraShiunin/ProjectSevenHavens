@@ -41,6 +41,7 @@ import com.projectsevenhavens.firebending.combo.FireSpin;
 import com.projectsevenhavens.firebending.combo.FireWheel;
 import com.projectsevenhavens.firebending.combustion.Combustion;
 import com.projectsevenhavens.firebending.lightning.Lightning;
+import com.projectsevenhavens.firebending.lightning.LightningSpan;
 import com.projectsevenhavens.spirit.ability.dark.DarkBlast;
 import com.projectsevenhavens.spirit.ability.light.LightBlast;
 import com.projectsevenhavens.waterbending.OctopusForm;
@@ -124,6 +125,7 @@ public class CollisionInitializer {
 		final CoreAbility fireShield = CoreAbility.getAbility(FireShield.class);
 		final CoreAbility fireManipulation = CoreAbility.getAbility(FireManipulation.class);
 		final CoreAbility lightning = CoreAbility.getAbility(Lightning.class);
+		final CoreAbility lightningSpan = CoreAbility.getAbility(LightningSpan.class);
 		CoreAbility.getAbility(WallOfFire.class);
 
 		CoreAbility.getAbility(Bloodbending.class);
@@ -145,6 +147,7 @@ public class CollisionInitializer {
 		final CoreAbility airSpin = builtIn("AirSpin");
 		final CoreAbility fireComet = builtIn("FireComet");
 		final CoreAbility flameRush = builtIn("FlameRush");
+		final CoreAbility dragonDance = builtIn("DragonDance");
 		final CoreAbility metalStrips = builtIn("MetalStrips");
 		final CoreAbility sandSurge = builtIn("SandSurge");
 		final CoreAbility[] smallShots = {
@@ -156,8 +159,8 @@ public class CollisionInitializer {
 				builtIn("Bola"), builtIn("DaggerThrow"), builtIn("ElementSphere")
 		};
 		final CoreAbility[] smallAbils = { airSwipe, earthBlast, push, waterRing, backdraft, waterManipulation, iceBlast, iceSpikeBlast, fireBlast };
-		final CoreAbility[] largeAbils = { earthSmash, airShield, fireBlastCharged, fireKick, fireSpin, fireWheel, airSweep, iceBullet, airSpin, fireComet, flameRush };
-		final CoreAbility[] comboAbils = { fireKick, fireSpin, fireWheel, airSweep, iceBullet, airSpin, flameRush };
+		final CoreAbility[] largeAbils = { earthSmash, airShield, fireBlastCharged, fireKick, fireSpin, fireWheel, airSweep, iceBullet, airSpin, fireComet, flameRush, dragonDance };
+		final CoreAbility[] comboAbils = { fireKick, fireSpin, fireWheel, airSweep, iceBullet, airSpin, flameRush, dragonDance };
 		final CoreAbility[] removeSpoutAbils = { airSwipe, earthBlast, push, waterRing, backdraft, waterManipulation, iceBlast, iceSpikeBlast, fireBlast,
 				fireBlastCharged, earthSmash, fireKick, fireSpin, fireWheel, airSweep, iceBullet, airSpin, fireComet, flameRush, metalStrips };
 		final CoreAbility[] ignoreAbils = { airBlast, airSuction, blazeArc, combustion };
@@ -192,7 +195,7 @@ public class CollisionInitializer {
 
 		// MetalStrips resolves its own contact with an EarthSmash layer, so keep it out of the small group.
 		for (final CoreAbility projectile : new CoreAbility[] { airBlast, airSuction, airSwipe, airSweep,
-				blazeArc, combustion, fireBlastCharged, lightning, iceSpikeBlast, airStream, fireComet, metalStrips }) {
+				blazeArc, combustion, fireBlastCharged, lightning, lightningSpan, iceSpikeBlast, airStream, fireComet, metalStrips }) {
 			this.collisionManager.addDefaultCollision(new Collision(airShield, projectile, false, true));
 		}
 		// FrostBreath clips against the shield on each tick and can be aimed around it while the cast stays active.
@@ -220,7 +223,7 @@ public class CollisionInitializer {
 		for (final CoreAbility attack : new CoreAbility[] { earthBlast, fireBlast, airBlast, airSwipe, waterManipulation }) {
 			this.collisionManager.addDefaultCollision(new Collision(sandSurge, attack, false, true));
 		}
-		for (final CoreAbility attack : new CoreAbility[] { earthSmash, lightning, torrent, surgeWave, surgeWall }) {
+		for (final CoreAbility attack : new CoreAbility[] { earthSmash, lightning, lightningSpan, torrent, surgeWave, surgeWall }) {
 			this.collisionManager.addDefaultCollision(new Collision(sandSurge, attack, false, false));
 		}
 

@@ -1,5 +1,6 @@
 package com.projectsevenhavens.avatar;
 
+import com.projectsevenhavens.interaction.EffectTravel;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -28,6 +29,7 @@ abstract class EnergyChannel extends EnergyAbility {
     private double range;
     private int slot, charge, duration;
     private ProjectileVisual visual;
+    private EffectTravel.Flight energy;
 
     EnergyChannel(Player player) {
         super(player);
@@ -56,6 +58,7 @@ abstract class EnergyChannel extends EnergyAbility {
                 remove();
                 return;
             }
+            energy = new EffectTravel.Flight(eye, 1);
             visual = ProjectileVisual.create(sever ? ProjectileVisual.Shape.DARK : ProjectileVisual.Shape.LIGHT, true);
         } finally {
             if (!isStarted() || isRemoved()) LIVE.remove(player.getUniqueId(), this);
@@ -85,6 +88,7 @@ abstract class EnergyChannel extends EnergyAbility {
             return;
         }
         long age = getRunningTicks();
+        if (energy == null || !energy.deliver(this, target, Particle.END_ROD)) return;
         if (age >= charge) {
             try {
                 if (clear(target.getEyeLocation())) EnergyLocks.apply(this, target, duration);

@@ -1,5 +1,6 @@
 package com.projectsevenhavens.airbending;
 
+import com.projectsevenhavens.interaction.EffectTravel;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -40,6 +41,7 @@ public class Suffocate extends AirAbility {
 	private boolean ending;
 	private boolean started;
 	private int channelTick;
+	private final java.util.Map<LivingEntity, Integer> arrivals = new java.util.IdentityHashMap<>();
 	private boolean requireConstantAim;
 	private boolean canSuffocateUndead;
 	private int particleCount;
@@ -144,8 +146,8 @@ public class Suffocate extends AirAbility {
 						target.getBoundingBox().getCenter().subtract(player.getEyeLocation().toVector()), .05);
 	}
 
-	private boolean pulse(double delay, double repeat, int factor) {
-		int elapsed = channelTick - Math.clamp((int)(delay * 20), 0, 12000);
+	private boolean pulse(int contactTick, double delay, double repeat, int factor) {
+		int elapsed = contactTick - Math.clamp((int)(delay * 20), 0, 12000);
 		return elapsed >= 0 && elapsed % Math.clamp((int)(repeat * 20 * factor), 1, 12000) == 0;
 	}
 
@@ -227,7 +229,19 @@ public class Suffocate extends AirAbility {
 				breakSuffocateLocal(target);
 				continue;
 			}
-			if (damage > 0 && pulse(damageDelay, damageRepeat, 1)) {
+			Integer arrived = arrivals.get(target);
+			if (arrived == null) {
+				Location eye = GeneralMethods.getBendingEye(player);
+				Location at = target.getBoundingBox().getCenter().toLocation(castWorld);
+				double distance = EffectTravel.reach(channelTick, 1.25, range + 2);
+				Location tip = EffectTravel.tip(eye, at, distance);
+				playAirbendingParticles(tip, 2, .06, .06, .06);
+				if (channelTick == 0 || eye.distanceSquared(at) > distance * distance) continue;
+				arrived = channelTick;
+				arrivals.put(target, arrived);
+			}
+			int contactTick = channelTick - arrived;
+			if (damage > 0 && pulse(contactTick, damageDelay, damageRepeat, 1)) {
 				double oldHealth = target.getHealth() + target.getAbsorptionAmount();
 				DamageHandler.damageEntity(target, damage, this);
 				if (!holdsChannel()) { remove(); return; }
@@ -237,7 +251,7 @@ public class Suffocate extends AirAbility {
 					continue;
 				}
 			}
-			if (slow > 0 && pulse(slowDelay, slowRepeat, 4)) {
+			if (slow > 0 && pulse(contactTick, slowDelay, slowRepeat, 4)) {
 				target.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, Math.clamp((int)(slowRepeat * 20), 1, 12000), Math.clamp((int)slow, 0, 255)));
 				if (!holdsChannel()) { remove(); return; }
 				if (!targets.contains(target)) continue;
@@ -246,7 +260,7 @@ public class Suffocate extends AirAbility {
 					continue;
 				}
 			}
-			if (blind > 0 && pulse(blindDelay, blindRepeat, 1)) {
+			if (blind > 0 && pulse(contactTick, blindDelay, blindRepeat, 1)) {
 				target.addPotionEffect(new PotionEffect(PotionEffectType.BLINDNESS, Math.clamp((int)(blindRepeat * 20), 1, 12000), Math.clamp((int)blind, 0, 255)));
 				if (!holdsChannel()) { remove(); return; }
 				if (!targets.contains(target)) continue;
@@ -273,7 +287,7 @@ public class Suffocate extends AirAbility {
 	/** Checks if an entity is being suffocated **/
 	public static boolean isBreathbent(final Entity entity) {
 		for (final Suffocate suffocate : getAbilities(Suffocate.class)) {
-			if (suffocate.targets.contains(entity)) {
+			if (suffocate.arrivals.containsKey(entity)) {
 				if (suffocate.started && !suffocate.ending && !suffocate.isRemoved()) return true;
 			}
 		}
@@ -328,7 +342,7 @@ public class Suffocate extends AirAbility {
 		if (tasks.size() >= 2040) return;
         final int steps = 8 * this.particleCount;
 
-		final long dt = channelTick * 50L;
+		final long dt = (channelTick - arrivals.getOrDefault(target, channelTick)) * 50L;
 		final long delay = Math.max(1, 2 / this.particleCount);
 		final long t1 = (long) (1500 * this.animationSpeed);
 		final long t2 = (long) (2500 * this.animationSpeed);
@@ -359,6 +373,7 @@ public class Suffocate extends AirAbility {
 	/** Stops an entity from being suffocated **/
 	public void breakSuffocateLocal(final Entity entity) {
         if (!targets.remove(entity)) return;
+		arrivals.remove(entity);
         tasks.removeIf(spiral -> {
             if (spiral.target != entity) return false;
             spiral.cancel();
@@ -370,6 +385,7 @@ public class Suffocate extends AirAbility {
 	public void remove() {
 		if (this.ending || this.isRemoved()) return;
 		this.ending = true;
+		arrivals.clear();
 		super.remove();
 		if (this.tasks != null) {
 			for (SuffocateSpiral spiral : List.copyOf(this.tasks)) spiral.cancel();

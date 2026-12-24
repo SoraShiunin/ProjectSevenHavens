@@ -38,11 +38,16 @@ public final class MetalStrips extends MetalVolley {
     private final Map<EarthSmash, MetalModel> boulders = new LinkedHashMap<>();
     private long nextShot;
     private long lastInput;
+    private boolean focusedHold;
+    private MetalBands retrieval;
+    private long retrieveUntil;
+    private boolean arriving;
     private double range;
     private int duration;
 
     public MetalStrips(Player player) {
         super(player);
+        focusedHold = player.isSneaking() && player.getCurrentInput().isBackward();
         range = Math.clamp(Wilds.number(this, "range", 16), 1, 64);
         duration = Math.clamp(Wilds.ticks(this, "strip-time", 200), 1, 1200);
         firstShot(this::fire);
@@ -170,6 +175,76 @@ public final class MetalStrips extends MetalVolley {
         }
     }
 
+    void beginPull() {
+        endPull();
+        focusedHold = player.getCurrentInput().isBackward();
+        if (!focusedHold || !CastChecks.maintain(this, true)) return;
+        Location eye = GeneralMethods.getBendingEye(player);
+        double nearest = 36;
+        for (MetalBands bands : List.copyOf(marks.values())) {
+            if (!(bands.target instanceof Item) || !bands.valid()) continue;
+            Location center = middle(bands.target);
+            if (eye.distanceSquared(center) > 36 || !SourceExit.clear(this, eye, center, .04)) continue;
+            var hit = bands.target.getBoundingBox().expand(.08).rayTrace(eye.toVector(), eye.getDirection(), 6);
+            if (hit == null) continue;
+            double distance = hit.getHitPosition().distanceSquared(eye.toVector());
+            if (distance > nearest) continue;
+            nearest = distance;
+            retrieval = bands;
+        }
+        retrieveUntil = getRunningTicks() + 20;
+    }
+
+    void interruptFocus() {
+        // Keep the hold reserved even when it misses or is interrupted. Never switch to the group pull.
+        retrieval = null;
+        arriving = false;
+    }
+
+    void endPull() {
+        interruptFocus();
+        focusedHold = false;
+    }
+
+    private boolean retrieve() {
+        MetalBands mark = retrieval;
+        if (mark == null || !mark.valid() || marks.get(mark.target.getUniqueId()) != mark) return false;
+        Entity item = mark.target;
+        Location start = middle(item), eye = GeneralMethods.getBendingEye(player);
+        if (!SourceExit.clear(this, eye, start, .04)) return false;
+        Vector approach = middle(player).toVector().subtract(start.toVector());
+        double length = approach.length();
+        if (arriving) {
+            // End the last pull before ordinary item drag can carry it into the player's inventory.
+            if (length <= 1.65 && item.getVelocity().dot(approach) > 0) {
+                GeneralMethods.trySetVelocity(this, item, new Vector(), (actual, adjusted) ->
+                        actual == item && adjusted.lengthSquared() == 0 && retrieval == mark && mark.valid()
+                                && CastChecks.canMove(this, item, adjusted));
+            }
+            return false;
+        }
+        if (getRunningTicks() >= retrieveUntil || length <= 1.5 || length > 6.5) return false;
+        double speed = Math.clamp(Wilds.number(this, "magnet-speed", .65), 0, 2);
+        if (speed <= 0) return false;
+        Vector unit = approach.multiply(1 / length);
+        Location stop = start.clone().add(unit.clone().multiply(length - 1.5));
+        Vector pull = unit.clone().multiply(Math.min(speed, length - 1.5));
+        if (!SourceExit.clear(this, start, stop, .05) || !CastChecks.canMove(this, item, pull)
+                || !GeneralMethods.trySetVelocity(this, item, pull.clone(), (actual, adjusted) ->
+                    actual == item && adjusted.equals(pull) && retrieval == mark && mark.valid()
+                    && start.distanceSquared(middle(item)) < .000001 && CastChecks.maintain(this, true)
+                    && SourceExit.clear(this, GeneralMethods.getBendingEye(player), start, .04)
+                    && CastChecks.canMove(this, item, adjusted)
+                    && Stamina.spendAmount(this, Wilds.number(this, "magnet-cost", .04)))) return false;
+        arriving = length - 1.5 <= speed + .001;
+        lastInput = getRunningTicks();
+        for (double d = .05; d < Math.min(1.25, length - 1.5); d += .28) {
+            Location spark = start.clone().add(unit.clone().multiply(d));
+            spark.getWorld().spawnParticle(Particle.CRIT, spark, 1, .015, .015, .015, .001);
+        }
+        return true;
+    }
+
     private void magnetize() {
         Location eye = GeneralMethods.getBendingEye(player);
         Vector aim = eye.getDirection();
@@ -221,7 +296,10 @@ public final class MetalStrips extends MetalVolley {
             if (bands.valid()) bands.update();
             else if (marks.remove(bands.target.getUniqueId(), bands)) bands.close();
         }
-        if (!player.isSneaking()) releaseBoulders();
+        if (!player.isSneaking()) {
+            endPull();
+            releaseBoulders();
+        }
         for (EarthSmash smash : List.copyOf(boulders.keySet())) {
             MetalModel ring = boulders.get(smash);
             if (ring == null) continue;
@@ -233,7 +311,9 @@ public final class MetalStrips extends MetalVolley {
                 MetalBands.ring(ring, center, 3.08);
             }
         }
-        if (player.isSneaking() && !marks.isEmpty() && CastChecks.maintain(this, true)) {
+        if (focusedHold) {
+            if (!CastChecks.maintain(this, true) || !retrieve()) interruptFocus();
+        } else if (player.isSneaking() && !marks.isEmpty() && CastChecks.maintain(this, true)) {
             magnetize();
             lastInput = getRunningTicks();
         }

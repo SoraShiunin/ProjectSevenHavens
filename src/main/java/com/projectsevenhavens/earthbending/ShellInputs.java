@@ -104,8 +104,11 @@ public final class ShellInputs implements WildsInput {
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void changedSlot(PlayerItemHeldEvent event) {
+        if (event.getNewSlot() == event.getPreviousSlot()) return;
+        SandDome dome = CoreAbility.getAbility(event.getPlayer(), SandDome.class);
+        if (dome != null) dome.collapse();
         EarthSphere sphere = CoreAbility.getAbility(event.getPlayer(), EarthSphere.class);
-        if (sphere != null && event.getNewSlot() != event.getPreviousSlot()) sphere.remove();
+        if (sphere != null) sphere.remove();
     }
 
     // Later damage listeners can veto the hit. Do not lose shell durability on a veto.

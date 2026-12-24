@@ -58,6 +58,7 @@ public class Bloodbending extends BloodAbility {
 	private double knockback;
 	private Entity target;
 	private Vector vector;
+	private final Map<LivingEntity, BloodTargets.Pulse> incoming = new IdentityHashMap<>();
 	private final java.util.Map<Entity, Vector> movement = new java.util.HashMap<>();
 	private final Map<Creature, PriorTarget> suppressedTargets = new IdentityHashMap<>();
 	private boolean closing;
@@ -128,7 +129,7 @@ public class Bloodbending extends BloodAbility {
 		bloodbending.lastPunch = getCurrentTick();
 		// Prefer a new target even when the controlled group is between it and the caster.
 		Entity aimed = bloodbending.aimed(false);
-		if (aimed != null && !bloodbending.bPlayer.isAvatarState()) bloodbending.addTarget(aimed);
+		if (aimed != null && !bloodbending.bPlayer.isAvatarState()) bloodbending.reachFor((LivingEntity) aimed);
 		else if (getConfig().getBoolean("Abilities.Water.Bloodbending.LaunchHeldTargets", true)
 				&& bloodbending.aimed(true) != null) bloodbending.launch();
 	}
@@ -169,6 +170,21 @@ public class Bloodbending extends BloodAbility {
 					&& (canBloodbendOtherBloodbenders || !bp.canBloodbend() && !bp.canBloodbendAtAnytime());
 		}
 		return true;
+	}
+
+	private void reachFor(LivingEntity entity) {
+		if (incoming.size() >= 8 || incoming.containsKey(entity)) return;
+		incoming.put(entity, new BloodTargets.Pulse(this));
+	}
+
+	private void advancePulses() {
+		for (LivingEntity entity : List.copyOf(incoming.keySet())) {
+			var pulse = incoming.get(entity);
+			if (pulse == null || closing || isRemoved()) return;
+			if (!eligible(entity) || TARGETED_ENTITIES.containsKey(entity)
+					|| !pulse.advance(this, entity, range)) incoming.remove(entity);
+			else if (pulse.arrived() && incoming.remove(entity, pulse)) addTarget(entity);
+		}
 	}
 
 	private void addTarget(Entity entity) {
@@ -236,12 +252,24 @@ public class Bloodbending extends BloodAbility {
 			return;
 		}
 
+		if (!this.bPlayer.isAvatarState()) advancePulses();
+		else incoming.clear();
+		if (closing || isRemoved()) return;
 		if (this.bPlayer.isAvatarState()) {
 			final ArrayList<Entity> entities = new ArrayList<>();
 
 			for (final Entity entity : GeneralMethods.getEntitiesAroundPoint(this, this.player.getLocation(), this.range)) {
 				if (!eligible(entity)) continue;
 				if (!TARGETED_ENTITIES.containsKey(entity)) {
+					Location start = GeneralMethods.getBendingEye(player);
+					Location end = BloodTargets.center((LivingEntity) entity);
+					double front = com.projectsevenhavens.interaction.EffectTravel.reach(getRunningTicks(), 1, range + 2);
+					if (start.distanceSquared(end) > front * front) {
+						Location tip = com.projectsevenhavens.interaction.EffectTravel.tip(start, end, front);
+						if (BloodTargets.clear(this, start, tip)) BloodTargets.pulse(tip);
+						continue;
+					}
+					if (front <= 0 || !BloodTargets.clear(this, start, end)) continue;
 					if (TARGETED_ENTITIES.size() >= 1024 || TARGETED_ENTITIES.putIfAbsent(entity, player) != null) continue;
 					target = entity;
 					DamageHandler.damageEntity(entity, 0, this);
@@ -418,6 +446,7 @@ public class Bloodbending extends BloodAbility {
 			for (final Entity entity : TARGETED_ENTITIES.keySet()) {
 				if (TARGETED_ENTITIES.get(entity) == this.player) releaseTarget(entity);
 			}
+			incoming.clear();
 			suppressedTargets.clear();
 			movement.clear();
 			super.remove();

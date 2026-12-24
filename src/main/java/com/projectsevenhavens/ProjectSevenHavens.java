@@ -64,6 +64,7 @@ public class ProjectSevenHavens extends JavaPlugin {
 			return;
 		}
 		initialized = true;
+		com.projectsevenhavens.team.TeamLinks.load();
         SpiritModule.initialize(this);
 		new Commands(this);
 		new MultiAbilityManager();
@@ -141,6 +142,7 @@ public class ProjectSevenHavens extends JavaPlugin {
 		com.projectsevenhavens.ability.util.Stamina.shutdown();
 		if (this.revertChecker != null) this.revertChecker.cancel();
 		GeneralMethods.stopBending();
+		com.projectsevenhavens.team.TeamLinks.shutdown();
 		com.projectsevenhavens.avatar.EnergyLocks.close();
 		com.projectsevenhavens.util.LightManager.get().restart();
         com.projectsevenhavens.waterbending.util.WaterSourceVolume.clearRecovered();

@@ -1,5 +1,6 @@
 package com.projectsevenhavens.spirit.ability.light;
 
+import com.projectsevenhavens.interaction.EffectTravel;
 import java.util.ArrayList;
 import java.util.UUID;
 import com.projectsevenhavens.GeneralMethods;
@@ -50,7 +51,8 @@ public final class Alleviate extends LightAbility {
     private boolean strength;
     private long begun = -1;
     private long nextHeal;
-    private Particle.DustOptions dust;
+    private EffectTravel.Flight light;
+    private Particle.Spell healingSpell;
 
     private boolean closing;
 
@@ -73,7 +75,10 @@ public final class Alleviate extends LightAbility {
         var cfg = SpiritModule.getConfig();
         range = finite(cfg.getDouble(PATH + "Others.Range", 5), .1, 16, 5);
         var target = findRecipient();
-        if (target != null) selected = target.getUniqueId();
+        if (target != null) {
+            selected = target.getUniqueId();
+            light = new EffectTravel.Flight(player.getEyeLocation(), .85);
+        }
         String mode = selected == null ? "Self." : "Others.";
         cooldown = Math.clamp(cfg.getLong(PATH + mode + "Cooldown", 3000), 0, 120000);
         charge = toTicks(cfg.getLong(PATH + "Self.ChargeTime", 500), 0, 1200);
@@ -87,7 +92,7 @@ public final class Alleviate extends LightAbility {
         nightVision = Math.clamp(cfg.getInt(PATH + "Self.NightVisionDuration", 12), 0, 60) * 20;
         cleanseSelf = cfg.getBoolean(PATH + "Self.RemoveNegativePotionEffects", true);
         strength = cfg.getBoolean(PATH + "StrengthEnabled", true);
-        dust = new Particle.DustOptions(Color.fromRGB(color("Red"), color("Green"), color("Blue")), 1);
+        healingSpell = new Particle.Spell(Color.fromRGB(color("Red"), color("Green"), color("Blue")), 1f);
         beginSelection();
     }
 
@@ -201,6 +206,7 @@ public final class Alleviate extends LightAbility {
         Location point = self ? player.getLocation() : recipient.getBoundingBox().getCenter().toLocation(recipient.getWorld());
         if (begun < 0) {
             if (tick > Math.max(200, charge)) { remove(); return; }
+            if (!self && !light.deliver(this, point, Particle.END_ROD)) return;
             if (tick < charge) {
                 double progress = ChargeParticles.progress(tick, charge);
                 double spread = .35 - .28 * progress;
@@ -240,7 +246,7 @@ public final class Alleviate extends LightAbility {
                 for (int i = 0; i < steps; i++) {
                     eye.add(step);
                     if (!loaded(eye) || GeneralMethods.isRegionProtectedFromBuild(this, eye)) break;
-                    eye.getWorld().spawnParticle(Particle.DUST, eye, 1, 0, 0, 0, 0, dust);
+                    eye.getWorld().spawnParticle(Particle.INSTANT_EFFECT, eye, 1, 0, 0, 0, 0, healingSpell);
                 }
             }
         }

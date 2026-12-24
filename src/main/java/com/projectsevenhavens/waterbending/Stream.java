@@ -1,6 +1,7 @@
 package com.projectsevenhavens.waterbending;
 
 import org.bukkit.Location;
+import org.bukkit.Particle;
 import org.bukkit.entity.Player;
 import org.bukkit.util.Vector;
 
@@ -18,6 +19,8 @@ public final class Stream extends WaterLash {
     private static final double REACH = 8;
     private Location exit;
     private boolean arrived;
+    private boolean dispatched;
+    private boolean recalling;
     private final int duration;
     private long activeFrom;
 
@@ -80,10 +83,25 @@ public final class Stream extends WaterLash {
             step = hand.toVector().subtract(head.toVector());
             if (step.lengthSquared() > 1) step.normalize();
             if (head.clone().add(step).distanceSquared(hand) <= 2.25) arrived = true;
-        } else arrived = true;
+        } else {
+            arrived = true;
+            dispatched = true;
+        }
+        recalling = held && dispatched;
         boolean pulling = held && head.distanceSquared(player.getLocation()) > 16;
         advance(step, forward.multiply(pulling ? -.5 : .5), !arrived);
+        if (recalling && isCollidable()) {
+            Location center = head.getBlock().getLocation().add(.5, .5, .5);
+            double radius = .62 - .08 * (getRunningTicks() % 5);
+            for (int i = 0; i < 6; i++) {
+                double angle = i * Math.TAU / 6 + getRunningTicks() * .15;
+                center.getWorld().spawnParticle(Particle.SPLASH, center.getX() + radius * Math.cos(angle),
+                        center.getY() + .43, center.getZ() + radius * Math.sin(angle), 1, 0, 0, 0, 0);
+            }
+        }
     }
+
+    boolean recalling() { return recalling; }
 
     @Override public boolean isCollidable() { return arrived && super.isCollidable(); }
     @Override public String getName() { return "Stream"; }

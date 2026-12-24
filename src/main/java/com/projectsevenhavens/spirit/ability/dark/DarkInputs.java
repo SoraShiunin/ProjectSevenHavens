@@ -44,6 +44,11 @@ public final class DarkInputs {
         return null;
     }
 
+    private static Echoes heldEchoes(Player player) {
+        var cast = CoreAbility.getAbility(player, Echoes.class);
+        return cast != null && cast.holding() ? cast : null;
+    }
+
     /** A released field no longer owns input, even while its effects are still running. */
     public static boolean canHoldField(Player player) {
         return !OPENING.contains(new Opening(Corruption.class, player.getUniqueId()))
@@ -96,24 +101,27 @@ public final class DarkInputs {
                 || CoreAbility.hasAbility(player, Onslaught.class)
                 || CoreAbility.hasAbility(player, Intoxicate.class)
                 || (!"Sap".equalsIgnoreCase(boundName) && CoreAbility.hasAbility(player, Sap.class))) return true;
-        return heldField(player) != null || heldNightmare(player) != null;
+        return heldField(player) != null || heldNightmare(player) != null || heldEchoes(player) != null;
     }
 
     public static void release(Player player) {
         var field = heldField(player);
         var nightmare = heldNightmare(player);
+        var echoes = heldEchoes(player);
         var shadow = CoreAbility.getAbility(player, Shadow.class);
         end(CoreAbility.getAbility(player, Intoxicate.class));
         end(CoreAbility.getAbility(player, Onslaught.class));
         end(CoreAbility.getAbility(player, Sap.class));
         if (field != null) field.release();
         if (nightmare != null) nightmare.release();
+        if (echoes != null) echoes.release();
         if (shadow != null) shadow.release();
     }
 
     public static void slotChanged(Player player, int newSlot) {
         if (player.getInventory().getHeldItemSlot() == newSlot) return;
         end(CoreAbility.getAbility(player, Strike.class));
+        end(heldEchoes(player));
         end(CoreAbility.getAbility(player, Sap.class));
     }
 
@@ -129,6 +137,8 @@ public final class DarkInputs {
         var shackle = CoreAbility.getAbility(player, Shackle.class);
         var rush = CoreAbility.getAbility(player, Onslaught.class);
         var pulse = CoreAbility.getAbility(player, Intoxicate.class);
+        var echoes = heldEchoes(player);
+        if (echoes != null) check(echoes, echoes.castSlot(), slot, replacement);
         var field = heldField(player);
         if (strike != null) check(strike, strike.binding.slot(), slot, replacement);
         if (sap != null) check(sap, sap.castSlot, slot, replacement);

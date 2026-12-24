@@ -90,6 +90,7 @@ permissions:
     description: Grants access to most abilities and basic commands.
     children:
       bending.command.board: true
+      bending.command.teamcombo: true
       bending.command.passive: true
       bending.command.list: true
       bending.command.firecolor: true
@@ -112,6 +113,22 @@ permissions:
       bending.command.preset.delete: true
       bending.command.preset.export: true
       bending.command.preset.import: true
+      bending.ability.DragonDance: {default: false}
+      bending.ability.TidalFault: {default: false}
+      bending.ability.MoltenSiege: {default: false}
+      bending.ability.Cloudburst: {default: false}
+      bending.ability.Eclipse: {default: false}
+      bending.ability.BreakingPoint: {default: false}
+      bending.ability.Thunderstorm: {default: false}
+      bending.ability.CloudBending: {default: false}
+      bending.ability.WaterSaw: {default: false}
+      bending.ability.Slurry: {default: false}
+      bending.ability.SiegePillar: {default: false}
+      bending.ability.PalaceBreach: {default: false}
+      bending.ability.AirNation: {default: false}
+      bending.ability.CycloneShield: {default: false}
+      bending.ability.Colossus: {default: false}
+      bending.ability.BeifongAssault: {default: false}
       bending.air: true
       bending.water: true
       bending.earth: true
@@ -148,6 +165,9 @@ permissions:
       bending.ability.DeflectStance: {default: false}
       bending.ability.GaleGust: {default: false}
       bending.ability.Meditate: {default: false}
+      bending.ability.EchoCast: {default: false}
+      bending.ability.LandingDraft: {default: false}
+      bending.ability.SlipstreamStep: {default: false}
       bending.ability.SonicBlast: {default: false}
       bending.ability.SpiritScout: {default: false}
       bending.ability.Taming: {default: false}
@@ -202,8 +222,12 @@ permissions:
       bending.ability.CurrentSkiff: {default: false}
       bending.ability.Stream: {default: false}
       bending.ability.TideParcel: {default: false}
+      bending.ability.UndertowRescue: {default: false}
+      bending.ability.SweatLash: {default: false}
       bending.ability.Fishing: {default: false}
       bending.ability.Whip: {default: false}
+      bending.ability.IceShelf: {default: false}
+      bending.ability.VineSwing: {default: false}
       bending.ability.IceClaws: {default: false}
       bending.ability.IceWall: {default: false}
       bending.ability.ShapeIce: true
@@ -304,6 +328,9 @@ permissions:
       bending.ability.HeatRelay: {default: false}
       bending.ability.InnerWarmth: {default: false}
       bending.ability.Jets: {default: false}
+      bending.ability.EmberTrace: {default: false}
+      bending.ability.LightningSpan: {default: false}
+      bending.ability.TwinCrescents: {default: false}
       bending.ability.ChargeBolt: {default: false}
       bending.ability.Electrify: {default: false}
       bending.ability.JetsCombustion: {default: false}
@@ -595,6 +622,7 @@ permissions:
       bending.ability.PredatorStance: true
       bending.ability.Overtake: true
       bending.ability.MaliceStance: true
+      bending.ability.Echoes: true
       bending.ability.Sap: true
       bending.ability.DarkTether: true
       bending.ability.SinisterAura: true

@@ -1,9 +1,7 @@
 package com.projectsevenhavens.spirit.ability.dark;
 
-import org.bukkit.Color;
 import org.bukkit.Location;
 import org.bukkit.Particle;
-import org.bukkit.Particle.DustOptions;
 import org.bukkit.entity.ArmorStand;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
@@ -26,8 +24,6 @@ public class DarkBlast extends DarkAbility {
 
     //TODO: Add sounds.
 
-    private DustOptions black = new DustOptions(Color.fromRGB(0, 0, 0), 1);
-    private DustOptions purple = new DustOptions(Color.fromRGB(150, 0, 216), 1);
     private LivingEntity target;
     private DarkBlastType type;
     private Location blast, location, origin;
@@ -213,7 +209,7 @@ public class DarkBlast extends DarkAbility {
             homingLaunched = true;
 
             if (blocked(blast)) { remove(); return; }
-            player.getWorld().spawnParticle(Particle.DUST, location, 2, 0.1, 0.1, 0.1, 0, purple);
+            player.getWorld().spawnParticle(Particle.WITCH, location, 2, 0.1, 0.1, 0.1, 0);
 
             if (player.getLocation().distance(target.getLocation()) > this.range ||
                     origin.distance(target.getLocation()) > this.range ||
@@ -244,8 +240,8 @@ public class DarkBlast extends DarkAbility {
     private void genericBlast(Location location, boolean healing) {
         player.getWorld().spawnParticle(Particle.BLOCK_CRUMBLE, location, 10, 0.1, 0.1, 0.1, 1,
                 org.bukkit.Material.OBSIDIAN.createBlockData());
-        player.getWorld().spawnParticle(Particle.DUST, location, 2, 0.2, 0.2, 0.2, 0, black);
-        if (healing) player.getWorld().spawnParticle(Particle.DUST, location, 2, 0.2, 0.2, 0.2, 0, purple);
+        player.getWorld().spawnParticle(Particle.SMOKE, location, 2, 0.2, 0.2, 0.2, 0);
+        if (healing) player.getWorld().spawnParticle(Particle.WITCH, location, 2, 0.2, 0.2, 0.2, 0);
         if (burst) {
             player.getWorld().spawnParticle(Particle.DRAGON_BREATH, location, 10, 0, 0, 0, 0,  0.1f);
             burst = false;

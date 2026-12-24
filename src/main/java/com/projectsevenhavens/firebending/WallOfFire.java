@@ -1,5 +1,6 @@
 package com.projectsevenhavens.firebending;
 
+import com.projectsevenhavens.interaction.EffectTravel;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
@@ -53,6 +54,9 @@ public class WallOfFire extends FireAbility implements ContactFields.Receiver {
 	private Random random;
 	private Location origin;
 	private List<Block> blocks;
+	private final List<Block> pending = new ArrayList<>();
+	private EffectTravel.Flight spark;
+	private long openedAt;
 
 	public WallOfFire(final Player player) {
 		super(player);
@@ -101,8 +105,10 @@ public class WallOfFire extends FireAbility implements ContactFields.Receiver {
 		this.recalculateAttributes();
 		this.initializeBlocks();
 		if (this.blocks.isEmpty()) return;
+		pending.addAll(blocks);
+		blocks.clear();
+		spark = new EffectTravel.Flight(GeneralMethods.getBendingEye(player), 1.25);
 		this.start();
-		publishCells();
 	}
 
 	private void publishCells() {
@@ -248,11 +254,32 @@ public class WallOfFire extends FireAbility implements ContactFields.Receiver {
 	public void progress() {
 		this.time = System.currentTimeMillis();
 
-		final long age = getRunningTicks();
+		if (spark != null) {
+			if (!player.isOnline() || player.isDead() || !allowedWallPoint(origin)
+					|| !bPlayer.canBendIgnoreBindsCooldowns(this) || !spark.advance(this, origin)) { remove(); return; }
+			playFirebendingParticles(spark.head(), 4, .065, .065, .065);
+			if (!spark.arrived()) return;
+			openedAt = getRunningTicks();
+			spark = null;
+		}
+		final long age = getRunningTicks() - openedAt + 1;
 		if (!player.isOnline() || player.isDead() || !allowedWallPoint(origin)
 				|| !bPlayer.canBendIgnoreBindsCooldowns(this) || age > Math.clamp(Math.round(duration / 50.0), 1L, 1200L)) {
 			this.remove();
 			return;
+		}
+		if (!pending.isEmpty()) {
+			double reach = EffectTravel.reach(age, 1, 32);
+			int oldSize = blocks.size();
+			for (var it = pending.iterator(); it.hasNext();) {
+				Block block = it.next();
+				if (block.getLocation().add(.5, .5, .5).distanceSquared(origin) > reach * reach) continue;
+				it.remove();
+				if (allowedWallPoint(block.getLocation())) blocks.add(block);
+			}
+			if (blocks.isEmpty()) { remove(); return; }
+			if (oldSize != blocks.size()) publishCells();
+			if (isRemoved()) return;
 		}
 		final boolean paint = age > this.intervalTick * Math.clamp(Math.round(this.interval / 50.0), 0L, 1200L);
 		final boolean hit = age > this.damageTick * Math.clamp(Math.round(this.damageInterval / 50.0), 0L, 1200L);
@@ -282,7 +309,7 @@ public class WallOfFire extends FireAbility implements ContactFields.Receiver {
 
 	@Override
 	public Location getLocation() {
-		return this.origin;
+		return spark == null ? this.origin : spark.head();
 	}
 
 	@Override

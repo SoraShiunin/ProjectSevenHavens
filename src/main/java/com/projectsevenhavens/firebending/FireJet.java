@@ -13,8 +13,13 @@ import com.projectsevenhavens.ability.FireAbility;
 import com.projectsevenhavens.airbending.AirSpout;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.interaction.ElementalPart;
+import com.projectsevenhavens.util.BlockSource;
 
 public class FireJet extends FireAbility {
+
+	private static final double VERTICAL_ENTER = Math.cos(Math.toRadians(6));
+	private static final double VERTICAL_EXIT = Math.cos(Math.toRadians(10));
+	private boolean verticalThrust;
 
 	@Attribute("AvatarStateToggle")
 	private boolean avatarStateToggled;
@@ -113,6 +118,7 @@ public class FireJet extends FireAbility {
 				return null;
 			}
 			carrier.boostOwner = combo;
+			carrier.verticalThrust = false;
 			carrier.boostSpeed = speed;
 			carrier.wakeAfterBoostMove = wakeAfterMove;
 			carrier.boostUntilTick = carrier.getRunningTicks() + CastTiming.ticksFromMillis(Math.clamp(duration, 50, 60000));
@@ -231,7 +237,17 @@ public class FireJet extends FireAbility {
 		Location at = player.getLocation();
 		if (reactAt(at)) return;
 		if (ticks++ % 8 == 0) playFirebendingSound(at);
-		playFirebendingParticles(at, 10, .3, .3, .3);
+		if (verticalThrust) {
+			Location plume = at.clone().subtract(0, .35, 0);
+			if (BlockSource.loaded(plume) && plume.getBlock().isPassable() && !plume.getBlock().isLiquid()
+					&& !GeneralMethods.isRegionProtectedFromBuild(this, plume)) {
+				playFirebendingParticles(plume, 10, .075, .19, .075);
+			} else {
+				playFirebendingParticles(at, 10, .075, .06, .075);
+			}
+		} else {
+			playFirebendingParticles(at, 10, .3, .3, .3);
+		}
 		emitFirebendingLight(at);
 		if (wake != null && hasCombo(owner)) {
 			try {
@@ -245,7 +261,12 @@ public class FireJet extends FireAbility {
 	}
 
 	private Vector velocity(double strength) {
-		return GeneralMethods.getBendingEye(player).getDirection().multiply(Math.clamp(strength, 0, 3));
+		Vector look = GeneralMethods.getBendingEye(player).getDirection();
+		// A wider exit angle prevents small aim changes from toggling lateral thrust.
+		verticalThrust = boostOwner == null && !comboCarrier
+				&& look.getY() >= (verticalThrust ? VERTICAL_EXIT : VERTICAL_ENTER);
+		double magnitude = Math.clamp(strength, 0, 3);
+		return verticalThrust ? new Vector(0, magnitude, 0) : look.multiply(magnitude);
 	}
 
 	static boolean canTravel(FireAbility ability, Player player, Vector velocity) {
@@ -280,6 +301,7 @@ public class FireJet extends FireAbility {
 	@Override
 	public void remove() {
 		if (isRemoved()) return;
+		verticalThrust = false;
 		FireAbility owner = boostOwner;
 		boostOwner = null;
 		wakeAfterBoostMove = null;

@@ -8,10 +8,8 @@ import com.projectsevenhavens.airbending.AirShield;
 import com.projectsevenhavens.airbending.AirMovementRoute;
 import com.projectsevenhavens.interaction.ExplosionDebris;
 
-import org.bukkit.Color;
 import org.bukkit.Location;
 import org.bukkit.Particle;
-import org.bukkit.Particle.DustOptions;
 import org.bukkit.Sound;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
@@ -149,10 +147,9 @@ public class LightShot extends LightAbility {
         Vector step = location.toVector().subtract(from.toVector());
         int samples = Math.clamp((int) Math.ceil(step.length() / .18), 1, 8);
         step.multiply(1.0 / samples);
-        var white = new DustOptions(Color.WHITE, 1);
         for (int i = 0; i < samples; i++) {
             from.add(step);
-            if (allowed(from)) world.spawnParticle(Particle.DUST, from, 1, 0, 0, 0, 0, white);
+            if (allowed(from)) world.spawnParticle(SpiritPalette.LIGHT.particle, from, 1, 0, 0, 0, 0);
         }
         if (allowed(location)) world.spawnParticle(Particle.ELECTRIC_SPARK, location, 2, .12, .12, .12, 0);
     }

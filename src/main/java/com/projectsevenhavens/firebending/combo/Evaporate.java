@@ -1,5 +1,6 @@
 package com.projectsevenhavens.firebending.combo;
 
+import com.projectsevenhavens.interaction.EffectTravel;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -47,6 +48,9 @@ public final class Evaporate extends FireAbility implements ComboAbility, Contac
     private final List<TempBlock> dry = new ArrayList<>();
     private final double radius;
     private Location center;
+    private EffectTravel.Flight spark;
+    private double spread;
+    private long opened = -1;
 
     public Evaporate(Player player) {
         super(player);
@@ -89,7 +93,7 @@ public final class Evaporate extends FireAbility implements ComboAbility, Contac
                     }
                 }
             }
-            ContactFields.publish(this, List.of(center), radius);
+            spark = new EffectTravel.Flight(GeneralMethods.getBendingEye(player), 1.3);
         } catch (RuntimeException failure) {
             if (isStarted()) remove();
             throw failure;
@@ -127,14 +131,30 @@ public final class Evaporate extends FireAbility implements ComboAbility, Contac
     }
 
     @Override public void progress() {
-        if (getRunningTicks() > 80 || player.getGameMode() == GameMode.ADVENTURE
+        if (opened >= 0 && getRunningTicks() - opened > 80 || player.getGameMode() == GameMode.ADVENTURE
                 || !CastChecks.maintain(this, false) || !CastChecks.permitted(this, center)) {
             remove();
             return;
         }
+        if (spark != null) {
+            if (!available(water.getFirst()) || !spark.advance(this, center)) { remove(); return; }
+            playFirebendingParticles(spark.head(), 4, .08, .08, .08);
+            if (!spark.arrived()) return;
+            spark = null;
+            opened = getRunningTicks();
+        }
+        double front = EffectTravel.reach(getRunningTicks() - opened + 1, 1, radius);
+        if (front != spread || getRunningTicks() == opened) {
+            spread = front;
+            ContactFields.publish(this, List.of(center), spread);
+            if (isRemoved()) return;
+        }
         disperseLifts();
         boolean sound = false;
         for (int i = 0; i < 8 && !water.isEmpty() && !isRemoved(); i++) {
+            Block next = water.getFirst().block();
+            double dx = next.getX() - center.getBlockX(), dz = next.getZ() - center.getBlockZ();
+            if (dx * dx + dz * dz > spread * spread) break;
             Cell cell = water.removeFirst();
             if (!(cell.block().equals(center.getBlock()) ? available(cell) : approved(cell))) continue;
             TempBlock layer = new TempBlock(cell.block(), Material.AIR.createBlockData(), this);
@@ -152,7 +172,7 @@ public final class Evaporate extends FireAbility implements ComboAbility, Contac
 
     private boolean hostileShot(CoreAbility shot, Location point) {
         return CastChecks.active(this) && CastChecks.active(shot) && point != null && point.getWorld() == center.getWorld()
-                && point.distanceSquared(center) <= radius * radius && CastChecks.permitted(this, point)
+                && opened >= 0 && point.distanceSquared(center) <= spread * spread && CastChecks.permitted(this, point)
                 && CastChecks.permitted(shot, point) && Wilds.hostile(this, shot.getPlayer()) && clear(center, point);
     }
 
@@ -199,10 +219,10 @@ public final class Evaporate extends FireAbility implements ComboAbility, Contac
         dry.clear();
     }
 
-    @Override public ElementalPart elementAt(Location point) { return STEAM; }
+    @Override public ElementalPart elementAt(Location point) { return opened < 0 ? ElementalPart.NONE : STEAM; }
     @Override public Object createNewComboInstance(Player player) { return new Evaporate(player); }
     @Override public ArrayList<AbilityInformation> getCombination() { return Wilds.recipe(this); }
-    @Override public Location getLocation() { return center == null ? null : center.clone(); }
+    @Override public Location getLocation() { return spark != null ? spark.head() : center == null ? null : center.clone(); }
     @Override public boolean isIgniteAbility() { return false; }
     @Override public boolean isCollidable() { return false; }
     @Override public boolean isHarmlessAbility() { return false; }

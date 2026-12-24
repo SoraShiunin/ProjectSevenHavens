@@ -15,6 +15,7 @@ import org.joml.Quaternionf;
 import com.projectsevenhavens.ability.EarthAbility;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.interaction.CastChecks;
+import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.interaction.Momentum;
 import com.projectsevenhavens.interaction.MovingBlock;
 import com.projectsevenhavens.util.BlockSource;
@@ -28,6 +29,7 @@ public final class EarthSurf extends EarthAbility {
     @Attribute(Attribute.SPEED) private double speed;
     private int duration;
     private double floor;
+    private double brake;
     final int slot;
     private Location last;
 
@@ -46,10 +48,11 @@ public final class EarthSurf extends EarthAbility {
             start(false);
             if (!CastChecks.active(this)) return;
             if (!player.isSprinting() || player.isSneaking() || !canRide() || last.distanceSquared(player.getLocation()) > .01 || !base.equals(support(last, floor))
-                    || !render(base.block, CastChecks.horizontal(player)) || !CastChecks.pay(this)) {
+                    || !render(base.block, CastChecks.horizontal(player), 0) || !CastChecks.pay(this)) {
                 remove();
                 return;
             }
+            displayMotion.launched();
             bPlayer.addCooldown(this);
             nextSound = 28;
             playEarthbendingSound(last);
@@ -74,14 +77,7 @@ public final class EarthSurf extends EarthAbility {
     }
 
     static double top(Block block, Location at) {
-        double x = at.getX() - block.getX(), z = at.getZ() - block.getZ();
-        double top = Double.NEGATIVE_INFINITY;
-        for (var piece : block.getCollisionShape().getBoundingBoxes()) {
-            if (x + EPS >= piece.getMinX() && x - EPS <= piece.getMaxX()
-                    && z + EPS >= piece.getMinZ() && z - EPS <= piece.getMaxZ())
-                top = Math.max(top, block.getY() + piece.getMaxY());
-        }
-        return top;
+        return GeneralMethods.collisionTop(block, at);
     }
 
     private Surface support(Location at, double level) {
@@ -130,7 +126,9 @@ public final class EarthSurf extends EarthAbility {
         }
         floor = base.top;
         Vector forward = CastChecks.horizontal(player);
-        double stride = Math.clamp(speed, .1, 1.25);
+        var input = player.getCurrentInput();
+        brake = input != null && input.isBackward() ? Math.min(1, brake + .25) : Math.max(0, brake - 1d / 6);
+        double stride = Math.clamp(speed, .1, 1.25) * (1 - .65 * brake);
         double reach = stride + player.getWidth() / 2;
         int check = (int) Math.ceil(reach / .16);
         double highest = floor;
@@ -153,8 +151,12 @@ public final class EarthSurf extends EarthAbility {
             Vector down = motion.clone().setY(Math.max(-.48, rise + .01));
             if (CastChecks.canMove(this, player, down)) motion = down;
         }
-        if (!CastChecks.moveSelf(this, motion) || !render(base.block, forward)) { remove(); return; }
-        if (motion.lengthSquared() > .001 && motion.getY() <= 0) Momentum.carry(player, player.getVelocity());
+        if (!CastChecks.moveSelf(this, motion) || !render(base.block, forward, rise)) { remove(); return; }
+        if (motion.lengthSquared() > .001 && motion.getY() <= 0) {
+            Vector carried = player.getVelocity().setY(0);
+            if (carried.lengthSquared() > stride * stride) carried.normalize().multiply(stride);
+            Momentum.carry(player, carried);
+        } else Momentum.clear(player);
         rumble(base.block, feet);
         last = feet;
     }
@@ -185,7 +187,31 @@ public final class EarthSurf extends EarthAbility {
         distanceSinceSound = 0;
     }
 
-    private boolean render(Block base, Vector forward) {
+    // The client takes three ticks to reach a display destination. Aim for where the
+    // rider will be at the end of that interval, keeping the simulation at their feet.
+    private Vector crestLead(Location feet, double rise) {
+        Vector step = player.getVelocity();
+        if (rise > .025) return new Vector(0, Math.clamp(step.getY() * DisplayMotion.TICKS, 0, rise), 0);
+        step.setY(0);
+        double speedNow = step.length();
+        if (speedNow < EPS) return step;
+        Vector direction = step.multiply(1 / speedNow);
+        double travelled = feet.toVector().subtract(last.toVector()).dot(direction);
+        // Blend in actual progress on straight runs. Braking and reversals take effect immediately.
+        if (travelled > 0 && brake == 0) speedNow += .5 * (travelled - speedNow);
+        double reach = Math.min(1.25, speedNow) * DisplayMotion.TICKS;
+        double safe = 0;
+        int samples = (int) Math.ceil(reach / .5);
+        for (int i = 1; i <= samples; i++) {
+            double distance = reach * i / samples;
+            Surface at = support(feet.clone().add(direction.clone().multiply(distance)), floor);
+            if (at == null || Math.abs(at.top - floor) > .025) break;
+            safe = distance;
+        }
+        return direction.multiply(safe);
+    }
+
+    private boolean render(Block base, Vector forward, double rise) {
         Location feet = player.getLocation();
         var data = base.getBlockData();
         // Sample the air by the rider's head. The lower edges of the plates intersect the ground.
@@ -197,15 +223,16 @@ public final class EarthSurf extends EarthAbility {
         double turn = Math.atan2(Math.sin(targetYaw - yaw), Math.cos(targetYaw - yaw));
         yaw += turn * .48;
         boolean sample = displayMotion.due() || crest.isEmpty();
+        Vector lead = sample && !crest.isEmpty() ? crestLead(feet, rise) : null;
         for (int n = 0; n < RIDGE.size(); n++) {
             Slab piece = RIDGE.get(n);
             double angle = yaw + turn * Math.clamp(.4 - piece.back * .5, -.2, .5);
             double sway = Math.sin(getRunningTicks() * .29 - piece.back * 2.8 + piece.side);
             double cos = Math.cos(angle), sin = Math.sin(angle);
             Location center = feet.clone().add(cos * piece.side - sin * piece.back,
-                    Math.max(.012, piece.rise + sway * .036), -sin * piece.side - cos * piece.back);
+                    Math.max(.012, (piece.rise + sway * .036) * (1 - .7 * brake)), -sin * piece.side - cos * piece.back);
             Quaternionf rotation = sample ? new Quaternionf().rotateY((float) angle)
-                    .rotateX(piece.pitch + (float) sway * .045f)
+                    .rotateX((piece.pitch + (float) sway * .045f) * (float) (1 - .55 * brake))
                     .rotateZ(piece.bank + (float) Math.clamp(-turn * .09, -.18, .18)) : null;
             boolean draw = sample;
             BlockDisplay tile;
@@ -215,8 +242,14 @@ public final class EarthSurf extends EarthAbility {
                 crest.add(tile);
             } else {
                 tile = crest.get(n);
-                draw = sample && displayMotion.pose(n, tile, center, piece.width, n < 4 ? .35f : .22f, piece.depth, rotation);
-                if (!MovingBlock.move(this, tile, center, draw)) return false;
+                Location destination = center;
+                if (lead != null) {
+                    if (!CastChecks.permitted(this, center)) return false;
+                    Location predicted = center.clone().add(lead);
+                    if (CastChecks.permitted(this, predicted)) destination = predicted;
+                }
+                draw = sample && displayMotion.pose(n, tile, destination, piece.width, n < 4 ? .35f : .22f, piece.depth, rotation);
+                if (!MovingBlock.move(this, tile, destination, draw)) return false;
                 if (sample && tile.getBlock().getMaterial() != base.getType()) tile.setBlock(data);
             }
             if (sample && !light.equals(tile.getBrightness())) tile.setBrightness(light);

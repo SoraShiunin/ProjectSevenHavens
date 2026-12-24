@@ -68,6 +68,7 @@ public final class SandSurge extends SandAbility {
 
     private final List<Grain> pieces = new ArrayList<>();
     private final Set<UUID> touched = new HashSet<>();
+    private final Set<UUID> confirmed = new HashSet<>();
     private int width, height, blindness, duration, slot;
     private double riseSpeed, collisionRadius;
     @Attribute(Attribute.SPEED) private double throwSpeed;
@@ -170,9 +171,13 @@ public final class SandSurge extends SandAbility {
         double extent = ProjectileContact.radius(collisionRadius, HALF);
         for (var body : ProjectileContact.between(this, from, to, extent)) {
             if (isRemoved()) return;
-            if (!(body instanceof LivingEntity living) || !Wilds.hostile(this, living)
-                    || !touched.add(living.getUniqueId())) continue;
-            if (DamageHandler.damageEntityConfirmed(living, damage, this) && !isRemoved() && blindness > 0
+            if (!(body instanceof LivingEntity living)) continue;
+            UUID id = living.getUniqueId();
+            // A veto spends this tick's attempt. Only real hits count across the rise and throw.
+            if (confirmed.contains(id) || !touched.add(id) || !Wilds.hostile(this, living)
+                    || !DamageHandler.damageEntityConfirmed(living, damage, this)) continue;
+            confirmed.add(id);
+            if (!isRemoved() && blindness > 0
                     && Wilds.hostile(this, living) && ProjectileContact.touches(from, to, extent, living.getBoundingBox())
                     && !living.hasPotionEffect(PotionEffectType.BLINDNESS))
                 living.addPotionEffect(new PotionEffect(PotionEffectType.BLINDNESS, blindness, 1));

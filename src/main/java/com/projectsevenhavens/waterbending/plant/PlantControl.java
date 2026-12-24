@@ -182,6 +182,7 @@ public final class PlantControl extends PlantAbility implements ContactFields.Re
             remove();
             return;
         }
+        if (getRunningTicks() == paidAt) return;
         Location end = attachment(target);
         Location start = stem;
         if (start == null || start.distanceSquared(end) < .001) { remove(); return; }

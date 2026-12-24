@@ -43,7 +43,10 @@ public final class StoneInputs implements WildsInput {
             case "EarthShard" -> {
                 EarthShard volley = pending(player, EarthShard.class);
                 if (action == Action.SNEAK_DOWN) {
-                    if (volley == null) new EarthShard(player);
+                    // A missed return still owns this tap, even if the last volley already launched.
+                    if (player.getCurrentInput().isBackward()) {
+                        if (volley != null) volley.returnShard();
+                    } else if (volley == null) new EarthShard(player);
                     else volley.addSource();
                 } else if (volley != null && action == Action.PUNCH) volley.release();
                 else return false;

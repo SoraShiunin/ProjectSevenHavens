@@ -1,5 +1,6 @@
 package com.projectsevenhavens.spirit.ability.spirit;
 
+import com.projectsevenhavens.interaction.EffectTravel;
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.util.MultiAbilityManager;
 import com.projectsevenhavens.spirit.ability.dark.Sap;
@@ -23,7 +24,8 @@ public final class EnergyScreech extends SpiritAbility {
     private static final String CONFIG = "Abilities.Spirits.Neutral.EnergyScreech.";
     private long cooldown;
     private double range, cosine, damage;
-    private int pulse, experience, age;
+    private int pulse, experience;
+    private long age;
     private boolean committed;
     private int castSlot;
     private org.bukkit.World castWorld;
@@ -71,15 +73,18 @@ public final class EnergyScreech extends SpiritAbility {
         }
         var eye = GeneralMethods.getBendingEye(player);
         var direction = eye.getDirection().normalize();
-        if (age % 3 == 0) {
+        long tick = getRunningTicks();
+        double front = EffectTravel.reach(tick, 1.35, range);
+        if (front <= 0) return;
+        if (front < range || age % 3 == 0) {
             for (int n = 1; n <= 8; n++) {
-                var point = eye.clone().add(direction.clone().multiply(n * range / 8));
+                var point = eye.clone().add(direction.clone().multiply(n * front / 8));
                 if (!visible(eye, point)) break;
                 double spread = n * .06;
                 castWorld.spawnParticle(Particle.END_ROD, point, 2, spread, spread, spread, 0);
             }
         }
-        if (age++ % pulse != 0) return;
+        if (front < range || age++ % pulse != 0) return;
         castWorld.playSound(eye, Sound.ENTITY_ALLAY_HURT, .5f, .7f);
         for (var entity : castWorld.getNearbyEntities(eye, range, range, range)) {
             if (!canContinue()) { remove(); return; }

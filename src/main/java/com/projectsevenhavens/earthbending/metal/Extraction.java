@@ -1,5 +1,6 @@
 package com.projectsevenhavens.earthbending.metal;
 
+import com.projectsevenhavens.interaction.EffectTravel;
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.board.BendingBoardManager;
 
@@ -68,6 +69,9 @@ public class Extraction extends MetalAbility {
 	private int ironGolemDrops;
 	private double ironGolemDamage;
 	private Block originBlock;
+	private org.bukkit.block.data.BlockData oreData;
+	private IronGolem donor;
+	private EffectTravel.Flight returning;
 
 	public Extraction(final Player player) {
 		super(player);
@@ -79,11 +83,34 @@ public class Extraction extends MetalAbility {
 		this.ironGolemDrops = getConfig().getInt("Abilities.Earth.Extraction.IronGolem.Drops");
 		this.ironGolemDamage = getConfig().getDouble("Abilities.Earth.Extraction.IronGolem.Damage");
 
-		if (this.bPlayer == null || !this.bPlayer.canBend(this)) {
+		if (this.bPlayer == null || !this.bPlayer.canBend(this) || hasAbility(player, Extraction.class)) {
 			return;
 		}
 
-		this.start(false);
+		if (journal == null || !journal.ready(player)) return;
+		Location eye = GeneralMethods.getBendingEye(player);
+		double range = loadedAimRange(eye, Math.clamp(selectRange, 1, 24));
+		if (range <= 0) return;
+		donor = aimedGolem(eye, range);
+		Location start;
+		if (donor != null) {
+			start = donor.getBoundingBox().getCenter().toLocation(player.getWorld());
+		} else {
+			originBlock = com.projectsevenhavens.util.BlockSource.aimed(player, range);
+			if (!canExtractOre(originBlock, eye, range)) return;
+			oreData = originBlock.getBlockData();
+			switch (oreData.getMaterial()) {
+				case IRON_ORE, DEEPSLATE_IRON_ORE, GOLD_ORE, DEEPSLATE_GOLD_ORE, NETHER_QUARTZ_ORE,
+						NETHER_GOLD_ORE, GILDED_BLACKSTONE, COPPER_ORE, DEEPSLATE_COPPER_ORE -> { }
+				default -> { return; }
+			}
+			start = com.projectsevenhavens.interaction.SourceExit.toward(this, originBlock, eye, 0);
+			if (start == null) return;
+		}
+		returning = new EffectTravel.Flight(start, .9);
+		start(false);
+		if (originBlock != null && isStarted() && !isRemoved())
+			com.projectsevenhavens.util.BlockSource.reserveMiningClick(player, originBlock);
 	}
 
 	/** OrePull shares the same crash-safe debit and inventory fence as Extraction. */
@@ -146,6 +173,9 @@ public class Extraction extends MetalAbility {
 
 	@Override
 	public void progress() {
+		if (!player.isOnline() || player.isDead() || getRunningTicks() > 60 || !bPlayer.canBend(this)) { remove(); return; }
+		Location eye = GeneralMethods.getBendingEye(player);
+		if (!returning.deliver(this, eye, org.bukkit.Particle.CRIT)) return;
 		try {
 			extract();
 		} finally {
@@ -162,8 +192,9 @@ public class Extraction extends MetalAbility {
 		final double range = Math.clamp(selectRange, 1, 24);
 		final double loadedRange = loadedAimRange(eye, range);
 		if (loadedRange <= 0) return;
-		var golem = aimedGolem(eye, loadedRange);
+		var golem = donor;
 		if (golem != null) {
+			if (!eligibleGolem(golem, eye, loadedRange)) return;
 			double damage = Math.clamp(ironGolemDamage, 0, 1_000_000);
 			if (!Double.isFinite(damage) || damage <= 0) return;
 			ItemStack reward = new ItemStack(Material.IRON_NUGGET, Math.clamp(ironGolemDrops, 1, 64));
@@ -177,8 +208,7 @@ public class Extraction extends MetalAbility {
 			return;
 		}
 		final Block selected = com.projectsevenhavens.util.BlockSource.aimed(player, loadedRange);
-		this.originBlock = selected;
-		if (!canExtractOre(selected, eye, range)) return;
+		if (!originBlock.equals(selected) || !canExtractOre(selected, eye, range) || !oreData.equals(selected.getBlockData())) return;
 		final var original = selected.getBlockData();
 		switch (original.getMaterial()) {
 		case IRON_ORE:
@@ -301,7 +331,8 @@ public class Extraction extends MetalAbility {
 
 	@Override
 	public Location getLocation() {
-		if (this.originBlock != null) {
+		if (returning != null && !returning.arrived()) return returning.head();
+		if (originBlock != null) {
 			return this.originBlock.getLocation();
 		} else if (this.player != null) {
 			return this.player.getLocation();

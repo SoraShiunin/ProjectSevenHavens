@@ -12,6 +12,8 @@ import org.bukkit.util.Vector;
 
 import com.projectsevenhavens.ability.EarthAbility;
 import com.projectsevenhavens.attribute.Attribute;
+import com.projectsevenhavens.team.TeamContact;
+import com.projectsevenhavens.util.TempBlock;
 
 public class RaiseEarth extends EarthAbility {
 
@@ -37,6 +39,7 @@ public class RaiseEarth extends EarthAbility {
 	private Location location;
 	private ConcurrentHashMap<Block, Block> affectedBlocks;
 	private EarthColumnShift shift;
+	private EarthColumnShift.Cast construction;
 
 	public RaiseEarth(final Player player) {
 		super(player);
@@ -113,12 +116,33 @@ public class RaiseEarth extends EarthAbility {
 
 	private void begin(EarthColumnShift.Cast cast) {
 		if (!EarthColumnGuard.canShift(this, block, BlockFace.UP, distance)) return;
+		if (independent) construction = cast;
 		shift = new EarthColumnShift(this, block, BlockFace.UP, distance, cast);
 		loadAffectedBlocks();
 		interval = (long) Math.ceil(1000.0 / Math.max(.1, speed));
 		time = -interval;
 		start(false);
 		if (!isStarted()) shift.close();
+	}
+
+	// Walls share one construction. Other abilities that borrow columns (EarthDome) do not qualify.
+	void wallSection(EarthColumnShift.Cast cast) { construction = cast; }
+
+	public boolean sameConstruction(RaiseEarth other) {
+		return construction != null && other != null && construction == other.construction;
+	}
+
+	public boolean liveRaisedCell(Block cell) {
+		return raisedColumn(cell) != null;
+	}
+
+	public RaiseEarth raisedColumn(Block cell) {
+		if (construction == null || cell == null || !TempBlock.loaded(cell)) return null;
+		TempBlock layer = TempBlock.get(cell);
+		if (layer == null) return construction.permanentColumn(cell);
+		return layer.getAbility().orElse(null) instanceof RaiseEarth column
+				&& sameConstruction(column) && cell.getY() > column.origin.getBlockY()
+				&& layer.isExposed() && cell.getType().isSolid() ? column : null;
 	}
 
 	private void loadAffectedBlocks() {
@@ -139,6 +163,10 @@ public class RaiseEarth extends EarthAbility {
 			if (result == EarthColumnShift.Result.STOP) { remove(); return; }
 			this.location.add(0, 1, 0);
 			this.loadAffectedBlocks();
+			if (construction != null && TeamContact.sample(this, location.clone().add(.5, .5, .5))) {
+				remove();
+				return;
+			}
 			if (shift.complete()) remove();
 		}
 	}

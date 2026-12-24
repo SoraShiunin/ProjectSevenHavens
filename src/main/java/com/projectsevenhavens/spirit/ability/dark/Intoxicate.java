@@ -9,7 +9,6 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 
-import org.bukkit.Color;
 import org.bukkit.FluidCollisionMode;
 import org.bukkit.Location;
 import org.bukkit.Particle;
@@ -36,7 +35,6 @@ public class Intoxicate extends DarkAbility {
     private final DisplayMotion displayMotion = new DisplayMotion();
     final DarkInputs.Binding binding = DarkInputs.Binding.take(player);
     private static final String CONFIG = "Abilities.Spirits.DarkSpirit.Intoxicate.";
-    private static final Particle.DustOptions DUST = new Particle.DustOptions(Color.fromRGB(0x4f00cf), 1.5f);
     @Attribute(Attribute.COOLDOWN) private long cooldown;
     @Attribute(Attribute.RANGE) private double range;
     @Attribute(Attribute.SPEED) private double speed;
@@ -117,7 +115,7 @@ public class Intoxicate extends DarkAbility {
         }
         boolean launching = traveled == 0;
         traveled += step;
-        world.spawnParticle(Particle.DUST, location, 2, .03, .03, .03, 0, DUST);
+        world.spawnParticle(SpiritPalette.DARK.particle, location, 2, .03, .03, .03, 0);
         drawShards(launching);
         if (traveled >= Math.min(32, range)) finishPulse();
     }
@@ -147,7 +145,7 @@ public class Intoxicate extends DarkAbility {
         effect(target, PotionEffectType.DARKNESS, nausea);
         Location at = target.getLocation().add(0, target.getHeight() * .5, 0);
         at.getWorld().playSound(at, Sound.ENTITY_ENDER_EYE_DEATH, .5f, .5f);
-        at.getWorld().spawnParticle(Particle.DUST, at, 8, .3, .3, .3, 0, DUST);
+        at.getWorld().spawnParticle(Particle.WITCH, at, 8, .3, .3, .3, 0);
     }
 
     private void effect(LivingEntity target, PotionEffectType type, int ticks) {

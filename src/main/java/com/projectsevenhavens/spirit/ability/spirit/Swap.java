@@ -7,7 +7,6 @@ import com.projectsevenhavens.GeneralMethods;
 import java.util.ArrayList;
 import java.util.List;
 
-import org.bukkit.Color;
 import org.bukkit.Location;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
@@ -26,14 +25,13 @@ import com.projectsevenhavens.firebending.FireShield;
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.SpiritAbility;
 import com.projectsevenhavens.spirit.ability.light.Shelter;
+import com.projectsevenhavens.spirit.utilities.SpiritPalette;
 import com.projectsevenhavens.spirit.utilities.SpiritRelocation;
 
 /** A single paid cast owns up to three independently traveling portals. */
 public class Swap extends SpiritAbility {
     private static final String PATH = "Abilities.Spirits.Neutral.Swap.";
     private static final double PORTAL_RADIUS = .5;
-    private static final Particle.DustOptions OUTER = new Particle.DustOptions(Color.fromRGB(0xb7a0ec), .65f);
-    private static final Particle.DustOptions INNER = new Particle.DustOptions(Color.fromRGB(0x80cde5), .65f);
     private final List<Portal> shots = new ArrayList<>(3);
     private final World world;
     private final int limit;
@@ -162,8 +160,8 @@ public class Swap extends SpiritAbility {
             }
             traveled += step;
             point = destination;
-            ring(0, PORTAL_RADIUS, OUTER);
-            ring(.2, .35, INNER);
+            ring(0, PORTAL_RADIUS, Particle.REVERSE_PORTAL);
+            ring(.2, .35, SpiritPalette.SPIRIT.particle);
             return true;
         }
 
@@ -179,13 +177,13 @@ public class Swap extends SpiritAbility {
             return null;
         }
 
-        private void ring(double phase, double size, Particle.DustOptions color) {
+        private void ring(double phase, double size, Particle particle) {
             for (int i = 0; i < 12; i++) {
                 double angle = i * Math.PI / 6 + getRunningTicks() * .12 + phase;
                 var offset = side.clone().multiply(Math.cos(angle) * size).add(up.clone().multiply(Math.sin(angle) * size));
                 var at = point.clone().add(offset);
                 if (SpiritRelocation.allowed(Swap.this, at) && AirMovementRoute.clear(Swap.this, point, offset, .02))
-                    world.spawnParticle(Particle.DUST, at, 1, 0, 0, 0, 0, color);
+                    world.spawnParticle(particle, at, 1, 0, 0, 0, 0);
             }
         }
     }

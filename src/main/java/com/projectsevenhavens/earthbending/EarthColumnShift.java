@@ -33,6 +33,17 @@ final class EarthColumnShift {
         private final long cooldown;
         private final List<TempBlock> finished = new ArrayList<>();
         private final java.util.Set<TempBlock> raised = new java.util.HashSet<>();
+        // Permanent moves have no TempBlock. Keep their exact move identities only with this cast.
+        private final Map<Block, RaisedCell> permanent = new LinkedHashMap<>();
+        private record RaisedCell(RaiseEarth column, com.projectsevenhavens.util.Information move,
+                                  long time, BlockData data) {}
+
+        RaiseEarth permanentColumn(Block block) {
+            RaisedCell cell = permanent.get(block);
+            return cell != null && !EarthAbility.isEarthRevertOn() && EarthColumnGuard.unclaimed(block)
+                    && EarthAbility.getMovedEarth().get(block) == cell.move && cell.move.getTime() == cell.time
+                    && cell.data.equals(block.getBlockData()) && block.getType().isSolid() ? cell.column : null;
+        }
         private int columns;
         private boolean paid;
         private boolean paying;
@@ -205,6 +216,14 @@ final class EarthColumnShift {
             leading = front;
             destination = null;
             steps++;
+            if (!reversible && owner instanceof RaiseEarth column) {
+                for (int i = 0; i < steps; i++) {
+                    Block block = front.getRelative(BlockFace.DOWN, i);
+                    var move = EarthAbility.getMovedEarth().get(block);
+                    if (move != null && mass[i].equals(block.getBlockData()))
+                        cast.permanent.put(block, new Cast.RaisedCell(column, move, move.getTime(), mass[i]));
+                }
+            }
             if (reversible && owner.getRunningTicks() % (2L + owner.getNoiseReduction()) == 0)
                 EarthAbility.playEarthbendingSound(front.getLocation());
             for (Entity entity : front.getWorld().getNearbyEntities(BoundingBox.of(front.getLocation(), 1.75, 1.75, 1.75),

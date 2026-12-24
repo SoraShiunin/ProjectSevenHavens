@@ -1,5 +1,6 @@
 package com.projectsevenhavens.firebending.lightning;
 
+import com.projectsevenhavens.interaction.EffectTravel;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -31,12 +32,15 @@ import com.projectsevenhavens.wilds.Wilds;
 /** A read-only field; the original six-face route is captured once and never recruits new blocks. */
 public final class Electrify extends LightningAbility {
     private static final Set<UUID> OPENING = new HashSet<>();
-    private record Cell(Block block, BlockData original, Location center, BoundingBox bounds, boolean water) {}
+    private record Cell(Block block, BlockData original, Location center, BoundingBox bounds, boolean water, Block parent, int depth) {}
 
     private final List<Cell> cells = new ArrayList<>();
     private final Map<UUID, Long> nextShock = new HashMap<>();
     private final LightningVisual visual = new LightningVisual(this);
     private Location center;
+    private EffectTravel.ToBlock lead;
+    private long started;
+    private int depth;
     private double damage;
     private int duration;
     private long cooldown;
@@ -64,15 +68,22 @@ public final class Electrify extends LightningAbility {
                 remove();
                 return;
             }
-            capture(source);
-            for (var edge : Conduction.connected(this, source, Electrify::conductive, 5, 95)) capture(edge.to());
+            lead = new EffectTravel.ToBlock(this, source, 2.5);
+            Map<Block, Integer> hops = new HashMap<>();
+            hops.put(source, 0);
+            capture(source, null, 0);
+            for (var edge : Conduction.connected(this, source, Electrify::conductive, 5, 95)) {
+                int step = hops.get(edge.from()) + 1;
+                hops.put(edge.to(), step);
+                capture(edge.to(), edge.from(), step);
+            }
             if (!bPlayer.canLightningbend() || !bPlayer.canCurrentlyBendWithWeapons()
                     || !valid(cells.getFirst()) || !CastChecks.pay(this)) {
                 remove();
                 return;
             }
             bPlayer.addCooldown(this);
-            if (!isRemoved()) playLightningbendingSound(center);
+            if (!isRemoved()) playLightningbendingSound(lead.head());
         } catch (RuntimeException failure) {
             if (isStarted()) remove();
             throw failure;
@@ -102,9 +113,9 @@ public final class Electrify extends LightningAbility {
                 || Conduction.copper(block) || material.contains("IRON") || material.contains("GOLD"));
     }
 
-    private void capture(Block block) {
+    private void capture(Block block, Block parent, int hop) {
         BoundingBox shape = block.isLiquid() ? BoundingBox.of(block) : block.getBoundingBox();
-        cells.add(new Cell(block, block.getBlockData(), Conduction.center(block), shape.expand(.08), wet(block)));
+        cells.add(new Cell(block, block.getBlockData(), Conduction.center(block), shape.expand(.08), wet(block), parent, hop));
     }
 
     private boolean valid(Cell cell) {
@@ -113,15 +124,32 @@ public final class Electrify extends LightningAbility {
     }
 
     @Override public void progress() {
-        long age = getRunningTicks();
-        if (age >= duration || !CastChecks.maintain(this, false) || !bPlayer.canLightningbend()) { remove(); return; }
-        cells.removeIf(cell -> !valid(cell));
+        if (!CastChecks.maintain(this, false) || !bPlayer.canLightningbend()) { remove(); return; }
+        if (lead != null) {
+            if (!valid(cells.getFirst()) || !lead.advance(this)) { remove(); return; }
+            playLightningbendingParticle(lead.head(), 0, 0, 0);
+            if (!lead.arrived()) return;
+            lead = null;
+            started = getRunningTicks();
+        }
+        long age = getRunningTicks() - started;
+        if (age >= duration) { remove(); return; }
+        // Capture order is breadth-first. A broken route cannot energize a disconnected branch.
+        Set<Block> connected = new HashSet<>();
+        cells.removeIf(cell -> !valid(cell) || cell.parent != null && !connected.contains(cell.parent)
+                || !connected.add(cell.block));
         if (cells.isEmpty() || isRemoved()) { remove(); return; }
+        int previous = depth;
+        depth = (int) EffectTravel.reach(age, 2, 96);
         // Each cell flashes once in four ticks. Stagger them to stay under the shared display budget.
         visual.begin();
         try {
-            for (int n = (int) (age % 4); n < cells.size() && !isRemoved(); n += 4)
-                visual.spark(cells.get(n).center.clone().add(0, .45, 0), getCurrentTick());
+            for (int n = 0; n < cells.size() && !isRemoved(); n++) {
+                Cell cell = cells.get(n);
+                if (cell.depth > depth) break;
+                if (cell.depth > previous || n % 4 == age % 4)
+                    visual.spark(cell.center.clone().add(0, .45, 0), getCurrentTick());
+            }
         } finally { visual.end(); }
         if (isRemoved()) return;
         nextShock.values().removeIf(until -> until <= age);
@@ -133,6 +161,7 @@ public final class Electrify extends LightningAbility {
             Cell contact = null;
             BoundingBox body = target.getBoundingBox();
             for (Cell cell : cells) {
+                if (cell.depth > depth) break;
                 if (!cell.bounds.overlaps(body)) continue;
                 contact = cell;
                 if (contact.water) break;
@@ -157,7 +186,7 @@ public final class Electrify extends LightningAbility {
     }
 
     @Override public String getName() { return "Electrify"; }
-    @Override public Location getLocation() { return center == null ? null : center.clone(); }
+    @Override public Location getLocation() { return lead != null ? lead.head() : center == null ? null : center.clone(); }
     @Override public long getCooldown() { return cooldown; }
     @Override public boolean isCollidable() { return false; }
     @Override public boolean isSneakAbility() { return false; }

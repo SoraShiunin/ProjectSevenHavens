@@ -71,6 +71,10 @@ public final class PlantWhip extends PlantAbility implements ContactFields.Recei
     private Material foliage;
     private WaterSourceVolume.Selection root;
     private Location point, target, center;
+    private long turnUntil;
+    private Location turnOrigin;
+    private Vector turnDirection;
+    private double turnLength;
 
     static PlantWhip held(Player player) {
         for (var cast : getAbilities(player, PlantWhip.class))
@@ -159,10 +163,23 @@ public final class PlantWhip extends PlantAbility implements ContactFields.Recei
         if (paying || phase == Phase.SETTLED || !player.isSneaking() || !CastChecks.maintain(this, true)
                 || !CastChecks.bound(this, slot) || bPlayer.getCurrentSlot() + 1 != slot) return;
         if (phase == Phase.FLYING) {
+            if (armed) return;
             Location toward = aim();
-            if (toward == null || isRemoved()) return;
-            target = toward;
+            if (toward == null || !CastChecks.permitted(this, toward)) return;
+            Vector current = target.toVector().subtract(point.toVector());
+            Vector next = toward.toVector().subtract(point.toVector());
+            if (current.lengthSquared() < .000001 || next.lengthSquared() < .000001) return;
+            double length = Math.min(Math.min(2, next.length()), Math.clamp(range, 1, 64) - distance);
+            if (length <= .001 || current.normalize().dot(next.normalize()) < .5 - .000001) return;
+            Location first = point.clone().add(next.clone().multiply(Math.min(.2, length)));
+            if (!route(point, first) || !open(first.getBlock())) return;
+            target = toward.clone();
             armed = true;
+            turnOrigin = point.clone();
+            turnDirection = next;
+            turnLength = length;
+            turnUntil = getRunningTicks() + 4;
+            showTurn();
             point.getWorld().playSound(point, Sound.BLOCK_VINE_PLACE, .85f, 1.45f);
             return;
         }
@@ -240,7 +257,18 @@ public final class PlantWhip extends PlantAbility implements ContactFields.Recei
                 && (d > .5 || !GeneralMethods.crossesClosedCorner(from, to)) && !isRemoved();
     }
 
+    private void showTurn() {
+        Location previous = turnOrigin;
+        for (double d = .35; d <= turnLength; d += .4) {
+            Location next = turnOrigin.clone().add(turnDirection.clone().multiply(d));
+            if (!route(previous, next) || !open(next.getBlock())) break;
+            next.getWorld().spawnParticle(Particle.BLOCK, next, 1, .045, .045, .045, .005, foliage.createBlockData());
+            previous = next;
+        }
+    }
+
     private void travel() {
+        if (armed && getRunningTicks() < turnUntil && getRunningTicks() > turnUntil - 4) showTurn();
         if (!CastChecks.permitted(this, point) || !open(point.getBlock())) { release(); return; }
         double limit = Math.clamp(range, 1, 64);
         double step = Math.min(limit - distance, WaterPace.ATTACK.scale(Math.clamp(speed, .05, 3)));
@@ -315,7 +343,7 @@ public final class PlantWhip extends PlantAbility implements ContactFields.Recei
                 Location end = base.clone().add(axis.clone().multiply(.61)).add(edge.clone().multiply(.09));
                 visuals.stem(base, end, .095f);
                 visuals.leaf(end, axis.clone().add(edge.multiply(.4)), .36, .07, .5,
-                        armed ? Material.PINK_CONCRETE_POWDER : Material.LIME_TERRACOTTA);
+                        armed ? Material.FLOWERING_AZALEA_LEAVES : foliage);
             }
         }
         visuals.endFrame();

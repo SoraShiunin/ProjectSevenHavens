@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.function.Predicate;
 
 import org.bukkit.Bukkit;
 import org.bukkit.Chunk;
@@ -40,11 +41,15 @@ import com.projectsevenhavens.ability.util.Collision;
 import com.projectsevenhavens.ability.util.Stamina;
 import com.projectsevenhavens.airbending.AirShield;
 import com.projectsevenhavens.attribute.Attribute;
+import com.projectsevenhavens.interaction.SurfaceMark;
 import com.projectsevenhavens.attribute.markers.DayNightFactor;
 import com.projectsevenhavens.firebending.FireBlast;
 import com.projectsevenhavens.firebending.FireJet;
+import com.projectsevenhavens.firebending.FireShield;
 import com.projectsevenhavens.interaction.DisplayOrigin;
+import com.projectsevenhavens.interaction.ElementalPart;
 import com.projectsevenhavens.region.RegionProtection;
+import com.projectsevenhavens.team.TeamContact;
 import com.projectsevenhavens.util.ProjectileContact;
 import com.projectsevenhavens.util.ChatUtil;
 import com.projectsevenhavens.util.DamageHandler;
@@ -125,22 +130,96 @@ public class Lightning extends LightningAbility implements Conduction.Receiver {
 	private final Map<Block, Long> rods = new HashMap<>();
 	private final List<TimedHold> holds = new ArrayList<>();
 	private final LightningVisual visual = new LightningVisual(this);
+	private CloudStrike cloud;
 	private boolean committed;
 	private boolean recoveryStarted;
 	private final World castWorld;
 	private Arc mainArc;
+	private SurfaceMark startMark, endMark;
 	private int queuedArcs;
 	private int bodyChains;
 
 	private record Sample(Arc arc, Location at, long due) {}
 	private record TimedHold(LivingEntity target, FootRestraint hold, long expires) {}
 
+	/**
+	 * One warned column. The team cast drives this bolt rather than registering a second
+	 * hand cast. It owns damage, protection and cancellation, and has already paid for the hit.
+	 */
+	public static final class CloudStrike implements AutoCloseable {
+		private final CoreAbility owner;
+		private final Predicate<Location> permitted;
+		private final Predicate<LivingEntity> enemy;
+		private final Lightning bolt;
+		private boolean closed;
+
+		public CloudStrike(CoreAbility owner, Player caster, Predicate<Location> permitted, Predicate<LivingEntity> enemy) {
+			this.owner = owner;
+			this.permitted = permitted;
+			this.enemy = enemy;
+			bolt = new Lightning(caster, false);
+			bolt.cloud = this;
+			bolt.damage = 3;
+			bolt.selfHitClose = bolt.selfHitWater = false;
+		}
+
+		public void warn(Location at) {
+			if (bolt.isRemoved() || bolt.player == null || !bolt.allowed(at)) return;
+			bolt.visual.begin();
+			try { bolt.visual.spark(at, getCurrentTick()); }
+			finally { bolt.visual.end(); }
+		}
+
+		public void launch(Location at) {
+			if (bolt.isRemoved() || bolt.player == null || bolt.origin != null || !bolt.allowed(at)) return;
+			bolt.state = State.STRIKE;
+			bolt.origin = at.clone();
+			bolt.destination = at.clone().subtract(0, 16, 0);
+			playLightningbendingSound(at);
+			// As for LightningSpan, never pre-seed random branches behind an untested roof.
+			// Conduction and body chains are queued only after the front reaches them.
+			bolt.queueArc(bolt.origin, bolt.destination, getCurrentTick(), null, 3);
+		}
+
+		/** A bolt can still be conducting or holding a target after the next aim window opens. */
+		public boolean advance() {
+			if (bolt.isRemoved() || bolt.origin == null) return false;
+			bolt.visual.begin();
+			try {
+				bolt.retireEffects();
+				bolt.locations.clear();
+				bolt.arcs.clear();
+				bolt.progressBolt();
+				return !bolt.isRemoved() && (!bolt.samples.isEmpty() || !bolt.rods.isEmpty() || !bolt.holds.isEmpty());
+			} finally { bolt.visual.end(); }
+		}
+
+		@Override public void close() {
+			if (closed) return;
+			closed = true;
+			bolt.releaseEffects();
+		}
+	}
+
+	public static boolean catchAt(CoreAbility source, Location point, Predicate<? super Player> eligible) {
+		return Conduction.redirect(source, point, eligible);
+	}
+
+	@Override public boolean isRemoved() {
+		return super.isRemoved() || cloud != null && (cloud.closed || cloud.owner.isRemoved());
+	}
+
 	public Lightning(final Player player) {
+		this(player, true);
+	}
+
+	/** Spans and storm strikes supply their own origin and payment. */
+	Lightning(final Player player, boolean chargeFromHand) {
 		super(player);
 		this.castWorld = player == null ? null : player.getWorld();
 
-		if (bPlayer == null || !bPlayer.canBend(this) || getAbilities(Lightning.class).size() >= 256
-				|| getAbilities(player, Lightning.class).stream().anyMatch(active -> active.state == State.START)) return;
+		if (bPlayer == null || chargeFromHand && (!bPlayer.canBend(this) || getAbilities(Lightning.class).size() >= 256
+				|| getAbilities(player, Lightning.class).stream().anyMatch(active -> active.state == State.START))) return;
 
 		this.charged = false;
 		this.hitWater = false;
@@ -175,6 +254,7 @@ public class Lightning extends LightningAbility implements Conduction.Receiver {
 		this.transformMobs = getConfig().getBoolean("Abilities.Fire.Lightning.TransformMobs");
 		this.chargeCreeper = getConfig().getBoolean("Abilities.Fire.Lightning.ChargeCreeper");
 		this.chainLightningRods = getConfig().getBoolean("Abilities.Fire.Lightning.ChainLightningRods");
+		if (!chargeFromHand) return;
 		this.start(false);
 		if (isStarted() && !isRemoved()) Conduction.listen(player, this);
 	}
@@ -185,18 +265,20 @@ public class Lightning extends LightningAbility implements Conduction.Receiver {
 	 * @param target the living entity that is being damaged
 	 */
 	public void electrocute(final LivingEntity target) {
-		damageTarget(target);
+		damageTarget(target, damage);
 	}
 
-	private boolean damageTarget(LivingEntity target) {
-		if (!target.equals(player) && (!opponent(target) || AirShield.blocksAttack(this, target.getLocation()))) return false;
+	private CoreAbility source() { return cloud == null ? this : cloud.owner; }
+
+	private boolean damageTarget(LivingEntity target, double amount) {
+		if (!target.equals(player) && (!opponent(target) || AirShield.blocksAttack(source(), target.getLocation()))) return false;
 		playLightningbendingSound(target.getLocation());
 		playLightningbendingSound(player.getLocation());
 		playLightningbendingHitSound(target.getLocation());
 		playLightningbendingHitSound(player.getLocation());
 		double before = target.getHealth() + target.getAbsorptionAmount();
-		if (target.equals(player)) DamageHandler.damageSelf(this, damage, false);
-		else DamageHandler.damageEntity(target, damage, this);
+		if (target.equals(player)) DamageHandler.damageSelf(this, amount, false);
+		else DamageHandler.damageEntity(target, amount, source());
 		if (!target.isDead() && target.getHealth() + target.getAbsorptionAmount() >= before) return false;
 		if (isRemoved() || target.getWorld() != castWorld || !allowed(target.getLocation())) return false;
 		if (target.isDead()) return true;
@@ -210,7 +292,7 @@ public class Lightning extends LightningAbility implements Conduction.Receiver {
 		long ticks = Math.clamp((long) stunDuration, 0, 200);
 		if (ticks > 0 && !target.hasMetadata("BendingImmunity")
 				&& ThreadLocalRandom.current().nextDouble() < Math.clamp(stunChance, 0, 1)) {
-			FootRestraint hold = FootRestraint.apply(target, this, () -> {});
+			FootRestraint hold = FootRestraint.apply(target, source(), () -> {});
 			if (hold != null) {
 				if (isRemoved() || !opponent(target)) hold.close();
 				else holds.add(new TimedHold(target, hold, getCurrentTick() + ticks));
@@ -219,13 +301,15 @@ public class Lightning extends LightningAbility implements Conduction.Receiver {
 		return true;
 	}
 
-	private boolean opponent(LivingEntity target) {
-		if (!canAffectTarget(this, target) || target.hasMetadata("BendingImmunity")) return false;
+	boolean opponent(LivingEntity target) {
+		if (target.hasMetadata("BendingImmunity") || (cloud == null ? !canAffectTarget(this, target)
+				: target instanceof org.bukkit.entity.ArmorStand || !cloud.enemy.test(target))) return false;
 		return !(target instanceof Player victim) || (victim.getGameMode() != org.bukkit.GameMode.CREATIVE
 				&& victim.getGameMode() != org.bukkit.GameMode.SPECTATOR);
 	}
 
 	@Override public boolean allowed(Location at) {
+		if (cloud != null) return !isRemoved() && at.getWorld() == castWorld && cloud.permitted.test(at);
 		var world = at.getWorld();
 		return !isRemoved() && world != null && world == this.castWorld && world == player.getWorld() && world.getWorldBorder().isInside(at) && at.getY() >= world.getMinHeight() && at.getY() < world.getMaxHeight()
 				&& world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4)
@@ -308,6 +392,9 @@ public class Lightning extends LightningAbility implements Conduction.Receiver {
 		for (Lightning bolt : List.copyOf(getAbilities(player, Lightning.class))) {
 			if (bolt.castWorld != player.getWorld()) bolt.remove();
 		}
+		for (Lightning bolt : List.copyOf(getAbilities(player, LightningSpan.class))) {
+			if (bolt.castWorld != player.getWorld()) bolt.remove();
+		}
 	}
 
 	private boolean canReleaseCharge() {
@@ -365,6 +452,27 @@ public class Lightning extends LightningAbility implements Conduction.Receiver {
 		queueArc(origin, destination, getCurrentTick() + 2, null, 0);
 	}
 
+	final void strikeBetween(SurfaceMark first, SurfaceMark second) {
+		startMark = first;
+		endMark = second;
+		state = State.STRIKE;
+		origin = first.point().clone();
+		destination = second.point().clone();
+		if (getConfig().getBoolean("Properties.Fire.PlaySound")) {
+			origin.getWorld().playSound(origin, Sound.ENTITY_LIGHTNING_BOLT_THUNDER, .45F, 1.65F);
+			origin.getWorld().playSound(destination, Sound.ENTITY_LIGHTNING_BOLT_IMPACT, .6F, 1.4F);
+		}
+		queueArc(origin, destination, getCurrentTick(), null, 3);
+	}
+
+	private void touchAnchor(SurfaceMark mark) {
+		if (!mark.anchored(this)) return;
+		Block block = mark.block();
+		if (!Conduction.wet(block, arcOnIce) && !isLightningRod(block) && !(arcOnCopper && isCopper(block))) return;
+		Location contact = mark.point().clone().subtract(mark.face().getDirection().multiply(.08));
+		if (contact.getBlock().equals(block)) queueArc(mark.point(), contact, getCurrentTick() + 1, block, 3);
+	}
+
 	private Location selectDestination(Location start) {
 		Vector aim = start.getDirection();
 		double length = Math.clamp(range, 0, 128);
@@ -415,7 +523,8 @@ public class Lightning extends LightningAbility implements Conduction.Receiver {
 		Vector delta = to.toVector().subtract(from.toVector());
 		Vector direction = delta.clone().normalize();
 		Vector right = LightningVisual.right(direction);
-		int knots = Math.clamp((int) Math.ceil(length / 2), 1, 64);
+		// Keep marked paths on the warned line. LightningVisual still draws the jagged strokes.
+		int knots = (startMark != null || cloud != null) && arc == mainArc ? 1 : Math.clamp((int) Math.ceil(length / 2), 1, 64);
 		ThreadLocalRandom random = ThreadLocalRandom.current();
 		List<Location> points = new ArrayList<>(knots + 1);
 		points.add(from);
@@ -444,7 +553,7 @@ public class Lightning extends LightningAbility implements Conduction.Receiver {
 		knotTime[points.size() - 1] = start + (long) Math.floor(traveled / TRAVEL_SPEED);
 		if (samples.size() < MAX_SAMPLES) samples.add(new Sample(arc, to.clone(), knotTime[points.size() - 1]));
 
-		if (depth >= 3) return;
+		if (depth >= 3 || cloud != null) return;
 		double chance = Math.clamp(subArcChance, 0, 1) / Math.pow(2, depth);
 		double branchRange = Math.min(64, range / Math.pow(2, depth + 1));
 		for (int index = 0; index < points.size() && queuedArcs < MAX_ARCS; index++) {
@@ -466,8 +575,8 @@ public class Lightning extends LightningAbility implements Conduction.Receiver {
 			if (sample.arc().cancelled || sample.due() > now || now >= sample.due() + VISUAL_FRAMES) continue;
 			Location at = sample.at();
 			Location previousContact = strokeEnds.get(sample.arc());
-			if (!allowed(at) || (previousContact == null ? AirShield.blocksAttack(this, at)
-					: AirShield.blocksAttack(this, previousContact, at))) {
+			if (!allowed(at) || (previousContact == null ? AirShield.blocksAttack(source(), at)
+					: AirShield.blocksAttack(source(), previousContact, at))) {
 				sample.arc().cancel();
 				continue;
 			}
@@ -486,7 +595,8 @@ public class Lightning extends LightningAbility implements Conduction.Receiver {
 				}
 				sample.arc().points.add(at);
 				locations.add(at);
-				contact(sample, previousContact == null ? at : previousContact);
+				contact(sample, previousContact == null ? at : previousContact, true);
+				if (isRemoved()) return;
 			}
 		}
 		strokeEnds.forEach((arc, end) -> {
@@ -501,17 +611,35 @@ public class Lightning extends LightningAbility implements Conduction.Receiver {
         visual.line(from, to, now, origin != null && from.distanceSquared(origin) < 1e-10 ? visualOrigin : null);
     }
 
-	private void contact(Sample sample, Location from) {
+	boolean intercepted(Location from, Location at) {
+		return cloud != null && (FireShield.isWithinShield(at, player)
+				|| cloud.owner.reactAt(at, ElementalPart.ELECTRIC, at.toVector().subtract(from.toVector())));
+	}
+
+	double arcRadius() { return ARC_RADIUS; }
+
+	private void contact(Sample sample, Location from, boolean advancing) {
 		Location at = sample.at();
 		Block block = at.getBlock();
-		if (Conduction.redirect(this, at)) {
+		if (intercepted(from, at)) {
+			sample.arc().cancel();
+			return;
+		}
+		if (cloud == null ? Conduction.redirect(this, at) : Conduction.redirect(cloud.owner, at, cloud.enemy)) {
 			for (Sample other : samples) other.arc().cancel();
 			return;
 		}
-		if (!(canTravel(block) || isCopper(block) || isLightningRod(block))) {
+		// Only a front that reached its mark may energize the supporting block.
+		if (startMark != null && sample.arc() == mainArc) {
+			if (at.distanceSquared(origin) < 1e-10) touchAnchor(startMark);
+			else if (at.distanceSquared(destination) < 1e-10) touchAnchor(endMark);
+		}
+		boolean passable = canTravel(block);
+		if (!(passable || isCopper(block) || isLightningRod(block))) {
 			if (selfHitClose && player.getLocation().distanceSquared(at) < 9) hitSelf();
 			if (sample.arc() == mainArc && !sample.arc().cancelled && !hitWater && !hitCopper) {
-				FireBlast.wallImpact(this, block, from, at);
+				if (cloud == null) FireBlast.wallImpact(this, block, from, at);
+				else playLightningbendingHitSound(from);
 			}
 			sample.arc().cancel();
 			return;
@@ -528,6 +656,13 @@ public class Lightning extends LightningAbility implements Conduction.Receiver {
 				return;
 			}
 		}
+		// Only the advancing hand-cast bolt can join a Torrent, before conduction creates branches.
+		if (advancing && passable && cloud == null && getClass() == Lightning.class && sample.arc() == mainArc
+				&& at.distanceSquared(origin) > 1e-10 && TeamContact.sample(this, at)) {
+			remove();
+			return;
+		}
+		if (isRemoved()) return;
 		if (!hitWater && Conduction.wet(block, arcOnIce) && visitedWater.add(block)) {
 			hitWater = true;
 			hitIce |= isIce(block);
@@ -542,13 +677,13 @@ public class Lightning extends LightningAbility implements Conduction.Receiver {
 		}
 
 		// A nearby opponent must touch a rendered arc. Water and body chains create their own arcs.
-		for (Entity entity : ProjectileContact.between(this, from, at, ARC_RADIUS)) {
-			if (isRemoved() || player.getWorld() != castWorld) return;
+		for (Entity entity : ProjectileContact.between(source(), from, at, arcRadius())) {
+			if (isRemoved() || player.getWorld() != castWorld || cloud != null && struck.size() >= 12) return;
 			if (!(entity instanceof LivingEntity target) || !opponent(target)
 					|| affectedEntities.contains(target) || !struck.add(target.getUniqueId())) continue;
 			affectedEntities.add(target);
-			if (damageTarget(target)) {
-				if (!target.isDead()) transformMobs(target);
+			if (damageTarget(target, cloud != null && sample.arc() != mainArc ? damage * .5 : damage)) {
+				if (cloud == null && !target.isDead()) transformMobs(target);
 				if (!isRemoved() && target.getWorld() == castWorld && allowed(target.getLocation())) chainFrom(target);
 			}
 		}
@@ -563,7 +698,7 @@ public class Lightning extends LightningAbility implements Conduction.Receiver {
 	private void hitSelf() {
 		if (!struck.add(player.getUniqueId())) return;
 		affectedEntities.add(player);
-		damageTarget(player);
+		damageTarget(player, damage);
 	}
 
 	private void branchThroughWater(Location hit) {
@@ -685,6 +820,7 @@ public class Lightning extends LightningAbility implements Conduction.Receiver {
 
 	@Override
 	public void remove() {
+		if (cloud != null) { cloud.close(); return; }
 		if (isRemoved()) return;
 		for (BukkitRunnable task : List.copyOf(tasks)) {
 			try {
@@ -698,13 +834,17 @@ public class Lightning extends LightningAbility implements Conduction.Receiver {
 		arcs.clear();
 		locations.clear();
 		Conduction.forget(player, this);
+		releaseEffects();
+		super.remove();
+		// A paid catch that never launched still owes recovery. Arc and stun cleanup never renew it.
+		beginRecovery();
+	}
+
+	private void releaseEffects() {
 		Conduction.retire(this, rods, true);
 		for (TimedHold hold : holds) hold.hold().close();
 		holds.clear();
 		visual.close();
-		super.remove();
-		// A paid catch that never launched still owes recovery. Arc and stun cleanup never renew it.
-		beginRecovery();
 	}
 
 	/**
@@ -922,7 +1062,7 @@ public class Lightning extends LightningAbility implements Conduction.Receiver {
 				cancel();
 				return;
 			}
-			if (count++ == 0) contact(new Sample(arc, location, getCurrentTick()), location);
+			if (count++ == 0) contact(new Sample(arc, location, getCurrentTick()), location, false);
 			playLightningbendingParticle(location, 0F, 0F, 0F);
 		}
 

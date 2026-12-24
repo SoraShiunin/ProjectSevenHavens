@@ -1,5 +1,6 @@
 package com.projectsevenhavens.waterbending.combo;
 
+import com.projectsevenhavens.interaction.EffectTravel;
 import com.projectsevenhavens.interaction.DisplayMotion;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -117,13 +118,18 @@ public final class Whirlpool extends WaterAbility implements ComboAbility {
         return Wilds.hostile(this, target);
     }
 
+    private double spread() {
+        return EffectTravel.reach(getRunningTicks(), WaterPace.ATTACK.scale(1), radius + depth + 1);
+    }
+
     private void carry(LivingEntity target) {
         Location feet = target.getLocation();
         double bottom = source.getY() - depth + 1;
         if (feet.getY() < bottom || feet.getY() >= source.getY() + 1 || !swimmer(target)) return;
         Vector inward = center.toVector().subtract(feet.toVector()).setY(0);
         double distance = inward.length();
-        if (distance > radius) return;
+        double vertical = Math.max(0, center.getY() - feet.getY());
+        if (distance > radius || Math.hypot(distance, vertical) > spread()) return;
         // A swimmer in a separate pool behind a wall or dry bank cannot be drawn through it.
         int steps = Math.max(1, (int) Math.ceil(distance * 4));
         for (int step = 1; step <= steps; step++) {
@@ -145,7 +151,9 @@ public final class Whirlpool extends WaterAbility implements ComboAbility {
         long age = getRunningTicks();
         double turn = WaterPace.ATTACK.scale(age * .18);
         for (int row = 0; row < depth && !isRemoved(); row++) {
-            double width = radius * (1 - row / (depth + 1d));
+            double front = spread();
+            if (row >= front) break;
+            double width = Math.min(Math.sqrt(front * front - row * row), radius * (1 - row / (depth + 1d)));
             Location axis = center.clone().add(0, .35 - row, 0);
             if ((age + row) % 4 == 0) axis.getWorld().spawnParticle(Particle.BUBBLE, axis, 2, .2, .06, .2, 0);
             if (row > 0 && (age + row) % 3 != 0) continue;
@@ -159,7 +167,7 @@ public final class Whirlpool extends WaterAbility implements ComboAbility {
                 if (row != 0 || age % 3 == 0) at.getWorld().spawnParticle(Particle.BUBBLE, at, 1, .05, .035, .05, 0);
                 if (row != 0) continue;
                 if (!foam.due(i)) continue;
-                var material = i % 2 == 0 ? Material.LIGHT_BLUE_STAINED_GLASS : Material.CYAN_STAINED_GLASS;
+                var material = i % 2 == 0 ? Material.ICE : Material.FROSTED_ICE;
                 var rotation = new Quaternionf().rotateY((float) -theta).rotateX(.18f);
                 if (!foam.pose(i, at, material, .3f, .22f, .45f, rotation)) continue;
                 var display = foam.place(i, at, material);

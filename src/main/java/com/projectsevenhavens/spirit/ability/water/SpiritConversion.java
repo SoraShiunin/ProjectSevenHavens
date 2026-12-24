@@ -1,5 +1,6 @@
 package com.projectsevenhavens.spirit.ability.water;
 
+import com.projectsevenhavens.interaction.EffectTravel;
 import com.projectsevenhavens.util.UiColors;
 
 import com.projectsevenhavens.waterbending.WaterPace;
@@ -10,7 +11,6 @@ import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.BooleanSupplier;
 
-import org.bukkit.Color;
 import org.bukkit.DyeColor;
 import org.bukkit.FluidCollisionMode;
 import org.bukkit.GameMode;
@@ -50,6 +50,7 @@ import com.projectsevenhavens.waterbending.blood.Bloodbending;
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.WaterAbility;
 import com.projectsevenhavens.spirit.utilities.Methods;
+import com.projectsevenhavens.spirit.utilities.SpiritPalette;
 import com.projectsevenhavens.util.ChatUtil;
 
 public abstract class SpiritConversion extends WaterAbility {
@@ -57,6 +58,7 @@ public abstract class SpiritConversion extends WaterAbility {
     private static final Map<UUID, SpiritConversion> ACTIVE = new HashMap<>();
     private final boolean light;
     private boolean preparing, cancelled, closing, settling;
+    private EffectTravel.Flight energy;
     private World castWorld;
     private int castSlot;
     private LivingEntity target;
@@ -85,6 +87,7 @@ public abstract class SpiritConversion extends WaterAbility {
                     entity -> entity instanceof LivingEntity living && eligible(living));
             if (hit == null || !(hit.getHitEntity() instanceof LivingEntity living) || !ownsGesture()) return;
             target = living;
+            energy = new EffectTravel.Flight(eye, .95);
             preparing = true;
             try {
                 start(false);
@@ -240,6 +243,7 @@ public abstract class SpiritConversion extends WaterAbility {
             return;
         }
         long elapsed = getRunningTicks();
+        if (!energy.deliver(this, target, light ? Particle.END_ROD : Particle.WITCH)) return;
         boolean ready = elapsed >= chargeTicks;
         if (elapsed == chargeTicks || elapsed % 5 == 0) {
             ChatUtil.sendActionBar(getElement().getColor() + getName() + " " + UiColors.TITLE
@@ -249,8 +253,7 @@ public abstract class SpiritConversion extends WaterAbility {
         double angle = (light ? WaterPace.UTILITY : WaterPace.ATTACK).scale(elapsed * 50d / 180d);
         Location point = target.getLocation().add(Math.cos(angle) * .8, .4 + elapsed % 32 / 20d, Math.sin(angle) * .8);
         if (loaded(point) && !GeneralMethods.isRegionProtectedFromBuild(this, point)) {
-            castWorld.spawnParticle(Particle.DUST, point, 2, 0, 0, 0, 0,
-                    new Particle.DustOptions(Color.fromRGB(light ? 0x9bfffa : 0xc12cb0), ready ? 1.3f : .8f));
+            (light ? SpiritPalette.LIGHT : SpiritPalette.DARK).conversion(point, ready);
         }
     }
 
@@ -264,7 +267,7 @@ public abstract class SpiritConversion extends WaterAbility {
         }
         cast.settling = true;
         try {
-            if (cast.getRunningTicks() < cast.chargeTicks || !cast.valid() || !Stamina.spend(cast, false)) return;
+            if (cast.getRunningTicks() < cast.chargeTicks || !cast.energy.arrived() || !cast.valid() || !Stamina.spend(cast, false)) return;
             try {
                 cast.applyConversion();
             } finally {

@@ -1,5 +1,6 @@
 package com.projectsevenhavens.earthbending;
 
+import com.projectsevenhavens.interaction.EffectTravel;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Particle;
@@ -48,6 +49,7 @@ public final class OrePull extends EarthAbility {
     private double range;
     private int charge;
     private int slot;
+    private EffectTravel.Flight returning;
 
     public OrePull(Player player, boolean chargeUp) {
         super(player);
@@ -63,8 +65,11 @@ public final class OrePull extends EarthAbility {
             if (ore == null || !unchanged()) return;
             start(false);
             if (!CastChecks.active(this)) return;
-            if (!rich) extract();
-            else if (!unchanged()) remove();
+            if (!unchanged()) { remove(); return; }
+            if (!rich) {
+                BlockSource.reserveMiningClick(player, source);
+                draw();
+            }
         });
     }
 
@@ -76,8 +81,15 @@ public final class OrePull extends EarthAbility {
     }
 
     private boolean valid() {
-        return CastChecks.active(this) && bPlayer.canBend(this) && (!rich || player.isSneaking())
+        return CastChecks.active(this) && bPlayer.canBend(this) && (!rich || returning != null || player.isSneaking())
                 && unchanged() && CastChecks.active(this);
+    }
+
+    private void draw() {
+        Location eye = GeneralMethods.getBendingEye(player);
+        Location start = com.projectsevenhavens.interaction.SourceExit.toward(this, source, eye, 0);
+        if (start == null) { remove(); return; }
+        returning = new EffectTravel.Flight(start, .9);
     }
 
     private void extract() {
@@ -87,7 +99,6 @@ public final class OrePull extends EarthAbility {
             var edit = new PermanentTerrain.Cell(source, original, ore.host().createBlockData());
             if (!Extraction.pullOre(this, edit, reward, this::valid)) return;
             // Do this after the cancellable break probe so it cannot veto its own transaction.
-            BlockSource.reserveMiningClick(player, source);
             bPlayer.addCooldown(this);
             ChatUtil.castStarted(this);
             Location at = getLocation();
@@ -101,8 +112,18 @@ public final class OrePull extends EarthAbility {
     }
 
     @Override public void progress() {
-        if (!rich || !valid()) { remove(); return; }
-        if (getRunningTicks() >= charge) { extract(); return; }
+        if (!valid() || getRunningTicks() > charge + 60) { remove(); return; }
+        if (returning != null) {
+            Location eye = GeneralMethods.getBendingEye(player);
+            if (!returning.advance(this, eye)) { remove(); return; }
+            Location point = returning.head();
+            if (returning.arrived()) { extract(); return; }
+            var direction = eye.toVector().subtract(point.toVector()).normalize();
+            chip.piece(0, point, original.getMaterial(), direction, .15, .15, .15);
+            point.getWorld().spawnParticle(Particle.CRIT, point, 2, .04, .04, .04, .002);
+            return;
+        }
+        if (getRunningTicks() >= charge) { draw(); return; }
         if (getRunningTicks() % 2 != 0) return;
         Location eye = GeneralMethods.getBendingEye(player);
         var hit = source.getBoundingBox().rayTrace(eye.toVector(), eye.getDirection(), range);

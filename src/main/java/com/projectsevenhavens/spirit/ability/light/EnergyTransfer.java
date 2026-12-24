@@ -1,5 +1,6 @@
 package com.projectsevenhavens.spirit.ability.light;
 
+import com.projectsevenhavens.interaction.EffectTravel;
 import com.projectsevenhavens.GeneralMethods;
 import org.bukkit.World;
 import org.bukkit.GameMode;
@@ -17,6 +18,7 @@ import org.bukkit.entity.Player;
 public final class EnergyTransfer extends LightAbility {
     private static final String PATH = "Abilities.Spirits.LightSpirit.EnergyTransfer.";
     private Player recipient;
+    private EffectTravel.Flight energy;
     private World world;
     private double range;
     private double rate;
@@ -53,6 +55,7 @@ public final class EnergyTransfer extends LightAbility {
             recipient = target;
             nearest = distance;
         }
+        energy = new EffectTravel.Flight(player.getEyeLocation(), 1);
         if (recipient != null && beginSelection() && (!selectedAtOrigin(world) || !valid(recipient))) remove();
     }
 
@@ -82,7 +85,7 @@ public final class EnergyTransfer extends LightAbility {
             remove();
             return;
         }
-        if (getRunningTicks() % 5 != 0) return;
+        if (!energy.deliver(this, target, Particle.END_ROD) || getRunningTicks() % 5 != 0) return;
         double offered = Math.min(rate / 4, maximum - donated);
         if (offered <= .0001) { remove(); return; }
         double gained = Stamina.transfer(player, target, offered, efficiency, reserve, donated == 0 ? this : null);

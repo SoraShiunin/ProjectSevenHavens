@@ -126,6 +126,7 @@ public class Commands {
 		new StatsCommand();
 		new StatusCommand();
 		new SpiritCommand();
+		new TeamComboCommand();
 		new FireColorCommand();
         new PaintColorCommand();
 		new PassiveCommand();

@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 import org.bukkit.Location;
+import org.bukkit.Particle;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.entity.Player;
@@ -13,10 +14,12 @@ import org.bukkit.util.Vector;
 
 import com.projectsevenhavens.ability.EarthAbility;
 import com.projectsevenhavens.attribute.Attribute;
+import com.projectsevenhavens.interaction.CastChecks;
 
 public class Collapse extends EarthAbility {
 
 	private boolean independent = true;
+	private boolean precision;
 
 	@Override
 	public boolean consumesSustainedStamina() { return independent && shift != null && shift.paid(); }
@@ -40,6 +43,7 @@ public class Collapse extends EarthAbility {
 
 	public Collapse(final Player player) {
 		super(player);
+		precision = player.getCurrentInput().isBackward();
 		this.setFields();
 
 		if (!this.bPlayer.canBend(this) || this.bPlayer.isOnCooldown("CollapsePillar")) {
@@ -132,8 +136,30 @@ public class Collapse extends EarthAbility {
 			if (isRemoved() || result == EarthColumnShift.Result.WAIT) return;
 			if (result != EarthColumnShift.Result.MOVED) { remove(); return; }
 			this.location.add(0, -1, 0);
+			// Limit travel only after shifting the full column. Wall children never use this input.
+			if (precision) {
+				try {
+					settleDust();
+				} finally {
+					remove();
+				}
+				return;
+			}
 			this.loadAffectedBlocks();
 			if (shift.complete()) remove();
+		}
+	}
+
+	private void settleDust() {
+		Location top = location.clone().add(.5, distance - 1, .5);
+		if (!CastChecks.permitted(this, top)) return;
+		var data = top.getBlock().getBlockData();
+		top.add(0, 1.04, 0);
+		if (!CastChecks.permitted(this, top)) return;
+		for (int i = 0; i < 10; i++) {
+			double angle = i * Math.PI / 5;
+			top.getWorld().spawnParticle(Particle.BLOCK, top.clone().add(.39 * Math.cos(angle), 0, .39 * Math.sin(angle)),
+					1, .02, .02, .02, .01, data);
 		}
 	}
 

@@ -7,7 +7,6 @@ import com.projectsevenhavens.airbending.AirShield;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Random;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -219,7 +218,8 @@ public class SurgeWave extends WaterAbility {
 			freezeradius = this.maxFreezeRadius;
 		}
 		final List<Entity> trapped = GeneralMethods.getEntitiesAroundPoint(this.frozenLocation, freezeradius);
-		ICE_SETTING: for (final Block block : GeneralMethods.getBlocksAroundPoint(this.frozenLocation, freezeradius)) {
+		int remaining = WaterSourceVolume.RING_UNITS;
+		ICE_SETTING: for (final Block block : ImpactIce.nearestFirst(this.frozenLocation, freezeradius)) {
 			if (!allowedWavePoint(block.getLocation())) {
 				continue;
 			} else if (TempBlock.isTempBlock(block)) {
@@ -259,14 +259,11 @@ public class SurgeWave extends WaterAbility {
 				if (iceLeases.remove(block, tblock)) frozenBlocks.remove(block);
 			});
 
-			tblock.setRevertTime(this.iceRevertTime + (new Random().nextInt(1000)));
+			tblock.setRevertTime(this.iceRevertTime + ThreadLocalRandom.current().nextInt(1000));
 			this.frozenBlocks.put(block, oldType);
 
-			for (final Block sound : this.frozenBlocks.keySet()) {
-				if ((new Random()).nextInt(4) == 0) {
-					playWaterbendingSound(sound.getLocation());
-				}
-			}
+			if (ThreadLocalRandom.current().nextInt(4) == 0) playWaterbendingSound(block.getLocation());
+			if (--remaining == 0) break;
 		}
 	}
 
@@ -468,6 +465,10 @@ public class SurgeWave extends WaterAbility {
 					return;
 				}
 
+				if (com.projectsevenhavens.team.TeamLinks.partner(player.getUniqueId()) != null) {
+					for (Block cell : waveBlocks.keySet())
+						com.projectsevenhavens.team.TeamContact.sample(this, cell.getLocation().add(.5, .5, .5), direction);
+				}
 				ContactFields.waterScreen(this, waveBlocks.keySet());
 				for (final Entity entity : GeneralMethods.getEntitiesAroundPoint(this, this.location, 2 * this.currentRadius + 2)) {
 					if (!(entity instanceof LivingEntity target) || !canContact(target)) continue;

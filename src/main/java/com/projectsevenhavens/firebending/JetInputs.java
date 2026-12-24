@@ -118,6 +118,10 @@ public final class JetInputs implements WildsInput {
 
     /** Only an accepted impulse can commit the cost, including a listener-modified route. */
     public static boolean thrust(FireAbility cast, Vector motion, BooleanSupplier commit) {
+        return thrust(cast, motion, actual -> commit.getAsBoolean());
+    }
+
+    public static boolean thrust(FireAbility cast, Vector motion, java.util.function.Predicate<Vector> commit) {
         Player player = cast.getPlayer();
         Location origin = player.getLocation();
         return available(cast) && motion.lengthSquared() > .000001 && CastChecks.canMove(cast, player, motion)
@@ -125,7 +129,7 @@ public final class JetInputs implements WildsInput {
                     entity == player && actual.lengthSquared() > .000001 && CastChecks.active(cast)
                     && player.getWorld() == origin.getWorld() && player.getLocation().distanceSquared(origin) < .000001
                     && available(cast) && CastChecks.canMove(cast, player, actual) && CastChecks.active(cast)
-                    && commit.getAsBoolean()
+                    && commit.test(actual)
                     && CastChecks.active(cast));
     }
 }

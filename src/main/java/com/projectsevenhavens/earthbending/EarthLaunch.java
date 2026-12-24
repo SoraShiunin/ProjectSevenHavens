@@ -99,7 +99,7 @@ public final class EarthLaunch extends StoneCast {
             origin.getWorld().spawnParticle(Particle.CRIT, origin, 6, .25, .25, .25, .02);
             sound(origin, Sound.BLOCK_AMETHYST_BLOCK_CHIME, .6f, .6f);
         }
-        if (getRunningTicks() % 5 == 0) SourceFocus.earth(player, source, source.getType());
+        if (getRunningTicks() % 5 == 0) SourceFocus.earth(player, source, snapshot.data());
         if (getRunningTicks() % 2 == 0) {
             double reach = Math.clamp(radius, .1, 16);
             // Keep the growing charge readable without spraying the entire ring every tick.
